@@ -1,0 +1,200 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import pg from "pg";
+import { fileURLToPath } from "node:url";
+import { migrate } from "../src/migrate.js";
+import { buildApp } from "../src/app.js";
+import { PlaceholderProvider, parseSources } from "../src/ai.js";
+import { totpCode } from "../src/security.js";
+import { urgencyFor } from "../src/ampel.js";
+import type { FastifyInstance } from "fastify";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ADMIN_URL = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://lotse@localhost:5499/postgres";
+const dbName = `lotse_test_${crypto.randomBytes(4).toString("hex")}`;
+let pool: pg.Pool;
+let app: FastifyInstance;
+let filesDir: string;
+const H = { "x-lotse": "1" };
+
+async function migrationsDir(admin: pg.Client): Promise<string> {
+  const src = path.resolve(here, "../../../packages/db/migrations");
+  const hasVector = (await admin.query("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).rowCount;
+  if (hasVector) return src;
+  // Test-Umgebung ohne pgvector: Vektorspalte als Text simulieren
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-mig-"));
+  for (const f of fs.readdirSync(src)) {
+    const sql = fs.readFileSync(path.join(src, f), "utf8").replace(/CREATE EXTENSION IF NOT EXISTS vector;/, "").replace(/vector\(1024\)/g, "text");
+    fs.writeFileSync(path.join(dir, f), sql);
+  }
+  return dir;
+}
+
+before(async () => {
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${dbName}`);
+  const dir = await migrationsDir(admin);
+  await admin.end();
+  pool = new pg.Pool({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`) });
+  // lotse_app ist eine clusterweite Rolle; in einem frischen Test-Cluster gibt es sie evtl. schon
+  await pool.query("DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='lotse_app') THEN NULL; END IF; END $$");
+  const sqlDir = dir;
+  for (const f of fs.readdirSync(sqlDir)) {
+    const p = path.join(sqlDir, f);
+    fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace("CREATE ROLE lotse_app NOLOGIN;", "DO $r$ BEGIN CREATE ROLE lotse_app NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $r$;"));
+  }
+  const applied = await migrate(pool, sqlDir);
+  assert.equal(applied.length, fs.readdirSync(sqlDir).length);
+  filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-"));
+  process.env.FILES_KEY = crypto.randomBytes(32).toString("hex");
+  app = await buildApp({ pool, ai: new PlaceholderProvider(), filesDir, inviteCode: "einladung-123" });
+});
+
+after(async () => {
+  await app?.close();
+  await pool?.end();
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  await admin.end();
+});
+
+async function register(email: string): Promise<string> {
+  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", displayName: email.split("@")[0], inviteCode: "einladung-123" } });
+  assert.equal(r.statusCode, 201, r.body);
+  const c = r.cookies.find((x) => x.name === "lotse_session");
+  assert.ok(c);
+  return `lotse_session=${c!.value}`;
+}
+
+test("Ampel-Regeln", () => {
+  const now = new Date(2026, 11, 7, 10);
+  assert.equal(urgencyFor(new Date(2026, 11, 6), now), "rot");
+  assert.equal(urgencyFor(new Date(2026, 11, 8), now), "rot");
+  assert.equal(urgencyFor(new Date(2026, 11, 12), now), "gelb");
+  assert.equal(urgencyFor(new Date(2026, 11, 20), now), "gruen");
+  assert.equal(urgencyFor(new Date(2026, 11, 6), now, "erledigt"), "gruen");
+});
+
+test("Migrationen sind wiederholbar", async () => {
+  const again = await migrate(pool, path.resolve(here, "../../../packages/db/migrations"));
+  assert.deepEqual(again, []);
+});
+
+test("Registrierung braucht den Einladungscode", async () => {
+  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "x@y.de", password: "sehr-geheimes-pw", inviteCode: "falsch" } });
+  assert.equal(r.statusCode, 403);
+});
+
+test("Ohne Anmeldung kein Zugriff, ohne Schutzkopf keine Schreibanfrage", async () => {
+  assert.equal((await app.inject({ method: "GET", url: "/api/obligations" })).statusCode, 401);
+  const cookie = await register("kopf@test.de");
+  const r = await app.inject({ method: "POST", url: "/api/obligations", headers: { cookie }, payload: { title: "x" } });
+  assert.equal(r.statusCode, 403);
+});
+
+test("Anmeldung mit Passwort und Zwei-Faktor", async () => {
+  const cookie = await register("zwei@test.de");
+  const setup = await app.inject({ method: "POST", url: "/api/auth/totp/setup", headers: { ...H, cookie } });
+  const { secret } = setup.json();
+  const en = await app.inject({ method: "POST", url: "/api/auth/totp/enable", headers: { ...H, cookie }, payload: { code: totpCode(secret) } });
+  assert.equal(en.statusCode, 200, en.body);
+
+  const noCode = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "zwei@test.de", password: "sehr-geheimes-pw" } });
+  assert.equal(noCode.statusCode, 401);
+  assert.equal(noCode.json().needTotp, true);
+  const wrongPw = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "zwei@test.de", password: "falsch-falsch" } });
+  assert.equal(wrongPw.statusCode, 401);
+  const ok = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "zwei@test.de", password: "sehr-geheimes-pw", totp: totpCode(secret) } });
+  assert.equal(ok.statusCode, 200, ok.body);
+});
+
+test("Nutzer A sieht nie die Daten von Nutzer B", async () => {
+  const a = await register("anna@test.de");
+  const b = await register("ben@test.de");
+  const created = await app.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: a }, payload: { title: "Annas Frist", dueAt: new Date().toISOString() } });
+  assert.equal(created.statusCode, 201);
+  const id = created.json().id;
+
+  const listB = (await app.inject({ method: "GET", url: "/api/obligations", headers: { cookie: b } })).json();
+  assert.equal(listB.length, 0);
+  const patchB = await app.inject({ method: "PATCH", url: `/api/obligations/${id}`, headers: { ...H, cookie: b }, payload: { status: "erledigt" } });
+  assert.equal(patchB.statusCode, 404);
+
+  const upload = await app.inject({
+    method: "POST", url: "/api/documents", headers: { ...H, cookie: a, "content-type": "multipart/form-data; boundary=X" },
+    payload: `--X\r\nContent-Disposition: form-data; name="file"; filename="brief.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 Testinhalt\r\n--X--\r\n`,
+  });
+  assert.equal(upload.statusCode, 201, upload.body);
+  const docId = upload.json().id;
+  assert.equal((await app.inject({ method: "GET", url: `/api/documents/${docId}/file`, headers: { cookie: b } })).statusCode, 404);
+  const own = await app.inject({ method: "GET", url: `/api/documents/${docId}/file`, headers: { cookie: a } });
+  assert.equal(own.statusCode, 200);
+  assert.equal(own.body, "%PDF-1.4 Testinhalt");
+  // auf der Platte liegt nur Verschlüsseltes
+  const onDisk = fs.readFileSync(path.join(filesDir, (await pool.query("SELECT storage_key FROM documents WHERE id=$1", [docId])).rows[0].storage_key));
+  assert.ok(!onDisk.includes(Buffer.from("Testinhalt")));
+});
+
+test("Briefing, Erledigen und Aktionsprotokoll", async () => {
+  const c = await register("carla@test.de");
+  const empty = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+  assert.equal(empty.ampel, "gruen");
+  const o = (await app.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: c }, payload: { title: "Krankenkasse antworten", dueAt: new Date().toISOString() } })).json();
+  const br = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+  assert.equal(br.ampel, "rot");
+  assert.equal(br.next.title, "Krankenkasse antworten");
+  await app.inject({ method: "PATCH", url: `/api/obligations/${o.id}`, headers: { ...H, cookie: c }, payload: { status: "erledigt" } });
+  const done = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+  assert.equal(done.counts.erledigtHeute, 1);
+  assert.equal(done.headline, "Für heute hast du alles geschafft.");
+  const log = (await app.inject({ method: "GET", url: "/api/actions", headers: { cookie: c } })).json();
+  assert.ok(log.some((l: { actionKind: string }) => l.actionKind === "frist_erledigt"));
+});
+
+test("Freigabe: nichts passiert ohne Ja, und nur einmal", async () => {
+  const c = await register("dora@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email='dora@test.de'")).rows[0].id;
+  const p = (await pool.query(
+    "INSERT INTO proposals (user_id, action_kind, title, reason, payload) VALUES ($1,'termin_eintragen','Zahnarzt eintragen','Brief der Praxis',$2) RETURNING id",
+    [uid, { title: "Zahnarzt", dueAt: "2026-12-20T09:00:00Z" }],
+  )).rows[0].id;
+  assert.equal((await app.inject({ method: "GET", url: "/api/obligations", headers: { cookie: c } })).json().length, 0);
+  const yes = await app.inject({ method: "POST", url: `/api/proposals/${p}/decision`, headers: { ...H, cookie: c }, payload: { decision: "ja" } });
+  assert.equal(yes.json().status, "ausgefuehrt");
+  assert.equal((await app.inject({ method: "GET", url: "/api/obligations", headers: { cookie: c } })).json()[0].title, "Zahnarzt");
+  const again = await app.inject({ method: "POST", url: `/api/proposals/${p}/decision`, headers: { ...H, cookie: c }, payload: { decision: "ja" } });
+  assert.equal(again.statusCode, 409);
+  const other = await register("eve@test.de");
+  const foreign = await app.inject({ method: "POST", url: `/api/proposals/${p}/decision`, headers: { ...H, cookie: other }, payload: { decision: "nein" } });
+  assert.equal(foreign.statusCode, 404);
+});
+
+test("Chat speichert Verlauf und antwortet mit Platzhalter und Belegen", async () => {
+  const c = await register("finn@test.de");
+  await app.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: c }, payload: { title: "Miete überweisen", dueAt: new Date().toISOString() } });
+  const r = await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: { message: "Was steht an?" } });
+  assert.equal(r.statusCode, 200, r.body);
+  const body = r.json();
+  assert.equal(body.ki, "platzhalter");
+  assert.match(body.content, /1 offene Sache/);
+  assert.equal(body.sources[0].title, "Miete überweisen");
+  const hist = (await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: c } })).json();
+  assert.equal(hist.length, 2);
+});
+
+test("Belege aus KI-Antworten nur, wenn sie dem Nutzer gehören", () => {
+  const id = "11111111-1111-1111-1111-111111111111";
+  const fremd = "22222222-2222-2222-2222-222222222222";
+  const r = parseSources(`Die Miete ist morgen fällig.\nBelege: F:${id}, D:${fremd}`, {
+    obligations: [{ id, title: "Miete", due_at: null, status: "offen", urgency: "rot" }],
+    documents: [],
+  });
+  assert.equal(r.text, "Die Miete ist morgen fällig.");
+  assert.deepEqual(r.sources, [{ kind: "frist", id, title: "Miete" }]);
+});

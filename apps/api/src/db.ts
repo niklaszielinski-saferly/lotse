@@ -1,12 +1,14 @@
 import pg from "pg";
 
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export function createPool(connectionString = process.env.DATABASE_URL): pg.Pool {
+  return new pg.Pool({ connectionString });
+}
 
 /**
  * Führt Arbeit im Namen genau eines Nutzers aus.
  * Row Level Security in Postgres sorgt dafür, dass nur dessen Zeilen sichtbar sind.
  */
-export async function asUser<T>(userId: string, work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+export async function asUser<T>(pool: pg.Pool, userId: string, work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -16,7 +18,7 @@ export async function asUser<T>(userId: string, work: (c: pg.PoolClient) => Prom
     await client.query("COMMIT");
     return result;
   } catch (err) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw err;
   } finally {
     client.release();
