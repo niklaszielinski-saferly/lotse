@@ -5,6 +5,7 @@ import { migrate } from "./migrate.js";
 import { buildApp } from "./app.js";
 import { createAiProvider } from "./ai.js";
 import { ImapFetcher, syncAll } from "./mail.js";
+import { WebPushSender, morningRun } from "./push.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pool = createPool();
@@ -13,9 +14,11 @@ const migrationsDir = process.env.MIGRATIONS_DIR ?? path.resolve(here, "../../..
 await migrate(pool, migrationsDir, (m) => console.log(m));
 
 const mail = new ImapFetcher();
+const push = new WebPushSender();
 const app = await buildApp({
   pool,
   mail,
+  push,
   ai: createAiProvider(),
   filesDir: process.env.FILES_DIR ?? path.resolve(here, "../../../data/files"),
   inviteCode: process.env.INVITE_CODE || undefined,
@@ -38,3 +41,6 @@ const tick = async () => {
 };
 setInterval(tick, SYNC_MS).unref();
 setTimeout(tick, 15_000).unref();
+
+// Morgen-Mitteilung: alle 5 Minuten prüfen, ob ab 8 Uhr (Berlin) jemand dran ist
+setInterval(() => { morningRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 5 * 60_000).unref();

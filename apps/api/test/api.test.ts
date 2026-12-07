@@ -12,6 +12,7 @@ import { PlaceholderProvider, parseSources } from "../src/ai.js";
 import { totpCode, decryptFile } from "../src/security.js";
 import { openBackup, restoreBackup } from "../src/backup.js";
 import { buildIcs } from "../src/ics.js";
+import { isAllowedEndpoint, morningMessage, morningRun, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
@@ -41,6 +42,16 @@ class FakeMail implements MailFetcher {
   }
 }
 const fakeMail = new FakeMail();
+/** Push-Attrappe: merkt sich, was verschickt wurde; Endpunkte mit "gone" gelten als abgelaufen. */
+class FakePush implements PushSender {
+  sent: { target: PushTarget; message: PushMessage }[] = [];
+  async send(target: PushTarget, message: PushMessage) {
+    if (target.endpoint.includes("gone")) return { statusCode: 410 };
+    this.sent.push({ target, message });
+    return { statusCode: 201 };
+  }
+}
+const fakePush = new FakePush();
 const H = { "x-lotse": "1" };
 
 async function migrationsDir(admin: pg.Client): Promise<string> {
@@ -75,7 +86,7 @@ before(async () => {
   assert.equal(applied.length, fs.readdirSync(sqlDir).length);
   filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-"));
   process.env.FILES_KEY = crypto.randomBytes(32).toString("hex");
-  app = await buildApp({ pool, ai: new PlaceholderProvider(), filesDir, inviteCode: "einladung-123", mail: fakeMail });
+  app = await buildApp({ pool, ai: new PlaceholderProvider(), filesDir, inviteCode: "einladung-123", mail: fakeMail, push: fakePush });
 });
 
 after(async () => {
@@ -419,4 +430,56 @@ test("Kalender-Abo: geheimer Link, nur eigene offene Fristen, abschaltbar", asyn
   assert.equal((await app.inject({ method: "GET", url: path1 })).statusCode, 404);
   await app.inject({ method: "DELETE", url: "/api/calendar/token", headers: { ...H, cookie: c } });
   assert.equal((await app.inject({ method: "GET", url: new URL(t2.url).pathname })).statusCode, 404);
+});
+
+test("Push: nur echte Push-Dienste, Morgen-Text bleibt an ruhigen Tagen still", () => {
+  assert.ok(isAllowedEndpoint("https://web.push.apple.com/QGx..."));
+  assert.ok(isAllowedEndpoint("https://fcm.googleapis.com/fcm/send/abc"));
+  assert.ok(!isAllowedEndpoint("https://169.254.169.254/latest"));
+  assert.ok(!isAllowedEndpoint("http://web.push.apple.com/x"));
+  assert.ok(!isAllowedEndpoint("https://web.push.apple.com:8443/x"));
+  assert.ok(!isAllowedEndpoint("https://evil.com/.push.apple.com"));
+  const now = new Date(2026, 11, 7, 9);
+  assert.equal(morningMessage([{ title: "Später", dueAt: new Date(2026, 11, 30) }], 0, now), null);
+  const m = morningMessage([{ title: "Miete", dueAt: new Date(2026, 11, 7, 18) }, { title: "Kfz", dueAt: new Date(2026, 11, 11) }], 2, now)!;
+  assert.equal(m.title, "Heute wichtig");
+  assert.match(m.body, /^Miete \(.+\)\. 1 Frist diese Woche\. 2 neue Poststücke im Eingang\.$/);
+});
+
+test("Push: Gerät anmelden, Test senden, abgelaufene Geräte entfernen, Morgen-Mitteilung einmal pro Tag", async () => {
+  const c = await register("nora@test.de");
+  const info = (await app.inject({ method: "GET", url: "/api/push", headers: { cookie: c } })).json();
+  assert.ok(info.publicKey.length > 40);
+  assert.equal(info.devices, 0);
+  // Der private Schlüssel liegt nur verschlüsselt in der Datenbank
+  const row = (await pool.query("SELECT value, secret_enc FROM app_settings WHERE key = 'vapid'")).rows[0];
+  assert.equal(row.value, info.publicKey);
+  assert.ok(row.secret_enc.length > 28);
+
+  const keys = { p256dh: "B".repeat(87), auth: "a".repeat(22) };
+  assert.equal((await app.inject({ method: "POST", url: "/api/push/subscribe", headers: { ...H, cookie: c }, payload: { endpoint: "https://intern.example/x", keys } })).statusCode, 400);
+  for (const endpoint of ["https://web.push.apple.com/nora-iphone", "https://web.push.apple.com/nora-gone"]) {
+    assert.equal((await app.inject({ method: "POST", url: "/api/push/subscribe", headers: { ...H, cookie: c }, payload: { endpoint, keys } })).statusCode, 200);
+  }
+  fakePush.sent = [];
+  const t = await app.inject({ method: "POST", url: "/api/push/test", headers: { ...H, cookie: c } });
+  assert.equal(t.json().sent, 1);
+  assert.equal((await app.inject({ method: "GET", url: "/api/push", headers: { cookie: c } })).json().devices, 1); // abgelaufenes Gerät ist weg
+
+  // Morgen-Mitteilung: vor 8 Uhr nichts, danach genau einmal, auch bei mehreren Läufen
+  await app.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: c }, payload: { title: "Rundfunkbeitrag", dueAt: new Date().toISOString() } });
+  fakePush.sent = [];
+  const day = new Date();
+  const early = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 5)); // 6 oder 7 Uhr in Berlin
+  assert.equal(await morningRun(pool, fakePush, early), 0);
+  const later = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 9));
+  await morningRun(pool, fakePush, later);
+  await morningRun(pool, fakePush, later);
+  const mine = fakePush.sent.filter((s) => s.target.endpoint.includes("nora"));
+  assert.equal(mine.length, 1);
+  assert.match(mine[0].message.body, /Rundfunkbeitrag/);
+
+  // Ausschalten: Gerät abmelden
+  await app.inject({ method: "POST", url: "/api/push/unsubscribe", headers: { ...H, cookie: c }, payload: {} });
+  assert.equal((await app.inject({ method: "GET", url: "/api/push", headers: { cookie: c } })).json().devices, 0);
 });
