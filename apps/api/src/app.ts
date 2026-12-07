@@ -1,0 +1,451 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import cookie from "@fastify/cookie";
+import multipart from "@fastify/multipart";
+import fastifyStatic from "@fastify/static";
+import type pg from "pg";
+import { asUser } from "./db.js";
+import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile } from "./security.js";
+import { urgencyFor, dueLabel } from "./ampel.js";
+import type { AiProvider } from "./ai.js";
+
+export interface AppOptions {
+  pool: pg.Pool;
+  ai: AiProvider;
+  filesDir: string;
+  inviteCode?: string;
+  secureCookies?: boolean;
+  publicDir?: string;
+  logger?: boolean;
+}
+
+const SESSION_COOKIE = "lotse_session";
+const SESSION_DAYS = 30;
+const MAX_UPLOAD = 20 * 1024 * 1024;
+const ALLOWED_MIME = new Set(["application/pdf", "image/jpeg", "image/png", "image/heic", "image/webp"]);
+
+declare module "fastify" {
+  interface FastifyRequest {
+    userId?: string;
+  }
+}
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function uuidParam(v: string): string {
+  if (!UUID.test(v)) throw new HttpError(404, "Nicht gefunden");
+  return v;
+}
+
+function str(body: unknown, key: string, opts: { min?: number; max?: number; optional?: boolean } = {}): string | undefined {
+  const v = (body as Record<string, unknown> | null)?.[key];
+  if (v === undefined || v === null || v === "") {
+    if (opts.optional) return undefined;
+    throw new HttpError(400, `Feld ${key} fehlt`);
+  }
+  if (typeof v !== "string") throw new HttpError(400, `Feld ${key} muss Text sein`);
+  if (opts.min && v.length < opts.min) throw new HttpError(400, `Feld ${key} ist zu kurz`);
+  if (v.length > (opts.max ?? 5000)) throw new HttpError(400, `Feld ${key} ist zu lang`);
+  return v;
+}
+
+/** Einfache Bremse gegen Passwort-Raten: 10 Versuche pro 15 Minuten je E-Mail und IP. */
+const attempts = new Map<string, { n: number; until: number }>();
+function throttle(key: string) {
+  const now = Date.now();
+  const a = attempts.get(key);
+  if (a && a.until > now && a.n >= 10) throw new HttpError(429, "Zu viele Versuche. Bitte in ein paar Minuten noch einmal.");
+  if (!a || a.until <= now) attempts.set(key, { n: 1, until: now + 15 * 60_000 });
+  else a.n++;
+}
+
+function mapObligation(o: Record<string, any>, now = new Date()) {
+  const due = o.due_at ? new Date(o.due_at) : null;
+  return {
+    id: o.id,
+    kind: o.kind,
+    title: o.title,
+    dueAt: due?.toISOString() ?? null,
+    dueLabel: dueLabel(due, now),
+    amountCents: o.amount_cents === null ? null : Number(o.amount_cents),
+    status: o.status,
+    doneAt: o.done_at,
+    urgency: urgencyFor(due, now, o.status),
+    lifeArea: o.life_area_name ?? null,
+    sourceDocumentId: o.source_document_id,
+    sourceExcerpt: o.source_excerpt,
+  };
+}
+
+export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
+  const { pool, ai } = opts;
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024, trustProxy: true });
+  await app.register(cookie);
+  await app.register(multipart, { limits: { fileSize: MAX_UPLOAD, files: 1 } });
+  if (opts.publicDir && fs.existsSync(opts.publicDir)) {
+    await app.register(fastifyStatic, { root: opts.publicDir, prefix: "/" });
+  }
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.message });
+    app.log.error(err);
+    return reply.status(500).send({ error: "Da ist etwas schiefgelaufen." });
+  });
+
+  // ---------- Sitzungen ----------
+  async function startSession(reply: any, userId: string) {
+    const token = newToken();
+    await pool.query("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)", [
+      sha256(token), userId, `${SESSION_DAYS} days`,
+    ]);
+    reply.setCookie(SESSION_COOKIE, token, {
+      httpOnly: true, sameSite: "strict", secure: opts.secureCookies ?? false, path: "/", maxAge: SESSION_DAYS * 86400,
+    });
+  }
+
+  async function requireUser(req: FastifyRequest) {
+    const token = req.cookies[SESSION_COOKIE];
+    if (!token) throw new HttpError(401, "Bitte melde dich an.");
+    const r = await pool.query(
+      "UPDATE sessions SET last_seen = now() WHERE id = $1 AND expires_at > now() RETURNING user_id",
+      [sha256(token)],
+    );
+    if (r.rowCount === 0) throw new HttpError(401, "Bitte melde dich an.");
+    req.userId = r.rows[0].user_id;
+  }
+
+  // Schutz gegen Cross-Site-Anfragen: schreibende API-Aufrufe brauchen diesen Kopf, den nur unsere eigene Seite setzt
+  app.addHook("onRequest", async (req) => {
+    if (req.url.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      if (req.headers["x-lotse"] !== "1") throw new HttpError(403, "Anfrage abgelehnt.");
+    }
+  });
+
+  app.get("/health", async () => {
+    await pool.query("SELECT 1");
+    return { ok: true, service: "lotse-api", env: process.env.NODE_ENV ?? "dev", ki: ai.name };
+  });
+
+  // ---------- Anmeldung ----------
+  app.post("/api/auth/register", async (req, reply) => {
+    if (!opts.inviteCode) throw new HttpError(403, "Registrierung ist geschlossen.");
+    const invite = str(req.body, "inviteCode")!;
+    const a = Buffer.from(sha256(invite)), b = Buffer.from(sha256(opts.inviteCode));
+    if (!crypto.timingSafeEqual(a, b)) throw new HttpError(403, "Der Einladungscode stimmt nicht.");
+    const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Die E-Mail-Adresse sieht nicht richtig aus.");
+    const password = str(req.body, "password", { min: 10, max: 200 })!;
+    const displayName = str(req.body, "displayName", { optional: true, max: 80 })?.trim() || null;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const u = await client.query(
+        "INSERT INTO users (email, display_name) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING RETURNING id",
+        [email, displayName],
+      );
+      if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
+      await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
+      await client.query("COMMIT");
+      await startSession(reply, u.rows[0].id);
+      return reply.status(201).send({ ok: true });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post("/api/auth/login", async (req, reply) => {
+    const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+    const password = str(req.body, "password", { max: 200 })!;
+    const code = str(req.body, "totp", { optional: true, max: 10 });
+    throttle(`${email}|${req.ip}`);
+    const r = await pool.query(
+      "SELECT u.id, c.password_hash, c.totp_secret, c.totp_enabled FROM users u JOIN credentials c ON c.user_id = u.id WHERE u.email = $1",
+      [email],
+    );
+    const row = r.rows[0];
+    if (!row || !verifyPassword(password, row.password_hash)) throw new HttpError(401, "E-Mail oder Passwort stimmen nicht.");
+    if (row.totp_enabled) {
+      if (!code) return reply.status(401).send({ error: "Bitte gib den Code aus deiner Authenticator-App ein.", needTotp: true });
+      if (!verifyTotp(row.totp_secret, code)) throw new HttpError(401, "Der Code stimmt nicht.");
+    }
+    await startSession(reply, row.id);
+    return { ok: true };
+  });
+
+  app.post("/api/auth/logout", async (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE];
+    if (token) await pool.query("DELETE FROM sessions WHERE id = $1", [sha256(token)]);
+    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    return { ok: true };
+  });
+
+  // ---------- Ab hier nur angemeldet ----------
+  app.register(async (priv) => {
+    priv.addHook("onRequest", requireUser);
+
+    priv.get("/api/me", async (req) => {
+      const r = await pool.query(
+        "SELECT u.email, u.display_name, u.autonomy_tier, u.preferences, c.totp_enabled FROM users u JOIN credentials c ON c.user_id = u.id WHERE u.id = $1",
+        [req.userId],
+      );
+      const u = r.rows[0];
+      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, ki: ai.name };
+    });
+
+    priv.post("/api/auth/totp/setup", async (req) => {
+      const secret = newTotpSecret();
+      await pool.query("UPDATE credentials SET totp_secret = $2, totp_enabled = false, updated_at = now() WHERE user_id = $1", [req.userId, secret]);
+      const me = await pool.query("SELECT email FROM users WHERE id = $1", [req.userId]);
+      const label = encodeURIComponent(`Lotse:${me.rows[0].email}`);
+      return { secret, otpauth: `otpauth://totp/${label}?secret=${secret}&issuer=Lotse` };
+    });
+
+    priv.post("/api/auth/totp/enable", async (req) => {
+      const code = str(req.body, "code", { max: 10 })!;
+      const r = await pool.query("SELECT totp_secret FROM credentials WHERE user_id = $1", [req.userId]);
+      if (!r.rows[0]?.totp_secret || !verifyTotp(r.rows[0].totp_secret, code)) throw new HttpError(400, "Der Code stimmt nicht.");
+      await pool.query("UPDATE credentials SET totp_enabled = true, updated_at = now() WHERE user_id = $1", [req.userId]);
+      return { ok: true };
+    });
+
+    // ---------- Fristen ----------
+    priv.get("/api/obligations", async (req) => {
+      const status = (req.query as Record<string, string>).status;
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query(
+          `SELECT o.*, a.name AS life_area_name FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+           WHERE ($1::text IS NULL OR o.status = $1) ORDER BY o.status = 'offen' DESC, o.due_at NULLS LAST, o.created_at`,
+          [status ?? null],
+        )).rows,
+      );
+      return rows.map((o) => mapObligation(o));
+    });
+
+    priv.post("/api/obligations", async (req, reply) => {
+      const title = str(req.body, "title", { max: 300 })!.trim();
+      const kind = str(req.body, "kind", { optional: true }) ?? "frist";
+      const dueRaw = str(req.body, "dueAt", { optional: true });
+      const due = dueRaw ? new Date(dueRaw) : null;
+      if (due && isNaN(due.getTime())) throw new HttpError(400, "Das Datum sieht nicht richtig aus.");
+      const row = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, $2, $3, $4) RETURNING *", [req.userId, kind, title, due])).rows[0],
+      );
+      await logAction(req.userId!, null, "frist_angelegt", { id: row.id, title }, "ok");
+      return reply.status(201).send(mapObligation(row));
+    });
+
+    priv.patch("/api/obligations/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const status = str(req.body, "status")!;
+      if (!["offen", "erledigt", "verworfen"].includes(status)) throw new HttpError(400, "Unbekannter Status.");
+      const row = await asUser(pool, req.userId!, async (c) =>
+        (await c.query(
+          "UPDATE obligations SET status = $2, done_at = CASE WHEN $2 = 'erledigt' THEN now() ELSE NULL END WHERE id = $1 RETURNING *",
+          [id, status],
+        )).rows[0],
+      );
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      await logAction(req.userId!, null, `frist_${status}`, { id, title: row.title }, "ok");
+      return mapObligation(row);
+    });
+
+    // ---------- Morgen-Briefing (feste Regeln) ----------
+    priv.get("/api/briefing", async (req) => {
+      const me = await pool.query("SELECT display_name FROM users WHERE id = $1", [req.userId]);
+      const { open, doneToday, proposals } = await asUser(pool, req.userId!, async (c) => ({
+        open: (await c.query(
+          `SELECT o.*, a.name AS life_area_name FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+           WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST`,
+        )).rows,
+        doneToday: Number((await c.query("SELECT count(*) FROM obligations WHERE status = 'erledigt' AND done_at >= date_trunc('day', now())")).rows[0].count),
+        proposals: Number((await c.query("SELECT count(*) FROM proposals WHERE status = 'offen'")).rows[0].count),
+      }));
+      const items = open.map((o) => mapObligation(o));
+      const red = items.filter((i) => i.urgency === "rot");
+      const yellow = items.filter((i) => i.urgency === "gelb");
+      let headline: string;
+      if (red.length === 0 && yellow.length === 0) {
+        headline = doneToday > 0 ? "Für heute hast du alles geschafft." : "Heute ist nichts Dringendes dran.";
+      } else if (red.length === 1) headline = "Heute ist eine Sache wichtig.";
+      else if (red.length > 1) headline = `Heute sind ${red.length} Sachen wichtig.`;
+      else headline = `Diese Woche ${yellow.length === 1 ? "steht eine Sache" : `stehen ${yellow.length} Sachen`} an.`;
+      const nextGreen = items.find((i) => i.urgency === "gruen" && i.dueAt);
+      return {
+        name: me.rows[0].display_name,
+        headline,
+        ampel: red.length ? "rot" : yellow.length ? "gelb" : "gruen",
+        next: red[0] ?? yellow[0] ?? null,
+        later: nextGreen ?? null,
+        counts: { rot: red.length, gelb: yellow.length, offen: items.length, erledigtHeute: doneToday, freigaben: proposals },
+        ki: ai.name,
+      };
+    });
+
+    // ---------- Eingang: Dokumente ----------
+    priv.post("/api/documents", async (req, reply) => {
+      const file = await req.file();
+      if (!file) throw new HttpError(400, "Keine Datei erhalten.");
+      if (!ALLOWED_MIME.has(file.mimetype)) throw new HttpError(415, "Bitte ein Foto oder ein PDF hochladen.");
+      const data = await file.toBuffer();
+      if (file.file.truncated) throw new HttpError(413, "Die Datei ist größer als 20 MB.");
+      const id = crypto.randomUUID();
+      const userDir = path.join(opts.filesDir, req.userId!);
+      fs.mkdirSync(userDir, { recursive: true, mode: 0o700 });
+      const storageKey = `${req.userId}/${id}`;
+      fs.writeFileSync(path.join(opts.filesDir, storageKey), encryptFile(data, req.userId!), { mode: 0o600 });
+      const title = (file.filename || "Dokument").replace(/\.[a-z0-9]+$/i, "").slice(0, 200);
+      const row = await asUser(pool, req.userId!, async (c) =>
+        (await c.query(
+          `INSERT INTO documents (id, user_id, source, title, storage_key, status, mime_type, size_bytes, original_name)
+           VALUES ($1, $2, $3, $4, $5, 'wartet_auf_ki', $6, $7, $8) RETURNING id, title, status, received_at`,
+          [id, req.userId, file.mimetype === "application/pdf" ? "pdf" : "foto", title, storageKey, file.mimetype, data.length, file.filename?.slice(0, 255) ?? null],
+        )).rows[0],
+      );
+      await logAction(req.userId!, null, "dokument_eingegangen", { id, title }, "ok");
+      return reply.status(201).send({ id: row.id, title: row.title, status: row.status, receivedAt: row.received_at });
+    });
+
+    priv.get("/api/documents", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT id, title, status, summary, urgency, mime_type, size_bytes, received_at FROM documents ORDER BY received_at DESC LIMIT 200")).rows,
+      );
+      return rows.map((d) => ({
+        id: d.id, title: d.title, status: d.status, summary: d.summary, urgency: d.urgency,
+        mimeType: d.mime_type, sizeBytes: d.size_bytes === null ? null : Number(d.size_bytes), receivedAt: d.received_at,
+      }));
+    });
+
+    priv.get("/api/documents/:id/file", async (req, reply) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const d = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT storage_key, mime_type, original_name FROM documents WHERE id = $1", [id])).rows[0],
+      );
+      if (!d?.storage_key) throw new HttpError(404, "Nicht gefunden");
+      const data = decryptFile(fs.readFileSync(path.join(opts.filesDir, d.storage_key)), req.userId!);
+      reply.header("Content-Type", d.mime_type ?? "application/octet-stream");
+      reply.header("Content-Disposition", `inline; filename="${encodeURIComponent(d.original_name ?? "dokument")}"`);
+      reply.header("Cache-Control", "private, no-store");
+      return reply.send(data);
+    });
+
+    // ---------- Freigaben ----------
+    priv.get("/api/proposals", async (req) => {
+      const status = (req.query as Record<string, string>).status ?? "offen";
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT * FROM proposals WHERE status = $1 ORDER BY created_at DESC", [status])).rows,
+      );
+      return rows.map((p) => ({ id: p.id, actionKind: p.action_kind, title: p.title, reason: p.reason, payload: p.payload, status: p.status, createdAt: p.created_at }));
+    });
+
+    priv.post("/api/proposals/:id/decision", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const decision = str(req.body, "decision")!;
+      if (!["ja", "nein", "aendern"].includes(decision)) throw new HttpError(400, "Unbekannte Entscheidung.");
+      const newPayload = (req.body as Record<string, unknown>)?.payload;
+      const result = await asUser(pool, req.userId!, async (c) => {
+        const p = (await c.query("SELECT * FROM proposals WHERE id = $1 FOR UPDATE", [id])).rows[0];
+        if (!p) throw new HttpError(404, "Nicht gefunden");
+        if (p.status !== "offen" && p.status !== "geaendert") throw new HttpError(409, "Darüber wurde schon entschieden.");
+        if (decision === "nein") {
+          await c.query("UPDATE proposals SET status = 'abgelehnt' WHERE id = $1", [id]);
+          return { status: "abgelehnt", proposal: p };
+        }
+        if (decision === "aendern") {
+          if (!newPayload || typeof newPayload !== "object") throw new HttpError(400, "Bitte die geänderte Fassung mitschicken.");
+          await c.query("UPDATE proposals SET status = 'geaendert', payload = $2 WHERE id = $1", [id, newPayload]);
+          return { status: "geaendert", proposal: p };
+        }
+        await c.query("UPDATE proposals SET status = 'freigegeben', approved_at = now() WHERE id = $1", [id]);
+        return { status: "freigegeben", proposal: p };
+      });
+      await logAction(req.userId!, id, `freigabe_${decision}`, { title: result.proposal.title }, result.status);
+      if (result.status === "freigegeben") {
+        const executed = await execute(req.userId!, id);
+        return { status: executed };
+      }
+      return { status: result.status };
+    });
+
+    priv.get("/api/actions", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT id, proposal_id, action_kind, detail, result, created_at FROM action_log ORDER BY id DESC LIMIT 100")).rows,
+      );
+      return rows.map((a) => ({ id: Number(a.id), proposalId: a.proposal_id, actionKind: a.action_kind, detail: a.detail, result: a.result, createdAt: a.created_at }));
+    });
+
+    // ---------- Gespräch ----------
+    priv.get("/api/chat", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT id, role, content, sources, created_at FROM chat_messages ORDER BY id DESC LIMIT 100")).rows,
+      );
+      return rows.reverse().map((m) => ({ id: Number(m.id), role: m.role, content: m.content, sources: m.sources, createdAt: m.created_at }));
+    });
+
+    priv.post("/api/chat", async (req) => {
+      const message = str(req.body, "message", { max: 4000 })!.trim();
+      if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
+      const ctx = await asUser(pool, req.userId!, async (c) => {
+        await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, message]);
+        const obligations = (await c.query("SELECT * FROM obligations ORDER BY status = 'offen' DESC, due_at NULLS LAST LIMIT 100")).rows;
+        const documents = (await c.query("SELECT id, title, summary, received_at FROM documents ORDER BY received_at DESC LIMIT 50")).rows;
+        const history = (await c.query("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 21")).rows.reverse().slice(0, -1);
+        return { obligations, documents, history };
+      });
+      const me = await pool.query("SELECT display_name FROM users WHERE id = $1", [req.userId]);
+      const now = new Date();
+      const reply = await ai.chat({
+        displayName: me.rows[0].display_name,
+        today: now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin" }),
+        obligations: ctx.obligations.map((o) => ({ id: o.id, title: o.title, due_at: o.due_at ? new Date(o.due_at).toISOString().slice(0, 10) : null, status: o.status, urgency: urgencyFor(o.due_at ? new Date(o.due_at) : null, now, o.status) })),
+        documents: ctx.documents.map((d) => ({ id: d.id, title: d.title, summary: d.summary, received_at: new Date(d.received_at).toISOString().slice(0, 10) })),
+        history: ctx.history,
+        message,
+      });
+      const saved = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("INSERT INTO chat_messages (user_id, role, content, sources) VALUES ($1, 'assistant', $2, $3) RETURNING id, created_at", [req.userId, reply.text, JSON.stringify(reply.sources)])).rows[0],
+      );
+      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider };
+    });
+  });
+
+  async function logAction(userId: string, proposalId: string | null, kind: string, detail: object, result: string) {
+    await asUser(pool, userId, (c) =>
+      c.query("INSERT INTO action_log (user_id, proposal_id, action_kind, detail, result) VALUES ($1, $2, $3, $4, $5)", [userId, proposalId, kind, detail, result]),
+    );
+  }
+
+  /**
+   * Führt eine Freigabe aus. Ohne Status 'freigegeben' und gesetztes approved_at passiert nichts:
+   * Das ist das Freigabe-Token. Versand nach außen ist im MVP noch nicht verbunden.
+   */
+  async function execute(userId: string, proposalId: string): Promise<string> {
+    return asUser(pool, userId, async (c) => {
+      const p = (await c.query("SELECT * FROM proposals WHERE id = $1 FOR UPDATE", [proposalId])).rows[0];
+      if (!p || p.status !== "freigegeben" || !p.approved_at) return "nicht_freigegeben";
+      let status = "freigegeben";
+      let result = "wartet_auf_versand";
+      if (p.action_kind === "ablegen") {
+        status = "ausgefuehrt"; result = "ok";
+      } else if (p.action_kind === "termin_eintragen" && p.payload?.title) {
+        await c.query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, 'termin', $2, $3)", [userId, p.payload.title, p.payload.dueAt ?? null]);
+        status = "ausgefuehrt"; result = "ok";
+      }
+      await c.query("UPDATE proposals SET status = $2 WHERE id = $1", [proposalId, status]);
+      await c.query("INSERT INTO action_log (user_id, proposal_id, action_kind, detail, result) VALUES ($1, $2, $3, $4, $5)", [userId, proposalId, p.action_kind, { title: p.title }, result]);
+      return status;
+    });
+  }
+
+  return app;
+}

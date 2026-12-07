@@ -20,13 +20,34 @@ Konzept und Bauplan: siehe Konzeptpapier „Jarvis als Produkt“ im Projekt.
 | `deploy` | Docker Compose für Staging auf dem Server |
 | `docs` | Architektur und Entscheidungen |
 
-## Lokal starten
+## Was schon geht
+
+- Anmeldung mit Einladungscode, Passwort (scrypt) und optionaler Zwei-Faktor-Anmeldung (TOTP)
+- Jetzt: Begrüßung, Ampel und Morgen-Briefing aus festen Regeln
+- Gespräch: persönlicher Chat mit Verlauf und Belegen; ohne KI-Schlüssel antwortet ein ehrlicher Platzhalter
+- Aufgaben: Fristen anlegen und erledigen, Freigabe-Karten mit Ja und Nein
+- Eingang: Briefe als Foto oder PDF, verschlüsselt gespeichert (AES-256-GCM)
+- Aktionsprotokoll: alles, was passiert, nur ergänzbar
+
+## Entwickeln
 
 ```bash
-cp .env.example .env   # Werte setzen
-docker compose -f deploy/docker-compose.staging.yml --env-file .env up -d --build
+npm install
+npm run typecheck
+TEST_ADMIN_DATABASE_URL=postgres://user@localhost:5432/postgres npm test -w @lotse/api
+```
+
+Die Tests legen eine eigene Datenbank an, wenden alle Migrationen an und prüfen unter anderem, dass Nutzer A nie Daten von Nutzer B sieht.
+
+## Staging (Podman auf dem Server)
+
+```bash
+cp .env.example .env   # Werte setzen, Rechte 600
+podman-compose -f deploy/docker-compose.staging.yml --env-file .env up -d --build
 curl http://127.0.0.1:4100/health
 ```
+
+Migrationen wendet die API beim Start selbst an. Neue Tabellen nur als neue Migrationsdatei, bestehende nie ändern.
 
 ## MVP-Reihenfolge (10 Wochen)
 
