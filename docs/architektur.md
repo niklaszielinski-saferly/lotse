@@ -16,3 +16,11 @@ Fünf Schichten: Quellen → Verstehen → Lebensgraph → Planen → Handeln. Z
 ## Wechsel von Jarvis zu Lotse
 
 Beide laufen parallel. Sobald Lotse alles kann, was Jarvis heute für Niklas leistet, werden seine Daten per einmaligem Import übernommen und Jarvis abgeschaltet.
+
+## Post lesen
+
+Jedes neue Dokument (Foto, PDF, Mail) bekommt den Status `wartet_auf_ki`. Ein Leselauf (`src/lesen.ts`) startet direkt nach einem Upload, nach jedem Mailabruf und alle 5 Minuten. Er läuft pro Nutzer mit dessen Rechten und gibt der KI immer genau ein Dokument.
+
+Die KI liefert per JSON-Schema: Titel, Erklärung in einfacher Sprache, Absender, Lebensbereich, Ampel, ob es Werbung ist, und Aufgaben (Art, Titel, Fälligkeit, Betrag, wörtliche Fundstelle). `parseReading` prüft alles, bevor es gespeichert wird. Daraus entstehen Kontakt, Bereich und Fristen mit Verweis auf das Dokument.
+
+Ohne `ANTHROPIC_API_KEY` passiert nichts, die Dokumente warten. Nach drei Fehlversuchen steht das Dokument auf `fehler` und lässt sich in der App neu anstoßen (`POST /api/documents/:id/lesen`). HEIC-Fotos kann die KI nicht lesen, sie werden sofort als nicht lesbar markiert.

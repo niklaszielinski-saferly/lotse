@@ -709,7 +709,7 @@ async function zeit() {
 }
 
 // ---------- Eingang ----------
-const ZUSTAND = { braucht_dich: ["Braucht dich", "you"], ungelesen: [null, "wait"], erledigt: ["Erledigt", "done"], abgelegt: ["Abgelegt", "info"], aussortiert: ["Aussortiert", "info"] };
+const ZUSTAND = { braucht_dich: ["Braucht dich", "you"], ungelesen: [null, "wait"], nicht_lesbar: ["Nicht lesbar", "wait"], erledigt: ["Erledigt", "done"], abgelegt: ["Abgelegt", "info"], aussortiert: ["Aussortiert", "info"] };
 let eingangFilter = "alle";
 async function eingang(arg) {
   if (arg === true) eingangFilter = "aus";
@@ -727,15 +727,16 @@ async function eingang(arg) {
     return `<article class="card post"><div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(initials(from))}</span>
         <div class="grow"><div class="post-from">${esc(from)}</div><div class="muted small">${esc([kind, fmtDate(d.receivedAt), d.area].filter(Boolean).join(" · "))}</div></div>
         <span class="zpill ${cls}">${esc(pill)}</span></div>
-      <p class="post-sum">${esc(d.summary ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
+      <p class="post-sum">${esc(d.readError ?? d.summary ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
       <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
+        ${ki && d.category !== "newsletter" && (d.zustand === "nicht_lesbar" || d.summary) ? `<button class="srcchip" data-relese="${esc(d.id)}">${d.zustand === "nicht_lesbar" ? "Nochmal versuchen" : "Neu lesen"}</button>` : ""}
         ${d.category === "newsletter"
           ? `${d.unsubscribeUrl ? `<a class="srcchip" href="${esc(d.unsubscribeUrl)}" target="_blank" rel="noopener noreferrer">Abbestellen</a>` : ""}<button class="srcchip" data-cat="post" data-id="${esc(d.id)}">Doch wichtig</button>`
           : d.category ? `<button class="srcchip" data-cat="newsletter" data-id="${esc(d.id)}">Ist Werbung</button>` : ""}</div></article>`;
   };
   const sets = {
     alle: docs,
-    wichtig: docs.filter((d) => d.zustand === "braucht_dich" || d.zustand === "ungelesen"),
+    wichtig: docs.filter((d) => ["braucht_dich", "ungelesen", "nicht_lesbar"].includes(d.zustand)),
     erledigt: docs.filter((d) => d.zustand === "erledigt" || d.zustand === "abgelegt"),
     aus: news,
   };
@@ -743,6 +744,7 @@ async function eingang(arg) {
   const need = docs.filter((d) => d.zustand === "braucht_dich").length;
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
+    : unread && ki ? `Ich lese gerade ${unread === 1 ? "einen Brief" : `${unread} Briefe`}. Einen Moment.`
     : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, ab Donnerstag mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
@@ -758,6 +760,17 @@ async function eingang(arg) {
     try { await api(`/api/documents/${el.dataset.id}`, { method: "PATCH", body: { category: el.dataset.cat, merken: true } }); haptic(); eingang(); }
     catch (err) { alert(err.message); el.disabled = false; }
   });
+  $app.querySelectorAll("[data-relese]").forEach((el) => el.onclick = async () => {
+    el.disabled = true;
+    try { await api(`/api/documents/${el.dataset.relese}/lesen`, { method: "POST" }); haptic(); eingang(); }
+    catch (err) { alert(err.message); el.disabled = false; }
+  });
+  // Solange etwas gelesen wird, schau ich alle paar Sekunden nach, ob es fertig ist (höchstens 2 Minuten)
+  clearTimeout(eingang.poll);
+  eingang.polls = arg === "poll" ? (eingang.polls ?? 0) + 1 : 0;
+  if (ki && unread && eingang.polls < 20) {
+    eingang.poll = setTimeout(() => { if (location.hash.slice(1) === "eingang") eingang("poll"); }, 6000);
+  }
   wireCommon();
 }
 $file.onchange = async () => {
