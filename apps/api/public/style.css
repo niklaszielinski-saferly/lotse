@@ -378,3 +378,185 @@ button.calm[data-fokus] { color: var(--accent-ink); border-color: var(--line); }
 textarea.letter { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.5; resize: vertical; min-height: 280px; }
 .card.hint { border-color: color-mix(in srgb, var(--gelb, #E0A800) 50%, var(--line)); }
 .btnlike { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; padding: 0 16px; min-height: 48px; border-radius: 14px; }
+
+/* =====================================================================
+   Marke: Karopapier, Buntstift-Akzente, Pastell, Instrument Serif + Inter.
+   Diese Schicht liegt über allem davor und setzt den neuen Look.
+   ===================================================================== */
+@font-face { font-family: "Instrument Serif"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/instrument-serif-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: swap; src: url("/fonts/instrument-serif-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/inter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 500; font-display: swap; src: url("/fonts/inter-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 600 800; font-display: swap; src: url("/fonts/inter-latin-600-normal.woff2") format("woff2"); }
+:root {
+  --bg: #FBFBFD; --card: #FFFFFF; --ink: #16181F; --quiet: #5A5E6B; --line: #E4E6EE;
+  --grid: rgba(90,120,220,.075);
+  --blue: #E4ECFC; --lav: #ECE8FC; --mint: #DDF3EC; --rose: #FCE8F0; --tile-soft: #EEF0F5;
+  --p-blue: #6E95E6; --p-lav: #9B8BEA; --p-mint: #3FB397; --p-rose: #EA8DB1;
+  --i-blue: #2F5BB8; --i-lav: #5B47C2; --i-mint: #1E7A62; --i-rose: #A8406B;
+  --accent: var(--ink); --accent-soft: var(--blue); --accent-ink: var(--i-blue);
+  --rot: var(--i-rose); --rot-soft: var(--rose); --gelb: var(--i-lav); --gelb-soft: var(--lav); --gruen: var(--i-mint); --gruen-soft: var(--mint);
+  --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+  --radius: 24px; --shadow: 0 1px 2px rgba(22,24,31,.04), 0 10px 30px -12px rgba(40,60,120,.14);
+  --deep: #16181F; --deep-2: #262833; --deep-soft: #A7ABB8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0F1016; --card: #1D1F28; --ink: #F1F2F6; --quiet: #A7ABB8; --line: #262833;
+    --grid: rgba(140,160,255,.05);
+    --blue: #172038; --lav: #1F1B38; --mint: #11292A; --rose: #2C1A2A; --tile-soft: #20222C;
+    --i-blue: #A9C1F5; --i-lav: #C4B8F7; --i-mint: #8CDCC2; --i-rose: #F3B3CC;
+    --shadow: 0 10px 30px -14px rgba(0,0,0,.6);
+    --deep: #0A0B10; --deep-2: #1D1F28;
+  }
+}
+html { background: var(--bg); }
+body { font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.005em;
+  background-color: var(--bg); background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); background-size: 22px 22px; background-attachment: fixed; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: 42px; line-height: 1.04; letter-spacing: -.01em; margin: 2px 0 10px; }
+h1 em, .serif em { font-style: italic; }
+h2::before { background: var(--p-lav); }
+h2.plain { font-family: var(--serif); text-transform: none; letter-spacing: 0; font-size: 24px; font-weight: 400; color: var(--ink); margin: 30px 0 10px; }
+.top { border-bottom: 0; }
+.top b { font-family: var(--serif); font-weight: 400; font-size: 30px; letter-spacing: -.01em; }
+.date { font-size: 12px; letter-spacing: .14em; }
+.lead { font-size: 18px; line-height: 1.45; }
+.card { border-radius: var(--radius); box-shadow: var(--shadow); border-color: var(--line); }
+.card h3 { font-family: var(--serif); font-weight: 400; font-size: 27px; line-height: 1.12; letter-spacing: -.005em; }
+.card.note { border-left: 1px solid var(--line); background: var(--blue); color: var(--ink); }
+.card.ok { border-left: 1px solid var(--line); }
+input, textarea { border-radius: 18px; }
+input:focus, textarea:focus { border-color: var(--p-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--p-blue) 22%, transparent); }
+button, a.button { border-radius: 999px; }
+button.primary, a.button.primary { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+@media (prefers-color-scheme: dark) { button.primary, a.button.primary, .bubble.me, .msg.user, button.chip.on, .topic.on, .mic, .micbtn { color: var(--bg); } }
+button.back { color: var(--i-blue); }
+a { color: var(--i-blue); }
+
+/* Scribble: kursives Wort mit Buntstiftstrich */
+em.sc { position: relative; font-style: italic; white-space: nowrap; }
+.scrib { position: absolute; left: -8%; width: 116%; min-width: 1.4em; bottom: -.14em; height: .32em; overflow: visible; pointer-events: none; }
+.scrib path { fill: none; stroke-width: 6; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: no-preference) { .scrib path { stroke-dashoffset: 1; animation: draw .9s .35s cubic-bezier(.6,.1,.3,1) forwards; } }
+
+/* Lotse: Perlmutt-Kugel mit Umlaufbahn */
+.orb { position: relative; background: radial-gradient(circle at 34% 28%, #FBFAF7 0, #BCCBE8 38%, #7189BA 82%, #55699A 100%);
+  box-shadow: inset -6px -8px 18px rgba(40,55,100,.25), 0 18px 30px -16px rgba(60,85,150,.55); }
+.orb::after { content: ""; position: absolute; left: 18%; top: 12%; width: 34%; height: 22%; border-radius: 50%; background: radial-gradient(closest-side, rgba(255,255,255,.75), transparent); transform: rotate(-24deg); }
+.orb .orbit { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: 1; }
+.orbit path { fill: none; stroke: var(--p-lav); stroke-width: 1.6; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.orbit .orbit-back { opacity: .35; }
+.orbit .orbit-front { opacity: .9; }
+.orbit .moon { fill: var(--p-lav); }
+.orb.mini::after { display: none; }
+.hero { gap: 26px; align-items: center; }
+.hero .orb { width: 84px; height: 84px; margin: 0 10px; }
+@media (prefers-reduced-motion: reduce) { .orbit .moon { display: none; } }
+
+/* Kacheln: Pastell mit Serifenzahlen */
+.tiles { gap: 10px; }
+.tile { border-radius: 22px; padding: 14px 16px 12px; }
+.tile b { font-family: var(--serif); font-weight: 400; font-size: 40px; line-height: 1; }
+.tile span { font-size: 13px; font-weight: 500; }
+.t-heute { background: var(--rose); color: var(--i-rose); } .t-woche { background: var(--blue); color: var(--i-blue); } .t-griff { background: var(--mint); color: var(--i-mint); }
+.areachip { font-weight: 600; }
+.pill { font-weight: 600; font-size: 13px; padding: 4px 12px; }
+.pill.rot { background: var(--rose); color: var(--i-rose); } .pill.gelb { background: var(--lav); color: var(--i-lav); } .pill.gruen { background: var(--mint); color: var(--i-mint); }
+.needs { color: var(--i-lav); letter-spacing: .02em; }
+.freigabe-card { border: 1.5px solid color-mix(in srgb, var(--p-lav) 55%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--lav) 55%, var(--card)), var(--card) 60%); }
+.decide button { border-radius: 999px; }
+.decide button.quiet { border-color: transparent; background: transparent; }
+.avatar { background: var(--lav); color: var(--i-lav); font-family: var(--serif); font-weight: 400; font-size: 20px; }
+
+/* Häkchen gezeichnet */
+.pencheck { width: 100%; height: 100%; overflow: visible; }
+.pencheck path { fill: none; stroke: var(--p-mint); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.check { background: var(--mint); box-shadow: 0 0 0 1.5px var(--p-mint); width: 52px; height: 52px; padding: 8px; }
+.reward { background: color-mix(in srgb, var(--bg) 90%, transparent); }
+.reward-check { width: 120px; height: 120px; padding: 22px 20px 18px; background: var(--mint); box-shadow: 0 0 0 1.5px var(--p-mint), 0 0 0 14px color-mix(in srgb, var(--mint) 55%, transparent); }
+.reward-check svg { width: 100%; height: 100%; stroke: none; stroke-dasharray: none; stroke-dashoffset: 0; animation: none; }
+.reward-check .pencheck path { stroke-width: 6; }
+@media (prefers-reduced-motion: no-preference) { .reward-check .pencheck path { stroke-dashoffset: 1; animation: draw .55s .25s cubic-bezier(.6,.1,.3,1) forwards; } }
+.reward-title { font-family: var(--serif); font-weight: 400; font-size: 44px; line-height: 1.05; }
+.reward .primary { border-radius: 999px; }
+.donelist .dot { background: var(--p-mint); }
+
+/* Wochenkarte, Sonntag, Ruhe */
+.weekcard { background: linear-gradient(135deg, var(--blue), var(--lav)); color: var(--ink); border: 1px solid var(--line); }
+.weekcard .row b { font-family: var(--serif); font-weight: 400; font-size: 24px; }
+.weekcard .row span, .weekstats span { color: var(--quiet); }
+.weekstats b { font-family: var(--serif); font-weight: 400; font-size: 38px; line-height: 1.05; }
+.sunday { background: linear-gradient(120deg, var(--lav), var(--blue)); }
+@media (prefers-color-scheme: dark) { .sunday { background: linear-gradient(120deg, var(--lav), var(--blue)); } }
+.calmcard { background: var(--lav); color: var(--ink); }
+.calmcard p { color: var(--quiet); }
+@media (prefers-color-scheme: dark) { .calmcard { background: var(--lav); color: var(--ink); } .calmcard p { color: var(--quiet); } }
+button.calm { color: var(--i-lav); border-color: color-mix(in srgb, var(--p-lav) 45%, var(--line)); }
+button.calm.on { background: var(--i-lav); border-color: var(--i-lav); color: var(--bg); }
+@media (prefers-color-scheme: dark) { button.calm { color: var(--i-lav); border-color: color-mix(in srgb, var(--p-lav) 45%, var(--line)); } }
+.focusbtn { background: var(--card); border: 1px solid var(--line); color: var(--ink); box-shadow: var(--shadow); }
+.focusbtn svg { stroke: var(--p-blue); }
+
+/* Navigation */
+nav#tabs { background: color-mix(in srgb, var(--bg) 86%, transparent); }
+nav#tabs button.on svg { stroke: var(--ink); }
+nav#tabs button.on span { font-weight: 600; }
+nav#tabs button.on::after { content: ""; display: block; width: 18px; height: 3px; border-radius: 2px; background: var(--p-blue); margin-top: 1px; }
+nav#tabs .brand b { font-family: var(--serif); font-weight: 400; font-size: 24px; }
+
+/* Gespräch */
+.msg.user, .bubble.me { background: var(--ink); color: var(--bg); }
+.bubble.lotse, .msg.assistant { border-radius: 22px; border-bottom-left-radius: 6px; }
+.choice.on { background: var(--blue); border-color: var(--p-blue); color: var(--i-blue); }
+.optcard:hover, .choice:hover { border-color: var(--p-blue); }
+button.chip.on, .topic.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.topic i { background: var(--p-blue); }
+.mic, .micbtn { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.chathead .kennt { color: var(--i-mint); }
+.steps span.on { background: var(--p-blue); }
+
+/* Eingang */
+.snap { background: var(--blue); border: 1.5px dashed color-mix(in srgb, var(--p-blue) 60%, transparent); border-radius: 26px; }
+.snap b { font-family: var(--serif); font-weight: 400; font-size: 24px; }
+.snap-i { background: var(--ink); color: var(--bg); border-radius: 18px; }
+.filter.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.initial { border-radius: 14px; font-family: var(--serif); font-weight: 400; font-size: 20px; }
+.zpill.you { background: var(--rose); color: var(--i-rose); } .zpill.done { background: var(--mint); color: var(--i-mint); } .zpill.info { background: var(--tile-soft); color: var(--quiet); } .zpill.wait { background: var(--blue); color: var(--i-blue); }
+@media (prefers-color-scheme: dark) { .zpill.you { background: var(--rose); color: var(--i-rose); } .zpill.done { background: var(--mint); color: var(--i-mint); } .zpill.info { background: var(--tile-soft); color: var(--quiet); } .zpill.wait { background: var(--blue); color: var(--i-blue); } }
+.area { border-radius: 24px; }
+.area b { font-family: var(--serif); font-weight: 400; font-size: 22px; }
+.netzwrap { background: radial-gradient(ellipse at 50% 45%, var(--lav) 0%, transparent 70%); }
+
+/* Zeit */
+.day { border-radius: 16px; border: 1px solid var(--line); }
+.day b { font-family: var(--serif); font-weight: 400; font-size: 22px; line-height: 1.1; }
+.day.today { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.tl-date { border-radius: 14px; font-family: var(--serif); font-weight: 400; font-size: 18px; }
+.tick { color: var(--p-mint); }
+.tick:hover { background: var(--mint); }
+.stats3 b { font-family: var(--serif); font-weight: 400; font-size: 44px; }
+
+/* Tiefe Flächen: Sprache, Fokus, Rückblick-Ende */
+.voice, .focus { background: var(--deep); background-image: radial-gradient(ellipse at 50% 30%, rgba(155,139,234,.16), transparent 60%); }
+.voice-orb { background: radial-gradient(circle at 34% 28%, #FBFAF7 0, #BCCBE8 38%, #7189BA 82%, #55699A 100%); box-shadow: 0 0 90px rgba(155,139,234,.35), inset -12px -16px 36px rgba(40,55,100,.3); }
+.voice.listening .voice-orb { box-shadow: 0 0 120px rgba(155,139,234,.55), inset -12px -16px 36px rgba(40,55,100,.3); }
+.voice-said, .focus-title { font-family: var(--serif); font-weight: 400; font-size: 32px; line-height: 1.15; }
+.voice-again, .focus-actions button:not(.primary):not(.ghost), .focus .filter { background: var(--deep-2); border-color: var(--deep-2); }
+.voice-done { color: var(--deep); }
+.ring-bg { stroke: var(--deep-2); }
+.ring-fg { stroke: var(--p-lav); }
+.focus-time { font-family: var(--serif); font-weight: 400; font-size: 48px; }
+.focus .primary { background: #F1F2F6; border-color: #F1F2F6; color: #16181F; }
+.focus .filter.on { background: #F1F2F6; color: #16181F; }
+.story { color: var(--ink); }
+.story.s1 { background: var(--lav); } .story.s2 { background: var(--mint); } .story.s3 { background: var(--blue); } .story.s4 { background: var(--rose); } .story.s5 { background: var(--lav); } .story.s6 { background: var(--mint); } .story.s7 { background: var(--deep); color: #F1F2F6; }
+.story-big { font-family: var(--serif); font-weight: 400; letter-spacing: -.01em; font-size: clamp(56px, 18vw, 110px); }
+.story .bars i { background: color-mix(in srgb, currentColor 18%, transparent); }
+.story-done { border-radius: 999px; }
+
+@media (min-width: 900px) {
+  h1 { font-size: 54px; }
+  nav#tabs button { border-radius: 999px; }
+  nav#tabs button.on { background: var(--card); box-shadow: var(--shadow); }
+  nav#tabs button.on::after { display: none; }
+}

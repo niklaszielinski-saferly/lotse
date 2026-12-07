@@ -3,8 +3,8 @@
   "short_name": "Saferly Life",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f1ec",
-  "theme_color": "#f4f1ec",
+  "background_color": "#FBFBFD",
+  "theme_color": "#FBFBFD",
   "lang": "de",
   "shortcuts": [
     {

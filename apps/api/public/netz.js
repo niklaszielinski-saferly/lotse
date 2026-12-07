@@ -18,10 +18,10 @@ function palette() {
   const v = (n) => cs.getPropertyValue(n).trim();
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   return {
-    dark, bg: v("--bg"), ink: v("--ink"), quiet: v("--quiet"), line: v("--line"), accent: v("--accent"),
-    rot: v("--rot"), gelb: v("--gelb"), gruen: v("--gruen"),
-    person: dark ? "#c3a6f2" : "#8f6fd1", organisation: dark ? "#7fd0c6" : "#3d9a8f",
-    post: dark ? "#9aa0a8" : "#a3a7ae", wissen: dark ? "#e6c37a" : "#d0a24a",
+    dark, bg: v("--bg"), ink: v("--ink"), quiet: v("--quiet"), line: v("--line"), accent: v("--p-blue"),
+    rot: v("--p-rose"), gelb: v("--p-lav"), gruen: v("--p-mint"),
+    person: v("--p-lav"), organisation: v("--p-mint"),
+    post: dark ? "#9aa0a8" : "#a3a7ae", wissen: v("--p-rose"),
   };
 }
 
