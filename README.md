@@ -49,6 +49,8 @@ podman-compose -f deploy/docker-compose.staging.yml --env-file .env up -d --buil
 curl http://127.0.0.1:4100/health
 ```
 
+Bei Updates: `podman-compose ... build` und danach `up -d --force-recreate`, sonst startet Podman den alten Container wieder.
+
 Migrationen wendet die API beim Start selbst an. Neue Tabellen nur als neue Migrationsdatei, bestehende nie ändern.
 
 ## MVP-Reihenfolge (10 Wochen)
