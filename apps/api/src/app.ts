@@ -325,34 +325,82 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
     priv.get("/api/briefing", async (req) => {
-      const me = await pool.query("SELECT display_name FROM users WHERE id = $1", [req.userId]);
-      const { open, doneToday, proposals } = await asUser(pool, req.userId!, async (c) => ({
+      const me = await pool.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
+      const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
           `SELECT o.*, a.name AS life_area_name FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
            WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST`,
         )).rows,
         doneToday: Number((await c.query("SELECT count(*) FROM obligations WHERE status = 'erledigt' AND done_at >= date_trunc('day', now())")).rows[0].count),
-        proposals: Number((await c.query("SELECT count(*) FROM proposals WHERE status = 'offen'")).rows[0].count),
+        proposals: (await c.query("SELECT * FROM proposals WHERE status IN ('offen', 'geaendert') ORDER BY created_at")).rows,
+        week: (await c.query(
+          `SELECT count(*) FILTER (WHERE status = 'erledigt')::int AS erledigt,
+                  count(*) FILTER (WHERE status = 'erledigt' AND due_at IS NOT NULL AND done_at <= due_at + interval '1 day')::int AS gehalten
+             FROM obligations WHERE done_at >= now() - interval '7 days'`,
+        )).rows[0],
+        post: (await c.query(
+          `SELECT count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter')::int AS post,
+                  count(*) FILTER (WHERE category = 'newsletter')::int AS news
+             FROM documents WHERE created_at >= now() - interval '7 days'`,
+        )).rows[0],
+        news24: Number((await c.query("SELECT count(*) FROM documents WHERE category = 'newsletter' AND created_at >= now() - interval '24 hours'")).rows[0].count),
+        // Was Lotse selbst getan hat (nicht, was du selbst angeklickt hast)
+        log: (await c.query(
+          `SELECT action_kind, detail, created_at FROM action_log
+            WHERE created_at >= now() - interval '24 hours' AND (result = 'ok' OR action_kind = 'freigabe_ja')
+              AND action_kind IN ('dokument_eingegangen', 'freigabe_ja', 'kennenlernen_aufgabe')
+            ORDER BY created_at DESC LIMIT 6`,
+        )).rows,
+        auto: (await c.query(
+          `SELECT title, created_at FROM obligations WHERE source_excerpt IS NOT NULL AND created_at >= now() - interval '24 hours' ORDER BY created_at DESC LIMIT 3`,
+        )).rows,
       }));
-      const items = open.map((o) => mapObligation(o));
+      const items = d.open.map((o) => mapObligation(o));
       const red = items.filter((i) => i.urgency === "rot");
       const yellow = items.filter((i) => i.urgency === "gelb");
+      const pending = d.proposals.length;
       let headline: string;
       if (red.length === 0 && yellow.length === 0) {
-        headline = doneToday > 0 ? "Für heute hast du alles geschafft." : "Heute ist nichts Dringendes dran.";
+        headline = pending ? `Ein ruhiger Tag. ${pending === 1 ? "Eine Sache braucht" : `${pending} Sachen brauchen`} nur dein Ja.`
+          : d.doneToday > 0 ? "Für heute hast du alles geschafft." : "Heute ist nichts Dringendes dran.";
       } else if (red.length === 1) headline = "Heute ist eine Sache wichtig.";
       else if (red.length > 1) headline = `Heute sind ${red.length} Sachen wichtig.`;
       else headline = `Diese Woche ${yellow.length === 1 ? "steht eine Sache" : `stehen ${yellow.length} Sachen`} an.`;
       const nextGreen = items.find((i) => i.urgency === "gruen" && i.dueAt);
+
+      const erledigt: { text: string; at: string; area?: string | null }[] = [];
+      for (const l of d.log) {
+        const t = l.detail?.title ?? "";
+        if (l.action_kind === "dokument_eingegangen") erledigt.push({ text: `„${t}“ empfangen und abgelegt`, at: l.created_at });
+        if (l.action_kind === "freigabe_ja") erledigt.push({ text: `${t}: erledigt nach deinem Ja`, at: l.created_at });
+      }
+      for (const a of d.auto) erledigt.push({ text: `„${a.title}“ für dich notiert`, at: a.created_at });
+      if (d.news24) erledigt.push({ text: `${d.news24} Newsletter und Werbung aussortiert`, at: new Date().toISOString() });
+      erledigt.sort((a, b) => +new Date(b.at) - +new Date(a.at));
+
+      const p = d.proposals[0];
       return {
         name: me.rows[0].display_name,
         headline,
         ampel: red.length ? "rot" : yellow.length ? "gelb" : "gruen",
         next: red[0] ?? yellow[0] ?? null,
         later: nextGreen ?? null,
-        counts: { rot: red.length, gelb: yellow.length, offen: items.length, erledigtHeute: doneToday, freigaben: proposals },
+        counts: { rot: red.length, gelb: yellow.length, offen: items.length, erledigtHeute: d.doneToday, freigaben: pending },
+        // Die drei Kacheln: braucht dich heute, diese Woche, und was ruhig läuft
+        zahlen: { heute: red.length + pending, woche: yellow.length, imGriff: items.length - red.length - yellow.length + d.week.erledigt },
+        erledigt: erledigt.slice(0, 5),
+        woche: { erledigt: d.week.erledigt, fristenGehalten: d.week.gehalten, post: d.post.post, aussortiert: d.post.news },
+        freigabe: p ? { id: p.id, title: p.title, reason: p.reason, actionKind: p.action_kind } : null,
+        ruhemodus: me.rows[0].preferences?.ruhemodus === true,
         ki: ai.name,
       };
+    });
+
+    priv.patch("/api/ruhe", async (req) => {
+      const an = (req.body as { an?: unknown } | null)?.an;
+      if (typeof an !== "boolean") throw new HttpError(400, "Feld an fehlt");
+      await pool.query("UPDATE users SET preferences = preferences || jsonb_build_object('ruhemodus', $2::boolean) WHERE id = $1", [req.userId, an]);
+      return { ruhemodus: an };
     });
 
     // ---------- Eingang: Dokumente ----------
