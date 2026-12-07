@@ -18,6 +18,7 @@ import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
+import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -50,6 +51,9 @@ class HttpError extends Error {
     super(message);
   }
 }
+
+/** pg liefert date-Spalten als Date um Mitternacht Ortszeit; wir brauchen den Kalendertag. */
+const isoDay = (d: Date | string) => typeof d === "string" ? d.slice(0, 10) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function uuidParam(v: string): string {
@@ -327,6 +331,170 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, `frist_${status}`, { id, title: row.title }, "ok");
       return mapObligation(row);
+    });
+
+    // ---------- Verträge ----------
+    const VERTRAG_SQL = `SELECT k.*, a.name AS life_area_name FROM contracts k LEFT JOIN life_areas a ON a.id = k.life_area_id`;
+    const vDaten = (r: Record<string, any>): VertragDaten => ({
+      status: r.status, amountCents: r.amount_cents === null ? null : Number(r.amount_cents), billing: r.billing,
+      startDate: r.start_date ? isoDay(r.start_date) : null, minTermMonths: r.min_term_months, renewalMonths: r.renewal_months,
+      noticeValue: r.notice_value, noticeUnit: r.notice_unit, termEnd: r.term_end ? isoDay(r.term_end) : null,
+    });
+    const mapVertrag = (r: Record<string, any>) => {
+      const d = vDaten(r);
+      return {
+        id: r.id, name: r.name, provider: r.provider, category: r.category, categoryLabel: KATEGORIEN[r.category as Kategorie] ?? "Sonstiges",
+        lifeArea: r.life_area_name ?? null, ...d, customerNumber: r.customer_number, contactEmail: r.contact_email,
+        endsOn: r.ends_on ? isoDay(r.ends_on) : null, cancelledAt: r.cancelled_at, reminder: r.reminder, source: r.source,
+        sourceDocumentId: r.source_document_id, note: r.note, proMonatCents: proMonat(d), frist: naechsteFrist(d),
+      };
+    };
+    function vertragInput(body: unknown, partial: boolean) {
+      const b = (body ?? {}) as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      const has = (k: string) => Object.prototype.hasOwnProperty.call(b, k);
+      const text = (k: string, col: string, max: number) => { if (has(k)) { const v = b[k]; if (v !== null && typeof v !== "string") throw new HttpError(400, `Feld ${k} muss Text sein`); out[col] = typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null; } };
+      const int = (k: string, col: string, lo: number, hi: number) => { if (has(k)) { const v = b[k]; if (v === null || v === "") { out[col] = null; return; } const n = Number(v); if (!Number.isInteger(n) || n < lo || n > hi) throw new HttpError(400, `Feld ${k} passt nicht`); out[col] = n; } };
+      const day = (k: string, col: string) => { if (has(k)) { const v = b[k]; if (v === null || v === "") { out[col] = null; return; } if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(Date.parse(v))) throw new HttpError(400, `Das Datum bei ${k} sieht nicht richtig aus.`); out[col] = v; } };
+      const oneOf = (k: string, col: string, allowed: readonly string[], nullable = false) => { if (has(k)) { const v = b[k]; if (nullable && (v === null || v === "")) { out[col] = null; return; } if (typeof v !== "string" || !allowed.includes(v)) throw new HttpError(400, `Feld ${k} passt nicht`); out[col] = v; } };
+      text("name", "name", 120); text("provider", "provider", 120); text("customerNumber", "customer_number", 60); text("note", "note", 1000);
+      if (has("contactEmail") && b.contactEmail && (typeof b.contactEmail !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.contactEmail))) throw new HttpError(400, "Die E-Mail-Adresse sieht nicht richtig aus.");
+      text("contactEmail", "contact_email", 200);
+      oneOf("category", "category", Object.keys(KATEGORIEN)); oneOf("billing", "billing", ["monat", "quartal", "halbjahr", "jahr"]);
+      oneOf("noticeUnit", "notice_unit", ["tage", "wochen", "monate"], true);
+      int("amountCents", "amount_cents", 0, 10_000_000); int("minTermMonths", "min_term_months", 0, 120); int("renewalMonths", "renewal_months", 1, 60); int("noticeValue", "notice_value", 0, 24);
+      day("startDate", "start_date"); day("termEnd", "term_end");
+      if (has("reminder")) { if (typeof b.reminder !== "boolean") throw new HttpError(400, "Feld reminder passt nicht"); out.reminder = b.reminder; }
+      if (has("area")) { const v = b.area; if (v !== null && typeof v !== "string") throw new HttpError(400, "Feld area muss Text sein"); out.area = typeof v === "string" ? v.trim().slice(0, 60) || null : null; }
+      if (!partial && !out.name) throw new HttpError(400, "Wie heißt der Vertrag?");
+      if (partial && has("name") && !out.name) throw new HttpError(400, "Wie heißt der Vertrag?");
+      return out;
+    }
+    /** Hält die Erinnerung passend zur nächsten Frist: 14 Tage vorher, „kündigen oder behalten?“. */
+    async function syncReminder(c: pg.PoolClient, userId: string, r: Record<string, any>) {
+      const f = naechsteFrist(vDaten(r));
+      const want = r.reminder && r.status === "aktiv" && f;
+      if (!want) {
+        if (r.reminder_obligation_id) await c.query("UPDATE obligations SET status = 'verworfen' WHERE id = $1 AND status = 'offen'", [r.reminder_obligation_id]);
+        return;
+      }
+      const due = new Date(`${iso(new Date(Math.max(toDate(f.kuendigenBis).getTime() - 14 * 86_400_000, toDate(heute()).getTime())))}T09:00:00Z`);
+      const title = `Kündigen oder behalten: ${r.name}`;
+      const excerpt = `Kündigen bis ${datumDe(f.kuendigenBis)}, sonst läuft der Vertrag bis ${datumDe(f.laufzeitEnde)} weiter.${r.amount_cents ? ` Kostet ${(proMonat(vDaten(r)) / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" })} im Monat.` : ""}`;
+      const cur = r.reminder_obligation_id ? (await c.query("SELECT id, status, due_at FROM obligations WHERE id = $1", [r.reminder_obligation_id])).rows[0] : null;
+      // Schon entschieden („Behalten“ oder verworfen) für genau diese Frist: nicht erneut fragen
+      if (cur && cur.status !== "offen" && new Date(cur.due_at).getTime() === due.getTime()) return;
+      if (cur && cur.status === "offen") {
+        await c.query("UPDATE obligations SET title = $2, due_at = $3, source_excerpt = $4, life_area_id = $5 WHERE id = $1", [cur.id, title, due, excerpt, r.life_area_id]);
+      } else {
+        const id = (await c.query(
+          "INSERT INTO obligations (user_id, kind, title, due_at, source_excerpt, life_area_id) VALUES ($1, 'kuendigung', $2, $3, $4, $5) RETURNING id",
+          [userId, title, due, excerpt, r.life_area_id],
+        )).rows[0].id;
+        await c.query("UPDATE contracts SET reminder_obligation_id = $2 WHERE id = $1", [r.id, id]);
+      }
+    }
+    async function areaId(c: pg.PoolClient, userId: string, name: string | null | undefined): Promise<string | null | undefined> {
+      if (name === undefined) return undefined;
+      if (name === null) return null;
+      const found = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [name])).rows[0];
+      if (found) return found.id;
+      return (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'nutzer') RETURNING id", [userId, name])).rows[0].id;
+    }
+    async function saveVertrag(c: pg.PoolClient, userId: string, id: string | null, input: Record<string, unknown>) {
+      const { area, ...cols } = input;
+      const la = await areaId(c, userId, area as string | null | undefined);
+      if (la !== undefined) cols.life_area_id = la;
+      let row;
+      if (id) {
+        const keys = Object.keys(cols);
+        if (!keys.length) row = (await c.query("SELECT * FROM contracts WHERE id = $1", [id])).rows[0];
+        else row = (await c.query(`UPDATE contracts SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(", ")}, updated_at = now() WHERE id = $1 RETURNING *`, [id, ...keys.map((k) => cols[k])])).rows[0];
+      } else {
+        const keys = ["user_id", ...Object.keys(cols)];
+        row = (await c.query(`INSERT INTO contracts (${keys.join(", ")}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING *`, [userId, ...Object.keys(cols).map((k) => cols[k])])).rows[0];
+      }
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      await syncReminder(c, userId, row);
+      return (await c.query(`${VERTRAG_SQL} WHERE k.id = $1`, [row.id])).rows[0];
+    }
+
+    priv.get("/api/vertraege", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) => {
+        const all = (await c.query(`${VERTRAG_SQL} ORDER BY k.status = 'aktiv' DESC, k.created_at`)).rows;
+        // Erinnerungen nachziehen, falls eine Frist inzwischen verstrichen ist
+        for (const r of all) if (r.reminder) await syncReminder(c, req.userId!, r);
+        return all;
+      });
+      const list = rows.map(mapVertrag);
+      const aktiv = list.filter((v) => v.status !== "beendet");
+      const naechste = list.filter((v) => v.frist).sort((a, b) => a.frist!.kuendigenBis.localeCompare(b.frist!.kuendigenBis))[0] ?? null;
+      const monatlich = aktiv.filter((v) => v.status === "aktiv").reduce((s, v) => s + v.proMonatCents, 0);
+      const gespart = list.filter((v) => v.status !== "aktiv").reduce((s, v) => s + proMonat({ ...v, status: "aktiv" }), 0);
+      return {
+        vertraege: list,
+        summe: { monatlichCents: monatlich, jaehrlichCents: monatlich * 12, gekuendigtMonatlichCents: gespart, anzahl: aktiv.length },
+        naechsteFrist: naechste && { id: naechste.id, name: naechste.name, ...naechste.frist },
+        kategorien: KATEGORIEN,
+      };
+    });
+
+    priv.post("/api/vertraege", async (req, reply) => {
+      const input = vertragInput(req.body, false);
+      const row = await asUser(pool, req.userId!, (c) => saveVertrag(c, req.userId!, null, input));
+      await logAction(req.userId!, null, "vertrag_angelegt", { id: row.id, name: row.name }, "ok");
+      return reply.status(201).send(mapVertrag(row));
+    });
+
+    priv.patch("/api/vertraege/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const input = vertragInput(req.body, true);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (b.status !== undefined) {
+        if (!["aktiv", "gekuendigt", "beendet"].includes(b.status as string)) throw new HttpError(400, "Unbekannter Status.");
+        input.status = b.status;
+        if (b.status === "aktiv") { input.cancelled_at = null; input.ends_on = null; }
+      }
+      const row = await asUser(pool, req.userId!, (c) => saveVertrag(c, req.userId!, id, input));
+      return mapVertrag(row);
+    });
+
+    priv.delete("/api/vertraege/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const row = await asUser(pool, req.userId!, async (c) => {
+        const r = (await c.query("DELETE FROM contracts WHERE id = $1 RETURNING name, reminder_obligation_id", [id])).rows[0];
+        if (r?.reminder_obligation_id) await c.query("UPDATE obligations SET status = 'verworfen' WHERE id = $1 AND status = 'offen'", [r.reminder_obligation_id]);
+        return r;
+      });
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      await logAction(req.userId!, null, "vertrag_geloescht", { id, name: row.name }, "ok");
+      return { ok: true };
+    });
+
+    priv.get("/api/vertraege/:id/kuendigung", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const { row, me } = await asUser(pool, req.userId!, async (c) => ({
+        row: (await c.query(`${VERTRAG_SQL} WHERE k.id = $1`, [id])).rows[0],
+        me: (await c.query("SELECT display_name FROM users WHERE id = $1", [req.userId])).rows[0],
+      }));
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      const v = mapVertrag(row);
+      const brief = kuendigungsText({ name: v.name, provider: v.provider, customerNumber: v.customerNumber, laufzeitEnde: v.frist?.laufzeitEnde ?? null, absender: me?.display_name ?? null });
+      return { ...brief, an: v.contactEmail, frist: v.frist };
+    });
+
+    priv.post("/api/vertraege/:id/gekuendigt", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const row = await asUser(pool, req.userId!, async (c) => {
+        const cur = (await c.query("SELECT * FROM contracts WHERE id = $1", [id])).rows[0];
+        if (!cur) throw new HttpError(404, "Nicht gefunden");
+        const f = naechsteFrist(vDaten(cur));
+        await c.query("UPDATE contracts SET status = 'gekuendigt', cancelled_at = now(), ends_on = $2, updated_at = now() WHERE id = $1", [id, f?.laufzeitEnde ?? null]);
+        if (cur.reminder_obligation_id) await c.query("UPDATE obligations SET status = 'erledigt', done_at = now() WHERE id = $1 AND status = 'offen'", [cur.reminder_obligation_id]);
+        return (await c.query(`${VERTRAG_SQL} WHERE k.id = $1`, [id])).rows[0];
+      });
+      await logAction(req.userId!, null, "vertrag_gekuendigt", { id, name: row.name, endsOn: row.ends_on }, "ok");
+      return mapVertrag(row);
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------

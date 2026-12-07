@@ -31,6 +31,7 @@ import { buildIcs } from "../src/ics.js";
 import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenlernen.js";
 import { isAllowedEndpoint, morningMessage, morningRun, letterMessage, reminderRun, isQuietHour, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
+import { naechsteFrist, proMonat, kuendigungsText, type VertragDaten } from "../src/vertraege.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
 import type { FastifyInstance } from "fastify";
@@ -1010,4 +1011,86 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
   assert.equal(k.ok, false);
   assert.match(k.detail, /kein KI-Schlüssel/);
   await pool.query("UPDATE users SET is_admin = (id = $2) WHERE id = $1", [uid, adminId]);
+});
+
+test("Verträge: Kündigungsfrist richtig ausrechnen", () => {
+  const v = (o: Partial<VertragDaten>): VertragDaten => ({ status: "aktiv", amountCents: 3000, billing: "monat", startDate: null, minTermMonths: null, renewalMonths: null, noticeValue: null, noticeUnit: null, termEnd: null, ...o });
+  // Handy seit 1.3.2025, 24 Monate, danach monatlich, 1 Monat Frist
+  let f = naechsteFrist(v({ startDate: "2025-03-01", minTermMonths: 24, renewalMonths: 1, noticeValue: 1, noticeUnit: "monate" }), "2026-12-08")!;
+  assert.deepEqual([f.laufzeitEnde, f.kuendigenBis, f.tage, f.annahme], ["2027-02-28", "2027-01-28", 51, false]);
+  // Nach Ablauf der Mindestlaufzeit: monatlich
+  f = naechsteFrist(v({ startDate: "2025-03-01", minTermMonths: 24, renewalMonths: 1, noticeValue: 1, noticeUnit: "monate" }), "2027-02-10")!;
+  assert.deepEqual([f.laufzeitEnde, f.kuendigenBis], ["2027-03-31", "2027-02-28"]);
+  // Alter Jahresvertrag: verlängert sich um 12 Monate, 3 Monate Frist, Frist dieses Jahr verpasst
+  f = naechsteFrist(v({ startDate: "2020-01-01", minTermMonths: 12, renewalMonths: 12, noticeValue: 3, noticeUnit: "monate" }), "2026-12-08")!;
+  assert.deepEqual([f.laufzeitEnde, f.kuendigenBis], ["2027-12-31", "2027-09-30"]);
+  // Nur Laufzeitende bekannt, Rest nach Gesetz ergänzt
+  f = naechsteFrist(v({ termEnd: "2027-06-30" }), "2026-12-08")!;
+  assert.deepEqual([f.laufzeitEnde, f.kuendigenBis, f.annahme], ["2027-06-30", "2027-05-30", true]);
+  // Wochen und Tage, Frist ist heute
+  f = naechsteFrist(v({ termEnd: "2026-12-22", noticeValue: 2, noticeUnit: "wochen", renewalMonths: 1 }), "2026-12-08")!;
+  assert.deepEqual([f.kuendigenBis, f.tage], ["2026-12-08", 0]);
+  // Ohne Angaben keine Frist, gekündigte Verträge auch nicht
+  assert.equal(naechsteFrist(v({}), "2026-12-08"), null);
+  assert.equal(naechsteFrist(v({ status: "gekuendigt", termEnd: "2027-01-31" }), "2026-12-08"), null);
+  // Fixkosten pro Monat
+  assert.equal(proMonat({ amountCents: 12000, billing: "jahr", status: "aktiv" }), 1000);
+  assert.equal(proMonat({ amountCents: 900, billing: "quartal", status: "beendet" }), 0);
+  const k = kuendigungsText({ name: "Handyvertrag", provider: "Funkfix", customerNumber: "K-123", laufzeitEnde: "2027-02-28", absender: "Niklas" });
+  assert.match(k.text, /Handyvertrag bei Funkfix \(Kunden- bzw\. Vertragsnummer K-123\) fristgerecht zum 28\.02\.2027/);
+  assert.match(k.betreff, /Kündigung Handyvertrag bei Funkfix, Nr\. K-123/);
+  assert.ok(k.text.endsWith("Niklas"));
+});
+
+test("Verträge: anlegen, Erinnerung vor der Frist, Kündigung, nur für mich sichtbar", async () => {
+  const c = await register("vertrag@test.de");
+  const call = (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  assert.equal((await call("POST", "/api/vertraege", { provider: "Funkfix" })).statusCode, 400);
+  assert.equal((await call("POST", "/api/vertraege", { name: "Handy", startDate: "2025-13-01" })).statusCode, 400);
+  const start = new Date(); start.setUTCMonth(start.getUTCMonth() - 23); const s = start.toISOString().slice(0, 10);
+  const r = await call("POST", "/api/vertraege", { name: "Handyvertrag", provider: "Funkfix", category: "mobilfunk", amountCents: 3999, startDate: s, minTermMonths: 24, renewalMonths: 1, noticeValue: 1, noticeUnit: "monate", reminder: true, area: "Mobilität", customerNumber: "K-1" });
+  assert.equal(r.statusCode, 201);
+  const v = r.json();
+  assert.equal(v.proMonatCents, 3999);
+  assert.ok(v.frist && v.frist.tage >= 0 && v.frist.tage <= 31);
+  assert.equal(v.lifeArea, "Mobilität");
+  await call("POST", "/api/vertraege", { name: "Streaming", category: "streaming", amountCents: 12000, billing: "jahr" });
+  const list = (await call("GET", "/api/vertraege")).json();
+  assert.equal(list.vertraege.length, 2);
+  assert.equal(list.summe.monatlichCents, 3999 + 1000);
+  assert.equal(list.naechsteFrist.name, "Handyvertrag");
+  // Erinnerung liegt als Aufgabe vor
+  let obs = (await call("GET", "/api/obligations?status=offen")).json();
+  const rem = obs.find((o: { kind: string }) => o.kind === "kuendigung");
+  assert.equal(rem.title, "Kündigen oder behalten: Handyvertrag");
+  assert.match(rem.sourceExcerpt, /Kündigen bis/);
+  // „Behalten“ erledigt die Erinnerung, sie kommt für dieselbe Frist nicht wieder
+  await call("PATCH", `/api/obligations/${rem.id}`, { status: "erledigt" });
+  await call("GET", "/api/vertraege");
+  assert.equal((await call("GET", "/api/obligations?status=offen")).json().filter((o: { kind: string }) => o.kind === "kuendigung").length, 0);
+  // Kündigung formuliert
+  const k = (await call("GET", `/api/vertraege/${v.id}/kuendigung`)).json();
+  assert.match(k.text, /Kunden- bzw\. Vertragsnummer K-1/);
+  // Gekündigt: Erinnerung erledigt, zählt als gespart
+  const g = (await call("POST", `/api/vertraege/${v.id}/gekuendigt`)).json();
+  assert.equal(g.status, "gekuendigt");
+  assert.equal(g.endsOn, v.frist.laufzeitEnde);
+  obs = (await call("GET", "/api/obligations?status=offen")).json();
+  assert.equal(obs.filter((o: { kind: string }) => o.kind === "kuendigung").length, 0);
+  const after = (await call("GET", "/api/vertraege")).json();
+  assert.equal(after.summe.monatlichCents, 1000);
+  assert.equal(after.summe.gekuendigtMonatlichCents, 3999);
+  // Erinnerung ausschalten verwirft sie, Ändern prüft Eingaben
+  const st = after.vertraege.find((x: { name: string }) => x.name === "Streaming");
+  assert.equal((await call("PATCH", `/api/vertraege/${st.id}`, { billing: "woche" })).statusCode, 400);
+  assert.equal((await call("PATCH", `/api/vertraege/${st.id}`, { termEnd: "2030-01-31", reminder: true })).json().reminder, true);
+  assert.equal((await call("GET", "/api/obligations?status=offen")).json().filter((o: { kind: string }) => o.kind === "kuendigung").length, 1);
+  await call("PATCH", `/api/vertraege/${st.id}`, { reminder: false });
+  assert.equal((await call("GET", "/api/obligations?status=offen")).json().filter((o: { kind: string }) => o.kind === "kuendigung").length, 0);
+  // Fremde sehen und ändern nichts
+  const other = await register("fremd-vertrag@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/vertraege", headers: { cookie: other } })).json().vertraege.length, 0);
+  assert.equal((await app.inject({ method: "PATCH", url: `/api/vertraege/${st.id}`, headers: { ...H, cookie: other }, payload: { name: "x" } })).statusCode, 404);
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/vertraege/${st.id}`, headers: { ...H, cookie: other } })).statusCode, 404);
+  assert.equal((await call("DELETE", `/api/vertraege/${st.id}`)).statusCode, 200);
 });
