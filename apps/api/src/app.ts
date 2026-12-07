@@ -15,6 +15,7 @@ import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
+import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -687,6 +688,113 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                 (SELECT count(*)::int FROM obligations o WHERE o.life_area_id = a.id AND o.status = 'offen') AS open
            FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at`,
       )).rows);
+    });
+
+
+    // ---------- Kennenlernen ----------
+    const publicCard = (c: Card | null) => c && { id: c.id, topic: c.topic, text: c.text, type: c.type, options: c.options ?? null, placeholder: c.placeholder ?? null };
+
+    priv.get("/api/kennenlernen", async (req) => {
+      const q = req.query as Record<string, string>;
+      const answers = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT question_id, answer FROM profile_answers")).rows);
+      return { card: publicCard(nextCard(answers, { topic: q.thema || undefined })), progress: progress(answers) };
+    });
+
+    priv.post("/api/kennenlernen/:id", async (req) => {
+      const id = (req.params as { id: string }).id;
+      const card = CARDS.find((c) => c.id === id);
+      if (!card) throw new HttpError(404, "Diese Frage gibt es nicht.");
+      const b = (req.body ?? {}) as { answer?: unknown; skip?: unknown; thema?: unknown };
+      const skip = b.skip === true;
+      const answer = skip ? null : normalizeAnswer(card, typeof b.answer === "string" ? b.answer : "");
+      if (!skip && answer === null) throw new HttpError(400, "Die Antwort passt nicht zur Frage.");
+      const result = await asUser(pool, req.userId!, async (c) => {
+        const answers = (await c.query("SELECT question_id, answer FROM profile_answers")).rows;
+        const isOpen = !answers.some((a) => a.question_id === id);
+        const effect: { area?: string; actor?: string; task?: string } = {};
+        let areaId: string | null = null;
+        if (answer !== null && card.area) {
+          const ex = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [card.area])).rows[0];
+          areaId = ex?.id ?? null;
+          if (!areaId) {
+            areaId = (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'nutzer') RETURNING id", [req.userId, card.area])).rows[0].id;
+            effect.area = card.area;
+          }
+        }
+        await c.query(
+          `INSERT INTO profile_answers (user_id, question_id, topic, question, answer, life_area_id) VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (user_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, question = EXCLUDED.question, life_area_id = EXCLUDED.life_area_id, created_at = now()`,
+          [req.userId, id, card.topic, card.text, answer, areaId],
+        );
+        if (answer !== null && isOpen) {
+          if (card.actor && card.type === "text" && answer.length <= 120
+              && !(await c.query("SELECT 1 FROM actors WHERE lower(name) = lower($1)", [answer])).rowCount) {
+            await c.query("INSERT INTO actors (user_id, kind, name, life_area_id) VALUES ($1, $2, $3, $4)", [req.userId, card.actor, answer, areaId]);
+            effect.actor = answer;
+          }
+          let title: string | null = null, due: string | null = null;
+          if (card.task && card.type === "month") { title = card.task.title; due = `${answer}-01`; }
+          else if (card.task && card.type === "yesno" && answer === card.task.when) title = card.task.title;
+          else if (card.task && card.type === "text") title = card.task.title;
+          if (title) {
+            // Geburtstag & Co.: den Namen aus der Vorfrage in den Titel holen
+            if (card.after) {
+              const parent = answers.find((a) => a.question_id === card.after!.q)?.answer;
+              if (parent && CARDS.find((x) => x.id === card.after!.q)?.type === "text") title = `${title}: ${parent}`;
+            }
+            if (!(await c.query("SELECT 1 FROM obligations WHERE status = 'offen' AND lower(title) = lower($1)", [title])).rowCount) {
+              await c.query("INSERT INTO obligations (user_id, kind, title, due_at, life_area_id, source_excerpt) VALUES ($1, $2, $3, $4, $5, $6)",
+                [req.userId, card.task!.kind, title, due, areaId, `Aus dem Kennenlernen: ${card.text}`]);
+              effect.task = title;
+            }
+          }
+        }
+        answers.push({ question_id: id, answer });
+        return { effect, answers };
+      });
+      const next = nextCard(result.answers, { lastId: id, topic: typeof b.thema === "string" && b.thema ? b.thema : undefined });
+      return { effect: result.effect, card: publicCard(next), progress: progress(result.answers) };
+    });
+
+    // ---------- Netz des Lebens ----------
+    priv.get("/api/netz", async (req) => {
+      return asUser(pool, req.userId!, async (c) => {
+        const me = (await c.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
+        const areas = (await c.query("SELECT id, name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at")).rows;
+        const actors = (await c.query("SELECT id, name, kind, life_area_id FROM actors ORDER BY created_at LIMIT 150")).rows;
+        const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
+        const docs = (await c.query("SELECT id, title, life_area_id, sender_id, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 60")).rows;
+        const facts = (await c.query(
+          "SELECT question_id, topic, answer, life_area_id FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
+        )).rows;
+        const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
+        const nodes: { id: string; type: string; label: string; group?: string; urgency?: string }[] = [
+          { id: "me", type: "ich", label: me.display_name || "Ich" },
+        ];
+        const links: { a: string; b: string }[] = [];
+        const areaKey = (id: string | null) => (id && areas.some((a) => a.id === id) ? `a:${id}` : "me");
+        for (const a of areas) { nodes.push({ id: `a:${a.id}`, type: "bereich", label: a.name }); links.push({ a: "me", b: `a:${a.id}` }); }
+        for (const x of actors) { nodes.push({ id: `p:${x.id}`, type: x.kind === "person" ? "person" : "organisation", label: x.name }); links.push({ a: areaKey(x.life_area_id), b: `p:${x.id}` }); }
+        const now = new Date();
+        for (const o of obs) {
+          nodes.push({ id: `o:${o.id}`, type: "aufgabe", label: o.title, urgency: urgencyFor(o.due_at ? new Date(o.due_at) : null, now) });
+          links.push({ a: o.counterparty ? `p:${o.counterparty}` : areaKey(o.life_area_id), b: `o:${o.id}` });
+        }
+        for (const d of docs) {
+          nodes.push({ id: `d:${d.id}`, type: "post", label: d.title ?? "Dokument" });
+          links.push({ a: d.sender_id ? `p:${d.sender_id}` : areaKey(d.life_area_id), b: `d:${d.id}` });
+        }
+        for (const o of obs) if (o.source_document_id && docs.some((d) => d.id === o.source_document_id)) links.push({ a: `d:${o.source_document_id}`, b: `o:${o.id}` });
+        for (const f of facts) {
+          const card = CARDS.find((x) => x.id === f.question_id);
+          if (!card || card.actor) continue; // Kontakte sind schon eigene Punkte
+          const label = priv.has(f.question_id) || card.type === "yesno" || card.type === "month" ? card.topic : f.answer;
+          nodes.push({ id: `f:${f.question_id}`, type: "wissen", label: label.slice(0, 40), group: card.topic });
+          links.push({ a: areaKey(f.life_area_id), b: `f:${f.question_id}` });
+        }
+        const ids = new Set(nodes.map((n) => n.id));
+        return { nodes, links: links.filter((l) => ids.has(l.a) && ids.has(l.b)) };
+      });
     });
 
     priv.get("/api/calendar", async (req) => {
