@@ -12,6 +12,7 @@ import { PlaceholderProvider, parseSources } from "../src/ai.js";
 import { totpCode, decryptFile } from "../src/security.js";
 import { openBackup, restoreBackup } from "../src/backup.js";
 import { buildIcs } from "../src/ics.js";
+import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenlernen.js";
 import { isAllowedEndpoint, morningMessage, morningRun, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
@@ -519,4 +520,67 @@ test("Onboarding: Lebensbereiche aus Lage und eigenen Einträgen, Anliegen lande
   assert.equal(again.json().tasks, 0);
   assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().tier, "versteht");
   assert.equal((await app.inject({ method: "GET", url: "/api/life-areas", headers: { cookie: c } })).json().length, 5);
+});
+
+test("Kennenlernen: Fragebaum ist stimmig, Folgefragen kommen direkt danach", () => {
+  const ids = new Set(CARDS.map((c) => c.id));
+  assert.equal(ids.size, CARDS.length, "doppelte IDs");
+  for (const c of CARDS) {
+    if (c.after) {
+      assert.ok(ids.has(c.after.q), `${c.id}: Vorfrage fehlt`);
+      const parent = CARDS.find((x) => x.id === c.after!.q)!;
+      for (const v of c.after.is ?? []) {
+        const ok = parent.type === "yesno" ? ["ja", "nein"].includes(v) : parent.options?.includes(v);
+        assert.ok(ok, `${c.id}: Bedingung ${v} passt nicht zu ${parent.id}`);
+      }
+    }
+    if (c.type === "choice") assert.ok(c.options && c.options.length >= 2, c.id);
+  }
+  assert.ok(!availableCards([]).some((c) => c.id === "vermieter"));
+  const after = [{ question_id: "wohnform", answer: "Zur Miete" }];
+  assert.equal(nextCard(after, { lastId: "wohnform" })!.id, "vermieter");
+  assert.ok(!availableCards([{ question_id: "wohnform", answer: "Im Eigentum" }]).some((c) => c.id === "vermieter"));
+  assert.equal(nextCard(after, { topic: "Geld", random: () => 0 })!.topic, "Geld");
+  const yes = CARDS.find((c) => c.id === "umzug")!;
+  assert.equal(normalizeAnswer(yes, "ja"), "ja");
+  assert.equal(normalizeAnswer(yes, "vielleicht"), null);
+  assert.equal(normalizeAnswer(CARDS.find((c) => c.id === "perso")!, "2027-13"), null);
+});
+
+test("Kennenlernen: Antworten füllen Bereiche, Kontakte, Aufgaben und das Netz", async () => {
+  const c = await register("paul@test.de");
+  const first = (await app.inject({ method: "GET", url: "/api/kennenlernen", headers: { cookie: c } })).json();
+  assert.ok(first.card.text);
+  assert.equal(first.progress.length, 9);
+  const post = (id: string, body: object) => app.inject({ method: "POST", url: `/api/kennenlernen/${id}`, headers: { ...H, cookie: c }, payload: body });
+  assert.equal((await post("gibtsnicht", { answer: "x" })).statusCode, 404);
+  assert.equal((await post("wohnform", { answer: "Schloss" })).statusCode, 400);
+  const r1 = (await post("wohnform", { answer: "Zur Miete" })).json();
+  assert.equal(r1.effect.area, "Wohnen");
+  assert.equal(r1.card.id, "vermieter"); // Folgefrage direkt
+  const r2 = (await post("vermieter", { answer: "Hausverwaltung Meier" })).json();
+  assert.equal(r2.effect.actor, "Hausverwaltung Meier");
+  const r3 = (await post("geburtstage", { answer: "Mama" })).json();
+  assert.equal(r3.card.id, "geburtstag_wann");
+  const r4 = (await post("geburtstag_wann", { answer: "2027-04" })).json();
+  assert.equal(r4.effect.task, "Geburtstag: Mama");
+  assert.equal((await post("schulden", { answer: "ja" })).statusCode, 200);
+  assert.equal((await post("schulden_wie", { answer: "Handy-Raten bei Klarna" })).statusCode, 200);
+  const skip = (await post("hobby", { skip: true })).json();
+  assert.deepEqual(skip.effect, {});
+  // Übersprungenes kommt nicht wieder
+  const answers = (await pool.query("SELECT question_id, answer FROM profile_answers p JOIN users u ON u.id = p.user_id WHERE u.email = 'paul@test.de'")).rows;
+  assert.ok(!availableCards(answers).some((x) => x.id === "hobby"));
+
+  const netz = (await app.inject({ method: "GET", url: "/api/netz", headers: { cookie: c } })).json();
+  const labels = netz.nodes.map((n: { label: string }) => n.label);
+  assert.ok(labels.includes("Hausverwaltung Meier"));
+  assert.ok(labels.includes("Geburtstag: Mama"));
+  assert.ok(!labels.some((l: string) => l.includes("Klarna")), "sensible Antworten nie als Beschriftung");
+  const ids = new Set(netz.nodes.map((n: { id: string }) => n.id));
+  for (const l of netz.links) { assert.ok(ids.has(l.a) && ids.has(l.b)); }
+  // Andere sehen nichts davon
+  const other = await register("quinn@test.de");
+  const n2 = (await app.inject({ method: "GET", url: "/api/netz", headers: { cookie: other } })).json();
+  assert.equal(n2.nodes.length, 1);
 });
