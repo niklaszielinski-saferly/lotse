@@ -354,6 +354,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         auto: (await c.query(
           `SELECT title, created_at FROM obligations WHERE source_excerpt IS NOT NULL AND created_at >= now() - interval '24 hours' ORDER BY created_at DESC LIMIT 3`,
         )).rows,
+        areas: (await c.query(
+          `SELECT a.name,
+                  (SELECT count(*)::int FROM obligations o WHERE o.life_area_id = a.id AND o.status = 'offen') AS open,
+                  (SELECT count(*)::int FROM actors x WHERE x.life_area_id = a.id) AS kontakte,
+                  (SELECT o.title FROM obligations o WHERE o.life_area_id = a.id AND o.status = 'offen' ORDER BY o.due_at NULLS LAST LIMIT 1) AS naechstes
+             FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at LIMIT 12`,
+        )).rows,
       }));
       const items = d.open.map((o) => mapObligation(o));
       const red = items.filter((i) => i.urgency === "rot");
@@ -391,9 +398,30 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         erledigt: erledigt.slice(0, 5),
         woche: { erledigt: d.week.erledigt, fristenGehalten: d.week.gehalten, post: d.post.post, aussortiert: d.post.news },
         freigabe: p ? { id: p.id, title: p.title, reason: p.reason, actionKind: p.action_kind } : null,
+        // Für den breiten Überblick (iPad, Feierabend)
+        naechste: items.filter((i) => i.dueAt).slice(0, 6),
+        naechsteFrist: items.find((i) => i.dueAt && (i.kind === "frist" || i.kind === "zahlung" || i.kind === "kuendigung")) ?? null,
+        bereiche: d.areas.map((a) => ({ name: a.name, offen: a.open, kontakte: a.kontakte, naechstes: a.naechstes })),
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
         ki: ai.name,
       };
+    });
+
+    // Was Lotse über dich weiß, als kurze Zahlen (Kopf im Gespräch)
+    priv.get("/api/wissen", async (req) => asUser(pool, req.userId!, async (c) => (await c.query(
+      `SELECT (SELECT count(*)::int FROM documents WHERE category IS DISTINCT FROM 'newsletter') AS dokumente,
+              (SELECT count(*)::int FROM obligations) AS fristen,
+              (SELECT count(*)::int FROM actors) AS kontakte,
+              (SELECT count(*)::int FROM life_areas WHERE state <> 'ausgeblendet') AS bereiche`,
+    )).rows[0]));
+
+    // Wie frei darf Lotse sein? Stufe ändern, ohne das Intro neu zu machen
+    priv.patch("/api/autonomie", async (req) => {
+      const tier = (req.body as { tier?: unknown } | null)?.tier;
+      if (typeof tier !== "string" || !(TIERS as readonly string[]).includes(tier)) throw new HttpError(400, "Unbekannte Stufe.");
+      await pool.query("UPDATE users SET autonomy_tier = $2 WHERE id = $1", [req.userId, tier]);
+      await logAction(req.userId!, null, "autonomie", { title: `Freiheit: ${tier}` }, "ok");
+      return { tier };
     });
 
     priv.patch("/api/ruhe", async (req) => {
@@ -432,15 +460,23 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const news = (req.query as Record<string, string>).kategorie === "newsletter";
       const rows = await asUser(pool, req.userId!, async (c) =>
         (await c.query(
-          `SELECT id, title, status, summary, urgency, mime_type, size_bytes, received_at, category, sender_address, unsubscribe_url, original_name
-             FROM documents WHERE ${news ? "category = 'newsletter'" : "category IS DISTINCT FROM 'newsletter'"}
-            ORDER BY received_at DESC LIMIT 200`,
+          `SELECT d.id, d.title, d.status, d.summary, d.urgency, d.mime_type, d.size_bytes, d.received_at, d.category, d.sender_address, d.unsubscribe_url, d.original_name,
+                  a.name AS area, s.name AS sender_name,
+                  (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS open_tasks,
+                  (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'erledigt') AS done_tasks
+             FROM documents d LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
+            WHERE ${news ? "d.category = 'newsletter'" : "d.category IS DISTINCT FROM 'newsletter'"}
+            ORDER BY d.received_at DESC LIMIT 200`,
         )).rows,
       );
       return rows.map((d) => ({
         id: d.id, title: d.title, status: d.status, summary: d.summary, urgency: d.urgency,
         mimeType: d.mime_type, sizeBytes: d.size_bytes === null ? null : Number(d.size_bytes), receivedAt: d.received_at,
-        category: d.category, from: d.original_name, senderAddress: d.sender_address, unsubscribeUrl: d.unsubscribe_url,
+        category: d.category, from: d.sender_name ?? d.original_name, senderAddress: d.sender_address, unsubscribeUrl: d.unsubscribe_url,
+        area: d.area,
+        // Wo steht der Brief? braucht_dich: offene Aufgabe daraus; erledigt: alles daraus erledigt; ungelesen: wartet aufs Lesen; abgelegt: gelesen, nichts zu tun
+        zustand: d.category === "newsletter" ? "aussortiert" : d.open_tasks > 0 ? "braucht_dich" : d.done_tasks > 0 ? "erledigt"
+          : d.status === "verarbeitet" ? "abgelegt" : "ungelesen",
       }));
     });
 
