@@ -38,9 +38,15 @@ const tick = async () => {
   syncing = true;
   try { await syncAll(pool, mail, (m) => app.log.info(m)); }
   finally { syncing = false; }
+  // Neue Mails gleich lesen lassen (ohne KI-Schlüssel passiert nichts)
+  void app.leser.kick();
 };
 setInterval(tick, SYNC_MS).unref();
 setTimeout(tick, 15_000).unref();
+
+// Liegengebliebene Post alle 5 Minuten nochmal versuchen, z. B. nach einem Fehler oder einem Neustart
+setInterval(() => { void app.leser.kick(); }, 5 * 60_000).unref();
+setTimeout(() => { void app.leser.kick(); }, 20_000).unref();
 
 // Morgen-Mitteilung: alle 5 Minuten prüfen, ob ab 8 Uhr (Berlin) jemand dran ist
 setInterval(() => { morningRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 5 * 60_000).unref();

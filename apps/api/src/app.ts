@@ -9,6 +9,7 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
+import { Leser } from "./lesen.js";
 import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -37,6 +38,9 @@ const ALLOWED_MIME = new Set(["application/pdf", "image/jpeg", "image/png", "ima
 declare module "fastify" {
   interface FastifyRequest {
     userId?: string;
+  }
+  interface FastifyInstance {
+    leser: Leser;
   }
 }
 
@@ -95,6 +99,7 @@ function mapObligation(o: Record<string, any>, now = new Date()) {
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { pool, ai } = opts;
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024, trustProxy: true });
+  app.decorate("leser", new Leser(pool, ai, opts.filesDir, (m) => app.log.info(m)));
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD, files: 1 } });
   if (opts.publicDir && fs.existsSync(opts.publicDir)) {
@@ -499,6 +504,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         )).rows[0],
       );
       await logAction(req.userId!, null, "dokument_eingegangen", { id, title }, "ok");
+      void app.leser.kick();
       return reply.status(201).send({ id: row.id, title: row.title, status: row.status, receivedAt: row.received_at });
     });
 
@@ -507,7 +513,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const news = (req.query as Record<string, string>).kategorie === "newsletter";
       const rows = await asUser(pool, req.userId!, async (c) =>
         (await c.query(
-          `SELECT d.id, d.title, d.status, d.summary, d.urgency, d.mime_type, d.size_bytes, d.received_at, d.category, d.sender_address, d.unsubscribe_url, d.original_name,
+          `SELECT d.id, d.title, d.status, d.summary, d.urgency, d.mime_type, d.size_bytes, d.received_at, d.category, d.sender_address, d.unsubscribe_url, d.original_name, d.read_error,
                   a.name AS area, s.name AS sender_name,
                   (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS open_tasks,
                   (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'erledigt') AS done_tasks
@@ -521,9 +527,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         mimeType: d.mime_type, sizeBytes: d.size_bytes === null ? null : Number(d.size_bytes), receivedAt: d.received_at,
         category: d.category, from: d.sender_name ?? d.original_name, senderAddress: d.sender_address, unsubscribeUrl: d.unsubscribe_url,
         area: d.area,
+        readError: d.status === "fehler" ? d.read_error ?? "Das konnte ich nicht lesen." : null,
         // Wo steht der Brief? braucht_dich: offene Aufgabe daraus; erledigt: alles daraus erledigt; ungelesen: wartet aufs Lesen; abgelegt: gelesen, nichts zu tun
         zustand: d.category === "newsletter" ? "aussortiert" : d.open_tasks > 0 ? "braucht_dich" : d.done_tasks > 0 ? "erledigt"
-          : d.status === "verarbeitet" ? "abgelegt" : "ungelesen",
+          : d.status === "verarbeitet" ? "abgelegt" : d.status === "fehler" ? "nicht_lesbar" : "ungelesen",
       }));
     });
 
@@ -561,6 +568,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       if (!row) throw new HttpError(404, "Nicht gefunden");
       return { ok: true, remembered: remember && !!row.sender_address };
+    });
+
+    // Nochmal lesen: nach einem Fehler oder wenn die Erklärung nicht passt
+    priv.post("/api/documents/:id/lesen", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const r = await asUser(pool, req.userId!, (c) =>
+        c.query("UPDATE documents SET status = 'wartet_auf_ki', read_attempts = 0, read_error = NULL WHERE id = $1 AND (storage_key IS NOT NULL OR text_content IS NOT NULL) RETURNING id", [id]),
+      );
+      if (!r.rowCount) throw new HttpError(404, "Dokument nicht gefunden.");
+      void app.leser.kick();
+      return { status: "wartet_auf_ki", ki: ai.name };
     });
 
     priv.get("/api/documents/:id/file", async (req, reply) => {

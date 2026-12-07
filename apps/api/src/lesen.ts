@@ -1,0 +1,163 @@
+import fs from "node:fs";
+import path from "node:path";
+import type pg from "pg";
+import { asUser } from "./db.js";
+import { decryptFile } from "./security.js";
+import type { AiProvider, DocReading, ReadInput } from "./ai.js";
+
+const MAX_ATTEMPTS = 3;
+const READABLE = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+
+export interface ReadResult { gelesen: number; fehler: number }
+
+/**
+ * Liest wartende Dokumente aller Nutzer. Ohne KI-Schlüssel passiert nichts, die Dokumente warten weiter.
+ * Läuft pro Nutzer mit dessen Rechten (RLS), die KI sieht immer nur ein Dokument eines Nutzers.
+ */
+export async function readPending(
+  pool: pg.Pool, ai: AiProvider, filesDir: string,
+  opts: { perUser?: number; log?: (m: string) => void; now?: Date } = {},
+): Promise<ReadResult> {
+  const result: ReadResult = { gelesen: 0, fehler: 0 };
+  if (ai.name === "platzhalter") return result;
+  const log = opts.log ?? (() => {});
+  const users = (await pool.query("SELECT id, display_name FROM users")).rows;
+  for (const u of users) {
+    const docs = await asUser(pool, u.id, async (c) =>
+      (await c.query(
+        `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts
+           FROM documents d WHERE d.status = 'wartet_auf_ki' ORDER BY d.received_at DESC LIMIT $1`, [opts.perUser ?? 10],
+      )).rows,
+    );
+    for (const d of docs) {
+      const ok = await readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log);
+      if (ok) result.gelesen++; else result.fehler++;
+    }
+  }
+  if (result.gelesen || result.fehler) log(`Post gelesen: ${result.gelesen}, Fehler: ${result.fehler}`);
+  return result;
+}
+
+async function fail(pool: pg.Pool, userId: string, docId: string, attempts: number, msg: string, final = false) {
+  const give = final || attempts + 1 >= MAX_ATTEMPTS;
+  await asUser(pool, userId, (c) =>
+    c.query("UPDATE documents SET read_attempts = read_attempts + 1, read_error = $2, status = CASE WHEN $3 THEN 'fehler' ELSE status END WHERE id = $1",
+      [docId, msg.slice(0, 300), give]),
+  );
+}
+
+async function readOne(
+  pool: pg.Pool, ai: AiProvider, filesDir: string,
+  u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void,
+): Promise<boolean> {
+  let file: ReadInput["file"] = null;
+  if (d.storage_key) {
+    if (!READABLE.has(d.mime_type)) {
+      await fail(pool, u.id, d.id, d.read_attempts, "Dieses Format kann ich noch nicht lesen. Ein Foto als JPG oder ein PDF klappt.", true);
+      return false;
+    }
+    try {
+      const blob = fs.readFileSync(path.join(filesDir, d.storage_key));
+      file = { mime: d.mime_type, data: decryptFile(blob, u.id) };
+    } catch {
+      await fail(pool, u.id, d.id, d.read_attempts, "Die Datei ließ sich nicht öffnen.", true);
+      return false;
+    }
+  } else if (!d.text_content?.trim()) {
+    await fail(pool, u.id, d.id, d.read_attempts, "Das Dokument ist leer.", true);
+    return false;
+  }
+
+  const known = await asUser(pool, u.id, async (c) => ({
+    areas: (await c.query("SELECT name FROM life_areas WHERE state IN ('aktiv','vorgeschlagen') ORDER BY name")).rows.map((r) => r.name as string),
+    actors: (await c.query("SELECT name FROM actors ORDER BY created_at DESC LIMIT 60")).rows.map((r) => r.name as string),
+  }));
+
+  let reading: DocReading | null;
+  try {
+    reading = await ai.read({
+      today: now.toISOString().slice(0, 10),
+      displayName: u.display_name,
+      title: d.title,
+      from: d.original_name && !d.storage_key ? d.original_name : null,
+      receivedAt: new Date(d.received_at).toISOString().slice(0, 10),
+      file,
+      text: file ? null : d.text_content,
+      areas: known.areas,
+      actors: known.actors,
+    });
+  } catch (err) {
+    log(`Dokument ${d.id}: ${(err as Error).message}`);
+    await fail(pool, u.id, d.id, d.read_attempts, "Beim Lesen ist etwas schiefgelaufen. Ich versuche es nochmal.");
+    return false;
+  }
+  if (!reading) return false;
+  await saveReading(pool, u.id, d.id, reading);
+  return true;
+}
+
+/** Speichert, was gelesen wurde: Titel, Erklärung, Absender, Bereich und die Aufgaben daraus. Exportiert für Tests. */
+export async function saveReading(pool: pg.Pool, userId: string, docId: string, r: DocReading): Promise<void> {
+  await asUser(pool, userId, async (c) => {
+    let areaId: string | null = null;
+    if (r.area) {
+      areaId = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [r.area])).rows[0]?.id ?? null;
+      if (!areaId) areaId = (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'jarvis') RETURNING id", [userId, r.area])).rows[0].id;
+    }
+    let senderId: string | null = null;
+    if (r.sender) {
+      senderId = (await c.query("SELECT id FROM actors WHERE lower(name) = lower($1) LIMIT 1", [r.sender.name])).rows[0]?.id ?? null;
+      if (!senderId) {
+        senderId = (await c.query("INSERT INTO actors (user_id, kind, name, life_area_id) VALUES ($1, $2, $3, $4) RETURNING id",
+          [userId, r.sender.kind, r.sender.name, areaId])).rows[0].id;
+      }
+    }
+    // Hat der Nutzer den Absender ausdrücklich als Post markiert, bleibt es Post
+    const rule = (await c.query(
+      "SELECT r.verdict FROM documents d JOIN sender_rules r ON r.sender_address = d.sender_address WHERE d.id = $1", [docId],
+    )).rows[0]?.verdict;
+    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
+    await c.query(
+      `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
+              read_at = now(), read_error = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
+        WHERE id = $1`,
+      [docId, r.title, r.summary, r.urgency, areaId, senderId, werbung],
+    );
+    let added = 0;
+    for (const t of werbung ? [] : r.tasks) {
+      const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
+      if (dup.rowCount) continue;
+      await c.query(
+        `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [userId, t.kind, t.title, t.due, t.amountCents, senderId, docId, t.excerpt || null, areaId],
+      );
+      added++;
+    }
+    await c.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'dokument_gelesen', $2, 'ok')",
+      [userId, { id: docId, title: r.title, aufgaben: added }]);
+  });
+}
+
+/** Sorgt dafür, dass nie zwei Leseläufe gleichzeitig laufen. kick() startet einen Lauf, wenn gerade keiner läuft. */
+export class Leser {
+  private running = false;
+  private again = false;
+  constructor(private pool: pg.Pool, private ai: AiProvider, private filesDir: string, private log: (m: string) => void = () => {}) {}
+  kick(): Promise<void> {
+    if (this.running) { this.again = true; return Promise.resolve(); }
+    this.running = true;
+    return (async () => {
+      try {
+        do {
+          this.again = false;
+          await readPending(this.pool, this.ai, this.filesDir, { log: this.log });
+        } while (this.again);
+      } catch (err) {
+        this.log(`Leselauf: ${(err as Error).message}`);
+      } finally {
+        this.running = false;
+      }
+    })();
+  }
+}
