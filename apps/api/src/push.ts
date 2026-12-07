@@ -83,8 +83,10 @@ function berlin(now: Date): { day: string; hour: number } {
 }
 
 /** Text der Morgen-Mitteilung, oder null, wenn nichts Wichtiges ansteht. Ruhige Tage bleiben ruhig. */
-export function morningMessage(items: { title: string; dueAt: Date | null }[], newMails: number, now = new Date()): PushMessage | null {
+export function morningMessage(items: { title: string; dueAt: Date | null }[], newMails: number, now = new Date(), opts: { ruhig?: boolean } = {}): PushMessage | null {
   const rot = items.filter((i) => urgencyFor(i.dueAt, now) === "rot").sort((a, b) => +a.dueAt! - +b.dueAt!);
+  // Ruhemodus: nur melden, wenn wirklich etwas brennt
+  if (opts.ruhig) { items = rot; newMails = 0; }
   const gelb = items.filter((i) => urgencyFor(i.dueAt, now) === "gelb");
   if (!rot.length && !gelb.length && !newMails) return null;
   const parts: string[] = [];
@@ -99,7 +101,7 @@ export async function morningRun(pool: pg.Pool, sender: PushSender, now = new Da
   const { day, hour } = berlin(now);
   if (hour < 8) return 0;
   const users = (await pool.query(
-    `SELECT DISTINCT u.id, u.last_push_on FROM users u JOIN push_subscriptions p ON p.user_id = u.id
+    `SELECT DISTINCT u.id, u.last_push_on, (u.preferences->>'ruhemodus') = 'true' AS ruhig FROM users u JOIN push_subscriptions p ON p.user_id = u.id
       WHERE u.push_morning AND (u.last_push_on IS NULL OR u.last_push_on < $1::date)`, [day],
   )).rows;
   let sent = 0;
@@ -115,7 +117,7 @@ export async function morningRun(pool: pg.Pool, sender: PushSender, now = new Da
         [u.last_push_on],
       )).rows[0].n as number,
     }));
-    const msg = morningMessage(items, newMails, now);
+    const msg = morningMessage(items, newMails, now, { ruhig: u.ruhig });
     if (!msg) continue;
     if (await sendToUser(pool, u.id, msg, sender)) sent++;
   }

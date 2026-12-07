@@ -695,3 +695,40 @@ test("Kennenlernen mit KI: eigene Fragen, signiert, mit Rückfall auf den Frageb
     kiAn(false);
   }
 });
+
+test("Jetzt-Kacheln, Schon erledigt, Wochenkarte und Ruhemodus", async () => {
+  const c = await register("sami@test.de");
+  const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers: { ...H, cookie: c }, payload });
+  const soon = new Date(Date.now() + 3 * 86400000).toISOString();
+  const now = new Date(Date.now() + 3600000).toISOString();
+  await post("/api/obligations", { title: "Heute dran", dueAt: now });
+  await post("/api/obligations", { title: "Bald dran", dueAt: soon });
+  await post("/api/obligations", { title: "Irgendwann" });
+  const id = (await post("/api/obligations", { title: "Schon fertig", dueAt: soon })).json().id;
+  await app.inject({ method: "PATCH", url: `/api/obligations/${id}`, headers: { ...H, cookie: c }, payload: { status: "erledigt" } });
+  const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+  assert.deepEqual(b.zahlen, { heute: 1, woche: 1, imGriff: 2 });
+  assert.equal(b.woche.erledigt, 1);
+  assert.equal(b.woche.fristenGehalten, 1);
+  assert.equal(b.ruhemodus, false);
+  assert.equal(b.freigabe, null);
+  assert.ok(Array.isArray(b.erledigt));
+  // Rückgängig: zurück auf offen
+  const back = await app.inject({ method: "PATCH", url: `/api/obligations/${id}`, headers: { ...H, cookie: c }, payload: { status: "offen" } });
+  assert.equal(back.json().status, "offen");
+
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/ruhe", headers: { ...H, cookie: c }, payload: { an: "ja" } })).statusCode, 400);
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/ruhe", headers: { ...H, cookie: c }, payload: { an: true } })).json().ruhemodus, true);
+  const b2 = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+  assert.equal(b2.ruhemodus, true);
+});
+
+test("Ruhemodus: Morgen-Mitteilung nur, wenn etwas brennt", () => {
+  const now = new Date(2026, 11, 7, 9);
+  const week = [{ title: "Kfz", dueAt: new Date(2026, 11, 11) }];
+  assert.ok(morningMessage(week, 3, now));
+  assert.equal(morningMessage(week, 3, now, { ruhig: true }), null);
+  const m = morningMessage([...week, { title: "Miete", dueAt: new Date(2026, 11, 7, 18) }], 3, now, { ruhig: true })!;
+  assert.match(m.body, /Miete/);
+  assert.doesNotMatch(m.body, /Post|Kfz|diese Woche/);
+});

@@ -19,7 +19,46 @@ async function api(path, { method = "GET", body, form } = {}) {
 
 const today = () => new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : "";
-const top = (title) => `<div class="top"><b>${esc(title)}</b></div>`;
+const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div class="row">${extra}<button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
+
+// Jeder Lebensbereich hat seine ruhige Farbe (Hintergrund, Schrift)
+const AREA_COLORS = { finanzen: ["#DDF1E6", "#1F6B47"], geld: ["#DDF1E6", "#1F6B47"], steuern: ["#E3EEDB", "#3E6420"], wohnen: ["#FBE5D6", "#7A4119"], gesundheit: ["#F7DDE3", "#8C3350"],
+  arbeit: ["#E6E1F7", "#4F3F99"], ausbildung: ["#E6E1F7", "#4F3F99"], mobilität: ["#DCEBF7", "#22577F"], familie: ["#F8EFCF", "#6E530F"], pflege: ["#F8EFCF", "#6E530F"], freizeit: ["#DDF0F0", "#1E6266"], ziele: ["#EDE3F5", "#663D85"] };
+const SPARE = [["#E8E4DC", "#4A4E5A"], ["#DCEBF7", "#22577F"], ["#F7DDE3", "#8C3350"], ["#DDF0F0", "#1E6266"]];
+function areaColor(name) {
+  if (!name) return ["#ECE8E0", "#4A4E5A"];
+  const k = name.toLowerCase();
+  if (AREA_COLORS[k]) return AREA_COLORS[k];
+  let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return SPARE[h % SPARE.length];
+}
+const areaChip = (name) => { if (!name) return ""; const [bg, fg] = areaColor(name); return `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(name)}</span>`; };
+
+/**
+ * Belohnungsmoment: großer Haken, spürbares Feedback, kurz Zeit zum Rückgängigmachen.
+ * undo: async Funktion; nach 30 Sekunden verschwindet die Möglichkeit.
+ */
+function reward(title, sub = "", { undo, after } = {}) {
+  haptic("stark");
+  document.querySelector(".reward")?.remove();
+  const el = document.createElement("div");
+  el.className = "reward";
+  el.setAttribute("role", "status");
+  el.innerHTML = `<div class="reward-in"><div class="reward-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    <p class="reward-title">${esc(title)}</p>${sub ? `<p class="reward-sub">${esc(sub)}</p>` : ""}
+    <button class="primary" data-ok>Weiter</button>${undo ? `<button class="ghost" data-undo>Rückgängig <span data-sec>30</span> s</button>` : ""}</div>`;
+  document.body.appendChild(el);
+  let sec = 30;
+  const tick = setInterval(() => {
+    sec--; const s = el.querySelector("[data-sec]"); if (s) s.textContent = sec;
+    if (sec <= 0) { clearInterval(tick); el.querySelector("[data-undo]")?.remove(); }
+  }, 1000);
+  const close = () => { clearInterval(tick); el.classList.add("out"); setTimeout(() => el.remove(), 220); after?.(); };
+  el.querySelector("[data-ok]").onclick = close;
+  el.querySelector("[data-ok]").focus();
+  const u = el.querySelector("[data-undo]");
+  if (u) u.onclick = async () => { clearInterval(tick); haptic(); try { await undo(); } finally { close(); } };
+}
 const kiNote = (ki) => ki === "platzhalter"
   ? `<div class="card note">Mir fehlt noch der KI-Schlüssel. Ab Donnerstag lese ich deine Post und antworte richtig. Bis dahin kann ich ablegen und erinnern.</div>` : "";
 
@@ -227,14 +266,15 @@ async function treeLoop(chat, state, thema, onTurn) {
 
 // ---------- Tabs ----------
 let me = null;
-const views = { jetzt, gespraech, aufgaben, du, eingang, mehr };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
   (views[tab] ?? jetzt)().catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
 }
-$tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) go(b.dataset.tab); };
+$tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
+$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } });
 
 async function start() {
   try { me = await api("/api/me"); } catch { return; }
@@ -258,23 +298,48 @@ let pendingQuestion = null;
 // ---------- Jetzt ----------
 async function jetzt() {
   const b = await api("/api/briefing");
-  const dots = Array.from({ length: 7 }, (_, i) => `<i class="${i < b.counts.erledigtHeute ? "on" : ""}"></i>`).join("");
-  const next = b.next
-    ? `<div class="card"><h3>${esc(b.next.title)}</h3><div class="row"><span class="pill ${b.next.urgency}">${esc(b.next.dueLabel ?? "Offen")}</span>${b.next.lifeArea ? `<span class="muted">${esc(b.next.lifeArea)}</span>` : ""}</div>
-       <div class="actions"><button class="primary" data-done="${esc(b.next.id)}">✓ Erledigt</button>${b.next.sourceDocumentId ? `<button data-doc="${esc(b.next.sourceDocumentId)}">Dokument ansehen</button>` : ""}</div></div>`
-    : `<div class="card ok"><div class="check">✓</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Nichts Dringendes."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></div>`;
+  const hour = new Date().getHours();
+  const gruss = hour < 11 ? "Guten Morgen" : hour < 18 ? "Hallo" : "Guten Abend";
+  const f = b.freigabe;
+  const freigabe = f ? `<section class="card freigabe-card" aria-label="Freigabe">
+      <div class="row spread"><span class="needs">Braucht dein Ja</span>${b.counts.freigaben > 1 ? `<span class="muted">+${b.counts.freigaben - 1} weitere</span>` : ""}</div>
+      <h3>${esc(f.title)}</h3>${f.reason ? `<p class="muted">${esc(f.reason)}</p>` : ""}
+      <div class="decide"><button class="primary" data-fja="${esc(f.id)}">Ja, erledigen</button><button data-fopen="${esc(f.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(f.id)}">Nein</button></div></section>` : "";
+  const n = b.next;
+  const next = n ? `<section class="card task-card"><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
+      <h3>${esc(n.title)}</h3>${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
+      <div class="decide"><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>${n.sourceDocumentId ? `<button data-doc="${esc(n.sourceDocumentId)}">Brief ansehen</button>` : ""}</div></section>`
+    : !f ? `<section class="card ok"><div class="check">✓</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Nichts Dringendes."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
+  const done = b.erledigt.length ? `<h2 class="plain">Schon für dich erledigt</h2><div class="card list donelist">${b.erledigt.map((e) =>
+      `<div class="item"><span class="dot" aria-hidden="true"></span><div class="grow">${esc(e.text)}</div><span class="muted">${esc(new Date(e.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>` : "";
+  const w = b.woche;
   $app.innerHTML = `${top("Jetzt")}
-    <div class="hero"><div class="orb"></div><div><div class="date">${esc(today())}</div><h1>Hallo${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.headline)}</p>
-    <div class="done-dots">${dots}<span>&nbsp;Heute ${b.counts.erledigtHeute} erledigt</span></div></div></div>
-    ${askBar()}${kiNote(b.ki)}
-    ${b.counts.freigaben ? `<div class="card"><b>${b.counts.freigaben} ${b.counts.freigaben === 1 ? "Sache wartet" : "Sachen warten"} auf dein Ja.</b> <button data-go="aufgaben">Ansehen</button></div>` : ""}
-    <h2>Als Nächstes</h2>${next}`;
+    <div class="hero"><div class="orb breathe"></div><div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich melde mich nur, wenn etwas brennt." : b.headline)}</p></div></div>
+    <div class="tiles"><button class="tile t-heute" data-go="zeit"><b>${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b>${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b>${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
+    ${kiNote(b.ki)}${freigabe}${next}${done}
+    <section class="card weekcard"><div class="row spread"><b>Deine Woche mit Lotse</b><span>letzte 7 Tage</span></div>
+      <div class="weekstats"><div><b>${w.erledigt}</b><span>erledigt</span></div><div><b>${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b>${w.aussortiert}</b><span>aussortiert</span></div></div></section>
+    <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
 }
 
+const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
 function wireCommon() {
-  $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => { await api(`/api/obligations/${el.dataset.done}`, { method: "PATCH", body: { status: "erledigt" } }); go(location.hash.slice(1) || "jetzt"); });
+  const here = () => location.hash.slice(1) || "jetzt";
+  $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
+    el.disabled = true;
+    const id = el.dataset.done;
+    try { await api(`/api/obligations/${id}`, { method: "PATCH", body: { status: "erledigt" } }); }
+    catch (err) { el.disabled = false; return alert(err.message); }
+    el.closest(".item, .card")?.classList.add("vanish");
+    reward(LOB[Math.floor(Math.random() * LOB.length)], el.dataset.title ?? "", {
+      undo: async () => { await api(`/api/obligations/${id}`, { method: "PATCH", body: { status: "offen" } }); },
+      after: () => go(here()),
+    });
+  });
+  $app.querySelectorAll("[data-fja],[data-fnein]").forEach((el) => el.onclick = () => decide(el.dataset.fja ?? el.dataset.fnein, el.dataset.fja ? "ja" : "nein"));
+  $app.querySelectorAll("[data-fopen]").forEach((el) => el.onclick = () => freigabe(el.dataset.fopen));
   $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"));
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
 }
@@ -302,26 +367,84 @@ async function gespraech() {
   if (pendingQuestion) { const q = pendingQuestion; pendingQuestion = null; send(q); }
 }
 
-// ---------- Aufgaben ----------
-async function aufgaben() {
-  const [items, props] = await Promise.all([api("/api/obligations?status=offen"), api("/api/proposals")]);
-  const card = (p) => `<div class="card"><div class="muted">Wartet auf dein Ja</div><h3>${esc(p.title)}</h3><p class="muted">${esc(p.reason)}</p>
-    <div class="actions"><button class="primary" data-ja="${esc(p.id)}">Ja</button><button data-nein="${esc(p.id)}">Nein</button></div></div>`;
-  $app.innerHTML = `${top("Aufgaben")}
-    ${props.length ? `<h2>Freigaben</h2>${props.map(card).join("")}` : ""}
-    <h2>Offen</h2><div class="card list">${items.length ? items.map((o) => `<div class="item"><div><div>${esc(o.title)}</div>${o.dueLabel ? `<span class="pill ${o.urgency}">${esc(o.dueLabel)}</span>` : ""}</div><button data-done="${esc(o.id)}" aria-label="Erledigt">✓</button></div>`).join("") : `<p class="muted">Nichts offen. Schön.</p>`}</div>
-    <h2>Selbst eintragen</h2><form class="card" id="add"><div style="display:grid;gap:10px"><input name="title" placeholder="Was ist zu tun?" required><input name="dueAt" type="date"><button class="primary">Eintragen</button></div></form>`;
+// ---------- Freigaben ----------
+async function decide(id, decision, back = null) {
+  let r;
+  try { r = await api(`/api/proposals/${id}/decision`, { method: "POST", body: { decision } }); }
+  catch (err) { return alert(err.message); }
+  const after = () => (back ? back() : go(location.hash.slice(1) || "jetzt"));
+  if (decision === "ja") reward("Ist raus.", r?.status === "ausgefuehrt" ? "Erledigt. Ich achte auf die Antwort." : "Ich sage dir Bescheid, sobald sich etwas tut.", { after });
+  else { haptic(); after(); }
+}
+
+/** Freigabe mit Vorschau: Warum, was genau rausgeht, woher Lotse das weiß. */
+async function freigabe(id) {
+  const all = await api("/api/proposals");
+  const p = all.find((x) => x.id === id);
+  if (!p) return go("jetzt");
+  const pl = p.payload ?? {};
+  const text = pl.text ?? pl.body ?? pl.entwurf ?? null;
+  const warum = Array.isArray(pl.warum) ? pl.warum : p.reason ? [p.reason] : [];
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button><span class="needs">Braucht dein Ja</span></div>
+    <h1>${esc(p.title)}</h1>
+    ${warum.length ? `<section class="card"><div class="label">Warum ich das vorschlage</div>${warum.map((w) => `<p class="bullet">${esc(w)}</p>`).join("")}</section>` : ""}
+    <section class="card"><div class="row spread"><div class="label">Was rausgeht</div>${pl.kanal ? `<span class="muted">${esc(pl.kanal)}</span>` : ""}</div>
+      ${pl.an ?? pl.to ? `<p class="muted">An: ${esc(pl.an ?? pl.to)}</p>` : ""}
+      ${text ? `<div class="letter">${esc(text)}</div>` : `<p class="muted">Ab Donnerstag schreibe ich hier den fertigen Text hin, den du nur noch freigibst.</p>`}
+      ${pl.quelle ? `<p class="muted small">Quelle: ${esc(pl.quelle)}</p>` : ""}</section>
+    <div class="decide sticky"><button class="primary" id="ja">Ja, abschicken</button><button class="quiet" id="nein">Nein</button></div>`;
+  document.getElementById("back").onclick = () => go("jetzt");
+  document.getElementById("ja").onclick = () => decide(id, "ja");
+  document.getElementById("nein").onclick = () => decide(id, "nein");
+}
+
+// ---------- Zeit ----------
+async function zeit() {
+  const [items, props, b] = await Promise.all([api("/api/obligations?status=offen"), api("/api/proposals"), api("/api/briefing")]);
+  const ruhig = b.ruhemodus;
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const dayMs = 86400000;
+  const dayOf = (iso) => Math.floor((new Date(iso) - start) / dayMs);
+  const strip = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(+start + i * dayMs);
+    const due = items.filter((o) => o.dueAt && dayOf(o.dueAt) === i);
+    const color = due.length ? areaColor(due[0].lifeArea)[1] : "transparent";
+    return `<div class="day ${i === 0 ? "today" : ""}"><span>${esc(d.toLocaleDateString("de-DE", { weekday: "short" }).replace(".", ""))}</span><b>${d.getDate()}</b><i style="background:${color}"></i></div>`;
+  }).join("");
+  const groups = [
+    ["Heute", (o) => o.dueAt && dayOf(o.dueAt) <= 0],
+    ["Diese Woche", (o) => o.dueAt && dayOf(o.dueAt) > 0 && dayOf(o.dueAt) < 7],
+    ["Später", (o) => o.dueAt && dayOf(o.dueAt) >= 7],
+    ["Ohne Datum", (o) => !o.dueAt],
+  ];
+  const short = (o) => { if (!o.dueAt) return "–"; const d = new Date(o.dueAt); return dayOf(o.dueAt) < 7 ? `${d.getDate()}.` : `${d.getDate()}.${d.getMonth() + 1}.`; };
+  const row = (o) => { const [bg, fg] = areaColor(o.lifeArea); return `<div class="tl-item"><div class="tl-date" style="background:${bg};color:${fg}">${esc(short(o))}</div>
+      <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted">${esc([o.lifeArea, o.dueLabel].filter(Boolean).join(" · "))}</div></div>
+      <button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="${esc(o.title)} erledigt"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`; };
+  const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
+  const next = items.find((o) => o.dueAt && o.urgency === "rot") ?? items.find((o) => o.dueAt);
+  $app.innerHTML = `${top("Zeit", `<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
+    <div class="strip">${strip}</div>
+    ${ruhig ? `<section class="card calmcard"><b>Ruhemodus ist an.</b><p>Ich halte alles fest und melde mich nur, wenn etwas brennt. Nichts läuft dir weg${next ? `: Das Nächste ist ${esc(next.title)}, ${esc((next.dueLabel ?? "").toLowerCase())}.` : "."}</p><button id="calmshow" class="ghost">Trotzdem alles zeigen</button></section>` : ""}
+    <div id="zeitlist" ${ruhig ? "hidden" : ""}>
+    ${props.length ? `<h2 class="plain">Braucht dein Ja</h2>${props.map((p) => `<div class="card freigabe-card"><h3>${esc(p.title)}</h3><p class="muted">${esc(p.reason ?? "")}</p><div class="decide"><button class="primary" data-fja="${esc(p.id)}">Ja</button><button data-fopen="${esc(p.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(p.id)}">Nein</button></div></div>`).join("")}` : ""}
+    ${body || `<div class="card ok"><div class="check">✓</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>`}
+    <h2 class="plain">Selbst eintragen</h2><form class="card" id="add"><div style="display:grid;gap:10px"><input name="title" placeholder="Was ist zu tun?" required><input name="dueAt" type="date" aria-label="Bis wann"><button class="primary">Eintragen</button></div></form>
+    </div>`;
   wireCommon();
-  $app.querySelectorAll("[data-ja],[data-nein]").forEach((el) => el.onclick = async () => {
-    const id = el.dataset.ja ?? el.dataset.nein;
-    await api(`/api/proposals/${id}/decision`, { method: "POST", body: { decision: el.dataset.ja ? "ja" : "nein" } });
-    aufgaben();
-  });
+  document.getElementById("calm").onclick = async () => {
+    haptic();
+    await api("/api/ruhe", { method: "PATCH", body: { an: !ruhig } });
+    zeit();
+  };
+  const show = document.getElementById("calmshow");
+  if (show) show.onclick = () => { document.getElementById("zeitlist").hidden = false; show.remove(); };
   document.getElementById("add").onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
     await api("/api/obligations", { method: "POST", body: { title: fd.title, dueAt: fd.dueAt ? new Date(fd.dueAt + "T12:00:00").toISOString() : undefined } });
-    aufgaben();
+    haptic();
+    zeit();
   };
 }
 
@@ -376,7 +499,7 @@ async function mehr() {
     new Promise((ok) => setTimeout(() => ok(null), 3000)),
   ]).catch(() => null) : null;
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
-  $app.innerHTML = `${top("Mehr")}
+  $app.innerHTML = `${top("Einstellungen")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
     <div class="card"><h3>Postfach</h3>
       ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Lotse liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
