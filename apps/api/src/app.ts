@@ -355,22 +355,72 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return reply.status(201).send({ id: row.id, title: row.title, status: row.status, receivedAt: row.received_at });
     });
 
+    // Standard: alles außer Newsletter. ?kategorie=newsletter zeigt nur die aussortierten.
     priv.get("/api/documents", async (req) => {
+      const news = (req.query as Record<string, string>).kategorie === "newsletter";
       const rows = await asUser(pool, req.userId!, async (c) =>
-        (await c.query("SELECT id, title, status, summary, urgency, mime_type, size_bytes, received_at FROM documents ORDER BY received_at DESC LIMIT 200")).rows,
+        (await c.query(
+          `SELECT id, title, status, summary, urgency, mime_type, size_bytes, received_at, category, sender_address, unsubscribe_url, original_name
+             FROM documents WHERE ${news ? "category = 'newsletter'" : "category IS DISTINCT FROM 'newsletter'"}
+            ORDER BY received_at DESC LIMIT 200`,
+        )).rows,
       );
       return rows.map((d) => ({
         id: d.id, title: d.title, status: d.status, summary: d.summary, urgency: d.urgency,
         mimeType: d.mime_type, sizeBytes: d.size_bytes === null ? null : Number(d.size_bytes), receivedAt: d.received_at,
+        category: d.category, from: d.original_name, senderAddress: d.sender_address, unsubscribeUrl: d.unsubscribe_url,
       }));
+    });
+
+    priv.get("/api/documents/newsletter-count", async (req) => {
+      const n = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT count(*)::int AS n FROM documents WHERE category = 'newsletter'")).rows[0].n);
+      return { count: n };
+    });
+
+    // Umsortieren. Mit merken=true gilt das künftig für alle Mails dieses Absenders.
+    priv.patch("/api/documents/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const category = str(req.body, "category", { max: 20 });
+      if (category !== "post" && category !== "newsletter") throw new HttpError(400, "Kategorie muss post oder newsletter sein");
+      const remember = (req.body as { merken?: unknown }).merken === true;
+      const row = await asUser(pool, req.userId!, async (c) => {
+        const d = (await c.query("SELECT id, sender_address, category FROM documents WHERE id = $1 FOR UPDATE", [id])).rows[0];
+        if (!d) return null;
+        if (category === "post") {
+          await c.query(
+            `UPDATE documents SET category = 'post',
+               status = CASE WHEN category = 'newsletter' THEN 'wartet_auf_ki' ELSE status END,
+               summary = CASE WHEN category = 'newsletter' THEN NULL ELSE summary END
+             WHERE id = $1`, [id]);
+        } else {
+          await c.query("UPDATE documents SET category = 'newsletter', status = 'verarbeitet', summary = 'Newsletter oder Werbung, von dir aussortiert.' WHERE id = $1", [id]);
+        }
+        if (remember && d.sender_address) {
+          await c.query(
+            `INSERT INTO sender_rules (user_id, sender_address, verdict) VALUES ($1, $2, $3)
+             ON CONFLICT (user_id, sender_address) DO UPDATE SET verdict = EXCLUDED.verdict, created_at = now()`,
+            [req.userId, d.sender_address, category]);
+        }
+        return d;
+      });
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      return { ok: true, remembered: remember && !!row.sender_address };
     });
 
     priv.get("/api/documents/:id/file", async (req, reply) => {
       const id = uuidParam((req.params as { id: string }).id);
       const d = await asUser(pool, req.userId!, async (c) =>
-        (await c.query("SELECT storage_key, mime_type, original_name FROM documents WHERE id = $1", [id])).rows[0],
+        (await c.query("SELECT storage_key, mime_type, original_name, title, text_content FROM documents WHERE id = $1", [id])).rows[0],
       );
-      if (!d?.storage_key) throw new HttpError(404, "Nicht gefunden");
+      if (!d) throw new HttpError(404, "Nicht gefunden");
+      if (!d.storage_key) {
+        // Mails haben keine Datei, nur Text. Als reiner Text ausliefern, nie als HTML.
+        reply.header("Content-Type", "text/plain; charset=utf-8");
+        reply.header("X-Content-Type-Options", "nosniff");
+        reply.header("Cache-Control", "private, no-store");
+        return reply.send(`${d.title ?? ""}\n\n${d.text_content ?? ""}`);
+      }
       const data = decryptFile(fs.readFileSync(path.join(opts.filesDir, d.storage_key)), req.userId!);
       reply.header("Content-Type", d.mime_type ?? "application/octet-stream");
       reply.header("Content-Disposition", `inline; filename="${encodeURIComponent(d.original_name ?? "dokument")}"`);
@@ -437,7 +487,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const ctx = await asUser(pool, req.userId!, async (c) => {
         await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, message]);
         const obligations = (await c.query("SELECT * FROM obligations ORDER BY status = 'offen' DESC, due_at NULLS LAST LIMIT 100")).rows;
-        const documents = (await c.query("SELECT id, title, summary, received_at FROM documents ORDER BY received_at DESC LIMIT 50")).rows;
+        const documents = (await c.query("SELECT id, title, summary, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 50")).rows;
         const history = (await c.query("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 21")).rows.reverse().slice(0, -1);
         return { obligations, documents, history };
       });

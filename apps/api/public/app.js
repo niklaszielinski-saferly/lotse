@@ -150,13 +150,31 @@ async function aufgaben() {
 }
 
 // ---------- Eingang ----------
-async function eingang() {
-  const docs = await api("/api/documents");
+async function eingang(showNews = false) {
+  const [docs, nc] = await Promise.all([api(showNews ? "/api/documents?kategorie=newsletter" : "/api/documents"), api("/api/documents/newsletter-count")]);
   const label = { neu: "Neu", wartet_auf_ki: "Wird ab Donnerstag gelesen", verarbeitet: "Gelesen", fehler: "Fehler" };
-  $app.innerHTML = `${top("Eingang")}
-    <div class="actions" style="margin:0 0 20px"><button class="primary" id="up">Brief fotografieren oder PDF hochladen</button></div>
-    <div class="card list">${docs.length ? docs.map((d) => `<div class="item"><div><div>${esc(d.title ?? "Dokument")}</div><div class="muted">${esc(fmtDate(d.receivedAt))} · ${esc(label[d.status] ?? d.status)}</div>${d.summary ? `<div>${esc(d.summary)}</div>` : ""}</div><button data-doc="${esc(d.id)}">Ansehen</button></div>`).join("") : `<p class="muted">Noch keine Post. Fotografier einfach den nächsten Brief.</p>`}</div>`;
-  document.getElementById("up").onclick = () => $file.click();
+  const sender = (f) => (f ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || f;
+  const row = (d) => `<div class="item stack"><div><div>${esc(d.title ?? "Dokument")}</div>
+      <div class="muted">${esc(fmtDate(d.receivedAt))}${d.from ? ` · ${esc(sender(d.from))}` : ""}${showNews ? "" : ` · ${esc(label[d.status] ?? d.status)}`}</div>
+      ${d.summary && !showNews ? `<div>${esc(d.summary)}</div>` : ""}</div>
+    <div class="row small"><button data-doc="${esc(d.id)}">Ansehen</button>
+      ${showNews
+        ? `${d.unsubscribeUrl ? `<a class="button" href="${esc(d.unsubscribeUrl)}" target="_blank" rel="noopener noreferrer">Abbestellen</a>` : ""}<button data-cat="post" data-id="${esc(d.id)}">Doch wichtig</button>`
+        : d.category ? `<button data-cat="newsletter" data-id="${esc(d.id)}">Ist Werbung</button>` : ""}</div></div>`;
+  $app.innerHTML = `${top(showNews ? "Newsletter & Werbung" : "Eingang")}
+    ${showNews
+      ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>`
+      : `<div class="actions" style="margin:0 0 20px"><button class="primary" id="up">Brief fotografieren oder PDF hochladen</button></div>`}
+    <div class="card list">${docs.length ? docs.map(row).join("") : `<p class="muted">${showNews ? "Gerade nichts aussortiert." : "Noch keine Post. Fotografier einfach den nächsten Brief."}</p>`}</div>
+    <div class="actions">${showNews ? `<button id="back">Zurück zum Eingang</button>` : nc.count ? `<button id="news">${nc.count} Newsletter & Werbung aussortiert</button>` : ""}</div>`;
+  const up = document.getElementById("up"); if (up) up.onclick = () => $file.click();
+  const n = document.getElementById("news"); if (n) n.onclick = () => eingang(true);
+  const b = document.getElementById("back"); if (b) b.onclick = () => eingang(false);
+  $app.querySelectorAll("[data-cat]").forEach((el) => el.onclick = async () => {
+    el.disabled = true;
+    try { await api(`/api/documents/${el.dataset.id}`, { method: "PATCH", body: { category: el.dataset.cat, merken: true } }); eingang(showNews); }
+    catch (err) { alert(err.message); el.disabled = false; }
+  });
   wireCommon();
 }
 $file.onchange = async () => {
