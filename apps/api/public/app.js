@@ -173,6 +173,7 @@ $file.onchange = async () => {
 async function mehr() {
   me = await api("/api/me");
   const accounts = await api("/api/mail-accounts");
+  const backup = me.isAdmin ? await api("/api/backup") : null;
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Mehr")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
@@ -184,6 +185,7 @@ async function mehr() {
       </details>
     </div>
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
+    ${backup ? backupCard(backup) : ""}
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
@@ -203,6 +205,7 @@ async function mehr() {
     if (!confirm("Postfach wirklich trennen? Bereits abgeholte Mails bleiben im Eingang.")) return;
     await api(`/api/mail-accounts/${el.dataset.unlink}`, { method: "DELETE" }); mehr();
   });
+  wireBackup();
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const t = document.getElementById("totp");
   if (t) t.onclick = async () => {
@@ -215,6 +218,43 @@ async function mehr() {
       catch (err) { document.getElementById("terr").textContent = err.message; }
     };
   };
+}
+
+function backupCard(b) {
+  const when = (d) => new Date(d).toLocaleString("de-DE");
+  return `<div class="card"><h3>Backup</h3>
+    ${b.configured
+      ? `<p class="muted">Eingerichtet am ${esc(when(b.createdAt))}. ${b.lastDownloadAt ? `Letztes Backup abgeholt ${esc(when(b.lastDownloadAt))}.` : "Noch kein Backup abgeholt."}</p>
+         <div class="row"><a class="button" href="/api/backup/download">Backup jetzt herunterladen</a><button id="bkreset">Neu einrichten</button></div>`
+      : `<p class="muted">Sichert alles (Daten, Dokumente und den Schlüssel, mit dem sie verschlüsselt sind) als verschlüsselte Datei. Ein Kurzbefehl auf deinem iPhone holt sie jede Nacht in deine iCloud Drive. Ohne deinen Wiederherstellungscode kann niemand die Datei öffnen, auch Apple nicht.</p>
+         <button class="primary" id="bksetup">Einrichten</button>`}
+    <div id="bkbox"></div></div>`;
+}
+
+function wireBackup() {
+  const run = async (replace) => {
+    if (replace && !confirm("Neu einrichten? Der alte Kurzbefehl funktioniert dann nicht mehr. Alte Backups lassen sich weiter nur mit dem alten Code öffnen.")) return;
+    let r;
+    try { r = await api("/api/backup/setup", { method: "POST", body: { replace } }); }
+    catch (err) { alert(err.message); return; }
+    document.querySelectorAll("#bksetup, #bkreset").forEach((el) => el.hidden = true);
+    document.getElementById("bkbox").innerHTML = `
+      <h3>1. Wiederherstellungscode sichern</h3>
+      <p class="muted">Nur jetzt sichtbar. Speichere ihn in der Passwörter-App oder drucke ihn aus, aber nicht in iCloud Drive neben den Backups. Ohne ihn ist jedes Backup wertlos, und ich kann ihn nicht wiederherstellen.</p>
+      <p><code class="secret">${esc(r.recoveryCode)}</code></p>
+      <h3>2. Kurzbefehl auf dem iPhone anlegen</h3>
+      <ol class="muted">
+        <li>Kurzbefehle-App öffnen, „Automation“, „+“, „Tageszeit“: 03:00, täglich, „Sofort ausführen“.</li>
+        <li>Aktion „Inhalte von URL abrufen“: URL <code>${esc(r.downloadUrl)}</code>, Methode GET, unter „Header“ einen Eintrag <code>Authorization</code> mit dem Wert <code>Bearer ${esc(r.token)}</code>.</li>
+        <li>Aktion „Datei sichern“: Ziel iCloud Drive, Ordner „Lotse-Backup“, „Fragen, wo gesichert werden soll“ aus.</li>
+        <li>Einmal mit ▶︎ testen. Danach steht hier, wann das letzte Backup abgeholt wurde.</li>
+      </ol>
+      <p class="muted">Der Wert hinter „Bearer“ ist nur zum Abholen da. Wer ihn kennt, bekommt eine verschlüsselte Datei, aber ohne deinen Code nichts Lesbares.</p>
+      <button id="bkdone">Erledigt</button>`;
+    document.getElementById("bkdone").onclick = () => { if (confirm("Hast du den Wiederherstellungscode sicher gespeichert?")) mehr(); };
+  };
+  const s = document.getElementById("bksetup"); if (s) s.onclick = () => run(false);
+  const x = document.getElementById("bkreset"); if (x) x.onclick = () => run(true);
 }
 
 async function protokoll() {

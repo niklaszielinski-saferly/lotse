@@ -33,7 +33,7 @@ h2::before { content: ""; width: 8px; height: 8px; border-radius: 50%; backgroun
 .ask { display: flex; gap: 10px; margin: 8px 0 20px; }
 input, textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; width: 100%; outline: none; }
 input:focus, textarea:focus { border-color: var(--accent); }
-button { font: inherit; cursor: pointer; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 12px 18px; }
+button, a.button { font: inherit; cursor: pointer; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 12px 18px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 @media (prefers-color-scheme: dark) { button.primary { color: #0f1420; } }
 button.icon { width: 54px; flex: none; padding: 0; display: grid; place-items: center; }
@@ -59,3 +59,6 @@ nav#tabs button.on svg { stroke: var(--gelb); }
 .done-dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
 .done-dots i.on { background: var(--gelb); }
 @media (prefers-reduced-motion: no-preference) { .card, .msg { animation: in .25s ease-out; } @keyframes in { from { opacity: 0; transform: translateY(4px); } } }
+a.button { display: inline-block; text-decoration: none; }
+code.secret { display: block; padding: 12px; border-radius: 12px; background: var(--line); word-break: break-all; font-size: 16px; letter-spacing: .03em; user-select: all; }
+#bkbox code { word-break: break-all; }

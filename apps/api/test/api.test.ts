@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
 import { buildApp } from "../src/app.js";
 import { PlaceholderProvider, parseSources } from "../src/ai.js";
-import { totpCode } from "../src/security.js";
+import { totpCode, decryptFile } from "../src/security.js";
+import { openBackup, restoreBackup } from "../src/backup.js";
 import { urgencyFor } from "../src/ampel.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll } from "../src/mail.js";
@@ -21,6 +22,7 @@ const dbName = `lotse_test_${crypto.randomBytes(4).toString("hex")}`;
 let pool: pg.Pool;
 let app: FastifyInstance;
 let filesDir: string;
+let sqlDirForTests: string;
 
 /** Postfach-Attrappe: liefert Mails nach UID, merkt sich die zuletzt geprüften Zugangsdaten. */
 class FakeMail implements MailFetcher {
@@ -67,6 +69,7 @@ before(async () => {
     const p = path.join(sqlDir, f);
     fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace("CREATE ROLE lotse_app NOLOGIN;", "DO $r$ BEGIN CREATE ROLE lotse_app NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $r$;"));
   }
+  sqlDirForTests = sqlDir;
   const applied = await migrate(pool, sqlDir);
   assert.equal(applied.length, fs.readdirSync(sqlDir).length);
   filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-"));
@@ -257,4 +260,70 @@ test("iCloud-Postfach: verbinden, Mails einmalig abholen, Passwort nur verschlü
 
   const del = await app.inject({ method: "DELETE", url: `/api/mail-accounts/${accId}`, headers: { ...H, cookie: c } });
   assert.equal(del.statusCode, 200);
+});
+
+test("Backup: nur für den Betreiber, verschlüsselt, vollständig wiederherstellbar", async () => {
+  // Der zuerst registrierte Nutzer (kopf@test.de) betreibt die Instanz
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+  const adminCookie = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: adminCookie } })).json().isAdmin, true);
+  const other = await register("ida@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: other } })).json().isAdmin, false);
+  assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: other } })).statusCode, 403);
+  assert.equal((await app.inject({ method: "GET", url: "/api/backup/download" })).statusCode, 404);
+
+  const setup = await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie } });
+  assert.equal(setup.statusCode, 200, setup.body);
+  const { recoveryCode, token, downloadUrl } = setup.json();
+  assert.match(recoveryCode, /^LOTSE-[A-Z0-9-]+$/);
+  assert.ok(downloadUrl.endsWith("/api/backup/download"));
+  // Der Server speichert weder Code noch Schlüssel im Klartext
+  const cfg = (await pool.query("SELECT public_key, token_hash FROM backup_config")).rows[0];
+  assert.notEqual(cfg.token_hash, token);
+  assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie } })).statusCode, 409);
+
+  assert.equal((await app.inject({ method: "GET", url: "/api/backup/download", headers: { authorization: "Bearer falsch" } })).statusCode, 401);
+  assert.equal((await app.inject({ method: "GET", url: "/api/backup/download", headers: { cookie: other } })).statusCode, 403);
+  const dl = await app.inject({ method: "GET", url: "/api/backup/download", headers: { authorization: `Bearer ${token}` } });
+  assert.equal(dl.statusCode, 200, dl.body);
+  assert.match(String(dl.headers["content-disposition"]), /lotse-backup-\d{4}-\d{2}-\d{2}\.lotse/);
+  const blob = dl.rawPayload;
+  assert.ok(!blob.includes(Buffer.from("anna@test.de")));
+  assert.ok(!blob.includes(Buffer.from(process.env.FILES_KEY!)));
+  assert.throws(() => openBackup(blob, "LOTSE-" + "A".repeat(52)), /passt nicht/);
+  const tampered = Buffer.from(blob); tampered[tampered.length - 1] ^= 1;
+  assert.throws(() => openBackup(tampered, recoveryCode), /passt nicht/);
+
+  // In eine frische Datenbank einspielen
+  const target = `${dbName}_restore`;
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${target}`);
+  const restorePool = new pg.Pool({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${target}`) });
+  const restoreDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-restore-"));
+  try {
+    await migrate(restorePool, sqlDirForTests);
+    // Kleinschreibung und fehlende Bindestriche im Code sind egal
+    const result = await restoreBackup(restorePool, restoreDir, blob, recoveryCode.toLowerCase().replace(/-/g, " "));
+    assert.equal(result.filesKey, process.env.FILES_KEY!.toLowerCase());
+    assert.deepEqual(result.warnings, []);
+    for (const t of ["users", "credentials", "documents", "obligations", "action_log", "chat_messages", "mail_accounts", "backup_config"]) {
+      const a = (await pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n;
+      const b = (await restorePool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n;
+      assert.equal(b, a, t);
+    }
+    assert.equal((await restorePool.query("SELECT count(*)::int AS n FROM sessions")).rows[0].n, 0);
+    // Anna kann sich wieder anmelden und ihr Dokument ist mit dem gesicherten Schlüssel lesbar
+    const doc = (await restorePool.query("SELECT d.user_id, d.storage_key FROM documents d JOIN users u ON u.id = d.user_id WHERE u.email = 'anna@test.de'")).rows[0];
+    const plain = decryptFile(fs.readFileSync(path.join(restoreDir, doc.storage_key)), doc.user_id, Buffer.from(result.filesKey, "hex"));
+    assert.equal(plain.toString(), "%PDF-1.4 Testinhalt");
+    // Neue Protokolleinträge zählen hinter den alten weiter
+    await restorePool.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'test', '{}', 'ok')", [doc.user_id]);
+    // Zweites Einspielen in dieselbe Datenbank wird abgelehnt
+    await assert.rejects(restoreBackup(restorePool, restoreDir, blob, recoveryCode), /nicht leer/);
+  } finally {
+    await restorePool.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${target} WITH (FORCE)`);
+    await admin.end();
+  }
 });
