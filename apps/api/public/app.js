@@ -67,7 +67,7 @@ function showAuth(mode = "login", msg = "") {
   $tabs.hidden = true;
   const reg = mode === "register";
   $app.innerHTML = `<div class="auth">
-    <div class="hero"><div class="orb"></div><div><div class="date">Lotse</div><h1>${reg ? "Willkommen." : "Schön, dass du da bist."}</h1></div></div>
+    <div class="hero"><div class="orb"></div><div><div class="date">Saferly Life</div><h1>${reg ? "Willkommen." : "Schön, dass du da bist."}</h1></div></div>
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
@@ -205,7 +205,9 @@ async function du(thema = "") {
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
     <div class="topics" id="topics"></div>
-    <div class="card kennen" id="kennen"></div>`;
+    <div class="card kennen" id="kennen"></div>
+    <div id="dumore"></div>`;
+  duMore().catch(() => {});
   const info = document.getElementById("netzinfo");
   netz = new Netz(document.getElementById("netz"), {
     onSelect: (n) => {
@@ -241,6 +243,31 @@ async function du(thema = "") {
   if (document.body.contains(chat.root)) await chat.say("Das war's fürs Erste. Danke dir!");
 }
 
+/** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Lotse sein darf. */
+const FREIHEIT = [
+  ["Fristen und Ablage", { versteht: ["Erinnert dich", "info"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
+  ["Termine im Kalender", { versteht: ["Fragt vorher", "wait"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
+  ["Briefe und Kündigungen", { versteht: ["Erklärt nur", "info"], organisiert: ["Fragt vorher", "wait"], managt: ["Bereitet vor, du gibst frei", "wait"] }],
+  ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
+];
+async function duMore() {
+  const b = await api("/api/briefing");
+  const host = document.getElementById("dumore");
+  if (!host) return;
+  const tier = me?.tier ?? "versteht";
+  host.innerHTML = `${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
+    <h2 class="plain">Wie frei darf Lotse sein?</h2>
+    <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
+      <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
+      <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
+  host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
+    haptic();
+    await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
+    me = await api("/api/me");
+    duMore();
+  });
+}
+
 /** Fragebaum ohne KI (gleiches Verhalten wie bisher). */
 async function treeLoop(chat, state, thema, onTurn) {
   const acks = ["Gemerkt.", "Danke.", "Okay, notiert.", "Gut zu wissen.", "Alles klar."];
@@ -274,6 +301,7 @@ function go(tab) {
   (views[tab] ?? jetzt)().catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
 }
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
+matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
 $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } });
 
 async function start() {
@@ -287,11 +315,14 @@ async function start() {
 
 function askBar() {
   return `<form class="ask" id="ask"><input name="q" placeholder="Frag Lotse etwas" autocomplete="off">
+    ${(window.SpeechRecognition || window.webkitSpeechRecognition) ? `<button type="button" class="icon micbtn" id="voice" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : ""}
     <button type="button" class="icon" id="cam" aria-label="Brief fotografieren"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button></form>`;
 }
 function wireAsk() {
   document.getElementById("ask").onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) { pendingQuestion = q; go("gespraech"); } };
   document.getElementById("cam").onclick = () => $file.click();
+  const v = document.getElementById("voice");
+  if (v) v.onclick = () => { pendingVoice = true; go("gespraech"); };
 }
 let pendingQuestion = null;
 
@@ -308,11 +339,13 @@ async function jetzt() {
   const n = b.next;
   const next = n ? `<section class="card task-card"><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
       <h3>${esc(n.title)}</h3>${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
-      <div class="decide"><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>${n.sourceDocumentId ? `<button data-doc="${esc(n.sourceDocumentId)}">Brief ansehen</button>` : ""}</div></section>`
+      ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
+      <div class="decide"><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button></div></section>`
     : !f ? `<section class="card ok"><div class="check">✓</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Nichts Dringendes."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
   const done = b.erledigt.length ? `<h2 class="plain">Schon für dich erledigt</h2><div class="card list donelist">${b.erledigt.map((e) =>
       `<div class="item"><span class="dot" aria-hidden="true"></span><div class="grow">${esc(e.text)}</div><span class="muted">${esc(new Date(e.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>` : "";
   const w = b.woche;
+  if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Jetzt")}
     <div class="hero"><div class="orb breathe"></div><div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich melde mich nur, wenn etwas brennt." : b.headline)}</p></div></div>
     <div class="tiles"><button class="tile t-heute" data-go="zeit"><b>${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b>${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b>${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
@@ -325,6 +358,32 @@ async function jetzt() {
 }
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
+/** Breite Ansicht (iPad, Laptop): Überblick in Spalten, abends als Feierabend-Rückblick. */
+function ueberblick(b, parts) {
+  const hour = new Date().getHours();
+  const abend = hour >= 18;
+  const nf = b.naechsteFrist;
+  const headline = abend ? (b.zahlen.heute ? `Feierabend${b.name ? `, ${b.name}` : ""}. ${b.zahlen.heute === 1 ? "Eine Sache wartet noch" : `${b.zahlen.heute} Sachen warten noch`}, aber das hat Zeit bis morgen.` : `Feierabend${b.name ? `, ${b.name}` : ""}. Heute ist alles erledigt.`)
+    : `${hour < 11 ? "Guten Morgen" : "Hallo"}${b.name ? `, ${b.name}` : ""}. ${b.headline}`;
+  const tage = b.naechste.map((o) => { const d = new Date(o.dueAt); const [, fg] = areaColor(o.lifeArea);
+    return `<div class="item"><span class="when">${esc(d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric" }).replace(",", ""))}</span><span class="dot" style="background:${fg}"></span><span class="grow">${esc(o.title)}</span>${o.urgency === "rot" ? `<span class="zpill you">Braucht dich</span>` : ""}</div>`; }).join("");
+  $app.innerHTML = `${top(abend ? "Feierabend" : "Überblick")}
+    <div class="hero"><div class="orb breathe"></div><div><div class="date">${esc(today())} · ${esc(new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</div><h1>${esc(headline)}</h1></div></div>
+    <div class="stats3">
+      <div class="card"><span class="muted">Heute erledigt</span><b>${b.counts.erledigtHeute}</b><span class="muted small">${b.woche.erledigt} in den letzten 7 Tagen</span></div>
+      <div class="card"><span class="muted">Aussortiert</span><b class="green">${b.woche.aussortiert}</b><span class="muted small">Newsletter und Werbung, letzte 7 Tage</span></div>
+      <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
+    </div>
+    <div class="cols2">
+      <div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
+        <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn in „Zeit“ ein, wenn du Ruhe brauchst."}</p></section>
+        <div class="askdock">${askBar()}</div></div>
+    </div>`;
+  wireAsk();
+  wireCommon();
+}
+
 function wireCommon() {
   const here = () => location.hash.slice(1) || "jetzt";
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
@@ -345,26 +404,101 @@ function wireCommon() {
 }
 
 // ---------- Gespräch ----------
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist gerade dringend?", "Erklär mir einen Brief", "Was habe ich vergessen?"];
+
+function renderMsg(m) {
+  const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
+    ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
+    : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
+  return `<div class="msg ${m.role}">${esc(m.content)}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>`;
+}
+
 async function gespraech() {
-  const msgs = await api("/api/chat");
-  const render = (m) => `<div class="msg ${m.role}">${esc(m.content)}${m.sources?.length ? `<span class="src">Belege: ${m.sources.map((s) => esc(s.title)).join(", ")}</span>` : ""}</div>`;
-  $app.innerHTML = `${top("Gespräch")}${kiNote(me?.ki)}
-    <div class="chat" id="chat">${msgs.length ? msgs.map(render).join("") : `<p class="muted">Frag mich etwas, zum Beispiel: Was steht diese Woche an?</p>`}</div>
-    <form class="composer" id="send"><input name="m" placeholder="Schreib Lotse" autocomplete="off"><button class="primary">Senden</button></form>`;
+  const [msgs, w] = await Promise.all([api("/api/chat"), api("/api/wissen").catch(() => null)]);
+  const kennt = w ? [w.dokumente && `${w.dokumente} ${w.dokumente === 1 ? "Dokument" : "Dokumente"}`, w.fristen && `${w.fristen} ${w.fristen === 1 ? "Aufgabe" : "Aufgaben"}`, w.kontakte && `${w.kontakte} ${w.kontakte === 1 ? "Kontakt" : "Kontakte"}`].filter(Boolean) : [];
+  $app.innerHTML = `<div class="top chathead"><div class="row"><div class="orb mini" aria-hidden="true"></div><div><b>Lotse</b><div class="kennt">${kennt.length ? `kennt ${esc(kennt.join(", "))}` : "lernt dich gerade kennen"}</div></div></div>
+      <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
+    ${kiNote(me?.ki)}
+    <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
+    <div class="composer2">
+      <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
+      <form class="row nowrap" id="send"><label class="sr" for="m">Nachricht an Lotse</label><input id="m" name="m" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Lotse"}" autocomplete="off">
+        ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
+    </div>`;
   const chat = document.getElementById("chat");
   const form = document.getElementById("send");
-  window.scrollTo(0, document.body.scrollHeight);
-  const send = async (text) => {
-    if (!msgs.length) chat.innerHTML = "";
-    chat.insertAdjacentHTML("beforeend", render({ role: "user", content: text }));
-    chat.insertAdjacentHTML("beforeend", `<div class="msg assistant muted" id="wait">…</div>`);
-    window.scrollTo(0, document.body.scrollHeight);
-    try { const r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = render(r); }
+  const down = () => window.scrollTo(0, document.body.scrollHeight);
+  down();
+  wireCommon();
+  const send = async (text, { speak = false } = {}) => {
+    if (!chat.querySelector(".msg")) chat.innerHTML = "";
+    chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
+    chat.insertAdjacentHTML("beforeend", `<div class="msg assistant typing" id="wait"><span class="dots"><i></i><i></i><i></i></span></div>`);
+    haptic();
+    down();
+    let r;
+    try { r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r); }
     catch (e) { document.getElementById("wait").textContent = e.message; }
-    window.scrollTo(0, document.body.scrollHeight);
+    wireCommon();
+    down();
+    return r;
   };
   form.onsubmit = (e) => { e.preventDefault(); const t = form.m.value.trim(); if (t) { form.m.value = ""; send(t); } };
+  form.m.addEventListener("keydown", (e) => { if (e.key === "Enter" && SpeechRec) { e.preventDefault(); form.requestSubmit(); } });
+  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => send(b.dataset.sugg));
+  const mic = document.getElementById("mic");
+  if (mic) mic.onclick = () => (form.m.value.trim() ? form.requestSubmit() : sprachmodus(send));
   if (pendingQuestion) { const q = pendingQuestion; pendingQuestion = null; send(q); }
+  if (pendingVoice) { pendingVoice = false; if (SpeechRec) sprachmodus(send); }
+}
+let pendingVoice = false;
+
+/**
+ * Sprachmodus: Vollbild, ruhige atmende Kugel. Spracherkennung macht das Gerät selbst (Safari/Chrome),
+ * die Antwort liest Lotse auf Wunsch vor.
+ */
+function sprachmodus(send) {
+  haptic("stark");
+  const el = document.createElement("div");
+  el.className = "voice";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "Sprachmodus");
+  el.innerHTML = `<p class="voice-k">Sprachmodus</p><div class="voice-orb" aria-hidden="true"></div>
+    <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <p class="voice-said" aria-live="polite">Ich höre zu …</p><p class="voice-reply" aria-live="polite"></p>
+    <div class="row center"><button class="voice-again" hidden>Noch etwas sagen</button><button class="voice-done">Fertig</button></div>`;
+  document.body.appendChild(el);
+  const said = el.querySelector(".voice-said"), reply = el.querySelector(".voice-reply"), again = el.querySelector(".voice-again");
+  let rec = null, closed = false;
+  const close = () => { closed = true; try { rec?.abort(); } catch {} speechSynthesis?.cancel(); el.classList.add("out"); setTimeout(() => el.remove(), 200); };
+  el.querySelector(".voice-done").onclick = close;
+  const listen = () => {
+    again.hidden = true; reply.textContent = ""; said.textContent = "Ich höre zu …"; el.classList.add("listening");
+    rec = new SpeechRec();
+    rec.lang = "de-DE"; rec.interimResults = true; rec.continuous = false;
+    let text = "";
+    rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); said.textContent = `„${text}“`; };
+    rec.onerror = (e) => { el.classList.remove("listening"); said.textContent = e.error === "not-allowed" ? "Ich darf das Mikrofon nicht nutzen. Du kannst es in den Einstellungen erlauben." : "Ich habe dich nicht verstanden."; again.hidden = false; };
+    rec.onend = async () => {
+      el.classList.remove("listening");
+      if (closed) return;
+      if (!text.trim()) { said.textContent = "Ich habe nichts gehört."; again.hidden = false; return; }
+      el.classList.add("thinking");
+      const r = await send(text.trim());
+      el.classList.remove("thinking");
+      if (closed) return;
+      reply.textContent = r?.content ?? "";
+      again.hidden = false;
+      if (r?.content && "speechSynthesis" in window) {
+        const u = new SpeechSynthesisUtterance(r.content); u.lang = "de-DE"; u.rate = 1;
+        speechSynthesis.cancel(); speechSynthesis.speak(u);
+      }
+    };
+    try { rec.start(); } catch { said.textContent = "Das Mikrofon ist gerade nicht verfügbar."; again.hidden = false; }
+  };
+  again.onclick = () => { haptic(); speechSynthesis?.cancel(); listen(); };
+  listen();
 }
 
 // ---------- Freigaben ----------
@@ -449,29 +583,53 @@ async function zeit() {
 }
 
 // ---------- Eingang ----------
-async function eingang(showNews = false) {
-  const [docs, nc] = await Promise.all([api(showNews ? "/api/documents?kategorie=newsletter" : "/api/documents"), api("/api/documents/newsletter-count")]);
-  const label = { neu: "Neu", wartet_auf_ki: "Wird ab Donnerstag gelesen", verarbeitet: "Gelesen", fehler: "Fehler" };
-  const sender = (f) => (f ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || f;
-  const row = (d) => `<div class="item stack"><div><div>${esc(d.title ?? "Dokument")}</div>
-      <div class="muted">${esc(fmtDate(d.receivedAt))}${d.from ? ` · ${esc(sender(d.from))}` : ""}${showNews ? "" : ` · ${esc(label[d.status] ?? d.status)}`}</div>
-      ${d.summary && !showNews ? `<div>${esc(d.summary)}</div>` : ""}</div>
-    <div class="row small"><button data-doc="${esc(d.id)}">Ansehen</button>
-      ${showNews
-        ? `${d.unsubscribeUrl ? `<a class="button" href="${esc(d.unsubscribeUrl)}" target="_blank" rel="noopener noreferrer">Abbestellen</a>` : ""}<button data-cat="post" data-id="${esc(d.id)}">Doch wichtig</button>`
-        : d.category ? `<button data-cat="newsletter" data-id="${esc(d.id)}">Ist Werbung</button>` : ""}</div></div>`;
-  $app.innerHTML = `${top(showNews ? "Newsletter & Werbung" : "Eingang")}
-    ${showNews
-      ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>`
-      : `<div class="actions" style="margin:0 0 20px"><button class="primary" id="up">Brief fotografieren oder PDF hochladen</button></div>`}
-    <div class="card list">${docs.length ? docs.map(row).join("") : `<p class="muted">${showNews ? "Gerade nichts aussortiert." : "Noch keine Post. Fotografier einfach den nächsten Brief."}</p>`}</div>
-    <div class="actions">${showNews ? `<button id="back">Zurück zum Eingang</button>` : nc.count ? `<button id="news">${nc.count} Newsletter & Werbung aussortiert</button>` : ""}</div>`;
-  const up = document.getElementById("up"); if (up) up.onclick = () => $file.click();
-  const n = document.getElementById("news"); if (n) n.onclick = () => eingang(true);
-  const b = document.getElementById("back"); if (b) b.onclick = () => eingang(false);
+const ZUSTAND = { braucht_dich: ["Braucht dich", "you"], ungelesen: [null, "wait"], erledigt: ["Erledigt", "done"], abgelegt: ["Abgelegt", "info"], aussortiert: ["Aussortiert", "info"] };
+let eingangFilter = "alle";
+async function eingang(arg) {
+  if (arg === true) eingangFilter = "aus";
+  const f = eingangFilter;
+  const [docs, news, b] = await Promise.all([api("/api/documents"), api("/api/documents?kategorie=newsletter"), api("/api/briefing")]);
+  const sender = (x) => (x ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || x;
+  const ki = b.ki !== "platzhalter";
+  const initials = (t) => (t ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "•";
+  const card = (d) => {
+    const [bg, fg] = d.category === "newsletter" ? ["#EFEDE8", "#4A4E5A"] : areaColor(d.area);
+    const [label, cls] = ZUSTAND[d.zustand] ?? ZUSTAND.abgelegt;
+    const pill = label ?? (ki ? "Wird gelesen" : "Lese ich ab Donnerstag");
+    const from = sender(d.from) || d.title || "Dokument";
+    const kind = d.mimeType === "message/rfc822" ? "Mail" : d.mimeType === "application/pdf" ? "PDF" : "Brief";
+    return `<article class="card post"><div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(initials(from))}</span>
+        <div class="grow"><div class="post-from">${esc(from)}</div><div class="muted small">${esc([kind, fmtDate(d.receivedAt), d.area].filter(Boolean).join(" · "))}</div></div>
+        <span class="zpill ${cls}">${esc(pill)}</span></div>
+      <p class="post-sum">${esc(d.summary ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
+      <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
+        ${d.category === "newsletter"
+          ? `${d.unsubscribeUrl ? `<a class="srcchip" href="${esc(d.unsubscribeUrl)}" target="_blank" rel="noopener noreferrer">Abbestellen</a>` : ""}<button class="srcchip" data-cat="post" data-id="${esc(d.id)}">Doch wichtig</button>`
+          : d.category ? `<button class="srcchip" data-cat="newsletter" data-id="${esc(d.id)}">Ist Werbung</button>` : ""}</div></article>`;
+  };
+  const sets = {
+    alle: docs,
+    wichtig: docs.filter((d) => d.zustand === "braucht_dich" || d.zustand === "ungelesen"),
+    erledigt: docs.filter((d) => d.zustand === "erledigt" || d.zustand === "abgelegt"),
+    aus: news,
+  };
+  const list = sets[f] ?? docs;
+  const need = docs.filter((d) => d.zustand === "braucht_dich").length;
+  const unread = docs.filter((d) => d.zustand === "ungelesen").length;
+  const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
+    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, ab Donnerstag mach ich das.` : "Alles gelesen. Nichts braucht dich.";
+  const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
+  $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
+    <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+      <span><b>Brief fotografieren</b><span class="muted small">Oder ein PDF hochladen</span></span></button>
+    <div class="filters" role="tablist" aria-label="Filter">${tabs.map(([id, l]) => `<button role="tab" aria-selected="${id === f}" class="filter ${id === f ? "on" : ""}" data-f="${id}">${esc(l)}</button>`).join("")}</div>
+    ${f === "aus" ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>` : ""}
+    ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}`;
+  document.getElementById("up").onclick = () => $file.click();
+  $app.querySelectorAll("[data-f]").forEach((el) => el.onclick = () => { haptic(); eingangFilter = el.dataset.f; eingang(); });
   $app.querySelectorAll("[data-cat]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
-    try { await api(`/api/documents/${el.dataset.id}`, { method: "PATCH", body: { category: el.dataset.cat, merken: true } }); eingang(showNews); }
+    try { await api(`/api/documents/${el.dataset.id}`, { method: "PATCH", body: { category: el.dataset.cat, merken: true } }); haptic(); eingang(); }
     catch (err) { alert(err.message); el.disabled = false; }
   });
   wireCommon();

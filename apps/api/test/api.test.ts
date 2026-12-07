@@ -732,3 +732,38 @@ test("Ruhemodus: Morgen-Mitteilung nur, wenn etwas brennt", () => {
   assert.match(m.body, /Miete/);
   assert.doesNotMatch(m.body, /Post|Kfz|diese Woche/);
 });
+
+test("Gespräch-Kopf, Freiheit ändern, Zustand im Eingang, breiter Überblick", async () => {
+  const c = await register("tara@test.de");
+  const get = (url: string) => app.inject({ method: "GET", url, headers: { cookie: c } });
+  const w0 = (await get("/api/wissen")).json();
+  assert.deepEqual(w0, { dokumente: 0, fristen: 0, kontakte: 0, bereiche: 0 });
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/autonomie", headers: { ...H, cookie: c }, payload: { tier: "alles" } })).statusCode, 400);
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/autonomie", headers: { ...H, cookie: c }, payload: { tier: "organisiert" } })).json().tier, "organisiert");
+  assert.equal((await get("/api/me")).json().tier, "organisiert");
+
+  const form = new FormData();
+  form.append("file", new Blob([Buffer.from("%PDF-1.4 test")], { type: "application/pdf" }), "Brief Vermieter.pdf");
+  const up = await app.inject({ method: "POST", url: "/api/documents", headers: { ...H, cookie: c }, payload: form as any });
+  assert.equal(up.statusCode, 201, up.body);
+  const docId = up.json().id;
+  let docs = (await get("/api/documents")).json();
+  assert.equal(docs[0].zustand, "ungelesen");
+  // Aufgabe aus dem Brief: braucht dich, erledigt: erledigt
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'tara@test.de'")).rows[0].id;
+  const area = (await pool.query("INSERT INTO life_areas (user_id, name) VALUES ($1, 'Wohnen') RETURNING id", [uid])).rows[0].id;
+  await pool.query("UPDATE documents SET life_area_id = $2 WHERE id = $1", [docId, area]);
+  const ob = (await pool.query("INSERT INTO obligations (user_id, kind, title, due_at, source_document_id, life_area_id) VALUES ($1, 'zahlung', 'Nebenkosten zahlen', now() + interval '2 days', $2, $3) RETURNING id", [uid, docId, area])).rows[0].id;
+  docs = (await get("/api/documents")).json();
+  assert.equal(docs[0].zustand, "braucht_dich");
+  assert.equal(docs[0].area, "Wohnen");
+  const b = (await get("/api/briefing")).json();
+  assert.equal(b.naechste[0].title, "Nebenkosten zahlen");
+  assert.equal(b.naechsteFrist.title, "Nebenkosten zahlen");
+  assert.deepEqual(b.bereiche, [{ name: "Wohnen", offen: 1, kontakte: 0, naechstes: "Nebenkosten zahlen" }]);
+  await app.inject({ method: "PATCH", url: `/api/obligations/${ob}`, headers: { ...H, cookie: c }, payload: { status: "erledigt" } });
+  docs = (await get("/api/documents")).json();
+  assert.equal(docs[0].zustand, "erledigt");
+  const w1 = (await get("/api/wissen")).json();
+  assert.deepEqual(w1, { dokumente: 1, fristen: 1, kontakte: 0, bereiche: 1 });
+});
