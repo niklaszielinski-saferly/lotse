@@ -56,26 +56,33 @@ function showAuth(mode = "login", msg = "") {
 // ---------- Onboarding ----------
 async function onboarding() {
   $tabs.hidden = true;
-  const { catalog } = await api("/api/onboarding");
+  const { catalog, questions } = await api("/api/onboarding");
   const prev = new Set(me.preferences?.lebenslagen ?? []);
-  const st = { displayName: me.displayName ?? "", anrede: me.preferences?.anrede ?? "du", situations: new Set(prev), suggestions: new Set(), tier: me.tier ?? "versteht", ruhe: me.preferences?.meldungen ?? "normal" };
-  const all = catalog.flatMap((g) => g.situations);
+  const st = { displayName: me.displayName ?? "", anrede: me.preferences?.anrede ?? "du", situations: new Set(prev), eigene: [], anliegen: "", antworten: { ...(me.preferences?.antworten ?? {}) }, tier: me.tier ?? "versteht", ruhe: me.preferences?.meldungen ?? "normal" };
   const steps = [
     () => `<h1>Hallo${st.displayName ? `, ${esc(st.displayName)}` : ""}.</h1>
       <p class="lead">Ich bin Lotse. Ich behalte Post, Fristen und Verträge im Blick, damit du es nicht musst. Ein paar Fragen, dann passe ich mich an dich an. Alles lässt sich später ändern.</p>
       <div class="card" style="display:grid;gap:12px"><input id="ob-name" placeholder="Wie soll ich dich nennen?" value="${esc(st.displayName)}">
       <div class="row"><label class="chip"><input type="radio" name="anrede" value="du" ${st.anrede === "du" ? "checked" : ""}> Duzen</label><label class="chip"><input type="radio" name="anrede" value="sie" ${st.anrede === "sie" ? "checked" : ""}> Siezen</label></div></div>`,
     () => `<h1>Was gehört zu deinem Leben?</h1><p class="lead">Tipp alles an, was passt. Daraus entstehen deine Lebensbereiche.</p>
-      ${catalog.map((g) => `<h3>${esc(g.title)}</h3><div class="chips">${g.situations.map((x) => `<button type="button" class="chip ${st.situations.has(x.id) ? "on" : ""}" data-sit="${esc(x.id)}">${esc(x.label)}</button>`).join("")}</div>`).join("")}`,
+      ${catalog.map((g) => `<h3>${esc(g.title)}</h3><div class="chips">${g.situations.map((x) => `<button type="button" class="chip ${st.situations.has(x.id) ? "on" : ""}" data-sit="${esc(x.id)}">${esc(x.label)}</button>`).join("")}</div>`).join("")}
+      <h3>Was fehlt noch?</h3>
+      <div class="chips" id="ob-own">${st.eigene.map((x) => `<button type="button" class="chip on" data-own="${esc(x)}">${esc(x)} ✕</button>`).join("")}</div>
+      <form id="ob-ownform" class="row" style="margin-top:10px"><input id="ob-owninput" maxlength="40" placeholder="Eigener Bereich, z. B. Verein oder Pflege"><button>Hinzufügen</button></form>`,
     () => {
-      const chosen = all.filter((x) => st.situations.has(x.id) && x.suggestions.length);
-      if (!chosen.length) return `<h1>Alles klar.</h1><p class="lead">Dann starte ich ganz leer und lerne aus deiner Post.</p>`;
-      return `<h1>Soll ich das im Blick behalten?</h1><p class="lead">Häkchen weg bei allem, was nicht passt. Daten trägst du später ein, oder ich finde sie in deiner Post.</p>
-        <div class="card list">${chosen.flatMap((x) => x.suggestions.map((sg) => {
-          const key = `${x.id}:${sg.id}`;
-          return `<label class="item sugg"><input type="checkbox" data-sug="${esc(key)}" ${st.suggestions.has(key) ? "checked" : ""}><div><div>${esc(sg.title)}</div>${sg.hint ? `<div class="muted">${esc(sg.hint)}</div>` : ""}</div></label>`;
-        })).join("")}</div>`;
+      const qs = questions.filter((q) => st.situations.has(q.situation));
+      if (!qs.length) return `<h1>Danke.</h1><p class="lead">Dazu habe ich gerade keine Rückfragen.</p>`;
+      const field = (q) => {
+        const v = st.antworten[q.id] ?? "";
+        if (q.type === "yesno") return `<div class="row">${[["ja", "Ja"], ["nein", "Nein"], ["", "Weiß nicht"]].map(([val, t]) => `<label class="chip"><input type="radio" name="q-${esc(q.id)}" data-q="${esc(q.id)}" value="${val}" ${v === val ? "checked" : ""}> ${t}</label>`).join("")}</div>`;
+        if (q.type === "month") return `<input type="month" data-q="${esc(q.id)}" value="${esc(v)}">`;
+        return `<input data-q="${esc(q.id)}" value="${esc(v)}" maxlength="300" placeholder="${esc(q.placeholder ?? "")}">`;
+      };
+      return `<h1>Ein paar Rückfragen</h1><p class="lead">Beantworte, was du gerade weißt. Alles darf leer bleiben, ich frage später nach, wenn es wichtig wird.</p>
+        ${qs.map((q) => `<div class="card" style="display:grid;gap:10px"><div>${esc(q.text)}</div>${field(q)}</div>`).join("")}`;
     },
+    () => `<h1>Was beschäftigt dich gerade?</h1><p class="lead">Erzähl es mir in deinen Worten, ganz egal wie groß oder klein. Daraus mache ich ab Donnerstag mit dir einen Plan.</p>
+      <textarea id="ob-anliegen" rows="5" placeholder="Zum Beispiel: Ich schiebe seit Wochen Post vor mir her …">${esc(st.anliegen)}</textarea>`,
     () => `<h1>Wie viel darf ich tun?</h1><p class="lead">Ohne dein Ja passiert nie etwas nach außen. Das hier legt nur fest, wie viel ich vorbereite.</p>
       ${[["versteht", "Verstehen", "Ich lese mit, erkläre Post in einfachen Worten und erinnere an Fristen."],
          ["organisiert", "Organisieren", "Zusätzlich lege ich ab, trage Termine ein und schlage Antworten vor."],
@@ -90,15 +97,17 @@ async function onboarding() {
     const a = $app.querySelector('input[name="anrede"]:checked'); if (a) st.anrede = a.value;
     const t = $app.querySelector('input[name="tier"]:checked'); if (t) st.tier = t.value;
     const r = $app.querySelector('input[name="ruhe"]:checked'); if (r) st.ruhe = r.value;
-    $app.querySelectorAll("[data-sug]").forEach((el) => el.checked ? st.suggestions.add(el.dataset.sug) : st.suggestions.delete(el.dataset.sug));
+    const an = document.getElementById("ob-anliegen"); if (an) st.anliegen = an.value;
+    $app.querySelectorAll("[data-q]").forEach((el) => { if (el.type !== "radio" || el.checked) st.antworten[el.dataset.q] = el.value; });
   };
   const render = () => {
-    // Beim ersten Besuch von Schritt 3 sind alle Vorschläge vorausgewählt
-    if (i === 2) for (const x of all) if (st.situations.has(x.id)) for (const sg of x.suggestions) if (!st.touched?.has(`${x.id}:${sg.id}`)) { st.suggestions.add(`${x.id}:${sg.id}`); (st.touched ??= new Set()).add(`${x.id}:${sg.id}`); }
     $app.innerHTML = `<div class="onboarding"><div class="steps">${steps.map((_, k) => `<span class="${k <= i ? "on" : ""}"></span>`).join("")}</div>${steps[i]()}
       <div class="err" id="oberr"></div>
       <div class="actions">${i > 0 ? `<button id="obback">Zurück</button>` : ""}<button class="primary" id="obnext">${i === steps.length - 1 ? "Fertig" : "Weiter"}</button></div></div>`;
     $app.querySelectorAll("[data-sit]").forEach((el) => el.onclick = () => { const id = el.dataset.sit; st.situations.has(id) ? st.situations.delete(id) : st.situations.add(id); el.classList.toggle("on"); });
+    const of = document.getElementById("ob-ownform");
+    if (of) of.onsubmit = (e) => { e.preventDefault(); const v = document.getElementById("ob-owninput").value.trim(); if (v.length >= 2 && !st.eigene.includes(v)) st.eigene.push(v); save(); render(); };
+    $app.querySelectorAll("[data-own]").forEach((el) => el.onclick = () => { st.eigene = st.eigene.filter((x) => x !== el.dataset.own); save(); render(); });
     $app.querySelectorAll('input[name="tier"]').forEach((el) => el.onchange = () => { $app.querySelectorAll(".option").forEach((o) => o.classList.toggle("on", o.contains(el) && el.checked)); });
     const back = document.getElementById("obback"); if (back) back.onclick = () => { save(); i--; render(); };
     document.getElementById("obnext").onclick = async (e) => {
@@ -106,7 +115,7 @@ async function onboarding() {
       if (i < steps.length - 1) { i++; render(); window.scrollTo(0, 0); return; }
       e.target.disabled = true;
       try {
-        await api("/api/onboarding", { method: "POST", body: { displayName: st.displayName, anrede: st.anrede, tier: st.tier, ruhe: st.ruhe, situations: [...st.situations], suggestions: [...st.suggestions] } });
+        await api("/api/onboarding", { method: "POST", body: { displayName: st.displayName, anrede: st.anrede, tier: st.tier, ruhe: st.ruhe, situations: [...st.situations], eigene: st.eigene, anliegen: st.anliegen, antworten: st.antworten } });
         me = await api("/api/me");
         start();
       } catch (err) { document.getElementById("oberr").textContent = err.message; e.target.disabled = false; }
