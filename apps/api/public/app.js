@@ -729,6 +729,7 @@ async function eingang(arg) {
         <span class="zpill ${cls}">${esc(pill)}</span></div>
       <p class="post-sum">${esc(d.readError ?? d.summary ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
       <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
+        ${ki && d.category !== "newsletter" && d.zustand !== "nicht_lesbar" && d.zustand !== "ungelesen" ? `<button class="srcchip" data-entwurf="${esc(d.id)}">Antwort entwerfen</button>` : ""}
         ${ki && d.category !== "newsletter" && (d.zustand === "nicht_lesbar" || d.summary) ? `<button class="srcchip" data-relese="${esc(d.id)}">${d.zustand === "nicht_lesbar" ? "Nochmal versuchen" : "Neu lesen"}</button>` : ""}
         ${d.category === "newsletter"
           ? `${d.unsubscribeUrl ? `<a class="srcchip" href="${esc(d.unsubscribeUrl)}" target="_blank" rel="noopener noreferrer">Abbestellen</a>` : ""}<button class="srcchip" data-cat="post" data-id="${esc(d.id)}">Doch wichtig</button>`
@@ -760,6 +761,7 @@ async function eingang(arg) {
     try { await api(`/api/documents/${el.dataset.id}`, { method: "PATCH", body: { category: el.dataset.cat, merken: true } }); haptic(); eingang(); }
     catch (err) { alert(err.message); el.disabled = false; }
   });
+  $app.querySelectorAll("[data-entwurf]").forEach((el) => el.onclick = () => { haptic(); entwurf(docs.find((d) => d.id === el.dataset.entwurf)); });
   $app.querySelectorAll("[data-relese]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
     try { await api(`/api/documents/${el.dataset.relese}/lesen`, { method: "POST" }); haptic(); eingang(); }
@@ -773,6 +775,50 @@ async function eingang(arg) {
   }
   wireCommon();
 }
+// ---------- Antwort entwerfen ----------
+const WUENSCHE = ["Bestätigen, dass ich es erhalten habe", "Um mehr Zeit bitten", "Ratenzahlung anfragen", "Rückfrage stellen", "Kündigen"];
+async function entwurf(d) {
+  if (!d) return go("eingang");
+  const from = (d.from ?? "").replace(/\s*<[^>]*>\s*$/, "") || "Absender";
+  const ask = () => {
+    $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+      <h1>Antwort an ${esc(from)}</h1>
+      <p class="lead small-lead">Was möchtest du erreichen? Ich schreibe einen Entwurf. Verschickt wird nichts, das machst du selbst.</p>
+      <div class="chips">${WUENSCHE.map((w) => `<button class="chip" data-w="${esc(w)}">${esc(w)}</button>`).join("")}</div>
+      <form id="wf" class="card" style="display:grid;gap:10px"><textarea name="wunsch" rows="3" maxlength="500" placeholder="Oder in deinen Worten, z. B. „Ich habe schon bezahlt, am 2. Dezember“"></textarea>
+        <button class="primary">Entwurf schreiben</button><div class="err" id="werr"></div></form>`;
+    document.getElementById("back").onclick = () => go("eingang");
+    const ta = $app.querySelector("textarea");
+    $app.querySelectorAll("[data-w]").forEach((el) => el.onclick = () => { haptic(); ta.value = el.dataset.w; ta.focus(); });
+    document.getElementById("wf").onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button");
+      btn.disabled = true; btn.textContent = "Ich schreibe …";
+      try { show(await api(`/api/documents/${d.id}/entwurf`, { method: "POST", body: { wunsch: ta.value.trim() } })); }
+      catch (err) { document.getElementById("werr").textContent = err.message; btn.disabled = false; btn.textContent = "Entwurf schreiben"; }
+    };
+  };
+  const show = (r) => {
+    chime("fertig");
+    $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button><span class="needs">Entwurf</span></div>
+      <h1>${esc(r.betreff || `Antwort an ${from}`)}</h1>
+      ${r.hinweis ? `<section class="card hint"><div class="label">Bevor du es abschickst</div><p>${esc(r.hinweis)}</p></section>` : ""}
+      <section class="card"><textarea id="dtext" class="letter" rows="14">${esc(r.text)}</textarea></section>
+      <div class="decide sticky"><button class="primary" id="copy">Text kopieren</button>
+        ${r.an ? `<a class="quiet btnlike" id="mail" href="mailto:${encodeURIComponent(r.an)}?subject=${encodeURIComponent(r.betreff ?? "")}">Als Mail öffnen</a>` : ""}
+        <button class="quiet" id="neu">Anders formulieren</button></div>`;
+    document.getElementById("back").onclick = () => go("eingang");
+    document.getElementById("neu").onclick = ask;
+    const text = () => document.getElementById("dtext").value;
+    document.getElementById("copy").onclick = async (e) => {
+      try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("dtext").select(); }
+    };
+    const m = document.getElementById("mail");
+    if (m) m.onclick = () => { m.href = `mailto:${encodeURIComponent(r.an)}?subject=${encodeURIComponent(r.betreff ?? "")}&body=${encodeURIComponent(text())}`; };
+  };
+  ask();
+}
+
 $file.onchange = async () => {
   const f = $file.files?.[0];
   if (!f) return;
@@ -790,6 +836,7 @@ async function mehr() {
   const backup = me.isAdmin ? await api("/api/backup") : null;
   const cal = await api("/api/calendar");
   const push = await api("/api/push");
+  const nutzung = await api("/api/ki-nutzung").catch(() => null);
   const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const sub = canPush ? await Promise.race([
     navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()),
@@ -805,6 +852,8 @@ async function mehr() {
         <form id="mailform" style="display:grid;gap:10px"><input name="email" type="email" placeholder="deine@icloud.com" required><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button><div class="err" id="mailerr"></div></form>
       </details>
     </div>
+    ${nutzung && nutzung.ki !== "platzhalter" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
+      <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><h3>Mitteilungen</h3>
       ${!canPush

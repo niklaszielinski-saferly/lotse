@@ -24,3 +24,11 @@ Jedes neue Dokument (Foto, PDF, Mail) bekommt den Status `wartet_auf_ki`. Ein Le
 Die KI liefert per JSON-Schema: Titel, Erklärung in einfacher Sprache, Absender, Lebensbereich, Ampel, ob es Werbung ist, und Aufgaben (Art, Titel, Fälligkeit, Betrag, wörtliche Fundstelle). `parseReading` prüft alles, bevor es gespeichert wird. Daraus entstehen Kontakt, Bereich und Fristen mit Verweis auf das Dokument.
 
 Ohne `ANTHROPIC_API_KEY` passiert nichts, die Dokumente warten. Nach drei Fehlversuchen steht das Dokument auf `fehler` und lässt sich in der App neu anstoßen (`POST /api/documents/:id/lesen`). HEIC-Fotos kann die KI nicht lesen, sie werden sofort als nicht lesbar markiert.
+
+## Gespräch, Entwürfe, Kostenbremse
+
+Das Gespräch bekommt alles, was Lotse über den Nutzer weiß: Fristen mit Betrag, Absender, Bereich und Fundstelle, gelesene Dokumente, Kontakte, Lebensbereiche und die Antworten aus dem Kennenlernen. Private Antworten sind markiert und werden nur angesprochen, wenn der Nutzer selbst davon anfängt.
+
+`POST /api/documents/:id/entwurf` schreibt einen Antwortentwurf. Was dem Nutzer wichtig ist, gibt er als `wunsch` mit. Verschickt wird nie etwas: Die App bietet Kopieren und „Als Mail öffnen“ an.
+
+Kostenbremse (`src/budget.ts`, Tabelle `ai_usage`): Tageslimits pro Person und Bereich, anpassbar über `AI_LIMIT_GESPRAECH`, `AI_LIMIT_LESEN`, `AI_LIMIT_ENTWURF` und `AI_LIMIT_KENNENLERNEN`. Ist das Limit erreicht, antwortet das Gespräch freundlich ohne KI. Das Kennenlernen nimmt dann den Fragebaum, Post wartet bis morgen, und Entwürfe gibt es erst am nächsten Tag wieder.

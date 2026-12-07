@@ -373,3 +373,8 @@ button.calm[data-fokus] { color: var(--accent-ink); border-color: var(--line); }
 .story-done { margin-top: 24px; align-self: flex-start; min-height: 56px; padding: 0 30px; border-radius: 28px; border: 0; background: #fff; color: #1F2230; font-weight: 700; font-size: 17px; }
 @keyframes rise { from { transform: translateY(18px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .story-in, .focus-timer.running { animation: none; } .focus-in { transition: none; } }
+
+/* ---------- Antwort entwerfen ---------- */
+textarea.letter { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.5; resize: vertical; min-height: 280px; }
+.card.hint { border-color: color-mix(in srgb, var(--gelb, #E0A800) 50%, var(--line)); }
+.btnlike { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; padding: 0 16px; min-height: 48px; border-radius: 14px; }

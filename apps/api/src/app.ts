@@ -9,7 +9,8 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
-import { Leser } from "./lesen.js";
+import { Leser, loadFile } from "./lesen.js";
+import { takeAi, usageToday } from "./budget.js";
 import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -570,6 +571,38 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ok: true, remembered: remember && !!row.sender_address };
     });
 
+    // Antwort entwerfen: Lotse schreibt, der Nutzer prüft und verschickt selbst. Nichts wird automatisch gesendet.
+    priv.post("/api/documents/:id/entwurf", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const wunsch = (str(req.body, "wunsch", { max: 500, optional: true }) ?? "").trim();
+      const d = await asUser(pool, req.userId!, async (c) => (await c.query(
+        `SELECT d.title, d.summary, d.received_at, d.text_content, d.storage_key, d.mime_type, d.sender_address, d.original_name, s.name AS from_name,
+                u.display_name, u.preferences
+           FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0]);
+      if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
+      if (ai.name === "platzhalter") throw new HttpError(503, "Antworten entwerfen kann ich, sobald mein KI-Schlüssel da ist.");
+      if (!(await takeAi(pool, req.userId!, "entwurf"))) throw new HttpError(429, "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
+      const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
+      let draft;
+      try {
+        draft = await ai.draft({
+          today: new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin" }),
+          displayName: d.display_name,
+          anrede: d.preferences?.anrede === "sie" ? "sie" : "du",
+          doc: { title: d.title, summary: d.summary, from: d.from_name ?? d.original_name, receivedAt: new Date(d.received_at).toISOString().slice(0, 10), text: d.text_content },
+          file,
+          wunsch,
+        });
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "Entwurf fehlgeschlagen");
+        draft = null;
+      }
+      if (!draft) throw new HttpError(502, "Der Entwurf hat gerade nicht geklappt. Versuch es bitte gleich nochmal.");
+      await logAction(req.userId!, null, "entwurf_geschrieben", { id, title: d.title }, "ok");
+      return { ...draft, an: d.sender_address ?? null };
+    });
+
     // Nochmal lesen: nach einem Fehler oder wenn die Erklärung nicht passt
     priv.post("/api/documents/:id/lesen", async (req) => {
       const { id } = req.params as { id: string };
@@ -660,26 +693,57 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       const ctx = await asUser(pool, req.userId!, async (c) => {
         await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, message]);
-        const obligations = (await c.query("SELECT * FROM obligations ORDER BY status = 'offen' DESC, due_at NULLS LAST LIMIT 100")).rows;
-        const documents = (await c.query("SELECT id, title, summary, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 50")).rows;
+        const obligations = (await c.query(
+          `SELECT o.*, a.name AS area, s.name AS from_name FROM obligations o
+             LEFT JOIN life_areas a ON a.id = o.life_area_id LEFT JOIN actors s ON s.id = o.counterparty
+            ORDER BY o.status = 'offen' DESC, o.due_at NULLS LAST LIMIT 100`)).rows;
+        const documents = (await c.query(
+          `SELECT d.id, d.title, d.summary, d.received_at, a.name AS area, s.name AS from_name, d.original_name FROM documents d
+             LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
+            WHERE d.category IS DISTINCT FROM 'newsletter' ORDER BY d.received_at DESC LIMIT 50`)).rows;
         const history = (await c.query("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 21")).rows.reverse().slice(0, -1);
-        return { obligations, documents, history };
+        const known = (await c.query("SELECT topic, answer, private FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 60")).rows;
+        const actors = (await c.query("SELECT ac.name, ac.kind, a.name AS area FROM actors ac LEFT JOIN life_areas a ON a.id = ac.life_area_id ORDER BY ac.created_at DESC LIMIT 60")).rows;
+        const areas = (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY name")).rows.map((r) => r.name as string);
+        const me = (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
+        return { obligations, documents, history, known, actors, areas, me };
       });
-      const me = await pool.query("SELECT display_name FROM users WHERE id = $1", [req.userId]);
       const now = new Date();
-      const reply = await ai.chat({
-        displayName: me.rows[0].display_name,
+      const chatCtx = {
+        displayName: ctx.me.display_name,
+        anrede: (ctx.me.preferences?.anrede === "sie" ? "sie" : "du") as "du" | "sie",
         today: now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin" }),
-        obligations: ctx.obligations.map((o) => ({ id: o.id, title: o.title, due_at: o.due_at ? new Date(o.due_at).toISOString().slice(0, 10) : null, status: o.status, urgency: urgencyFor(o.due_at ? new Date(o.due_at) : null, now, o.status) })),
-        documents: ctx.documents.map((d) => ({ id: d.id, title: d.title, summary: d.summary, received_at: new Date(d.received_at).toISOString().slice(0, 10) })),
+        obligations: ctx.obligations.map((o) => ({
+          id: o.id, title: o.title, due_at: o.due_at ? new Date(o.due_at).toISOString().slice(0, 10) : null, status: o.status,
+          urgency: urgencyFor(o.due_at ? new Date(o.due_at) : null, now, o.status), kind: o.kind,
+          amount_cents: o.amount_cents === null ? null : Number(o.amount_cents), area: o.area, from: o.from_name, excerpt: o.source_excerpt,
+        })),
+        documents: ctx.documents.map((d) => ({ id: d.id, title: d.title, summary: d.summary, received_at: new Date(d.received_at).toISOString().slice(0, 10), from: d.from_name ?? d.original_name, area: d.area })),
+        known: ctx.known.map((k) => ({ topic: k.topic, answer: k.answer, private: !!k.private })),
+        actors: ctx.actors.map((a) => ({ name: a.name, kind: a.kind, area: a.area })),
+        areas: ctx.areas,
         history: ctx.history,
         message,
-      });
+      };
+      let reply;
+      if (ai.name !== "platzhalter" && !(await takeAi(pool, req.userId!, "gespraech"))) {
+        reply = { text: "Für heute habe ich mein Gesprächslimit erreicht, damit die Kosten im Rahmen bleiben. Morgen bin ich wieder voll da. Deine Fristen und Post siehst du natürlich weiterhin.", sources: [], provider: ai.name };
+      } else {
+        try {
+          reply = await ai.chat(chatCtx);
+        } catch (err) {
+          app.log.warn({ err: (err as Error).message }, "Gespräch: KI nicht erreichbar");
+          reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };
+        }
+      }
       const saved = await asUser(pool, req.userId!, async (c) =>
         (await c.query("INSERT INTO chat_messages (user_id, role, content, sources) VALUES ($1, 'assistant', $2, $3) RETURNING id, created_at", [req.userId, reply.text, JSON.stringify(reply.sources)])).rows[0],
       );
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider };
     });
+
+    priv.get("/api/ki-nutzung", async (req) => ({ ki: ai.name, heute: await usageToday(pool, req.userId!) }));
+
     // ---------- Postfächer ----------
     priv.get("/api/mail-accounts", async (req) => {
       const rows = await asUser(pool, req.userId!, async (c) =>
@@ -855,6 +919,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     async function askAi(userId: string, modus: AskContext["modus"], thema: string | null, schritt: number, last: AskContext["last"]): Promise<AskTurn | null> {
       if (ai.name !== "claude") return null;
+      // Über dem Tageslimit übernimmt der Fragebaum, das Gespräch geht trotzdem weiter
+      if (!(await takeAi(pool, userId, "kennenlernen"))) return null;
       const data = await asUser(pool, userId, async (c) => ({
         me: (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [userId])).rows[0],
         known: (await c.query("SELECT topic, question, answer FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 40")).rows,

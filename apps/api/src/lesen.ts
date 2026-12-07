@@ -4,9 +4,20 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
+import { takeAi } from "./budget.js";
 
 const MAX_ATTEMPTS = 3;
 const READABLE = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+
+/** Lädt und entschlüsselt eine Datei für die KI. null, wenn das Format nicht lesbar ist oder die Datei fehlt. */
+export function loadFile(filesDir: string, userId: string, storageKey: string, mime: string): ReadInput["file"] {
+  if (!READABLE.has(mime)) return null;
+  try {
+    return { mime: mime as NonNullable<ReadInput["file"]>["mime"], data: decryptFile(fs.readFileSync(path.join(filesDir, storageKey)), userId) };
+  } catch {
+    return null;
+  }
+}
 
 export interface ReadResult { gelesen: number; fehler: number }
 
@@ -56,10 +67,8 @@ async function readOne(
       await fail(pool, u.id, d.id, d.read_attempts, "Dieses Format kann ich noch nicht lesen. Ein Foto als JPG oder ein PDF klappt.", true);
       return false;
     }
-    try {
-      const blob = fs.readFileSync(path.join(filesDir, d.storage_key));
-      file = { mime: d.mime_type, data: decryptFile(blob, u.id) };
-    } catch {
+    file = loadFile(filesDir, u.id, d.storage_key, d.mime_type);
+    if (!file) {
       await fail(pool, u.id, d.id, d.read_attempts, "Die Datei ließ sich nicht öffnen.", true);
       return false;
     }
@@ -67,6 +76,9 @@ async function readOne(
     await fail(pool, u.id, d.id, d.read_attempts, "Das Dokument ist leer.", true);
     return false;
   }
+
+  // Kostenbremse: über dem Tageslimit wartet das Dokument einfach bis morgen
+  if (!(await takeAi(pool, u.id, "lesen", now))) return false;
 
   const known = await asUser(pool, u.id, async (c) => ({
     areas: (await c.query("SELECT name FROM life_areas WHERE state IN ('aktiv','vorgeschlagen') ORDER BY name")).rows.map((r) => r.name as string),
