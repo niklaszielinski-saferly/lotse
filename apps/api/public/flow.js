@@ -150,3 +150,26 @@ export class Chat {
     });
   }
 }
+
+// Sanfte Töne: kurz, leise, ohne Dateien (Web Audio). Abschaltbar in den Einstellungen.
+let audioCtx = null;
+export const sound = { on: true };
+export function chime(kind = "erledigt") {
+  if (!sound.on) return;
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const notes = kind === "erledigt" ? [659.25, 987.77] : kind === "fertig" ? [523.25, 659.25, 783.99] : [880];
+    const t0 = audioCtx.currentTime;
+    notes.forEach((f, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      const t = t0 + i * 0.11;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(kind === "tick" ? 0.03 : 0.07, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t); o.stop(t + 1);
+    });
+  } catch { /* ohne Ton geht es auch */ }
+}

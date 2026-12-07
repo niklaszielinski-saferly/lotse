@@ -1,5 +1,5 @@
 // Lotse Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
-import { Chat, haptic } from "/flow.js";
+import { Chat, haptic, chime, sound } from "/flow.js";
 import { Netz } from "/netz.js";
 const $app = document.getElementById("app");
 const $tabs = document.getElementById("tabs");
@@ -40,6 +40,7 @@ const areaChip = (name) => { if (!name) return ""; const [bg, fg] = areaColor(na
  */
 function reward(title, sub = "", { undo, after } = {}) {
   haptic("stark");
+  chime("erledigt");
   document.querySelector(".reward")?.remove();
   const el = document.createElement("div");
   el.className = "reward";
@@ -58,6 +59,121 @@ function reward(title, sub = "", { undo, after } = {}) {
   el.querySelector("[data-ok]").focus();
   const u = el.querySelector("[data-undo]");
   if (u) u.onclick = async () => { clearInterval(tick); haptic(); try { await undo(); } finally { close(); } };
+}
+
+/** Zahl am App-Symbol: was heute dich braucht (iPhone ab iOS 16.4 auf dem Home-Bildschirm, Android, Desktop). */
+function badge(n) {
+  try { if (n > 0) navigator.setAppBadge?.(n); else navigator.clearAppBadge?.(); } catch { /* nicht überall verfügbar */ }
+}
+
+// ---------- Fokusmodus: eine Sache nach der anderen ----------
+async function fokus() {
+  const items = (await api("/api/obligations?status=offen"))
+    .sort((a, b) => ({ rot: 0, gelb: 1, gruen: 2 }[a.urgency] - { rot: 0, gelb: 1, gruen: 2 }[b.urgency]) || ((a.dueAt ? +new Date(a.dueAt) : 9e15) - (b.dueAt ? +new Date(b.dueAt) : 9e15)));
+  haptic();
+  const el = document.createElement("div");
+  el.className = "focus";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "Fokusmodus");
+  document.body.appendChild(el);
+  let i = 0, done = 0, timer = null, mins = 15, left = 0, total = 0;
+  const close = () => { clearInterval(timer); el.classList.add("out"); setTimeout(() => el.remove(), 220); go(location.hash.slice(1) || "jetzt"); };
+  const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const ring = () => {
+    const p = total ? left / total : 1;
+    return `<svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="ring-bg"/><circle cx="60" cy="60" r="52" class="ring-fg" style="stroke-dashoffset:${(1 - p) * 326.7}"/></svg>`;
+  };
+  const render = () => {
+    const o = items[i];
+    if (!o) {
+      clearInterval(timer);
+      chime("fertig"); haptic("stark");
+      el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+        <p class="reward-title">${done ? `${done} ${done === 1 ? "Sache" : "Sachen"} geschafft.` : "Alles durchgesehen."}</p>
+        <p class="reward-sub">${done ? "Gönn dir eine Pause. Der Rest wartet in Ruhe." : "Nichts davon musste jetzt sein. Auch gut."}</p>
+        <button class="primary big" data-x>Fertig</button></div>`;
+      el.querySelector("[data-x]").onclick = close;
+      return;
+    }
+    const [bg, fg] = areaColor(o.lifeArea);
+    el.innerHTML = `<div class="focus-top"><span>Fokus · ${i + 1} von ${items.length}</span><button class="ghost light" data-x aria-label="Fokus beenden">Beenden</button></div>
+      <div class="focus-in">
+        <div class="focus-timer ${timer ? "running" : ""}">${ring()}<div class="focus-time">${timer ? fmt(left) : `${mins} min`}</div></div>
+        ${o.lifeArea ? `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(o.lifeArea)}</span>` : ""}
+        <h2 class="focus-title">${esc(o.title)}</h2>
+        <p class="reward-sub">${esc(o.dueLabel ?? "Ohne Datum")}${o.sourceExcerpt ? ` · ${esc(o.sourceExcerpt)}` : ""}</p>
+        ${timer ? "" : `<div class="mins" role="radiogroup" aria-label="Zeit">${[5, 15, 25].map((m) => `<button role="radio" aria-checked="${m === mins}" class="filter ${m === mins ? "on" : ""}" data-m="${m}">${m} min</button>`).join("")}</div>`}
+        <div class="focus-actions">
+          ${timer ? "" : `<button class="primary big" data-start>Los geht's</button>`}
+          <button class="${timer ? "primary big" : ""}" data-done>Erledigt</button>
+          <button class="ghost light" data-skip>Später</button>
+        </div>
+        ${o.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(o.sourceDocumentId)}">Brief ansehen</button>` : ""}
+      </div>`;
+    el.querySelector("[data-x]").onclick = close;
+    el.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => { haptic(); mins = +b.dataset.m; render(); });
+    const st = el.querySelector("[data-start]");
+    if (st) st.onclick = () => {
+      haptic(); chime("tick");
+      total = left = mins * 60;
+      timer = setInterval(() => {
+        left--;
+        const t = el.querySelector(".focus-time"); if (t) t.textContent = fmt(Math.max(0, left));
+        const fgc = el.querySelector(".ring-fg"); if (fgc) fgc.style.strokeDashoffset = (1 - left / total) * 326.7;
+        if (left <= 0) { clearInterval(timer); timer = null; chime("fertig"); haptic("stark"); const tt = el.querySelector(".focus-time"); if (tt) tt.textContent = "Zeit ist um"; }
+      }, 1000);
+      render();
+    };
+    el.querySelector("[data-done]").onclick = async () => {
+      try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (e) { return alert(e.message); }
+      clearInterval(timer); timer = null; done++; chime("erledigt"); haptic("stark");
+      el.querySelector(".focus-in").classList.add("swipe");
+      setTimeout(() => { i++; render(); }, 380);
+    };
+    el.querySelector("[data-skip]").onclick = () => { clearInterval(timer); timer = null; haptic(); i++; render(); };
+    const doc = el.querySelector("[data-doc]"); if (doc) doc.onclick = () => window.open(`/api/documents/${doc.dataset.doc}/file`, "_blank");
+  };
+  render();
+}
+
+// ---------- Wochenrückblick zum Durchtippen ----------
+async function rueckblick() {
+  const r = await api("/api/rueckblick");
+  const name = me?.displayName ? `, ${me.displayName}` : "";
+  const slides = [
+    { cls: "s1", big: "Deine Woche", text: `Schön, dass du da bist${name}. Lass uns kurz zurückschauen.` },
+    { cls: "s2", big: String(r.erledigt), text: r.erledigt ? `${r.erledigt === 1 ? "Sache" : "Sachen"} erledigt.${r.beispiele.length ? ` Zum Beispiel: ${r.beispiele.slice(0, 2).join(", ")}.` : ""}` : "Diese Woche war ruhig. Auch das zählt." },
+    { cls: "s3", big: String(r.fristenGehalten), text: r.fristenGehalten ? `${r.fristenGehalten === 1 ? "Frist" : "Fristen"} rechtzeitig gehalten. Keine Mahnung, kein Stress.` : "Keine Frist ist dir durchgerutscht." },
+    { cls: "s4", big: String(r.aussortiert), text: `Newsletter und Werbung hab ich aussortiert.${r.post ? ` Dazu ${r.post} ${r.post === 1 ? "Brief" : "Briefe"} abgelegt.` : ""}` },
+    ...(r.neuesWissen || r.neueKontakte ? [{ cls: "s5", big: String(r.neuesWissen + r.neueKontakte), text: `neue Punkte in deinem Netz. Ich kenne dich jetzt ein bisschen besser.` }] : []),
+    ...(r.topBereich ? [{ cls: "s6", big: r.topBereich, text: "war diese Woche dein fleißigster Bereich." }] : []),
+    { cls: "s7", big: r.naechsteWoche.length ? "Die nächsten Tage" : "Freie Bahn", text: r.naechsteWoche.length ? "" : "Nichts Festes steht an. Ich passe trotzdem auf.", list: r.naechsteWoche },
+  ];
+  const el = document.createElement("div");
+  el.className = "story";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "Wochenrückblick");
+  document.body.appendChild(el);
+  let k = 0;
+  const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 220); };
+  const show = () => {
+    const s = slides[k];
+    el.className = `story ${s.cls}`;
+    el.innerHTML = `<div class="bars">${slides.map((_, j) => `<i class="${j < k ? "full" : j === k ? "now" : ""}"></i>`).join("")}</div>
+      <button class="story-x" aria-label="Schließen">✕</button>
+      <div class="story-in"><p class="story-big">${esc(s.big)}</p>${s.text ? `<p class="story-text">${esc(s.text)}</p>` : ""}
+        ${s.list?.length ? `<div class="story-list">${s.list.map((x) => `<div><b>${esc(new Date(x.dueAt).toLocaleDateString("de-DE", { weekday: "short", day: "numeric" }).replace(".,", ""))}</b> ${esc(x.title)}</div>`).join("")}</div>` : ""}
+        ${k === slides.length - 1 ? `<button class="story-done">Schöne Woche</button>` : `<p class="story-hint">Tippen für weiter</p>`}</div>`;
+    el.querySelector(".story-x").onclick = (e) => { e.stopPropagation(); close(); };
+    const d = el.querySelector(".story-done"); if (d) d.onclick = (e) => { e.stopPropagation(); chime("fertig"); haptic("stark"); close(); };
+    haptic();
+  };
+  el.onclick = (e) => {
+    const back = e.clientX < window.innerWidth * 0.3;
+    if (back) { if (k > 0) { k--; show(); } return; }
+    if (k < slides.length - 1) { k++; chime("tick"); show(); }
+  };
+  show();
 }
 const kiNote = (ki) => ki === "platzhalter"
   ? `<div class="card note">Mir fehlt noch der KI-Schlüssel. Ab Donnerstag lese ich deine Post und antworte richtig. Bis dahin kann ich ablegen und erinnern.</div>` : "";
@@ -306,8 +422,13 @@ $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) {
 
 async function start() {
   try { me = await api("/api/me"); } catch { return; }
+  sound.on = me.preferences?.toene !== false;
   if (!me.preferences?.onboarded) return onboarding();
   $tabs.hidden = false;
+  // Schnellaktionen vom App-Symbol
+  const h = location.hash.slice(1);
+  if (h === "sprechen") { pendingVoice = true; location.hash = "gespraech"; }
+  if (h === "fokus") { location.hash = "jetzt"; setTimeout(() => fokus(), 300); }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(location.hash.slice(1) || "jetzt");
 }
@@ -345,12 +466,14 @@ async function jetzt() {
   const done = b.erledigt.length ? `<h2 class="plain">Schon für dich erledigt</h2><div class="card list donelist">${b.erledigt.map((e) =>
       `<div class="item"><span class="dot" aria-hidden="true"></span><div class="grow">${esc(e.text)}</div><span class="muted">${esc(new Date(e.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>` : "";
   const w = b.woche;
+  badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Jetzt")}
     <div class="hero"><div class="orb breathe"></div><div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich melde mich nur, wenn etwas brennt." : b.headline)}</p></div></div>
     <div class="tiles"><button class="tile t-heute" data-go="zeit"><b>${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b>${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b>${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
-    ${kiNote(b.ki)}${freigabe}${next}${done}
-    <section class="card weekcard"><div class="row spread"><b>Deine Woche mit Lotse</b><span>letzte 7 Tage</span></div>
+    ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Ein Minute, nur Schönes.</span></span></button>` : ""}
+    ${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Lotse</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b>${w.erledigt}</b><span>erledigt</span></div><div><b>${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b>${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
@@ -399,6 +522,8 @@ function wireCommon() {
   });
   $app.querySelectorAll("[data-fja],[data-fnein]").forEach((el) => el.onclick = () => decide(el.dataset.fja ?? el.dataset.fnein, el.dataset.fja ? "ja" : "nein"));
   $app.querySelectorAll("[data-fopen]").forEach((el) => el.onclick = () => freigabe(el.dataset.fopen));
+  $app.querySelectorAll("[data-fokus]").forEach((el) => el.onclick = () => fokus());
+  $app.querySelectorAll("[data-rueck]").forEach((el) => el.onclick = () => rueckblick());
   $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"));
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
 }
@@ -557,7 +682,8 @@ async function zeit() {
       <button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="${esc(o.title)} erledigt"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`; };
   const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
   const next = items.find((o) => o.dueAt && o.urgency === "rot") ?? items.find((o) => o.dueAt);
-  $app.innerHTML = `${top("Zeit", `<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
+  badge(b.zahlen.heute);
+  $app.innerHTML = `${top("Zeit", `${items.length > 1 ? `<button class="calm" data-fokus aria-label="Fokusmodus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus</button>` : ""}<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
     <div class="strip">${strip}</div>
     ${ruhig ? `<section class="card calmcard"><b>Ruhemodus ist an.</b><p>Ich halte alles fest und melde mich nur, wenn etwas brennt. Nichts läuft dir weg${next ? `: Das Nächste ist ${esc(next.title)}, ${esc((next.dueLabel ?? "").toLowerCase())}.` : "."}</p><button id="calmshow" class="ghost">Trotzdem alles zeigen</button></section>` : ""}
     <div id="zeitlist" ${ruhig ? "hidden" : ""}>
@@ -681,6 +807,7 @@ async function mehr() {
       <div class="row">${cal.active ? `<button id="calnew">Neuer Link</button><button id="caloff">Beenden</button>` : `<button class="primary" id="calnew">Kalender verbinden</button>`}</div>
       <div id="calbox"></div></div>
     ${backup ? backupCard(backup) : ""}
+    <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
     <div class="card"><button id="logout">Abmelden</button></div>`;
@@ -704,6 +831,7 @@ async function mehr() {
   wireBackup();
   wirePush(push, sub);
   document.getElementById("relife").onclick = onboarding;
+  document.getElementById("toene").onchange = async (e) => { sound.on = e.target.checked; await api("/api/vorlieben", { method: "PATCH", body: { toene: sound.on } }); if (sound.on) chime("erledigt"); };
   const cn = document.getElementById("calnew");
   cn.onclick = async () => {
     if (cal.active && !confirm("Neuer Link? Der alte Kalender-Abo-Link funktioniert dann nicht mehr.")) return;
