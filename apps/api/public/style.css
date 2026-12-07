@@ -62,3 +62,6 @@ nav#tabs button.on svg { stroke: var(--gelb); }
 a.button { display: inline-block; text-decoration: none; }
 code.secret { display: block; padding: 12px; border-radius: 12px; background: var(--line); word-break: break-all; font-size: 16px; letter-spacing: .03em; user-select: all; }
 #bkbox code { word-break: break-all; }
+.item.stack { display: block; }
+.row.small { margin-top: 10px; flex-wrap: wrap; gap: 8px; }
+.row.small button, .row.small a.button { padding: 8px 14px; font-size: 15px; }

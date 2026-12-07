@@ -13,7 +13,7 @@ import { totpCode, decryptFile } from "../src/security.js";
 import { openBackup, restoreBackup } from "../src/backup.js";
 import { urgencyFor } from "../src/ampel.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
-import { syncAll } from "../src/mail.js";
+import { syncAll, classifyMail } from "../src/mail.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -326,4 +326,59 @@ test("Backup: nur für den Betreiber, verschlüsselt, vollständig wiederherstel
     await admin.query(`DROP DATABASE IF EXISTS ${target} WITH (FORCE)`);
     await admin.end();
   }
+});
+
+test("Newsletter-Erkennung nur nach Kopfzeilen", () => {
+  const nl = classifyMail({ from: "Zalando <news@zalando.de>", subject: "Nur heute: 20 % auf alles", headers: { "list-unsubscribe": "<mailto:u@z.de>, <https://z.de/abmelden?x=1>" } });
+  assert.deepEqual(nl, { category: "newsletter", senderAddress: "news@zalando.de", unsubscribeUrl: "https://z.de/abmelden?x=1" });
+  assert.equal(classifyMail({ from: "x@y.de", subject: "Hallo", headers: { precedence: "bulk" } }).category, "newsletter");
+  // Rechnungen über Verteiler bleiben Post
+  assert.equal(classifyMail({ from: "Telekom <rechnung@telekom.de>", subject: "Ihre Rechnung Dezember", headers: { "list-unsubscribe": "<https://t.de/u>" } }).category, "post");
+  // Ohne Verteiler-Kopfzeilen ist es persönliche Post
+  assert.equal(classifyMail({ from: "Mama <mama@web.de>", subject: "Weihnachten", headers: {} }).category, "post");
+  assert.equal(classifyMail({ from: "Mama <mama@web.de>", subject: "x" }).unsubscribeUrl, null);
+});
+
+test("Eingang: Newsletter aussortiert, umsortieren merkt sich den Absender, Mails ansehen", async () => {
+  const c = await register("jana@test.de");
+  fakeMail.uidValidity = 99;
+  fakeMail.mails = [
+    { uid: 1, messageId: "<n1@x>", from: "Shop <news@shop.de>", subject: "Black Week", date: new Date("2026-12-01"), text: "Angebote <b>", headers: { "list-unsubscribe": "<https://shop.de/abmelden>" } },
+    { uid: 2, messageId: "<p1@x>", from: "Vermieterin <v@web.de>", subject: "Schlüsselübergabe", date: new Date("2026-12-02"), text: "Hallo Jana", headers: {} },
+  ];
+  const acc = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "jana@icloud.com", appPassword: "abcd-efgh-ijkl-mnop" } });
+  assert.equal(acc.statusCode, 201, acc.body);
+  await app.inject({ method: "POST", url: `/api/mail-accounts/${acc.json().id}/sync`, headers: { ...H, cookie: c } });
+
+  const inbox = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json();
+  assert.deepEqual(inbox.map((d: { title: string }) => d.title), ["Schlüsselübergabe"]);
+  assert.equal(inbox[0].status, "wartet_auf_ki");
+  const news = (await app.inject({ method: "GET", url: "/api/documents?kategorie=newsletter", headers: { cookie: c } })).json();
+  assert.equal(news.length, 1);
+  assert.equal(news[0].status, "verarbeitet"); // braucht keine KI
+  assert.equal(news[0].unsubscribeUrl, "https://shop.de/abmelden");
+  assert.equal((await app.inject({ method: "GET", url: "/api/documents/newsletter-count", headers: { cookie: c } })).json().count, 1);
+
+  // Mail ansehen: reiner Text, nie HTML
+  const view = await app.inject({ method: "GET", url: `/api/documents/${news[0].id}/file`, headers: { cookie: c } });
+  assert.equal(view.statusCode, 200);
+  assert.match(String(view.headers["content-type"]), /^text\/plain/);
+  assert.equal(view.headers["x-content-type-options"], "nosniff");
+
+  // Fremde dürfen nicht umsortieren
+  const other = await register("kai@test.de");
+  assert.equal((await app.inject({ method: "PATCH", url: `/api/documents/${news[0].id}`, headers: { ...H, cookie: other }, payload: { category: "post" } })).statusCode, 404);
+
+  // Doch wichtig: zurück in den Eingang und Absender merken
+  const back = await app.inject({ method: "PATCH", url: `/api/documents/${news[0].id}`, headers: { ...H, cookie: c }, payload: { category: "post", merken: true } });
+  assert.equal(back.json().remembered, true);
+  const after = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json();
+  assert.equal(after.find((d: { id: string }) => d.id === news[0].id).status, "wartet_auf_ki");
+
+  // Nächste Mail vom selben Absender landet direkt im Eingang
+  fakeMail.mails.push({ uid: 3, messageId: "<n2@x>", from: "Shop <NEWS@shop.de>", subject: "Cyber Monday", date: new Date(), text: "...", headers: { "list-unsubscribe": "<https://shop.de/abmelden>" } });
+  await syncAll(pool, fakeMail);
+  const titles = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json().map((d: { title: string }) => d.title);
+  assert.ok(titles.includes("Cyber Monday"));
+  assert.equal((await app.inject({ method: "GET", url: "/api/documents/newsletter-count", headers: { cookie: c } })).json().count, 0);
 });

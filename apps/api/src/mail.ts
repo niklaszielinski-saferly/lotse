@@ -18,6 +18,8 @@ export interface FetchedMail {
   subject: string | null;
   date: Date;
   text: string;
+  /** Ausgewählte Kopfzeilen in Kleinbuchstaben, z. B. list-unsubscribe, list-id, precedence, auto-submitted */
+  headers?: Record<string, string>;
 }
 
 export interface MailFetcher {
@@ -26,6 +28,30 @@ export interface MailFetcher {
   /** Holt neue Mails aus dem Posteingang. Beim ersten Mal nur die letzten `firstSyncDays` Tage. */
   fetchNew(creds: MailCredentials, state: { uidValidity: number | null; lastUid: number }, opts: { firstSyncDays: number; max: number }):
     Promise<{ uidValidity: number; mails: FetchedMail[] }>;
+}
+
+const KEEP_HEADERS = ["list-unsubscribe", "list-id", "precedence", "auto-submitted", "x-campaign", "x-mailchimp-campaign", "feedback-id", "x-csa-complaints"];
+
+export interface MailVerdict {
+  category: "post" | "newsletter";
+  senderAddress: string | null;
+  unsubscribeUrl: string | null;
+}
+
+/**
+ * Sortiert eine Mail ohne KI, nur nach Kopfzeilen und Absender.
+ * Newsletter: Verteiler-Kopfzeilen (List-Unsubscribe, List-Id, Precedence bulk/list) oder Kampagnen-Kennungen.
+ * Rechnungen und Bescheide verschicken Firmen manchmal auch über Verteiler, deshalb gewinnen klare Signale im Betreff.
+ */
+export function classifyMail(m: Pick<FetchedMail, "from" | "subject" | "headers">): MailVerdict {
+  const h = m.headers ?? {};
+  const senderAddress = /<([^>]+)>/.exec(m.from ?? "")?.[1]?.toLowerCase() ?? (/\S+@\S+/.exec(m.from ?? "")?.[0]?.toLowerCase() ?? null);
+  const unsub = h["list-unsubscribe"] ?? "";
+  const unsubscribeUrl = /<(https:\/\/[^>\s]+)>/i.exec(unsub)?.[1] ?? null;
+  const bulk = !!unsub || !!h["list-id"] || /^(bulk|list|junk)$/i.test((h["precedence"] ?? "").trim())
+    || !!h["x-campaign"] || !!h["x-mailchimp-campaign"] || !!h["x-csa-complaints"];
+  const important = /rechnung|mahnung|zahlungserinnerung|bescheid|frist|kündigung|vertrag|beitrag|steuer|termin|bestätigung|lastschrift|kontoauszug|invoice|payment/i.test(m.subject ?? "");
+  return { category: bulk && !important ? "newsletter" : "post", senderAddress, unsubscribeUrl };
 }
 
 export const ICLOUD = { host: "imap.mail.me.com", port: 993 };
@@ -78,6 +104,11 @@ export class ImapFetcher implements MailFetcher {
             subject: parsed.subject ?? null,
             date: parsed.date ?? new Date(),
             text: text.slice(0, MAX_TEXT),
+            headers: Object.fromEntries(
+              parsed.headerLines
+                .filter((l) => KEEP_HEADERS.includes(l.key))
+                .map((l) => [l.key, l.line.slice(l.line.indexOf(":") + 1).replace(/\s+/g, " ").trim()]),
+            ),
           });
         }
       }
@@ -111,13 +142,21 @@ export async function syncAccount(pool: pg.Pool, userId: string, accountId: stri
     let added = 0;
     await asUser(pool, userId, async (c) => {
       let lastUid = reset ? 0 : Number(acc.last_uid);
+      const rules = new Map<string, string>(
+        (await c.query("SELECT sender_address, verdict FROM sender_rules")).rows.map((r) => [r.sender_address, r.verdict]),
+      );
       for (const m of mails) {
         const title = (m.subject?.trim() || "(ohne Betreff)").slice(0, 300);
+        const v = classifyMail(m);
+        const category = (v.senderAddress && rules.get(v.senderAddress)) || v.category;
+        const isNews = category === "newsletter";
         const r = await c.query(
-          `INSERT INTO documents (user_id, source, source_ref, title, text_content, received_at, status, mime_type, size_bytes, original_name)
-           VALUES ($1, 'mail', $2, $3, $4, $5, 'wartet_auf_ki', 'text/plain', $6, $7)
+          `INSERT INTO documents (user_id, source, source_ref, title, text_content, received_at, status, mime_type, size_bytes, original_name,
+                                  category, sender_address, unsubscribe_url, summary)
+           VALUES ($1, 'mail', $2, $3, $4, $5, $6, 'text/plain', $7, $8, $9, $10, $11, $12)
            ON CONFLICT (user_id, source_ref) WHERE source = 'mail' DO NOTHING`,
-          [userId, m.messageId, title, m.from ? `Von: ${m.from}\n\n${m.text}` : m.text, m.date, Buffer.byteLength(m.text), m.from],
+          [userId, m.messageId, title, m.from ? `Von: ${m.from}\n\n${m.text}` : m.text, m.date,
+            isNews ? "verarbeitet" : "wartet_auf_ki", Buffer.byteLength(m.text), m.from, category, v.senderAddress, v.unsubscribeUrl, isNews ? "Newsletter oder Werbung, automatisch aussortiert." : null],
         );
         added += r.rowCount ?? 0;
         lastUid = Math.max(lastUid, m.uid);
