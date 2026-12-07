@@ -11,6 +11,8 @@ import { buildApp } from "../src/app.js";
 import { PlaceholderProvider, parseSources } from "../src/ai.js";
 import { totpCode } from "../src/security.js";
 import { urgencyFor } from "../src/ampel.js";
+import type { MailFetcher, FetchedMail } from "../src/mail.js";
+import { syncAll } from "../src/mail.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +21,23 @@ const dbName = `lotse_test_${crypto.randomBytes(4).toString("hex")}`;
 let pool: pg.Pool;
 let app: FastifyInstance;
 let filesDir: string;
+
+/** Postfach-Attrappe: liefert Mails nach UID, merkt sich die zuletzt geprüften Zugangsdaten. */
+class FakeMail implements MailFetcher {
+  mails: FetchedMail[] = [];
+  uidValidity = 7;
+  lastCreds: { username: string; password: string } | null = null;
+  async verify(creds: { username: string; password: string }) {
+    this.lastCreds = creds;
+    if (creds.password !== "abcd-efgh-ijkl-mnop") throw new Error("auth failed");
+  }
+  async fetchNew(creds: { username: string; password: string }, state: { uidValidity: number | null; lastUid: number }) {
+    this.lastCreds = creds;
+    const from = state.uidValidity === this.uidValidity ? state.lastUid : 0;
+    return { uidValidity: this.uidValidity, mails: this.mails.filter((m) => m.uid > from) };
+  }
+}
+const fakeMail = new FakeMail();
 const H = { "x-lotse": "1" };
 
 async function migrationsDir(admin: pg.Client): Promise<string> {
@@ -52,7 +71,7 @@ before(async () => {
   assert.equal(applied.length, fs.readdirSync(sqlDir).length);
   filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-"));
   process.env.FILES_KEY = crypto.randomBytes(32).toString("hex");
-  app = await buildApp({ pool, ai: new PlaceholderProvider(), filesDir, inviteCode: "einladung-123" });
+  app = await buildApp({ pool, ai: new PlaceholderProvider(), filesDir, inviteCode: "einladung-123", mail: fakeMail });
 });
 
 after(async () => {
@@ -197,4 +216,45 @@ test("Belege aus KI-Antworten nur, wenn sie dem Nutzer gehören", () => {
   });
   assert.equal(r.text, "Die Miete ist morgen fällig.");
   assert.deepEqual(r.sources, [{ kind: "frist", id, title: "Miete" }]);
+});
+
+test("iCloud-Postfach: verbinden, Mails einmalig abholen, Passwort nur verschlüsselt", async () => {
+  const c = await register("gina@test.de");
+  const bad = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "gina@icloud.com", appPassword: "falsch" } });
+  assert.equal(bad.statusCode, 400);
+  const notIcloud = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "gina@gmail.com", appPassword: "abcd-efgh-ijkl-mnop" } });
+  assert.equal(notIcloud.statusCode, 400);
+
+  fakeMail.mails = [
+    { uid: 10, messageId: "<a@x>", from: "AOK <post@aok.de>", subject: "Ihr Beitragsbescheid", date: new Date("2026-12-01"), text: "Sehr geehrter Herr ..." },
+    { uid: 11, messageId: "<b@x>", from: "Finanzamt", subject: "Steuerbescheid 2025", date: new Date("2026-12-02"), text: "Bescheid ..." },
+  ];
+  const ok = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "Gina@iCloud.com", appPassword: " abcd-efgh-ijkl-mnop " } });
+  assert.equal(ok.statusCode, 201, ok.body);
+  const accId = ok.json().id;
+  assert.equal(fakeMail.lastCreds?.password, "abcd-efgh-ijkl-mnop");
+
+  const stored = (await pool.query("SELECT secret_enc FROM mail_accounts WHERE id = $1", [accId])).rows[0].secret_enc as Buffer;
+  assert.ok(!stored.includes(Buffer.from("abcd")));
+
+  const first = await app.inject({ method: "POST", url: `/api/mail-accounts/${accId}/sync`, headers: { ...H, cookie: c } });
+  const firstNew = first.json().neu;
+  assert.ok(firstNew === 2 || firstNew === 0, first.body); // der erste Abruf läuft evtl. schon im Hintergrund
+  const docs = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json();
+  assert.deepEqual(docs.map((d: { title: string }) => d.title).sort(), ["Ihr Beitragsbescheid", "Steuerbescheid 2025"]);
+
+  // Neue Mail kommt hinzu, alte werden nicht doppelt angelegt
+  fakeMail.mails.push({ uid: 12, messageId: "<c@x>", from: "Vermieterin", subject: "Nebenkosten", date: new Date(), text: "..." });
+  await syncAll(pool, fakeMail);
+  const again = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json();
+  assert.equal(again.length, 3);
+
+  // Ein anderer Nutzer sieht weder Postfach noch Mails
+  const other = await register("hans@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/mail-accounts", headers: { cookie: other } })).json().length, 0);
+  assert.equal((await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: other } })).json().length, 0);
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/mail-accounts/${accId}`, headers: { ...H, cookie: other } })).statusCode, 404);
+
+  const del = await app.inject({ method: "DELETE", url: `/api/mail-accounts/${accId}`, headers: { ...H, cookie: c } });
+  assert.equal(del.statusCode, 200);
 });

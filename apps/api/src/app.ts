@@ -10,6 +10,7 @@ import { asUser } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
 import type { AiProvider } from "./ai.js";
+import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -19,6 +20,7 @@ export interface AppOptions {
   secureCookies?: boolean;
   publicDir?: string;
   logger?: boolean;
+  mail?: MailFetcher;
 }
 
 const SESSION_COOKIE = "lotse_session";
@@ -416,6 +418,59 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         (await c.query("INSERT INTO chat_messages (user_id, role, content, sources) VALUES ($1, 'assistant', $2, $3) RETURNING id, created_at", [req.userId, reply.text, JSON.stringify(reply.sources)])).rows[0],
       );
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider };
+    });
+    // ---------- Postfächer ----------
+    priv.get("/api/mail-accounts", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT id, provider, email, last_sync_at, last_error, created_at FROM mail_accounts ORDER BY created_at")).rows,
+      );
+      return rows.map((a) => ({ id: a.id, provider: a.provider, email: a.email, lastSyncAt: a.last_sync_at, lastError: a.last_error }));
+    });
+
+    priv.post("/api/mail-accounts", async (req, reply) => {
+      if (!opts.mail) throw new HttpError(503, "Postfächer sind gerade nicht verfügbar.");
+      const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+      if (!/^[^@\s]+@(icloud|me|mac)\.com$/.test(email)) throw new HttpError(400, "Bitte eine iCloud-Adresse (@icloud.com, @me.com oder @mac.com) angeben.");
+      const appPassword = str(req.body, "appPassword", { max: 100 })!.replace(/\s/g, "");
+      const creds = { host: ICLOUD.host, port: ICLOUD.port, username: email, password: appPassword };
+      try {
+        await opts.mail.verify(creds);
+      } catch {
+        throw new HttpError(400, "Die Anmeldung bei iCloud hat nicht geklappt. Bitte prüfe die Adresse und das App-Passwort.");
+      }
+      const row = await asUser(pool, req.userId!, async (c) =>
+        (await c.query(
+          `INSERT INTO mail_accounts (user_id, provider, email, host, port, username, secret_enc)
+           VALUES ($1, 'icloud', $2, $3, $4, $2, $5)
+           ON CONFLICT (user_id, email) DO UPDATE SET secret_enc = EXCLUDED.secret_enc, last_error = NULL
+           RETURNING id, email`,
+          [req.userId, email, ICLOUD.host, ICLOUD.port, sealSecret(appPassword, req.userId!)],
+        )).rows[0],
+      );
+      await logAction(req.userId!, null, "postfach_verbunden", { title: `Postfach ${email} verbunden` }, "ok");
+      const fetcher = opts.mail;
+      syncAccount(pool, req.userId!, row.id, fetcher).catch((err) => app.log.warn({ err: err.message }, "Erster Abruf fehlgeschlagen"));
+      return reply.status(201).send({ id: row.id, email: row.email });
+    });
+
+    priv.post("/api/mail-accounts/:id/sync", async (req) => {
+      if (!opts.mail) throw new HttpError(503, "Postfächer sind gerade nicht verfügbar.");
+      const id = uuidParam((req.params as { id: string }).id);
+      const exists = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT 1 FROM mail_accounts WHERE id = $1", [id])).rowCount);
+      if (!exists) throw new HttpError(404, "Nicht gefunden");
+      try {
+        return { neu: await syncAccount(pool, req.userId!, id, opts.mail) };
+      } catch {
+        throw new HttpError(502, "Das Postfach war gerade nicht erreichbar. Ich versuche es später noch einmal.");
+      }
+    });
+
+    priv.delete("/api/mail-accounts/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const row = await asUser(pool, req.userId!, async (c) => (await c.query("DELETE FROM mail_accounts WHERE id = $1 RETURNING email", [id])).rows[0]);
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      await logAction(req.userId!, null, "postfach_getrennt", { title: `Postfach ${row.email} getrennt` }, "ok");
+      return { ok: true };
     });
   });
 

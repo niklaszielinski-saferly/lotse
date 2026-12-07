@@ -4,6 +4,7 @@ import { createPool } from "./db.js";
 import { migrate } from "./migrate.js";
 import { buildApp } from "./app.js";
 import { createAiProvider } from "./ai.js";
+import { ImapFetcher, syncAll } from "./mail.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pool = createPool();
@@ -11,8 +12,10 @@ const migrationsDir = process.env.MIGRATIONS_DIR ?? path.resolve(here, "../../..
 
 await migrate(pool, migrationsDir, (m) => console.log(m));
 
+const mail = new ImapFetcher();
 const app = await buildApp({
   pool,
+  mail,
   ai: createAiProvider(),
   filesDir: process.env.FILES_DIR ?? path.resolve(here, "../../../data/files"),
   inviteCode: process.env.INVITE_CODE || undefined,
@@ -23,3 +26,15 @@ const app = await buildApp({
 
 const port = Number(process.env.API_PORT ?? 4100);
 await app.listen({ port, host: "0.0.0.0" });
+
+// Postfächer alle 10 Minuten abholen, nie zwei Läufe gleichzeitig
+const SYNC_MS = Number(process.env.MAIL_SYNC_MINUTES ?? 10) * 60_000;
+let syncing = false;
+const tick = async () => {
+  if (syncing) return;
+  syncing = true;
+  try { await syncAll(pool, mail, (m) => app.log.info(m)); }
+  finally { syncing = false; }
+};
+setInterval(tick, SYNC_MS).unref();
+setTimeout(tick, 15_000).unref();

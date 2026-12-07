@@ -172,13 +172,37 @@ $file.onchange = async () => {
 // ---------- Mehr ----------
 async function mehr() {
   me = await api("/api/me");
+  const accounts = await api("/api/mail-accounts");
+  const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Mehr")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
+    <div class="card"><h3>Postfach</h3>
+      ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Lotse liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
+      <details ${accounts.length ? "" : "open"}><summary class="muted">${accounts.length ? "Weiteres Postfach verbinden" : "So geht's"}</summary>
+        <ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Lotse“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
+        <form id="mailform" style="display:grid;gap:10px"><input name="email" type="email" placeholder="deine@icloud.com" required><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button><div class="err" id="mailerr"></div></form>
+      </details>
+    </div>
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
+  document.getElementById("mailform").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Verbinde …";
+    try { await api("/api/mail-accounts", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); mehr(); }
+    catch (err) { document.getElementById("mailerr").textContent = err.message; btn.disabled = false; btn.textContent = "Verbinden"; }
+  };
+  $app.querySelectorAll("[data-sync]").forEach((el) => el.onclick = async () => {
+    el.disabled = true; el.textContent = "Hole ab …";
+    try { const r = await api(`/api/mail-accounts/${el.dataset.sync}/sync`, { method: "POST" }); el.textContent = r.neu ? `${r.neu} neu` : "Nichts Neues"; }
+    catch (err) { el.textContent = "Fehler"; alert(err.message); }
+  });
+  $app.querySelectorAll("[data-unlink]").forEach((el) => el.onclick = async () => {
+    if (!confirm("Postfach wirklich trennen? Bereits abgeholte Mails bleiben im Eingang.")) return;
+    await api(`/api/mail-accounts/${el.dataset.unlink}`, { method: "DELETE" }); mehr();
+  });
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const t = document.getElementById("totp");
   if (t) t.onclick = async () => {
