@@ -854,6 +854,7 @@ async function mehr() {
     </div>
     ${nutzung && nutzung.ki !== "platzhalter" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>KI-Schlüssel</h3><p class="muted" id="kistate">${nutzung?.ki === "claude" ? "Eingetragen. Prüf kurz, ob die KI antwortet." : "Noch kein Schlüssel eingetragen. Lotse läuft ohne KI."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><h3>Mitteilungen</h3>
       ${!canPush
@@ -906,6 +907,17 @@ async function mehr() {
   const co = document.getElementById("caloff");
   if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
+  const kc = document.getElementById("kicheck");
+  if (kc) kc.onclick = async () => {
+    kc.disabled = true; kc.textContent = "Ich klopfe an …";
+    const st = document.getElementById("kistate");
+    try {
+      const r = await api("/api/ki-check", { method: "POST" });
+      st.textContent = r.ok ? `Alles gut: ${r.detail} (${r.model ?? "Claude"}, ${r.ms} ms)` : r.detail;
+      if (r.ok) { chime("fertig"); haptic(); }
+    } catch (err) { st.textContent = err.message; }
+    kc.disabled = false; kc.textContent = "Nochmal prüfen";
+  };
   const t = document.getElementById("totp");
   if (t) t.onclick = async () => {
     const s = await api("/api/auth/totp/setup", { method: "POST" });

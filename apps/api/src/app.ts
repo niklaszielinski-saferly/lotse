@@ -100,7 +100,7 @@ function mapObligation(o: Record<string, any>, now = new Date()) {
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { pool, ai } = opts;
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024, trustProxy: true });
-  app.decorate("leser", new Leser(pool, ai, opts.filesDir, (m) => app.log.info(m)));
+  app.decorate("leser", new Leser(pool, ai, opts.filesDir, (m) => app.log.info(m), opts.push));
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD, files: 1 } });
   if (opts.publicDir && fs.existsSync(opts.publicDir)) {
@@ -743,6 +743,16 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/ki-nutzung", async (req) => ({ ki: ai.name, heute: await usageToday(pool, req.userId!) }));
+
+    // KI-Check für den Betreiber: einmal kurz anklopfen, ohne Nutzerdaten
+    priv.post("/api/ki-check", async (req) => {
+      const admin = (await pool.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
+      if (!admin) throw new HttpError(403, "Nur für den Betreiber.");
+      if (ai.name !== "platzhalter" && !(await takeAi(pool, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute ist das Limit erreicht.");
+      const started = Date.now();
+      const r = await ai.ping();
+      return { ...r, ki: ai.name, ms: Date.now() - started };
+    });
 
     // ---------- Postfächer ----------
     priv.get("/api/mail-accounts", async (req) => {
