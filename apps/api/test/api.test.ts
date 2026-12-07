@@ -767,3 +767,23 @@ test("Gespräch-Kopf, Freiheit ändern, Zustand im Eingang, breiter Überblick",
   const w1 = (await get("/api/wissen")).json();
   assert.deepEqual(w1, { dokumente: 1, fristen: 1, kontakte: 0, bereiche: 1 });
 });
+
+test("Wochenrückblick und Vorlieben", async () => {
+  const c = await register("uwe@test.de");
+  const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers: { ...H, cookie: c }, payload });
+  const id = (await post("/api/obligations", { title: "Rechnung zahlen", dueAt: new Date(Date.now() + 86400000).toISOString() })).json().id;
+  await post("/api/obligations", { title: "Arzt anrufen", dueAt: new Date(Date.now() + 2 * 86400000).toISOString() });
+  await app.inject({ method: "PATCH", url: `/api/obligations/${id}`, headers: { ...H, cookie: c }, payload: { status: "erledigt" } });
+  const r = (await app.inject({ method: "GET", url: "/api/rueckblick", headers: { cookie: c } })).json();
+  assert.equal(r.erledigt, 1);
+  assert.deepEqual(r.beispiele, ["Rechnung zahlen"]);
+  assert.equal(r.fristenGehalten, 1);
+  assert.equal(r.naechsteWoche.length, 1);
+  assert.equal(r.naechsteWoche[0].title, "Arzt anrufen");
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { boese: true } })).statusCode, 400);
+  assert.deepEqual((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { toene: false } })).json(), { toene: false });
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().preferences.toene, false);
+  // Andere sehen nichts davon
+  const other = await register("vera@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/rueckblick", headers: { cookie: other } })).json().erledigt, 0);
+});

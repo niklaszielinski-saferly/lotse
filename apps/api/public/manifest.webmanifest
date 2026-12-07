@@ -5,5 +5,22 @@
   "display": "standalone",
   "background_color": "#f4f1ec",
   "theme_color": "#f4f1ec",
-  "lang": "de"
+  "lang": "de",
+  "shortcuts": [
+    {
+      "name": "Sprechen",
+      "short_name": "Sprechen",
+      "url": "/#sprechen"
+    },
+    {
+      "name": "Fokus",
+      "short_name": "Fokus",
+      "url": "/#fokus"
+    },
+    {
+      "name": "Eingang",
+      "short_name": "Eingang",
+      "url": "/#eingang"
+    }
+  ]
 }

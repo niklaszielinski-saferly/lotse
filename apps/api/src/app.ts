@@ -424,6 +424,53 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { tier };
     });
 
+    // Wochenrückblick: was in den letzten 7 Tagen passiert ist und was nächste Woche kommt
+    priv.get("/api/rueckblick", async (req) => {
+      const d = await asUser(pool, req.userId!, async (c) => ({
+        erledigt: (await c.query(
+          `SELECT o.title, a.name AS area FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+            WHERE o.status = 'erledigt' AND o.done_at >= now() - interval '7 days' ORDER BY o.done_at DESC`,
+        )).rows,
+        gehalten: Number((await c.query(
+          "SELECT count(*) FROM obligations WHERE status = 'erledigt' AND due_at IS NOT NULL AND done_at >= now() - interval '7 days' AND done_at <= due_at + interval '1 day'",
+        )).rows[0].count),
+        post: (await c.query(
+          `SELECT count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter')::int AS post, count(*) FILTER (WHERE category = 'newsletter')::int AS news
+             FROM documents WHERE created_at >= now() - interval '7 days'`,
+        )).rows[0],
+        kontakte: Number((await c.query("SELECT count(*) FROM actors WHERE created_at >= now() - interval '7 days'")).rows[0].count),
+        wissen: Number((await c.query("SELECT count(*) FROM profile_answers WHERE answer IS NOT NULL AND created_at >= now() - interval '7 days'")).rows[0].count),
+        kommt: (await c.query(
+          `SELECT o.title, o.due_at, a.name AS area FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+            WHERE o.status = 'offen' AND o.due_at >= date_trunc('day', now()) AND o.due_at < now() + interval '8 days' ORDER BY o.due_at LIMIT 5`,
+        )).rows,
+      }));
+      const areaCount = new Map<string, number>();
+      for (const e of d.erledigt) if (e.area) areaCount.set(e.area, (areaCount.get(e.area) ?? 0) + 1);
+      const topArea = [...areaCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+      return {
+        erledigt: d.erledigt.length,
+        beispiele: d.erledigt.slice(0, 4).map((e) => e.title),
+        topBereich: topArea,
+        fristenGehalten: d.gehalten,
+        post: d.post.post,
+        aussortiert: d.post.news,
+        neueKontakte: d.kontakte,
+        neuesWissen: d.wissen,
+        naechsteWoche: d.kommt.map((k) => ({ title: k.title, dueAt: new Date(k.due_at).toISOString(), area: k.area })),
+      };
+    });
+
+    // Kleine Vorlieben (z. B. Töne an/aus)
+    priv.patch("/api/vorlieben", async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const patch: Record<string, boolean> = {};
+      for (const k of ["toene", "haptik"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      if (!Object.keys(patch).length) throw new HttpError(400, "Nichts zu ändern.");
+      await pool.query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify(patch)]);
+      return patch;
+    });
+
     priv.patch("/api/ruhe", async (req) => {
       const an = (req.body as { an?: unknown } | null)?.an;
       if (typeof an !== "boolean") throw new HttpError(400, "Feld an fehlt");
