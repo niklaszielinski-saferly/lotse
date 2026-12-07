@@ -111,7 +111,7 @@ export const CARDS: Card[] = [
   { id: "erinnerung_stil", topic: "Alltag", text: "Wie soll ich dich an Dinge erinnern?", type: "choice", options: ["Sanft", "Klar und direkt", "Mit Nachdruck"] },
 ];
 
-export interface AnswerRow { question_id: string; answer: string | null }
+export interface AnswerRow { question_id: string; answer: string | null; topic?: string }
 
 /** Fragen, die gerade dran sein dürfen: unbeantwortet, und Voraussetzung erfüllt. */
 export function availableCards(answers: AnswerRow[]): Card[] {
@@ -159,7 +159,7 @@ export function progress(answers: AnswerRow[]): { topic: string; done: number; o
   const avail = availableCards(answers);
   return TOPICS.map((t) => ({
     topic: t,
-    done: answers.filter((a) => CARDS.find((c) => c.id === a.question_id)?.topic === t).length,
+    done: answers.filter((a) => (CARDS.find((c) => c.id === a.question_id)?.topic ?? a.topic) === t).length,
     open: avail.filter((c) => c.topic === t).length,
   }));
 }
