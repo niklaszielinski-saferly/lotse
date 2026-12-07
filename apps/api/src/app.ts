@@ -7,10 +7,11 @@ import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import type pg from "pg";
 import { asUser } from "./db.js";
-import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile } from "./security.js";
+import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
 import type { AiProvider } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
+import { createBackup, newRecoveryKeys } from "./backup.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -150,7 +151,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     try {
       await client.query("BEGIN");
       const u = await client.query(
-        "INSERT INTO users (email, display_name) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING RETURNING id",
+        // Wer sich als Erstes registriert, betreibt die Instanz (Backups)
+        "INSERT INTO users (email, display_name, is_admin) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users)) ON CONFLICT (email) DO NOTHING RETURNING id",
         [email, displayName],
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
@@ -192,17 +194,52 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { ok: true };
   });
 
+
+  // ---------- Backup ----------
+  async function requireAdmin(userId: string) {
+    const r = await pool.query("SELECT is_admin FROM users WHERE id = $1", [userId]);
+    if (!r.rows[0]?.is_admin) throw new HttpError(403, "Das darf nur, wer Lotse betreibt.");
+  }
+
+  // Abruf per Kurzbefehl (Bearer-Token) oder angemeldet im Browser. Erstellt das Backup frisch und verschlüsselt.
+  const downloads: number[] = [];
+  app.get("/api/backup/download", async (req, reply) => {
+    const cfg = (await pool.query("SELECT public_key, token_hash FROM backup_config WHERE id = 1")).rows[0];
+    if (!cfg) throw new HttpError(404, "Backup ist noch nicht eingerichtet.");
+    const auth = req.headers.authorization;
+    if (auth) {
+      const m = /^Bearer\s+(\S+)$/i.exec(auth);
+      const given = Buffer.from(sha256(m?.[1] ?? ""));
+      if (!crypto.timingSafeEqual(given, Buffer.from(cfg.token_hash))) throw new HttpError(401, "Backup-Schlüssel stimmt nicht.");
+    } else {
+      await requireUser(req);
+      await requireAdmin(req.userId!);
+    }
+    const now = Date.now();
+    while (downloads.length && downloads[0] < now - 3600_000) downloads.shift();
+    if (downloads.length >= 12) throw new HttpError(429, "Zu viele Backups in kurzer Zeit. Bitte später noch einmal.");
+    downloads.push(now);
+    const blob = await createBackup(pool, opts.filesDir, fileKey().toString("hex"), cfg.public_key);
+    await pool.query("UPDATE backup_config SET last_download_at = now() WHERE id = 1");
+    const day = new Date().toISOString().slice(0, 10);
+    return reply
+      .header("content-type", "application/octet-stream")
+      .header("content-disposition", `attachment; filename="lotse-backup-${day}.lotse"`)
+      .header("cache-control", "no-store")
+      .send(blob);
+  });
+
   // ---------- Ab hier nur angemeldet ----------
   app.register(async (priv) => {
     priv.addHook("onRequest", requireUser);
 
     priv.get("/api/me", async (req) => {
       const r = await pool.query(
-        "SELECT u.email, u.display_name, u.autonomy_tier, u.preferences, c.totp_enabled FROM users u JOIN credentials c ON c.user_id = u.id WHERE u.id = $1",
+        "SELECT u.email, u.display_name, u.autonomy_tier, u.preferences, u.is_admin, c.totp_enabled FROM users u JOIN credentials c ON c.user_id = u.id WHERE u.id = $1",
         [req.userId],
       );
       const u = r.rows[0];
-      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, ki: ai.name };
+      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: ai.name };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -471,6 +508,31 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, "postfach_getrennt", { title: `Postfach ${row.email} getrennt` }, "ok");
       return { ok: true };
+    });
+
+    priv.get("/api/backup", async (req) => {
+      await requireAdmin(req.userId!);
+      const cfg = (await pool.query("SELECT created_at, last_download_at FROM backup_config WHERE id = 1")).rows[0];
+      return { configured: !!cfg, createdAt: cfg?.created_at ?? null, lastDownloadAt: cfg?.last_download_at ?? null };
+    });
+
+    // Erzeugt Wiederherstellungscode und Kurzbefehl-Schlüssel. Beides wird nur dieses eine Mal angezeigt.
+    priv.post("/api/backup/setup", async (req) => {
+      await requireAdmin(req.userId!);
+      const replace = (req.body as { replace?: unknown } | null)?.replace === true;
+      const exists = (await pool.query("SELECT 1 FROM backup_config WHERE id = 1")).rowCount;
+      if (exists && !replace) throw new HttpError(409, "Backup ist schon eingerichtet. Neu einrichten ersetzt den alten Code.");
+      const { recoveryCode, publicKey } = newRecoveryKeys();
+      const token = newToken();
+      await pool.query(
+        `INSERT INTO backup_config (id, public_key, token_hash, created_by) VALUES (1, $1, $2, $3)
+         ON CONFLICT (id) DO UPDATE SET public_key = EXCLUDED.public_key, token_hash = EXCLUDED.token_hash,
+           created_by = EXCLUDED.created_by, created_at = now(), last_download_at = NULL`,
+        [publicKey, sha256(token), req.userId],
+      );
+      await logAction(req.userId!, null, "backup_eingerichtet", { title: replace ? "Backup neu eingerichtet" : "Backup eingerichtet" }, "ok");
+      const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
+      return { recoveryCode, token, downloadUrl: `${base}/api/backup/download` };
     });
   });
 

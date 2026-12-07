@@ -28,6 +28,8 @@ Konzept und Bauplan: siehe Konzeptpapier „Jarvis als Produkt“ im Projekt.
 - Aufgaben: Fristen anlegen und erledigen, Freigabe-Karten mit Ja und Nein
 - Eingang: Briefe als Foto oder PDF, verschlüsselt gespeichert (AES-256-GCM)
 - Aktionsprotokoll: alles, was passiert, nur ergänzbar
+- Postfach: iCloud per IMAP mit App-Passwort, nur lesend, alle 10 Minuten
+- Backup: verschlüsselte Gesamtsicherung inkl. FILES_KEY, nächtlich per iOS-Kurzbefehl in iCloud Drive, Wiederherstellung per Skript (siehe [docs/backup.md](docs/backup.md))
 
 ## Entwickeln
 
