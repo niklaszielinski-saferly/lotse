@@ -77,7 +77,7 @@ export async function sendToUser(pool: pg.Pool, userId: string, message: PushMes
 }
 
 const TZ = "Europe/Berlin";
-function berlin(now: Date): { day: string; hour: number } {
+export function berlin(now: Date): { day: string; hour: number } {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(now).map((x) => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) };
 }
@@ -122,5 +122,86 @@ export async function morningRun(pool: pg.Pool, sender: PushSender, now = new Da
     if (await sendToUser(pool, u.id, msg, sender)) sent++;
   }
   if (sent) log(`Morgen-Mitteilung an ${sent} Nutzer`);
+  return sent;
+}
+
+
+/** Ruhig = Ruhemodus an oder beim Einrichten „viel Ruhe“ gewählt. */
+const RUHIG_SQL = "((u.preferences->>'ruhemodus') = 'true' OR (u.preferences->>'meldungen') = 'viel')";
+
+/** Nachts wird niemand geweckt: Mitteilungen zu neuer Post nur zwischen 7 und 21 Uhr. */
+export function isQuietHour(now: Date): boolean {
+  const { hour } = berlin(now);
+  return hour < 7 || hour >= 21;
+}
+
+/** Text für einen gerade gelesenen Brief, oder null, wenn er niemanden stören sollte. */
+export function letterMessage(
+  doc: { id: string; title: string; from: string | null; urgency: "gruen" | "gelb" | "rot" },
+  tasks: { title: string; due: string | null }[],
+  now = new Date(),
+  opts: { ruhig?: boolean } = {},
+): PushMessage | null {
+  if (!tasks.length && doc.urgency !== "rot") return null;
+  const first = [...tasks].sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"))[0];
+  const due = first?.due ? new Date(`${first.due}T12:00:00`) : null;
+  const dringend = doc.urgency === "rot" || urgencyFor(due, now) === "rot";
+  if (opts.ruhig && !dringend) return null;
+  const was = first ? `${first.title}${due ? `, ${dueLabel(due, now)!.replace(/^./, (c) => c.toLowerCase())}` : ""}` : "Bitte schau es dir an";
+  return {
+    title: dringend ? "Wichtiger Brief" : "Neuer Brief braucht dich",
+    body: `${doc.from ? `${doc.from}: ` : ""}${doc.title}. ${was}.`.slice(0, 220),
+    url: "/#eingang",
+    tag: `brief-${doc.id}`,
+  };
+}
+
+/** Schickt die Mitteilung zu einem gelesenen Brief, wenn er den Nutzer braucht. */
+export async function notifyLetter(
+  pool: pg.Pool, sender: PushSender, userId: string,
+  doc: Parameters<typeof letterMessage>[0], tasks: Parameters<typeof letterMessage>[1], now = new Date(),
+): Promise<boolean> {
+  if (isQuietHour(now)) return false; // die Morgen-Mitteilung nennt neue Post ohnehin
+  const u = (await pool.query(`SELECT ${RUHIG_SQL} AS ruhig FROM users u WHERE u.id = $1`, [userId])).rows[0];
+  const msg = letterMessage(doc, tasks, now, { ruhig: !!u?.ruhig });
+  if (!msg) return false;
+  return (await sendToUser(pool, userId, msg, sender)) > 0;
+}
+
+/** Text der Erinnerung am Vortag. */
+export function reminderMessage(titles: string[]): PushMessage | null {
+  if (!titles.length) return null;
+  return {
+    title: "Morgen fällig",
+    body: titles.length === 1 ? `${titles[0]}. Wenn du es heute noch erledigst, ist morgen frei.` : `${titles[0]} und ${titles.length - 1} weitere${titles.length > 2 ? "" : "s"}. Ein kurzer Blick reicht.`,
+    url: "/#zeit",
+    tag: "vortag",
+  };
+}
+
+/**
+ * Ab 18 Uhr (Berlin): Erinnerung an alles, was morgen fällig ist. Jede Frist nur einmal.
+ * Morgen fällig ist immer dringend, darum kommt die Erinnerung auch im Ruhemodus.
+ */
+export async function reminderRun(pool: pg.Pool, sender: PushSender, now = new Date(), log: (m: string) => void = () => {}): Promise<number> {
+  const { hour } = berlin(now);
+  if (hour < 18 || hour >= 21) return 0;
+  const tomorrow = berlin(new Date(now.getTime() + 86_400_000)).day;
+  const users = (await pool.query("SELECT DISTINCT p.user_id AS id FROM push_subscriptions p")).rows;
+  let sent = 0;
+  for (const u of users) {
+    // Erst markieren, dann senden: lieber eine Erinnerung verpassen als doppelt schicken
+    const titles = await asUser(pool, u.id, async (c) =>
+      (await c.query(
+        `UPDATE obligations SET reminded_at = now()
+          WHERE status = 'offen' AND reminded_at IS NULL AND due_at IS NOT NULL
+            AND (due_at AT TIME ZONE 'Europe/Berlin')::date = $1::date
+          RETURNING title`, [tomorrow],
+      )).rows.map((r) => r.title as string),
+    );
+    const msg = reminderMessage(titles);
+    if (msg && (await sendToUser(pool, u.id, msg, sender))) sent++;
+  }
+  if (sent) log(`Vortag-Erinnerung an ${sent} Nutzer`);
   return sent;
 }

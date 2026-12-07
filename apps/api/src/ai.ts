@@ -36,6 +36,8 @@ export interface AiProvider {
   read(doc: ReadInput): Promise<DocReading | null>;
   /** Schreibt einen Antwortentwurf auf einen Brief oder eine Mail. null = keine KI. Verschickt wird nie etwas. */
   draft(input: DraftInput): Promise<Draft | null>;
+  /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
+  ping(): Promise<{ ok: boolean; detail: string; model?: string }>;
 }
 
 export interface DraftInput {
@@ -161,6 +163,9 @@ export class PlaceholderProvider implements AiProvider {
   async draft(): Promise<Draft | null> {
     return null;
   }
+  async ping() {
+    return { ok: false, detail: "Es ist noch kein KI-Schlüssel eingetragen (ANTHROPIC_API_KEY in der .env)." };
+  }
 }
 
 const CHAT_MODEL = "claude-sonnet-5-5";
@@ -243,6 +248,26 @@ export class ClaudeProvider implements AiProvider {
     const parsed = parseReading(JSON.parse(raw));
     if (!parsed) throw new Error("Antwort beim Lesen unbrauchbar");
     return parsed;
+  }
+
+  async ping() {
+    try {
+      const r = await this.client.beta.messages.create({
+        model: CHAT_MODEL,
+        max_tokens: 16,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        messages: [{ role: "user", content: "Antworte nur mit: OK" }],
+      });
+      return { ok: true, detail: "Die KI antwortet.", model: r.model };
+    } catch (err) {
+      const e = err as { status?: number; message?: string };
+      const detail = e.status === 401 ? "Der Schlüssel wird nicht angenommen. Bitte prüfen, ob er vollständig und richtig eingetragen ist."
+        : e.status === 403 ? "Der Schlüssel hat keinen Zugriff auf dieses Modell."
+        : e.status === 429 ? "Die KI ist gerade ausgelastet oder das Guthaben ist aufgebraucht."
+        : `Die KI ist nicht erreichbar (${e.status ?? "Netzwerk"}).`;
+      return { ok: false, detail };
+    }
   }
 
   async draft(input: DraftInput): Promise<Draft | null> {
