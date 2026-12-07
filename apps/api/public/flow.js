@@ -58,6 +58,12 @@ export class Chat {
     return this.bubble(html ? text : esc(text));
   }
 
+  /** Lotse denkt nach (z. B. während die KI antwortet): Tipp-Punkte, bis die Antwort da ist. */
+  thinking(on) {
+    if (on && !this.dotsEl) this.dotsEl = this.bubble(`<span class="dots"><i></i><i></i><i></i></span>`, "lotse", "typing");
+    else if (!on && this.dotsEl) { this.dotsEl.remove(); this.dotsEl = null; }
+  }
+
   note(text) { return this.bubble(esc(text), "lotse", "note"); }
 
   clearDock() { this.dock.innerHTML = ""; }

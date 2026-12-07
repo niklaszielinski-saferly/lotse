@@ -58,7 +58,7 @@ function showAuth(mode = "login", msg = "") {
 // ---------- Onboarding als Gespräch ----------
 async function onboarding() {
   $tabs.hidden = true;
-  const { catalog, questions } = await api("/api/onboarding");
+  const { catalog, questions, ki } = await api("/api/onboarding");
   $app.innerHTML = `<div class="intro"><div class="intro-orb"><div class="orb"></div></div><div id="introchat"></div></div>`;
   const chat = new Chat(document.getElementById("introchat"));
   const again = !!me.preferences?.onboarded;
@@ -75,23 +75,26 @@ async function onboarding() {
     await chat.say("Lass uns deine Lebenslage auffrischen.");
   }
 
-  await chat.say("Was gehört gerade zu deinem Leben? Tipp alles an, was passt.");
-  const sits = catalog.flatMap((g) => g.situations);
-  const multi = await chat.ask({ type: "multi", options: sits.map((x) => ({ value: x.id, label: x.label })), value: me.preferences?.lebenslagen ?? [], addOwn: true, send: "Das passt" });
-  body.situations = multi?.values ?? [];
-  body.eigene = multi?.own ?? [];
+  // Mit KI führt Lotse das Gespräch selbst; ohne KI läuft der feste Ablauf
+  if (!(ki && await kiGespraech(chat, "intro"))) {
+    await chat.say("Was gehört gerade zu deinem Leben? Tipp alles an, was passt.");
+    const sits = catalog.flatMap((g) => g.situations);
+    const multi = await chat.ask({ type: "multi", options: sits.map((x) => ({ value: x.id, label: x.label })), value: me.preferences?.lebenslagen ?? [], addOwn: true, send: "Das passt" });
+    body.situations = multi?.values ?? [];
+    body.eigene = multi?.own ?? [];
 
-  const qs = questions.filter((q) => body.situations.includes(q.situation) && !(me.preferences?.antworten ?? {})[q.id]);
-  if (qs.length) await chat.say(qs.length > 1 ? "Ein paar kurze Rückfragen. Alles darf offen bleiben." : "Eine kurze Rückfrage.");
-  for (const q of qs) {
-    await chat.say(q.text);
-    const a = await chat.ask({ type: q.type, placeholder: q.placeholder ?? "", skip: "Weiß ich gerade nicht" });
-    if (a !== null) body.antworten[q.id] = a;
+    const qs = questions.filter((q) => body.situations.includes(q.situation) && !(me.preferences?.antworten ?? {})[q.id]);
+    if (qs.length) await chat.say(qs.length > 1 ? "Ein paar kurze Rückfragen. Alles darf offen bleiben." : "Eine kurze Rückfrage.");
+    for (const q of qs) {
+      await chat.say(q.text);
+      const a = await chat.ask({ type: q.type, placeholder: q.placeholder ?? "", skip: "Weiß ich gerade nicht" });
+      if (a !== null) body.antworten[q.id] = a;
+    }
+
+    await chat.say("Was beschäftigt dich gerade? Ganz egal, wie groß oder klein.");
+    body.anliegen = (await chat.ask({ type: "longtext", placeholder: "Erzähl einfach …", skip: "Gerade nichts" })) ?? "";
+    if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
-
-  await chat.say("Was beschäftigt dich gerade? Ganz egal, wie groß oder klein.");
-  body.anliegen = (await chat.ask({ type: "longtext", placeholder: "Erzähl einfach …", skip: "Gerade nichts" })) ?? "";
-  if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
 
   await chat.say("Wie viel darf ich für dich tun?");
   body.tier = await chat.ask({ type: "cards", options: [
@@ -112,6 +115,46 @@ async function onboarding() {
   $tabs.hidden = false;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
+}
+
+/**
+ * Ein Gespräch, das die KI führt: Sie stellt Fragen, reagiert auf Antworten und legt an, was sie erfährt.
+ * Gibt false zurück, wenn die KI gerade nicht kann (dann übernimmt der feste Ablauf).
+ */
+async function kiGespraech(chat, modus, { thema = "", onTurn, onStart } = {}) {
+  let state;
+  chat.thinking(true);
+  try { state = await api(`/api/kennenlernen?modus=${modus}${thema ? `&thema=${encodeURIComponent(thema)}` : ""}`); } catch { return false; }
+  finally { chat.thinking(false); }
+  onStart?.(state);
+  if (!state.ki || !state.card) return false;
+  let schritt = 0;
+  while (state.card && document.body.contains(chat.root)) {
+    const card = state.card;
+    await chat.say(card.text);
+    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: modus === "intro" ? "Lieber nicht" : "Überspringen" });
+    const frage = card.id.startsWith("ki-") ? { text: card.text, type: card.type, topic: card.topic, options: card.options ?? [], sig: card.sig } : undefined;
+    let r;
+    chat.thinking(true);
+    try { r = await api(`/api/kennenlernen/${card.id}`, { method: "POST", body: { ...(a === null ? { skip: true } : { answer: a }), thema, modus, schritt, frage } }); }
+    catch (err) { chat.thinking(false); await chat.say(err.message); continue; }
+    chat.thinking(false);
+    schritt++;
+    state = r;
+    const bits = [];
+    if (a !== null) {
+      if (r.effect.area) bits.push(`Neuer Bereich „${r.effect.area}“`);
+      if (r.effect.actor) bits.push(`${r.effect.actor} ist jetzt in deinem Netz`);
+      if (r.effect.task) bits.push(`Aufgabe „${r.effect.task}“ notiert`);
+      if (bits.length) haptic("stark");
+    }
+    await onTurn?.(r, a);
+    const acks = ["Gemerkt.", "Danke.", "Okay, notiert.", "Gut zu wissen.", "Alles klar."];
+    const reaction = r.reaction || (a !== null ? acks[Math.floor(Math.random() * acks.length)] : "");
+    if (reaction) await chat.say(reaction, { delay: 350 });
+    if (bits.length) await chat.say(`${bits.join(", ")}.`, { delay: 250 });
+  }
+  return true;
 }
 
 // ---------- Du: Netz und Kennenlernen ----------
@@ -136,16 +179,32 @@ async function du(thema = "") {
   await refresh();
 
   const chat = new Chat(document.getElementById("kennen"), { compact: true });
-  let state = await api(`/api/kennenlernen${thema ? `?thema=${encodeURIComponent(thema)}` : ""}`);
+  let progress = [];
+  let kiAn = !!me.ki && me.ki === "claude";
   const renderTopics = () => {
     document.getElementById("topics").innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
-      ...state.progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open ? "" : "disabled"}>${esc(p.topic)}<i style="--p:${p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
+      ...progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open || kiAn ? "" : "disabled"}>${esc(p.topic)}<i style="--p:${kiAn ? Math.min(1, p.done / 8) : p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
     document.querySelectorAll("#topics [data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
   };
-  renderTopics();
-  const acks = ["Gemerkt.", "Danke.", "Okay, notiert.", "Gut zu wissen.", "Alles klar."];
-  if (!state.card) { await chat.say(thema ? `Zu „${thema}“ habe ich gerade keine Fragen mehr.` : "Ich habe gerade keine Fragen mehr. Schau später wieder vorbei."); return; }
+  const onTurn = async (r, a) => {
+    progress = r.progress; kiAn = r.ki; renderTopics();
+    if (a !== null) { const grew = await refresh(); if (grew) haptic("leicht"); }
+  };
   await chat.say(thema ? `Lass uns über ${thema} reden.` : "Ich würde dich gern besser kennenlernen. Antworte, worauf du Lust hast.");
+  // Erst die KI, sonst der Fragebaum: beides läuft über dieselbe Schleife
+  const ran = await kiGespraech(chat, "kennenlernen", { thema, onTurn, onStart: (st) => { progress = st.progress; renderTopics(); } });
+  if (!ran) {
+    const state = await api(`/api/kennenlernen${thema ? `?thema=${encodeURIComponent(thema)}` : ""}`);
+    progress = state.progress; renderTopics();
+    if (!state.card) { await chat.say(thema ? `Zu „${thema}“ habe ich gerade keine Fragen mehr.` : "Ich habe gerade keine Fragen mehr. Schau später wieder vorbei."); return; }
+    await treeLoop(chat, state, thema, onTurn);
+  }
+  if (document.body.contains(chat.root)) await chat.say("Das war's fürs Erste. Danke dir!");
+}
+
+/** Fragebaum ohne KI (gleiches Verhalten wie bisher). */
+async function treeLoop(chat, state, thema, onTurn) {
+  const acks = ["Gemerkt.", "Danke.", "Okay, notiert.", "Gut zu wissen.", "Alles klar."];
   while (state.card && document.body.contains(chat.root)) {
     const card = state.card;
     await chat.say(card.text);
@@ -153,19 +212,17 @@ async function du(thema = "") {
     let r;
     try { r = await api(`/api/kennenlernen/${card.id}`, { method: "POST", body: a === null ? { skip: true, thema } : { answer: a, thema } }); }
     catch (err) { await chat.say(err.message); continue; }
-    state = { card: r.card, progress: r.progress };
-    renderTopics();
+    state = r;
+    await onTurn(r, a);
     if (a !== null) {
       const bits = [];
       if (r.effect.area) bits.push(`Neuer Bereich „${r.effect.area}“`);
       if (r.effect.actor) bits.push(`${r.effect.actor} ist jetzt in deinem Netz`);
       if (r.effect.task) bits.push(`Aufgabe „${r.effect.task}“ notiert`);
-      const grew = await refresh();
-      if (grew) haptic(bits.length ? "stark" : "leicht");
+      if (bits.length) haptic("stark");
       await chat.say(bits.length ? `${acks[Math.floor(Math.random() * acks.length)]} ${bits.join(", ")}.` : acks[Math.floor(Math.random() * acks.length)], { delay: 350 });
     }
   }
-  if (document.body.contains(chat.root)) await chat.say("Das war's fürs Erste. Danke dir!");
 }
 
 // ---------- Tabs ----------

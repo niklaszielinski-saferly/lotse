@@ -9,7 +9,7 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
-import type { AiProvider } from "./ai.js";
+import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
@@ -634,7 +634,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // ---------- Onboarding ----------
-    priv.get("/api/onboarding", async () => ({ catalog: CATALOG, questions: QUESTIONS, tiers: TIERS }));
+    priv.get("/api/onboarding", async () => ({ catalog: CATALOG, questions: QUESTIONS, tiers: TIERS, ki: ai.name === "claude", introMax: INTRO_MAX }));
 
     priv.post("/api/onboarding", async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
@@ -692,68 +692,143 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
 
     // ---------- Kennenlernen ----------
+    // Mit KI formuliert Lotse die Fragen selbst; ohne KI (oder wenn sie ausfällt) übernimmt der Fragebaum.
     const publicCard = (c: Card | null) => c && { id: c.id, topic: c.topic, text: c.text, type: c.type, options: c.options ?? null, placeholder: c.placeholder ?? null };
+    const kiKey = () => crypto.createHmac("sha256", fileKey()).update("lotse:ki-frage").digest();
+    const signQuestion = (userId: string, id: string, q: AskQuestion) =>
+      crypto.createHmac("sha256", kiKey()).update(JSON.stringify([userId, id, q.text, q.type, q.topic, q.options])).digest("base64url");
+    const kiCard = (userId: string, q: AskQuestion) => {
+      const id = `ki-${crypto.randomBytes(9).toString("base64url")}`;
+      return { id, topic: q.topic, text: q.text, type: q.type, options: q.options.length ? q.options : null, placeholder: q.placeholder || null, sig: signQuestion(userId, id, q) };
+    };
+    const modusOf = (v: unknown): AskContext["modus"] => (v === "intro" ? "intro" : "kennenlernen");
+
+    async function askAi(userId: string, modus: AskContext["modus"], thema: string | null, schritt: number, last: AskContext["last"]): Promise<AskTurn | null> {
+      if (ai.name !== "claude") return null;
+      const data = await asUser(pool, userId, async (c) => ({
+        me: (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [userId])).rows[0],
+        known: (await c.query("SELECT topic, question, answer FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 40")).rows,
+        areas: (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at LIMIT 30")).rows.map((r) => r.name),
+        actors: (await c.query("SELECT name FROM actors ORDER BY created_at DESC LIMIT 30")).rows.map((r) => r.name),
+      }));
+      try {
+        return await ai.ask({
+          modus, thema, schritt, last,
+          displayName: data.me?.display_name ?? null,
+          anrede: data.me?.preferences?.anrede === "sie" ? "sie" : "du",
+          today: new Date().toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+          known: data.known, areas: data.areas, actors: data.actors,
+        });
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "KI-Frage fehlgeschlagen, Fragebaum übernimmt");
+        return null;
+      }
+    }
 
     priv.get("/api/kennenlernen", async (req) => {
       const q = req.query as Record<string, string>;
-      const answers = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT question_id, answer FROM profile_answers")).rows);
-      return { card: publicCard(nextCard(answers, { topic: q.thema || undefined })), progress: progress(answers) };
+      const modus = modusOf(q.modus);
+      const thema = q.thema || null;
+      const answers = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT question_id, answer, topic FROM profile_answers")).rows);
+      const turn = await askAi(req.userId!, modus, thema, 0, null);
+      if (turn?.next) return { ki: true, card: kiCard(req.userId!, turn.next), progress: progress(answers) };
+      if (modus === "intro") return { ki: false, card: null, progress: progress(answers) };
+      return { ki: false, card: publicCard(nextCard(answers, { topic: thema ?? undefined })), progress: progress(answers) };
     });
 
     priv.post("/api/kennenlernen/:id", async (req) => {
       const id = (req.params as { id: string }).id;
-      const card = CARDS.find((c) => c.id === id);
-      if (!card) throw new HttpError(404, "Diese Frage gibt es nicht.");
-      const b = (req.body ?? {}) as { answer?: unknown; skip?: unknown; thema?: unknown };
+      const b = (req.body ?? {}) as { answer?: unknown; skip?: unknown; thema?: unknown; modus?: unknown; schritt?: unknown; frage?: Record<string, unknown> };
+      const modus = modusOf(b.modus);
+      const thema = typeof b.thema === "string" && b.thema ? b.thema.slice(0, 40) : null;
+      const schritt = Math.max(0, Math.min(50, Number.isInteger(b.schritt) ? (b.schritt as number) : 0)) + 1;
       const skip = b.skip === true;
+
+      // Die Frage: entweder eine feste Karte oder eine von der KI gestellte (vom Server signiert)
+      let card: Card | undefined = CARDS.find((c) => c.id === id);
+      if (!card && /^ki-[A-Za-z0-9_-]{12}$/.test(id)) {
+        const f = b.frage ?? {};
+        const q: AskQuestion = {
+          text: typeof f.text === "string" ? f.text : "",
+          type: (["text", "choice", "yesno", "month"].includes(f.type as string) ? f.type : "text") as AskQuestion["type"],
+          topic: typeof f.topic === "string" ? f.topic : "",
+          options: Array.isArray(f.options) ? f.options.filter((o): o is string => typeof o === "string") : [],
+          placeholder: "",
+        };
+        const sig = typeof f.sig === "string" ? f.sig : "";
+        const want = signQuestion(req.userId!, id, q);
+        if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) throw new HttpError(400, "Diese Frage kenne ich nicht.");
+        card = { id, topic: q.topic, text: q.text, type: q.type, options: q.options.length ? q.options : undefined };
+      }
+      if (!card) throw new HttpError(404, "Diese Frage gibt es nicht.");
+      const isKi = id.startsWith("ki-");
       const answer = skip ? null : normalizeAnswer(card, typeof b.answer === "string" ? b.answer : "");
       if (!skip && answer === null) throw new HttpError(400, "Die Antwort passt nicht zur Frage.");
+
+      // Erst die KI fragen (außerhalb der Transaktion), dann alles in einem Rutsch speichern
+      const turn = await askAi(req.userId!, modus, thema, schritt, { question: card.text, answer });
+      const ex = isKi && answer !== null ? turn?.extract ?? null : null;
+
       const result = await asUser(pool, req.userId!, async (c) => {
-        const answers = (await c.query("SELECT question_id, answer FROM profile_answers")).rows;
+        const answers = (await c.query("SELECT question_id, answer, topic FROM profile_answers")).rows;
         const isOpen = !answers.some((a) => a.question_id === id);
         const effect: { area?: string; actor?: string; task?: string } = {};
         let areaId: string | null = null;
-        if (answer !== null && card.area) {
-          const ex = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [card.area])).rows[0];
-          areaId = ex?.id ?? null;
+        const areaName = isKi ? ex?.area ?? null : card!.area ?? null;
+        if (answer !== null && areaName) {
+          const found = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [areaName])).rows[0];
+          areaId = found?.id ?? null;
           if (!areaId) {
-            areaId = (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'nutzer') RETURNING id", [req.userId, card.area])).rows[0].id;
-            effect.area = card.area;
+            areaId = (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, $3) RETURNING id", [req.userId, areaName, isKi ? "jarvis" : "nutzer"])).rows[0].id;
+            effect.area = areaName;
           }
         }
         await c.query(
-          `INSERT INTO profile_answers (user_id, question_id, topic, question, answer, life_area_id) VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (user_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, question = EXCLUDED.question, life_area_id = EXCLUDED.life_area_id, created_at = now()`,
-          [req.userId, id, card.topic, card.text, answer, areaId],
+          `INSERT INTO profile_answers (user_id, question_id, topic, question, answer, life_area_id, source, label, private) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (user_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, question = EXCLUDED.question, life_area_id = EXCLUDED.life_area_id,
+             label = EXCLUDED.label, private = EXCLUDED.private, created_at = now()`,
+          [req.userId, id, card!.topic, card!.text, answer, areaId, isKi ? "ki" : "baum", ex?.label ?? null, isKi ? ex?.private ?? true : !!card!.private],
         );
-        if (answer !== null && isOpen) {
-          if (card.actor && card.type === "text" && answer.length <= 120
-              && !(await c.query("SELECT 1 FROM actors WHERE lower(name) = lower($1)", [answer])).rowCount) {
-            await c.query("INSERT INTO actors (user_id, kind, name, life_area_id) VALUES ($1, $2, $3, $4)", [req.userId, card.actor, answer, areaId]);
-            effect.actor = answer;
-          }
+        const addActor = async (name: string, kind: string) => {
+          if (name.length > 120 || (await c.query("SELECT 1 FROM actors WHERE lower(name) = lower($1)", [name])).rowCount) return;
+          await c.query("INSERT INTO actors (user_id, kind, name, life_area_id) VALUES ($1, $2, $3, $4)", [req.userId, kind, name, areaId]);
+          effect.actor = name;
+        };
+        const addTask = async (kind: string, title: string, due: string | null) => {
+          if ((await c.query("SELECT 1 FROM obligations WHERE status = 'offen' AND lower(title) = lower($1)", [title])).rowCount) return;
+          await c.query("INSERT INTO obligations (user_id, kind, title, due_at, life_area_id, source_excerpt) VALUES ($1, $2, $3, $4, $5, $6)",
+            [req.userId, kind, title, due, areaId, `Aus dem Kennenlernen: ${card!.text}`]);
+          effect.task = title;
+        };
+        if (answer !== null && isOpen && isKi && ex) {
+          if (ex.actor) await addActor(ex.actor.name, ex.actor.kind);
+          if (ex.task) await addTask(ex.task.kind, ex.task.title, ex.task.due);
+        } else if (answer !== null && isOpen && !isKi) {
+          if (card!.actor && card!.type === "text") await addActor(answer, card!.actor);
           let title: string | null = null, due: string | null = null;
-          if (card.task && card.type === "month") { title = card.task.title; due = `${answer}-01`; }
-          else if (card.task && card.type === "yesno" && answer === card.task.when) title = card.task.title;
-          else if (card.task && card.type === "text") title = card.task.title;
+          if (card!.task && card!.type === "month") { title = card!.task.title; due = `${answer}-01`; }
+          else if (card!.task && card!.type === "yesno" && answer === card!.task.when) title = card!.task.title;
+          else if (card!.task && card!.type === "text") title = card!.task.title;
           if (title) {
             // Geburtstag & Co.: den Namen aus der Vorfrage in den Titel holen
-            if (card.after) {
-              const parent = answers.find((a) => a.question_id === card.after!.q)?.answer;
-              if (parent && CARDS.find((x) => x.id === card.after!.q)?.type === "text") title = `${title}: ${parent}`;
+            if (card!.after) {
+              const parent = answers.find((a) => a.question_id === card!.after!.q)?.answer;
+              if (parent && CARDS.find((x) => x.id === card!.after!.q)?.type === "text") title = `${title}: ${parent}`;
             }
-            if (!(await c.query("SELECT 1 FROM obligations WHERE status = 'offen' AND lower(title) = lower($1)", [title])).rowCount) {
-              await c.query("INSERT INTO obligations (user_id, kind, title, due_at, life_area_id, source_excerpt) VALUES ($1, $2, $3, $4, $5, $6)",
-                [req.userId, card.task!.kind, title, due, areaId, `Aus dem Kennenlernen: ${card.text}`]);
-              effect.task = title;
-            }
+            await addTask(card!.task!.kind, title, due);
           }
         }
-        answers.push({ question_id: id, answer });
+        answers.push({ question_id: id, answer, topic: card!.topic });
         return { effect, answers };
       });
-      const next = nextCard(result.answers, { lastId: id, topic: typeof b.thema === "string" && b.thema ? b.thema : undefined });
-      return { effect: result.effect, card: publicCard(next), progress: progress(result.answers) };
+
+      const progressNow = progress(result.answers);
+      if (turn) {
+        return { ki: true, effect: result.effect, reaction: turn.reaction || null, card: turn.next ? kiCard(req.userId!, turn.next) : null, progress: progressNow };
+      }
+      // Ohne KI: im Intro endet das Gespräch, im Du-Tab geht es mit dem Fragebaum weiter
+      const next = modus === "intro" ? null : nextCard(result.answers, { lastId: id, topic: thema ?? undefined });
+      return { ki: false, effect: result.effect, reaction: null, card: publicCard(next), progress: progressNow };
     });
 
     // ---------- Netz des Lebens ----------
@@ -765,7 +840,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
         const docs = (await c.query("SELECT id, title, life_area_id, sender_id, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 60")).rows;
         const facts = (await c.query(
-          "SELECT question_id, topic, answer, life_area_id FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
+          "SELECT question_id, topic, answer, life_area_id, source, label, private FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
         )).rows;
         const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
         const nodes: { id: string; type: string; label: string; group?: string; urgency?: string }[] = [
@@ -786,6 +861,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         }
         for (const o of obs) if (o.source_document_id && docs.some((d) => d.id === o.source_document_id)) links.push({ a: `d:${o.source_document_id}`, b: `o:${o.id}` });
         for (const f of facts) {
+          if (f.source === "ki") {
+            // KI-Antworten: nur was die KI als neues Wissen beschriftet hat; Sensibles nur als Thema
+            if (!f.label) continue;
+            nodes.push({ id: `f:${f.question_id}`, type: "wissen", label: (f.private ? f.topic : f.label).slice(0, 40), group: f.topic });
+            links.push({ a: areaKey(f.life_area_id), b: `f:${f.question_id}` });
+            continue;
+          }
           const card = CARDS.find((x) => x.id === f.question_id);
           if (!card || card.actor) continue; // Kontakte sind schon eigene Punkte
           const label = priv.has(f.question_id) || card.type === "yesno" || card.type === "month" ? card.topic : f.answer;
