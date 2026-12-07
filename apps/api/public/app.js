@@ -66,6 +66,7 @@ $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) go(b.datas
 async function start() {
   try { me = await api("/api/me"); } catch { return; }
   $tabs.hidden = false;
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(location.hash.slice(1) || "jetzt");
 }
 
@@ -193,6 +194,12 @@ async function mehr() {
   const accounts = await api("/api/mail-accounts");
   const backup = me.isAdmin ? await api("/api/backup") : null;
   const cal = await api("/api/calendar");
+  const push = await api("/api/push");
+  const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const sub = canPush ? await Promise.race([
+    navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()),
+    new Promise((ok) => setTimeout(() => ok(null), 3000)),
+  ]).catch(() => null) : null;
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Mehr")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
@@ -204,6 +211,15 @@ async function mehr() {
       </details>
     </div>
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
+    <div class="card"><h3>Mitteilungen</h3>
+      ${!canPush
+        ? `<p class="muted">Auf dem iPhone geht das, wenn Lotse auf dem Home-Bildschirm liegt: In Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. Lotse von dort öffnen und hier einschalten.</p>`
+        : sub
+          ? `<p class="muted">Eingeschaltet auf diesem Gerät. Ich melde mich morgens ab 8 Uhr, aber nur, wenn etwas ansteht.</p>
+             <label class="row"><input type="checkbox" id="pmorning" ${push.morning ? "checked" : ""}> Morgen-Mitteilung</label>
+             <div class="row" style="margin-top:10px"><button id="ptest">Test senden</button><button id="poff">Ausschalten</button></div>`
+          : `<p class="muted">Ich sage dir Bescheid, wenn eine Frist näher rückt oder wichtige Post kommt. An ruhigen Tagen bleibt es still.</p><button class="primary" id="pon">Einschalten</button>`}
+      <div class="err" id="perr"></div></div>
     <div class="card"><h3>Kalender</h3>
       <p class="muted">${cal.active ? "Deine Fristen und Termine erscheinen in deinem Kalender und aktualisieren sich von selbst." : "Zeig deine Fristen und Termine in Apple oder Google Kalender, mit Erinnerung am Vortag. Erledigtes verschwindet von selbst."}</p>
       <div class="row">${cal.active ? `<button id="calnew">Neuer Link</button><button id="caloff">Beenden</button>` : `<button class="primary" id="calnew">Kalender verbinden</button>`}</div>
@@ -229,6 +245,7 @@ async function mehr() {
     await api(`/api/mail-accounts/${el.dataset.unlink}`, { method: "DELETE" }); mehr();
   });
   wireBackup();
+  wirePush(push, sub);
   const cn = document.getElementById("calnew");
   cn.onclick = async () => {
     if (cal.active && !confirm("Neuer Link? Der alte Kalender-Abo-Link funktioniert dann nicht mehr.")) return;
@@ -252,6 +269,36 @@ async function mehr() {
       catch (err) { document.getElementById("terr").textContent = err.message; }
     };
   };
+}
+
+function b64ToBytes(b64) {
+  const s = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+function wirePush(push, sub) {
+  const err = (m) => { document.getElementById("perr").textContent = m; };
+  const on = document.getElementById("pon");
+  if (on) on.onclick = async () => {
+    on.disabled = true;
+    try {
+      if (await Notification.requestPermission() !== "granted") { err("Mitteilungen sind in den Einstellungen des iPhones für Lotse ausgeschaltet."); on.disabled = false; return; }
+      const reg = await navigator.serviceWorker.ready;
+      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(push.publicKey) });
+      await api("/api/push/subscribe", { method: "POST", body: s.toJSON() });
+      mehr();
+    } catch (e) { err(e.message); on.disabled = false; }
+  };
+  const t = document.getElementById("ptest");
+  if (t) t.onclick = async () => { try { await api("/api/push/test", { method: "POST" }); t.textContent = "Gesendet"; } catch (e) { err(e.message); } };
+  const off = document.getElementById("poff");
+  if (off) off.onclick = async () => {
+    await api("/api/push/unsubscribe", { method: "POST", body: { endpoint: sub.endpoint } }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+    mehr();
+  };
+  const m = document.getElementById("pmorning");
+  if (m) m.onchange = () => api("/api/push", { method: "PATCH", body: { morning: m.checked } }).catch((e) => err(e.message));
 }
 
 function backupCard(b) {

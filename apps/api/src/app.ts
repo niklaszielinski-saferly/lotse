@@ -13,6 +13,7 @@ import type { AiProvider } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
+import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -23,6 +24,7 @@ export interface AppOptions {
   publicDir?: string;
   logger?: boolean;
   mail?: MailFetcher;
+  push?: PushSender;
 }
 
 const SESSION_COOKIE = "lotse_session";
@@ -580,6 +582,54 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ok: true };
     });
 
+
+
+    // ---------- Push-Mitteilungen ----------
+    priv.get("/api/push", async (req) => {
+      const vapid = await getVapid(pool);
+      const r = await asUser(pool, req.userId!, async (c) => ({
+        devices: (await c.query("SELECT count(*)::int AS n FROM push_subscriptions")).rows[0].n,
+      }));
+      const u = (await pool.query("SELECT push_morning FROM users WHERE id = $1", [req.userId])).rows[0];
+      return { publicKey: vapid.publicKey, devices: r.devices, morning: u.push_morning };
+    });
+
+    priv.post("/api/push/subscribe", async (req) => {
+      const b = req.body as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+      const endpoint = typeof b?.endpoint === "string" ? b.endpoint : "";
+      const p256dh = typeof b?.keys?.p256dh === "string" ? b.keys.p256dh : "";
+      const auth = typeof b?.keys?.auth === "string" ? b.keys.auth : "";
+      if (!isAllowedEndpoint(endpoint) || endpoint.length > 1000) throw new HttpError(400, "Dieses Gerät kann keine Mitteilungen empfangen.");
+      if (!/^[A-Za-z0-9_-]{20,200}$/.test(p256dh) || !/^[A-Za-z0-9_-]{10,100}$/.test(auth)) throw new HttpError(400, "Ungültige Geräte-Schlüssel.");
+      // Ein Gerät gehört immer dem, der zuletzt darauf angemeldet ist
+      await pool.query(
+        `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, user_agent = EXCLUDED.user_agent`,
+        [req.userId, endpoint, p256dh, auth, String(req.headers["user-agent"] ?? "").slice(0, 300)],
+      );
+      return { ok: true };
+    });
+
+    priv.post("/api/push/unsubscribe", async (req) => {
+      const endpoint = str(req.body, "endpoint", { optional: true, max: 1000 });
+      await asUser(pool, req.userId!, (c) =>
+        endpoint ? c.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [endpoint]) : c.query("DELETE FROM push_subscriptions"));
+      return { ok: true };
+    });
+
+    priv.patch("/api/push", async (req) => {
+      const morning = (req.body as { morning?: unknown } | null)?.morning;
+      if (typeof morning !== "boolean") throw new HttpError(400, "Feld morning fehlt");
+      await pool.query("UPDATE users SET push_morning = $2 WHERE id = $1", [req.userId, morning]);
+      return { ok: true };
+    });
+
+    priv.post("/api/push/test", async (req) => {
+      if (!opts.push) throw new HttpError(503, "Mitteilungen sind auf diesem Server nicht eingerichtet.");
+      const n = await sendToUser(pool, req.userId!, { title: "Lotse", body: "So sehen Mitteilungen von mir aus. Ich melde mich nur, wenn etwas wichtig ist.", url: "/#jetzt", tag: "test" }, opts.push);
+      if (!n) throw new HttpError(502, "Das hat nicht geklappt. Schalte Mitteilungen bitte noch einmal aus und ein.");
+      return { sent: n };
+    });
 
     priv.get("/api/calendar", async (req) => {
       const r = await pool.query("SELECT calendar_token_hash IS NOT NULL AS active FROM users WHERE id = $1", [req.userId]);
