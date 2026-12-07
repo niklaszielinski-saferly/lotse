@@ -5,7 +5,7 @@ import { migrate } from "./migrate.js";
 import { buildApp } from "./app.js";
 import { createAiProvider } from "./ai.js";
 import { ImapFetcher, syncAll } from "./mail.js";
-import { WebPushSender, morningRun } from "./push.js";
+import { WebPushSender, morningRun, reminderRun } from "./push.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pool = createPool();
@@ -50,3 +50,6 @@ setTimeout(() => { void app.leser.kick(); }, 20_000).unref();
 
 // Morgen-Mitteilung: alle 5 Minuten prüfen, ob ab 8 Uhr (Berlin) jemand dran ist
 setInterval(() => { morningRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 5 * 60_000).unref();
+
+// Erinnerung am Vortag einer Frist: ab 18 Uhr, jede Frist nur einmal
+setInterval(() => { reminderRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 10 * 60_000).unref();

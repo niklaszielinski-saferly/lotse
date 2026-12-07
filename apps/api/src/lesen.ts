@@ -5,6 +5,7 @@ import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
 import { takeAi } from "./budget.js";
+import { notifyLetter, type PushSender } from "./push.js";
 
 const MAX_ATTEMPTS = 3;
 const READABLE = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
@@ -27,7 +28,7 @@ export interface ReadResult { gelesen: number; fehler: number }
  */
 export async function readPending(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
-  opts: { perUser?: number; log?: (m: string) => void; now?: Date } = {},
+  opts: { perUser?: number; log?: (m: string) => void; now?: Date; push?: PushSender } = {},
 ): Promise<ReadResult> {
   const result: ReadResult = { gelesen: 0, fehler: 0 };
   if (ai.name === "platzhalter") return result;
@@ -41,7 +42,7 @@ export async function readPending(
       )).rows,
     );
     for (const d of docs) {
-      const ok = await readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log);
+      const ok = await readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push);
       if (ok) result.gelesen++; else result.fehler++;
     }
   }
@@ -59,7 +60,7 @@ async function fail(pool: pg.Pool, userId: string, docId: string, attempts: numb
 
 async function readOne(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
-  u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void,
+  u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void, push?: PushSender,
 ): Promise<boolean> {
   let file: ReadInput["file"] = null;
   if (d.storage_key) {
@@ -104,13 +105,17 @@ async function readOne(
     return false;
   }
   if (!reading) return false;
-  await saveReading(pool, u.id, d.id, reading);
+  const saved = await saveReading(pool, u.id, d.id, reading);
+  if (push && !saved.werbung) {
+    await notifyLetter(pool, push, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
+      .catch((err) => log(`Mitteilung zu ${d.id}: ${(err as Error).message}`));
+  }
   return true;
 }
 
 /** Speichert, was gelesen wurde: Titel, Erklärung, Absender, Bereich und die Aufgaben daraus. Exportiert für Tests. */
-export async function saveReading(pool: pg.Pool, userId: string, docId: string, r: DocReading): Promise<void> {
-  await asUser(pool, userId, async (c) => {
+export async function saveReading(pool: pg.Pool, userId: string, docId: string, r: DocReading): Promise<{ werbung: boolean; tasks: { title: string; due: string | null }[] }> {
+  return asUser(pool, userId, async (c) => {
     let areaId: string | null = null;
     if (r.area) {
       areaId = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [r.area])).rows[0]?.id ?? null;
@@ -135,7 +140,7 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
         WHERE id = $1`,
       [docId, r.title, r.summary, r.urgency, areaId, senderId, werbung],
     );
-    let added = 0;
+    const added: { title: string; due: string | null }[] = [];
     for (const t of werbung ? [] : r.tasks) {
       const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
       if (dup.rowCount) continue;
@@ -144,10 +149,11 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [userId, t.kind, t.title, t.due, t.amountCents, senderId, docId, t.excerpt || null, areaId],
       );
-      added++;
+      added.push({ title: t.title, due: t.due });
     }
     await c.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'dokument_gelesen', $2, 'ok')",
-      [userId, { id: docId, title: r.title, aufgaben: added }]);
+      [userId, { id: docId, title: r.title, aufgaben: added.length }]);
+    return { werbung, tasks: added };
   });
 }
 
@@ -155,7 +161,7 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
 export class Leser {
   private running = false;
   private again = false;
-  constructor(private pool: pg.Pool, private ai: AiProvider, private filesDir: string, private log: (m: string) => void = () => {}) {}
+  constructor(private pool: pg.Pool, private ai: AiProvider, private filesDir: string, private log: (m: string) => void = () => {}, private push?: PushSender) {}
   kick(): Promise<void> {
     if (this.running) { this.again = true; return Promise.resolve(); }
     this.running = true;
@@ -163,7 +169,7 @@ export class Leser {
       try {
         do {
           this.again = false;
-          await readPending(this.pool, this.ai, this.filesDir, { log: this.log });
+          await readPending(this.pool, this.ai, this.filesDir, { log: this.log, push: this.push });
         } while (this.again);
       } catch (err) {
         this.log(`Leselauf: ${(err as Error).message}`);

@@ -29,7 +29,7 @@ import { totpCode, decryptFile } from "../src/security.js";
 import { openBackup, restoreBackup } from "../src/backup.js";
 import { buildIcs } from "../src/ics.js";
 import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenlernen.js";
-import { isAllowedEndpoint, morningMessage, morningRun, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
+import { isAllowedEndpoint, morningMessage, morningRun, letterMessage, reminderRun, isQuietHour, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
@@ -950,4 +950,64 @@ test("Entwürfe werden geprüft", () => {
   const d = parseDraft({ betreff: "Ihr Schreiben\nvom 3.12.", text: "Hallo", hinweis: "" })!;
   assert.equal(d.betreff, "Ihr Schreiben vom 3.12.");
   assert.equal(d.hinweis, null);
+});
+
+test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check", async () => {
+  const c = await register("anja@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'anja@test.de'")).rows[0].id;
+  const keys = { p256dh: "B".repeat(87), auth: "a".repeat(22) };
+  const endpoint = "https://web.push.apple.com/anja-iphone";
+  assert.equal((await app.inject({ method: "POST", url: "/api/push/subscribe", headers: { ...H, cookie: c }, payload: { endpoint, keys } })).statusCode, 200);
+  const mine = () => fakePush.sent.filter((s) => s.target.endpoint === endpoint).map((s) => s.message);
+  const tag = new Date("2027-03-10T14:00:00Z"); // 15 Uhr in Berlin
+  const abend = new Date("2027-03-10T18:00:00Z"); // 19 Uhr
+  const nacht = new Date("2027-03-10T22:30:00Z"); // 23:30 Uhr
+
+  // Textregeln
+  assert.equal(letterMessage({ id: "x", title: "Info", from: null, urgency: "gruen" }, [], tag), null);
+  const m = letterMessage({ id: "x", title: "Mahnung", from: "Stadtwerke", urgency: "gelb" }, [{ title: "Strom zahlen", due: "2027-03-15" }], tag)!;
+  assert.match(m.body, /Stadtwerke: Mahnung\. Strom zahlen, in 5 Tagen fällig/);
+  assert.equal(letterMessage({ id: "x", title: "Brief", from: null, urgency: "gelb" }, [{ title: "Antworten", due: "2027-03-20" }], tag, { ruhig: true }), null);
+  assert.ok(letterMessage({ id: "x", title: "Brief", from: null, urgency: "gelb" }, [{ title: "Zahlen", due: "2027-03-11" }], tag, { ruhig: true }));
+  assert.equal(isQuietHour(nacht), true);
+  assert.equal(isQuietHour(tag), false);
+
+  // Gelesener Brief mit Aufgabe: sofort eine Mitteilung, nachts nicht
+  const leser = new (class extends PlaceholderProvider {
+    async read(doc: ReadInput): Promise<DocReading | null> {
+      if (!doc.title?.startsWith("anja-")) return null;
+      return { title: "Mahnung", summary: "Bitte zahlen.", sender: { name: "Stadtwerke", kind: "organisation" }, area: "Wohnen", urgency: "rot", werbung: false,
+        tasks: [{ kind: "zahlung", title: "Strom zahlen", due: "2027-03-11", amountCents: 5000, excerpt: "" }] };
+    }
+  })();
+  (leser as unknown as { name: string }).name = "claude";
+  const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki')", [uid, t]);
+  await add("anja-1");
+  await readPending(pool, leser, filesDir, { now: tag, push: fakePush });
+  assert.equal(mine().length, 1);
+  assert.equal(mine()[0].title, "Wichtiger Brief");
+  assert.equal(mine()[0].url, "/#eingang");
+  await add("anja-2");
+  await readPending(pool, leser, filesDir, { now: nacht, push: fakePush });
+  assert.equal(mine().length, 1, "nachts keine Mitteilung");
+
+  // Vortag-Erinnerung: abends, einmal, nur für morgen
+  await pool.query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, 'frist', 'Antrag abgeben', '2027-03-11T12:00:00+01:00'), ($1, 'frist', 'Später', '2027-03-20T12:00:00+01:00')", [uid]);
+  assert.equal(await reminderRun(pool, fakePush, tag), 0, "nachmittags noch nicht");
+  await reminderRun(pool, fakePush, abend);
+  const r = mine().filter((x) => x.tag === "vortag");
+  assert.equal(r.length, 1);
+  assert.match(r[0].body, /Antrag abgeben|Strom zahlen/);
+  assert.doesNotMatch(r[0].body, /Später/);
+  await reminderRun(pool, fakePush, new Date(abend.getTime() + 30 * 60_000));
+  assert.equal(mine().filter((x) => x.tag === "vortag").length, 1, "nur einmal");
+
+  // KI-Check: nur für den Betreiber, ohne Schlüssel mit klarer Antwort
+  assert.equal((await app.inject({ method: "POST", url: "/api/ki-check", headers: { ...H, cookie: c } })).statusCode, 403);
+  const adminId = (await pool.query("SELECT id FROM users WHERE is_admin LIMIT 1")).rows[0].id;
+  await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [uid]);
+  const k = (await app.inject({ method: "POST", url: "/api/ki-check", headers: { ...H, cookie: c } })).json();
+  assert.equal(k.ok, false);
+  assert.match(k.detail, /kein KI-Schlüssel/);
+  await pool.query("UPDATE users SET is_admin = (id = $2) WHERE id = $1", [uid, adminId]);
 });
