@@ -12,6 +12,7 @@ import { urgencyFor, dueLabel } from "./ampel.js";
 import type { AiProvider } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
+import { buildIcs } from "./ics.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -227,6 +228,25 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       .header("content-disposition", `attachment; filename="lotse-backup-${day}.lotse"`)
       .header("cache-control", "no-store")
       .send(blob);
+  });
+
+
+  // ---------- Kalender-Abo (geheimer Link, für Apple/Google Kalender) ----------
+  app.get("/kalender/:file", async (req, reply) => {
+    const m = /^([A-Za-z0-9_-]{20,100})\.ics$/.exec((req.params as { file: string }).file);
+    if (!m) throw new HttpError(404, "Nicht gefunden");
+    const u = (await pool.query("SELECT id FROM users WHERE calendar_token_hash = $1", [sha256(m[1])])).rows[0];
+    if (!u) throw new HttpError(404, "Nicht gefunden");
+    const rows = await asUser(pool, u.id, async (c) =>
+      (await c.query(
+        `SELECT id, kind, title, due_at, amount_cents FROM obligations
+          WHERE status = 'offen' AND due_at IS NOT NULL AND due_at > now() - interval '30 days'
+          ORDER BY due_at LIMIT 500`,
+      )).rows,
+    );
+    const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
+    const ics = buildIcs(rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, dueAt: new Date(r.due_at), amountCents: r.amount_cents === null ? null : Number(r.amount_cents) })), { appUrl: `${base}/#aufgaben` });
+    return reply.header("content-type", "text/calendar; charset=utf-8").header("cache-control", "private, max-age=300").send(ics);
   });
 
   // ---------- Ab hier nur angemeldet ----------
@@ -557,6 +577,28 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const row = await asUser(pool, req.userId!, async (c) => (await c.query("DELETE FROM mail_accounts WHERE id = $1 RETURNING email", [id])).rows[0]);
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, "postfach_getrennt", { title: `Postfach ${row.email} getrennt` }, "ok");
+      return { ok: true };
+    });
+
+
+    priv.get("/api/calendar", async (req) => {
+      const r = await pool.query("SELECT calendar_token_hash IS NOT NULL AS active FROM users WHERE id = $1", [req.userId]);
+      return { active: r.rows[0].active };
+    });
+
+    // Neuer geheimer Abo-Link. Der alte hört sofort auf zu funktionieren. Nur jetzt sichtbar.
+    priv.post("/api/calendar/token", async (req) => {
+      const token = newToken();
+      await pool.query("UPDATE users SET calendar_token_hash = $2 WHERE id = $1", [req.userId, sha256(token)]);
+      const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
+      const url = `${base}/kalender/${token}.ics`;
+      await logAction(req.userId!, null, "kalender_link", { title: "Kalender-Abo-Link erstellt" }, "ok");
+      return { url, webcal: url.replace(/^https?:/, "webcal:") };
+    });
+
+    priv.delete("/api/calendar/token", async (req) => {
+      await pool.query("UPDATE users SET calendar_token_hash = NULL WHERE id = $1", [req.userId]);
+      await logAction(req.userId!, null, "kalender_link", { title: "Kalender-Abo beendet" }, "ok");
       return { ok: true };
     });
 

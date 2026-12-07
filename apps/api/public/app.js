@@ -192,6 +192,7 @@ async function mehr() {
   me = await api("/api/me");
   const accounts = await api("/api/mail-accounts");
   const backup = me.isAdmin ? await api("/api/backup") : null;
+  const cal = await api("/api/calendar");
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Mehr")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
@@ -203,6 +204,10 @@ async function mehr() {
       </details>
     </div>
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
+    <div class="card"><h3>Kalender</h3>
+      <p class="muted">${cal.active ? "Deine Fristen und Termine erscheinen in deinem Kalender und aktualisieren sich von selbst." : "Zeig deine Fristen und Termine in Apple oder Google Kalender, mit Erinnerung am Vortag. Erledigtes verschwindet von selbst."}</p>
+      <div class="row">${cal.active ? `<button id="calnew">Neuer Link</button><button id="caloff">Beenden</button>` : `<button class="primary" id="calnew">Kalender verbinden</button>`}</div>
+      <div id="calbox"></div></div>
     ${backup ? backupCard(backup) : ""}
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
     <div class="card"><button id="logout">Abmelden</button></div>`;
@@ -224,6 +229,17 @@ async function mehr() {
     await api(`/api/mail-accounts/${el.dataset.unlink}`, { method: "DELETE" }); mehr();
   });
   wireBackup();
+  const cn = document.getElementById("calnew");
+  cn.onclick = async () => {
+    if (cal.active && !confirm("Neuer Link? Der alte Kalender-Abo-Link funktioniert dann nicht mehr.")) return;
+    const r = await api("/api/calendar/token", { method: "POST" });
+    document.getElementById("calbox").innerHTML = `
+      <p><a class="button primary" href="${esc(r.webcal)}">In Apple Kalender abonnieren</a></p>
+      <p class="muted">Für Google Kalender: „Andere Kalender“, „Per URL“ und diesen Link einfügen. Halte ihn geheim, wer ihn hat, sieht deine Fristen.</p>
+      <p><code class="secret">${esc(r.url)}</code></p>`;
+  };
+  const co = document.getElementById("caloff");
+  if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const t = document.getElementById("totp");
   if (t) t.onclick = async () => {
