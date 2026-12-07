@@ -14,6 +14,7 @@ import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
+import { CATALOG, TIERS, resolveSelection } from "./onboarding.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -629,6 +630,59 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const n = await sendToUser(pool, req.userId!, { title: "Lotse", body: "So sehen Mitteilungen von mir aus. Ich melde mich nur, wenn etwas wichtig ist.", url: "/#jetzt", tag: "test" }, opts.push);
       if (!n) throw new HttpError(502, "Das hat nicht geklappt. Schalte Mitteilungen bitte noch einmal aus und ein.");
       return { sent: n };
+    });
+
+    // ---------- Onboarding ----------
+    priv.get("/api/onboarding", async () => ({ catalog: CATALOG, tiers: TIERS }));
+
+    priv.post("/api/onboarding", async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length < 80).slice(0, 100) : []);
+      const tier = typeof b.tier === "string" && (TIERS as readonly string[]).includes(b.tier) ? b.tier : "versteht";
+      const displayName = str(b, "displayName", { optional: true, max: 80 })?.trim() || null;
+      const anrede = b.anrede === "sie" ? "sie" : "du";
+      const ruhe = b.ruhe === "viel" ? "viel" : b.ruhe === "wenig" ? "wenig" : "normal";
+      const { areas, obligations } = resolveSelection({ situations: list(b.situations), suggestions: list(b.suggestions) });
+      const created = await asUser(pool, req.userId!, async (c) => {
+        const areaIds = new Map<string, string>();
+        for (const name of areas) {
+          const existing = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [name])).rows[0];
+          const id = existing?.id ?? (await c.query(
+            "INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'nutzer') RETURNING id", [req.userId, name],
+          )).rows[0].id;
+          areaIds.set(name, id);
+        }
+        let n = 0;
+        for (const o of obligations) {
+          const dup = (await c.query("SELECT 1 FROM obligations WHERE status = 'offen' AND lower(title) = lower($1)", [o.title])).rowCount;
+          if (dup) continue;
+          await c.query(
+            "INSERT INTO obligations (user_id, kind, title, life_area_id, source_excerpt) VALUES ($1, $2, $3, $4, $5)",
+            [req.userId, o.kind, o.title, areaIds.get(o.area) ?? null, o.hint || null],
+          );
+          n++;
+        }
+        await c.query(
+          `UPDATE users SET autonomy_tier = $2, display_name = COALESCE($3, display_name),
+             preferences = preferences || jsonb_build_object('onboarded', true, 'anrede', $4::text, 'meldungen', $5::text, 'lebenslagen', $6::jsonb)
+           WHERE id = $1`,
+          [req.userId, tier, displayName, anrede, ruhe, JSON.stringify(list(b.situations))],
+        );
+        await c.query(
+          "INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'onboarding', $2, 'ok')",
+          [req.userId, { title: `Eingerichtet: ${areas.length} Lebensbereiche, ${n} Aufgaben`, areas }],
+        );
+        return { areas: areas.length, obligations: n };
+      });
+      return created;
+    });
+
+    priv.get("/api/life-areas", async (req) => {
+      return asUser(pool, req.userId!, async (c) => (await c.query(
+        `SELECT a.id, a.name, a.state,
+                (SELECT count(*)::int FROM obligations o WHERE o.life_area_id = a.id AND o.status = 'offen') AS open
+           FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at`,
+      )).rows);
     });
 
     priv.get("/api/calendar", async (req) => {

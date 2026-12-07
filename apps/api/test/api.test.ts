@@ -483,3 +483,30 @@ test("Push: Gerät anmelden, Test senden, abgelaufene Geräte entfernen, Morgen-
   await app.inject({ method: "POST", url: "/api/push/unsubscribe", headers: { ...H, cookie: c }, payload: {} });
   assert.equal((await app.inject({ method: "GET", url: "/api/push", headers: { cookie: c } })).json().devices, 0);
 });
+
+test("Onboarding: nur Angekreuztes wird angelegt, wiederholbar ohne Doppelungen", async () => {
+  const c = await register("olga@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().preferences.onboarded, undefined);
+  const cat = (await app.inject({ method: "GET", url: "/api/onboarding", headers: { cookie: c } })).json();
+  assert.ok(cat.catalog.length >= 3);
+  const payload = {
+    displayName: "Olga", tier: "organisiert", anrede: "du", ruhe: "wenig",
+    situations: ["miete", "auto", "angestellt", "gibtsnicht"],
+    suggestions: ["miete:nebenkosten", "auto:hu", "angestellt:steuer", "selbststaendig:ustva", "<script>"],
+  };
+  const r = await app.inject({ method: "POST", url: "/api/onboarding", headers: { ...H, cookie: c }, payload });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(r.json(), { areas: 3, obligations: 3 }); // ustva gehört zu einer nicht gewählten Lage
+  const me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+  assert.equal(me.preferences.onboarded, true);
+  assert.equal(me.tier, "organisiert");
+  assert.equal(me.displayName, "Olga");
+  const areas = (await app.inject({ method: "GET", url: "/api/life-areas", headers: { cookie: c } })).json();
+  assert.deepEqual(areas.map((a: { name: string }) => a.name).sort(), ["Arbeit & Steuern", "Mobilität", "Wohnen"]);
+  assert.equal(areas.find((a: { name: string }) => a.name === "Mobilität").open, 1);
+  // Noch einmal: nichts doppelt
+  const again = await app.inject({ method: "POST", url: "/api/onboarding", headers: { ...H, cookie: c }, payload: { ...payload, tier: "gott" } });
+  assert.deepEqual(again.json(), { areas: 3, obligations: 0 });
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().tier, "versteht");
+  assert.equal((await app.inject({ method: "GET", url: "/api/life-areas", headers: { cookie: c } })).json().length, 3);
+});
