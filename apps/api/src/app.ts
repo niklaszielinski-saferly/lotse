@@ -375,7 +375,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       let headline: string;
       if (red.length === 0 && yellow.length === 0) {
         headline = pending ? `Ein ruhiger Tag. ${pending === 1 ? "Eine Sache braucht" : `${pending} Sachen brauchen`} nur dein Ja.`
-          : d.doneToday > 0 ? "Für heute hast du alles geschafft." : "Heute ist nichts Dringendes dran.";
+          : d.doneToday > 0 ? "Für heute hast du alles geschafft." : "Heute ist alles im Griff. Genieß den Tag.";
       } else if (red.length === 1) headline = "Heute ist eine Sache wichtig.";
       else if (red.length > 1) headline = `Heute sind ${red.length} Sachen wichtig.`;
       else headline = `Diese Woche ${yellow.length === 1 ? "steht eine Sache" : `stehen ${yellow.length} Sachen`} an.`;

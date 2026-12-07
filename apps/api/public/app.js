@@ -21,17 +21,26 @@ const today = () => new Date().toLocaleDateString("de-DE", { weekday: "long", da
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : "";
 const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div class="row">${extra}<button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
 
-// Jeder Lebensbereich hat seine ruhige Farbe (Hintergrund, Schrift)
-const AREA_COLORS = { finanzen: ["#DDF1E6", "#1F6B47"], geld: ["#DDF1E6", "#1F6B47"], steuern: ["#E3EEDB", "#3E6420"], wohnen: ["#FBE5D6", "#7A4119"], gesundheit: ["#F7DDE3", "#8C3350"],
-  arbeit: ["#E6E1F7", "#4F3F99"], ausbildung: ["#E6E1F7", "#4F3F99"], mobilität: ["#DCEBF7", "#22577F"], familie: ["#F8EFCF", "#6E530F"], pflege: ["#F8EFCF", "#6E530F"], freizeit: ["#DDF0F0", "#1E6266"], ziele: ["#EDE3F5", "#663D85"] };
-const SPARE = [["#E8E4DC", "#4A4E5A"], ["#DCEBF7", "#22577F"], ["#F7DDE3", "#8C3350"], ["#DDF0F0", "#1E6266"]];
+// Jeder Lebensbereich hat seine ruhige Pastellfarbe aus der Marke (Hintergrund, Schrift als CSS-Variablen)
+const TONE = { blau: ["var(--blue)", "var(--i-blue)"], lila: ["var(--lav)", "var(--i-lav)"], mint: ["var(--mint)", "var(--i-mint)"], rose: ["var(--rose)", "var(--i-rose)"] };
+const AREA_COLORS = { finanzen: TONE.mint, geld: TONE.mint, steuern: TONE.mint, wohnen: TONE.rose, gesundheit: TONE.rose,
+  arbeit: TONE.lila, ausbildung: TONE.lila, mobilität: TONE.blau, familie: TONE.rose, pflege: TONE.lila, freizeit: TONE.mint, ziele: TONE.lila };
+const SPARE = [TONE.blau, TONE.lila, TONE.mint, TONE.rose];
 function areaColor(name) {
-  if (!name) return ["#ECE8E0", "#4A4E5A"];
+  if (!name) return ["var(--tile-soft)", "var(--quiet)"];
   const k = name.toLowerCase();
   if (AREA_COLORS[k]) return AREA_COLORS[k];
   let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return SPARE[h % SPARE.length];
 }
+/** Lotse: Perlmutt-Kugel mit Umlaufbahn; der kleine Mond läuft hinter der Kugel durch. */
+const ORBIT = `<svg class="orbit" viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-16 50 50)"><path class="orbit-back" d="M-20 52a70 19 0 0 1 140 0"/><path class="orbit-front" d="M-20 52a70 19 0 0 0 140 0"/>
+  <circle class="moon" r="4.2"><animateMotion dur="11s" repeatCount="indefinite" path="M-20 52a70 19 0 1 0 140 0a70 19 0 1 0 -140 0"/><animate attributeName="opacity" dur="11s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;.6;.63;.87;.9;1"/></circle></g></svg>`;
+const orb = (cls = "") => `<div class="orb ${cls}" aria-hidden="true">${ORBIT}</div>`;
+/** Ein Wort kursiv, mit Buntstift unterstrichen (wie auf der Landingpage). */
+const scrib = (word, pen = "var(--p-blue)") => `<em class="sc">${esc(word)}<svg class="scrib" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 13C22 7 40 15 60 10S88 7 98 11" stroke="${pen}" filter="url(#pencil)"/></svg></em>`;
+/** Gezeichnetes Häkchen (Buntstift, Mint). */
+const PENCHECK = `<svg class="pencheck" viewBox="0 0 64 56" aria-hidden="true"><path pathLength="1" d="M14 32C18 35 22 40 26 44 32 32 40 22 50 12" filter="url(#pencil)"/></svg>`;
 const areaChip = (name) => { if (!name) return ""; const [bg, fg] = areaColor(name); return `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(name)}</span>`; };
 
 /**
@@ -45,7 +54,7 @@ function reward(title, sub = "", { undo, after } = {}) {
   const el = document.createElement("div");
   el.className = "reward";
   el.setAttribute("role", "status");
-  el.innerHTML = `<div class="reward-in"><div class="reward-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+  el.innerHTML = `<div class="reward-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
     <p class="reward-title">${esc(title)}</p>${sub ? `<p class="reward-sub">${esc(sub)}</p>` : ""}
     <button class="primary" data-ok>Weiter</button>${undo ? `<button class="ghost" data-undo>Rückgängig <span data-sec>30</span> s</button>` : ""}</div>`;
   document.body.appendChild(el);
@@ -88,7 +97,7 @@ async function fokus() {
     if (!o) {
       clearInterval(timer);
       chime("fertig"); haptic("stark");
-      el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+      el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
         <p class="reward-title">${done ? `${done} ${done === 1 ? "Sache" : "Sachen"} geschafft.` : "Alles durchgesehen."}</p>
         <p class="reward-sub">${done ? "Gönn dir eine Pause. Der Rest wartet in Ruhe." : "Nichts davon musste jetzt sein. Auch gut."}</p>
         <button class="primary big" data-x>Fertig</button></div>`;
@@ -143,7 +152,7 @@ async function rueckblick() {
   const slides = [
     { cls: "s1", big: "Deine Woche", text: `Schön, dass du da bist${name}. Lass uns kurz zurückschauen.` },
     { cls: "s2", big: String(r.erledigt), text: r.erledigt ? `${r.erledigt === 1 ? "Sache" : "Sachen"} erledigt.${r.beispiele.length ? ` Zum Beispiel: ${r.beispiele.slice(0, 2).join(", ")}.` : ""}` : "Diese Woche war ruhig. Auch das zählt." },
-    { cls: "s3", big: String(r.fristenGehalten), text: r.fristenGehalten ? `${r.fristenGehalten === 1 ? "Frist" : "Fristen"} rechtzeitig gehalten. Keine Mahnung, kein Stress.` : "Keine Frist ist dir durchgerutscht." },
+    { cls: "s3", big: String(r.fristenGehalten), text: r.fristenGehalten ? `${r.fristenGehalten === 1 ? "Frist" : "Fristen"} rechtzeitig gehalten. Alles rechtzeitig, ganz entspannt.` : "Keine Frist ist dir durchgerutscht." },
     { cls: "s4", big: String(r.aussortiert), text: `Newsletter und Werbung hab ich aussortiert.${r.post ? ` Dazu ${r.post} ${r.post === 1 ? "Brief" : "Briefe"} abgelegt.` : ""}` },
     ...(r.neuesWissen || r.neueKontakte ? [{ cls: "s5", big: String(r.neuesWissen + r.neueKontakte), text: `neue Punkte in deinem Netz. Ich kenne dich jetzt ein bisschen besser.` }] : []),
     ...(r.topBereich ? [{ cls: "s6", big: r.topBereich, text: "war diese Woche dein fleißigster Bereich." }] : []),
@@ -183,7 +192,7 @@ function showAuth(mode = "login", msg = "") {
   $tabs.hidden = true;
   const reg = mode === "register";
   $app.innerHTML = `<div class="auth">
-    <div class="hero"><div class="orb"></div><div><div class="date">Saferly Life</div><h1>${reg ? "Willkommen." : "Schön, dass du da bist."}</h1></div></div>
+    <div class="hero">${orb()}<div><div class="date">Saferly Life</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1></div></div>
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
@@ -214,7 +223,7 @@ function showAuth(mode = "login", msg = "") {
 async function onboarding() {
   $tabs.hidden = true;
   const { catalog, questions, ki } = await api("/api/onboarding");
-  $app.innerHTML = `<div class="intro"><div class="intro-orb"><div class="orb"></div></div><div id="introchat"></div></div>`;
+  $app.innerHTML = `<div class="intro"><div class="intro-orb">${orb()}</div><div id="introchat"></div></div>`;
   const chat = new Chat(document.getElementById("introchat"));
   const again = !!me.preferences?.onboarded;
   const body = { situations: [], eigene: [], antworten: {}, anliegen: "", tier: me.tier ?? "versteht", ruhe: "normal", anrede: "du" };
@@ -258,7 +267,7 @@ async function onboarding() {
     { value: "managt", label: "Erledigen", hint: "Dazu bereite ich Kündigungen, Widersprüche und Zahlungen fertig vor. Du gibst nur noch frei." },
   ] });
   await chat.say("Und wie oft soll ich mich melden?");
-  body.ruhe = await chat.ask({ type: "choice", options: [{ value: "wenig", label: "Nur wenn's dringend ist" }, { value: "normal", label: "Normal" }, { value: "viel", label: "Gern öfter" }] });
+  body.ruhe = await chat.ask({ type: "choice", options: [{ value: "wenig", label: "Nur wenn es zählt" }, { value: "normal", label: "Normal" }, { value: "viel", label: "Gern öfter" }] });
 
   const r = await api("/api/onboarding", { method: "POST", body });
   haptic("stark");
@@ -451,7 +460,7 @@ let pendingQuestion = null;
 async function jetzt() {
   const b = await api("/api/briefing");
   const hour = new Date().getHours();
-  const gruss = hour < 11 ? "Guten Morgen" : hour < 18 ? "Hallo" : "Guten Abend";
+  const gruss = hour < 11 ? `Guten ${scrib("Morgen", "var(--p-mint)")}` : hour < 18 ? scrib("Hallo") : `Guten ${scrib("Abend", "var(--p-lav)")}`;
   const f = b.freigabe;
   const freigabe = f ? `<section class="card freigabe-card" aria-label="Freigabe">
       <div class="row spread"><span class="needs">Braucht dein Ja</span>${b.counts.freigaben > 1 ? `<span class="muted">+${b.counts.freigaben - 1} weitere</span>` : ""}</div>
@@ -462,16 +471,16 @@ async function jetzt() {
       <h3>${esc(n.title)}</h3>${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
       ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
       <div class="decide"><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button></div></section>`
-    : !f ? `<section class="card ok"><div class="check">✓</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Nichts Dringendes."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
+    : !f ? `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Heute ist alles im Griff."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
   const done = b.erledigt.length ? `<h2 class="plain">Schon für dich erledigt</h2><div class="card list donelist">${b.erledigt.map((e) =>
       `<div class="item"><span class="dot" aria-hidden="true"></span><div class="grow">${esc(e.text)}</div><span class="muted">${esc(new Date(e.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>` : "";
   const w = b.woche;
   badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Jetzt")}
-    <div class="hero"><div class="orb breathe"></div><div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich melde mich nur, wenn etwas brennt." : b.headline)}</p></div></div>
+    <div class="hero">${orb("breathe")}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : b.headline)}</p></div></div>
     <div class="tiles"><button class="tile t-heute" data-go="zeit"><b>${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b>${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b>${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
-    ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Ein Minute, nur Schönes.</span></span></button>` : ""}
+    ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     ${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Lotse</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b>${w.erledigt}</b><span>erledigt</span></div><div><b>${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b>${w.aussortiert}</b><span>aussortiert</span></div></div></section>
@@ -491,7 +500,7 @@ function ueberblick(b, parts) {
   const tage = b.naechste.map((o) => { const d = new Date(o.dueAt); const [, fg] = areaColor(o.lifeArea);
     return `<div class="item"><span class="when">${esc(d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric" }).replace(",", ""))}</span><span class="dot" style="background:${fg}"></span><span class="grow">${esc(o.title)}</span>${o.urgency === "rot" ? `<span class="zpill you">Braucht dich</span>` : ""}</div>`; }).join("");
   $app.innerHTML = `${top(abend ? "Feierabend" : "Überblick")}
-    <div class="hero"><div class="orb breathe"></div><div><div class="date">${esc(today())} · ${esc(new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</div><h1>${esc(headline)}</h1></div></div>
+    <div class="hero">${orb("breathe")}<div><div class="date">${esc(today())} · ${esc(new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</div><h1>${esc(headline)}</h1></div></div>
     <div class="stats3">
       <div class="card"><span class="muted">Heute erledigt</span><b>${b.counts.erledigtHeute}</b><span class="muted small">${b.woche.erledigt} in den letzten 7 Tagen</span></div>
       <div class="card"><span class="muted">Aussortiert</span><b class="green">${b.woche.aussortiert}</b><span class="muted small">Newsletter und Werbung, letzte 7 Tage</span></div>
@@ -530,7 +539,7 @@ function wireCommon() {
 
 // ---------- Gespräch ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist gerade dringend?", "Erklär mir einen Brief", "Was habe ich vergessen?"];
+const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", "Erklär mir einen Brief", "Was habe ich vergessen?"];
 
 function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
@@ -685,10 +694,10 @@ async function zeit() {
   badge(b.zahlen.heute);
   $app.innerHTML = `${top("Zeit", `${items.length > 1 ? `<button class="calm" data-fokus aria-label="Fokusmodus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus</button>` : ""}<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
     <div class="strip">${strip}</div>
-    ${ruhig ? `<section class="card calmcard"><b>Ruhemodus ist an.</b><p>Ich halte alles fest und melde mich nur, wenn etwas brennt. Nichts läuft dir weg${next ? `: Das Nächste ist ${esc(next.title)}, ${esc((next.dueLabel ?? "").toLowerCase())}.` : "."}</p><button id="calmshow" class="ghost">Trotzdem alles zeigen</button></section>` : ""}
+    ${ruhig ? `<section class="card calmcard"><b>Ruhemodus ist an.</b><p>Ich halte alles fest und melde mich nur, wenn es wirklich zählt. Nichts läuft dir weg${next ? `: Das Nächste ist ${esc(next.title)}, ${esc((next.dueLabel ?? "").toLowerCase())}.` : "."}</p><button id="calmshow" class="ghost">Trotzdem alles zeigen</button></section>` : ""}
     <div id="zeitlist" ${ruhig ? "hidden" : ""}>
     ${props.length ? `<h2 class="plain">Braucht dein Ja</h2>${props.map((p) => `<div class="card freigabe-card"><h3>${esc(p.title)}</h3><p class="muted">${esc(p.reason ?? "")}</p><div class="decide"><button class="primary" data-fja="${esc(p.id)}">Ja</button><button data-fopen="${esc(p.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(p.id)}">Nein</button></div></div>`).join("")}` : ""}
-    ${body || `<div class="card ok"><div class="check">✓</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>`}
+    ${body || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>`}
     <h2 class="plain">Selbst eintragen</h2><form class="card" id="add"><div style="display:grid;gap:10px"><input name="title" placeholder="Was ist zu tun?" required><input name="dueAt" type="date" aria-label="Bis wann"><button class="primary">Eintragen</button></div></form>
     </div>`;
   wireCommon();
@@ -719,7 +728,7 @@ async function eingang(arg) {
   const ki = b.ki !== "platzhalter";
   const initials = (t) => (t ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "•";
   const card = (d) => {
-    const [bg, fg] = d.category === "newsletter" ? ["#EFEDE8", "#4A4E5A"] : areaColor(d.area);
+    const [bg, fg] = d.category === "newsletter" ? ["var(--tile-soft)", "var(--quiet)"] : areaColor(d.area);
     const [label, cls] = ZUSTAND[d.zustand] ?? ZUSTAND.abgelegt;
     const pill = label ?? (ki ? "Wird gelesen" : "Lese ich ab Donnerstag");
     const from = sender(d.from) || d.title || "Dokument";

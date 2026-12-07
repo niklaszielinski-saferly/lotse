@@ -90,7 +90,7 @@ export function morningMessage(items: { title: string; dueAt: Date | null }[], n
   const gelb = items.filter((i) => urgencyFor(i.dueAt, now) === "gelb");
   if (!rot.length && !gelb.length && !newMails) return null;
   const parts: string[] = [];
-  if (rot.length) parts.push(`${rot[0].title} (${dueLabel(rot[0].dueAt, now)})${rot.length > 1 ? ` und ${rot.length - 1} weitere dringende Sache${rot.length > 2 ? "n" : ""}` : ""}.`);
+  if (rot.length) parts.push(`${rot[0].title} (${dueLabel(rot[0].dueAt, now)})${rot.length > 1 ? ` und ${rot.length - 1} weitere wichtige Sache${rot.length > 2 ? "n" : ""}` : ""}.`);
   if (gelb.length) parts.push(`${gelb.length} Frist${gelb.length > 1 ? "en" : ""} diese Woche.`);
   if (newMails) parts.push(`${newMails} neue Post${newMails > 1 ? "stücke" : ""} im Eingang.`);
   return { title: rot.length ? "Heute wichtig" : "Guten Morgen", body: parts.join(" "), url: "/#jetzt", tag: "morgen" };
