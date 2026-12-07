@@ -11,6 +11,7 @@ import { buildApp } from "../src/app.js";
 import { PlaceholderProvider, parseSources } from "../src/ai.js";
 import { totpCode, decryptFile } from "../src/security.js";
 import { openBackup, restoreBackup } from "../src/backup.js";
+import { buildIcs } from "../src/ics.js";
 import { urgencyFor } from "../src/ampel.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
@@ -381,4 +382,41 @@ test("Eingang: Newsletter aussortiert, umsortieren merkt sich den Absender, Mail
   const titles = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json().map((d: { title: string }) => d.title);
   assert.ok(titles.includes("Cyber Monday"));
   assert.equal((await app.inject({ method: "GET", url: "/api/documents/newsletter-count", headers: { cookie: c } })).json().count, 0);
+});
+
+test("Kalender-Feed: ganztägige Fristen, Termine mit Uhrzeit, sauber maskiert", () => {
+  const ics = buildIcs([
+    { id: "a1", kind: "zahlung", title: "Miete, Dezember; Wohnung", dueAt: new Date("2026-12-23T23:00:00Z"), amountCents: 85000 },
+    { id: "b2", kind: "termin", title: "Zahnarzt", dueAt: new Date("2026-12-10T09:30:00Z"), amountCents: null },
+    { id: "c3", kind: "frist", title: "Widerspruch gegen den Bescheid der Krankenkasse wegen der Beitragsberechnung für 2025 einlegen", dueAt: new Date("2026-12-31T12:00:00Z"), amountCents: null },
+  ], { appUrl: "https://lotse.example/#aufgaben", now: new Date("2026-12-07T10:00:00Z") });
+  assert.ok(ics.startsWith("BEGIN:VCALENDAR\r\n"));
+  assert.ok(ics.includes("DTSTART;VALUE=DATE:20261224\r\n")); // 23:00 UTC ist in Berlin schon der 24.
+  assert.ok(ics.includes("DTEND;VALUE=DATE:20261225\r\n"));
+  assert.ok(ics.includes("SUMMARY:Zahlung: Miete\\, Dezember\\; Wohnung (850\\,00"));
+  assert.ok(ics.includes("DTSTART:20261210T093000Z\r\n"));
+  for (const line of ics.split("\r\n")) assert.ok(Buffer.byteLength(line) <= 75, line);
+  assert.equal(ics.match(/BEGIN:VEVENT/g)!.length, 3);
+});
+
+test("Kalender-Abo: geheimer Link, nur eigene offene Fristen, abschaltbar", async () => {
+  const c = await register("lena@test.de");
+  const other = await register("max@test.de");
+  await app.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: c }, payload: { title: "Kfz-Steuer", dueAt: new Date(Date.now() + 5 * 86400_000).toISOString() } });
+  await app.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: other }, payload: { title: "Geheim von Max", dueAt: new Date(Date.now() + 5 * 86400_000).toISOString() } });
+  assert.equal((await app.inject({ method: "GET", url: "/api/calendar", headers: { cookie: c } })).json().active, false);
+  const t = (await app.inject({ method: "POST", url: "/api/calendar/token", headers: { ...H, cookie: c } })).json();
+  assert.match(t.webcal, /^webcal:\/\/.+\/kalender\/[A-Za-z0-9_-]+\.ics$/);
+  const path1 = new URL(t.url).pathname;
+  const feed = await app.inject({ method: "GET", url: path1 });
+  assert.equal(feed.statusCode, 200);
+  assert.match(String(feed.headers["content-type"]), /^text\/calendar/);
+  assert.ok(feed.body.includes("Kfz-Steuer"));
+  assert.ok(!feed.body.includes("Geheim von Max"));
+  assert.equal((await app.inject({ method: "GET", url: "/kalender/falsch-falsch-falsch-falsch-falsch.ics" })).statusCode, 404);
+  // Neuer Link macht den alten ungültig, Abschalten beendet alles
+  const t2 = (await app.inject({ method: "POST", url: "/api/calendar/token", headers: { ...H, cookie: c } })).json();
+  assert.equal((await app.inject({ method: "GET", url: path1 })).statusCode, 404);
+  await app.inject({ method: "DELETE", url: "/api/calendar/token", headers: { ...H, cookie: c } });
+  assert.equal((await app.inject({ method: "GET", url: new URL(t2.url).pathname })).statusCode, 404);
 });
