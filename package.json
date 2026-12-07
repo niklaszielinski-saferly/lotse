@@ -1,0 +1,14 @@
+{
+  "name": "lotse",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Adaptiver KI-Life-Manager (Arbeitstitel Lotse)",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "npm run dev -w @lotse/api",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:migrate": "npm run migrate -w @lotse/db"
+  },
+  "engines": { "node": ">=22" }
+}

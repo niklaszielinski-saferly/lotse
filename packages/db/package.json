@@ -1,0 +1,8 @@
+{
+  "name": "@lotse/db",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "migrate": "for f in migrations/*.sql; do psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f \"$f\"; done"
+  }
+}

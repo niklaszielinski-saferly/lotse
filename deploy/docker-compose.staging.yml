@@ -1,0 +1,44 @@
+# Lotse Staging. Läuft auf demselben Server wie Jarvis, aber vollständig getrennt:
+# eigener Compose-Projektname, eigenes Netzwerk, eigene Volumes, Ports nur auf 127.0.0.1.
+# Der Reverse Proxy leitet eine eigene Subdomain auf 127.0.0.1:4100.
+name: lotse-staging
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lotse
+      POSTGRES_DB: lotse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?setzen}
+    volumes:
+      - lotse_db:/var/lib/postgresql/data
+      - ../packages/db/migrations:/docker-entrypoint-initdb.d:ro
+    networks: [lotse]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lotse"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: staging
+      API_PORT: 4100
+      DATABASE_URL: postgres://lotse:${POSTGRES_PASSWORD}@db:5432/lotse
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "127.0.0.1:4100:4100"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [lotse]
+
+volumes:
+  lotse_db:
+
+networks:
+  lotse:
