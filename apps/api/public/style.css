@@ -65,3 +65,19 @@ code.secret { display: block; padding: 12px; border-radius: 12px; background: va
 .item.stack { display: block; }
 .row.small { margin-top: 10px; flex-wrap: wrap; gap: 8px; }
 .row.small button, .row.small a.button { padding: 8px 14px; font-size: 15px; }
+.onboarding { padding-top: 12px; }
+.onboarding h3 { margin: 22px 0 10px; }
+.steps { display: flex; gap: 6px; margin-bottom: 22px; }
+.steps span { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.steps span.on { background: var(--accent); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 15px; }
+button.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { button.chip.on { color: #0f1420; } }
+.list .item.sugg { display: flex; gap: 12px; align-items: flex-start; justify-content: flex-start; cursor: pointer; }
+.list .item.sugg input { margin-top: 4px; width: 20px; height: 20px; flex: none; }
+label.option { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+label.option.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+label.option input { margin-top: 4px; }
+input[type=checkbox], input[type=radio] { width: auto; padding: 0; accent-color: var(--accent); }
+nav#tabs[hidden] { display: none; }

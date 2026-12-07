@@ -483,3 +483,40 @@ test("Push: Gerät anmelden, Test senden, abgelaufene Geräte entfernen, Morgen-
   await app.inject({ method: "POST", url: "/api/push/unsubscribe", headers: { ...H, cookie: c }, payload: {} });
   assert.equal((await app.inject({ method: "GET", url: "/api/push", headers: { cookie: c } })).json().devices, 0);
 });
+
+test("Onboarding: Lebensbereiche aus Lage und eigenen Einträgen, Anliegen landet im Gespräch, wiederholbar", async () => {
+  const c = await register("olga@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().preferences.onboarded, undefined);
+  const cat = (await app.inject({ method: "GET", url: "/api/onboarding", headers: { cookie: c } })).json();
+  assert.ok(cat.catalog.length >= 3);
+  const payload = {
+    displayName: "Olga", tier: "organisiert", anrede: "du", ruhe: "wenig",
+    situations: ["miete", "auto", "angestellt", "gibtsnicht"],
+    eigene: ["Pflege meiner Mutter", "wohnen", "x", "Band"],
+    anliegen: "Ich habe zu viele offene Rechnungen und weiß nicht, wo ich anfangen soll.",
+    antworten: { vermieter: "Hausverwaltung Meier", steuer_ab: "nein", hu: "2027-03", kasse: "TK", kinder_alter: "4" /* keine Kinder gewählt */ },
+  };
+  const r = await app.inject({ method: "POST", url: "/api/onboarding", headers: { ...H, cookie: c }, payload });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(r.json(), { areas: 5, tasks: 2 }); // "wohnen" doppelt, "x" zu kurz
+  const me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+  assert.equal(me.preferences.onboarded, true);
+  assert.equal(me.tier, "organisiert");
+  assert.equal(me.displayName, "Olga");
+  const areas = (await app.inject({ method: "GET", url: "/api/life-areas", headers: { cookie: c } })).json();
+  assert.deepEqual(areas.map((a: { name: string }) => a.name).sort(), ["Arbeit & Steuern", "Band", "Mobilität", "Pflege meiner Mutter", "Wohnen"]);
+  // Aufgaben nur aus Antworten: Steuer (nein) und TÜV mit Datum
+  const obs = (await app.inject({ method: "GET", url: "/api/obligations", headers: { cookie: c } })).json();
+  assert.deepEqual(obs.map((o: { title: string }) => o.title).sort(), ["Hauptuntersuchung (TÜV)", "Steuererklärung abgeben"]);
+  assert.ok(obs.find((o: { title: string }) => o.title.startsWith("Haupt")).dueAt.startsWith("2027-0"));
+  assert.equal(me.preferences.antworten.vermieter, "Hausverwaltung Meier");
+  assert.equal(me.preferences.antworten.kinder_alter, undefined);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM actors a JOIN users u ON u.id = a.user_id WHERE u.email = 'olga@test.de'")).rows[0].n, 1); // Krankenkasse nicht gefragt, gkv nicht gewählt
+  const chat = (await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: c } })).json();
+  assert.ok(JSON.stringify(chat).includes("zu viele offene Rechnungen"));
+  // Noch einmal: nichts doppelt, unbekannte Stufe fällt zurück
+  const again = await app.inject({ method: "POST", url: "/api/onboarding", headers: { ...H, cookie: c }, payload: { ...payload, anliegen: "", tier: "gott" } });
+  assert.equal(again.json().tasks, 0);
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().tier, "versteht");
+  assert.equal((await app.inject({ method: "GET", url: "/api/life-areas", headers: { cookie: c } })).json().length, 5);
+});

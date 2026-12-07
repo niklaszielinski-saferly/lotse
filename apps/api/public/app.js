@@ -53,6 +53,77 @@ function showAuth(mode = "login", msg = "") {
   };
 }
 
+// ---------- Onboarding ----------
+async function onboarding() {
+  $tabs.hidden = true;
+  const { catalog, questions } = await api("/api/onboarding");
+  const prev = new Set(me.preferences?.lebenslagen ?? []);
+  const st = { displayName: me.displayName ?? "", anrede: me.preferences?.anrede ?? "du", situations: new Set(prev), eigene: [], anliegen: "", antworten: { ...(me.preferences?.antworten ?? {}) }, tier: me.tier ?? "versteht", ruhe: me.preferences?.meldungen ?? "normal" };
+  const steps = [
+    () => `<h1>Hallo${st.displayName ? `, ${esc(st.displayName)}` : ""}.</h1>
+      <p class="lead">Ich bin Lotse. Ich behalte Post, Fristen und Verträge im Blick, damit du es nicht musst. Ein paar Fragen, dann passe ich mich an dich an. Alles lässt sich später ändern.</p>
+      <div class="card" style="display:grid;gap:12px"><input id="ob-name" placeholder="Wie soll ich dich nennen?" value="${esc(st.displayName)}">
+      <div class="row"><label class="chip"><input type="radio" name="anrede" value="du" ${st.anrede === "du" ? "checked" : ""}> Duzen</label><label class="chip"><input type="radio" name="anrede" value="sie" ${st.anrede === "sie" ? "checked" : ""}> Siezen</label></div></div>`,
+    () => `<h1>Was gehört zu deinem Leben?</h1><p class="lead">Tipp alles an, was passt. Daraus entstehen deine Lebensbereiche.</p>
+      ${catalog.map((g) => `<h3>${esc(g.title)}</h3><div class="chips">${g.situations.map((x) => `<button type="button" class="chip ${st.situations.has(x.id) ? "on" : ""}" data-sit="${esc(x.id)}">${esc(x.label)}</button>`).join("")}</div>`).join("")}
+      <h3>Was fehlt noch?</h3>
+      <div class="chips" id="ob-own">${st.eigene.map((x) => `<button type="button" class="chip on" data-own="${esc(x)}">${esc(x)} ✕</button>`).join("")}</div>
+      <form id="ob-ownform" class="row" style="margin-top:10px"><input id="ob-owninput" maxlength="40" placeholder="Eigener Bereich, z. B. Verein oder Pflege"><button>Hinzufügen</button></form>`,
+    () => {
+      const qs = questions.filter((q) => st.situations.has(q.situation));
+      if (!qs.length) return `<h1>Danke.</h1><p class="lead">Dazu habe ich gerade keine Rückfragen.</p>`;
+      const field = (q) => {
+        const v = st.antworten[q.id] ?? "";
+        if (q.type === "yesno") return `<div class="row">${[["ja", "Ja"], ["nein", "Nein"], ["", "Weiß nicht"]].map(([val, t]) => `<label class="chip"><input type="radio" name="q-${esc(q.id)}" data-q="${esc(q.id)}" value="${val}" ${v === val ? "checked" : ""}> ${t}</label>`).join("")}</div>`;
+        if (q.type === "month") return `<input type="month" data-q="${esc(q.id)}" value="${esc(v)}">`;
+        return `<input data-q="${esc(q.id)}" value="${esc(v)}" maxlength="300" placeholder="${esc(q.placeholder ?? "")}">`;
+      };
+      return `<h1>Ein paar Rückfragen</h1><p class="lead">Beantworte, was du gerade weißt. Alles darf leer bleiben, ich frage später nach, wenn es wichtig wird.</p>
+        ${qs.map((q) => `<div class="card" style="display:grid;gap:10px"><div>${esc(q.text)}</div>${field(q)}</div>`).join("")}`;
+    },
+    () => `<h1>Was beschäftigt dich gerade?</h1><p class="lead">Erzähl es mir in deinen Worten, ganz egal wie groß oder klein. Daraus mache ich ab Donnerstag mit dir einen Plan.</p>
+      <textarea id="ob-anliegen" rows="5" placeholder="Zum Beispiel: Ich schiebe seit Wochen Post vor mir her …">${esc(st.anliegen)}</textarea>`,
+    () => `<h1>Wie viel darf ich tun?</h1><p class="lead">Ohne dein Ja passiert nie etwas nach außen. Das hier legt nur fest, wie viel ich vorbereite.</p>
+      ${[["versteht", "Verstehen", "Ich lese mit, erkläre Post in einfachen Worten und erinnere an Fristen."],
+         ["organisiert", "Organisieren", "Zusätzlich lege ich ab, trage Termine ein und schlage Antworten vor."],
+         ["managt", "Erledigen", "Zusätzlich bereite ich Kündigungen, Widersprüche und Zahlungen fertig vor. Du gibst nur noch frei."]]
+        .map(([id, t, d]) => `<label class="card option ${st.tier === id ? "on" : ""}"><input type="radio" name="tier" value="${id}" ${st.tier === id ? "checked" : ""}><div><b>${t}</b><div class="muted">${d}</div></div></label>`).join("")}
+      <h3>Wie oft soll ich mich melden?</h3>
+      <div class="row">${[["wenig", "Nur Dringendes"], ["normal", "Normal"], ["viel", "Gern öfter"]].map(([id, t]) => `<label class="chip"><input type="radio" name="ruhe" value="${id}" ${st.ruhe === id ? "checked" : ""}> ${t}</label>`).join("")}</div>`,
+  ];
+  let i = 0;
+  const save = () => {
+    const n = document.getElementById("ob-name"); if (n) st.displayName = n.value.trim();
+    const a = $app.querySelector('input[name="anrede"]:checked'); if (a) st.anrede = a.value;
+    const t = $app.querySelector('input[name="tier"]:checked'); if (t) st.tier = t.value;
+    const r = $app.querySelector('input[name="ruhe"]:checked'); if (r) st.ruhe = r.value;
+    const an = document.getElementById("ob-anliegen"); if (an) st.anliegen = an.value;
+    $app.querySelectorAll("[data-q]").forEach((el) => { if (el.type !== "radio" || el.checked) st.antworten[el.dataset.q] = el.value; });
+  };
+  const render = () => {
+    $app.innerHTML = `<div class="onboarding"><div class="steps">${steps.map((_, k) => `<span class="${k <= i ? "on" : ""}"></span>`).join("")}</div>${steps[i]()}
+      <div class="err" id="oberr"></div>
+      <div class="actions">${i > 0 ? `<button id="obback">Zurück</button>` : ""}<button class="primary" id="obnext">${i === steps.length - 1 ? "Fertig" : "Weiter"}</button></div></div>`;
+    $app.querySelectorAll("[data-sit]").forEach((el) => el.onclick = () => { const id = el.dataset.sit; st.situations.has(id) ? st.situations.delete(id) : st.situations.add(id); el.classList.toggle("on"); });
+    const of = document.getElementById("ob-ownform");
+    if (of) of.onsubmit = (e) => { e.preventDefault(); const v = document.getElementById("ob-owninput").value.trim(); if (v.length >= 2 && !st.eigene.includes(v)) st.eigene.push(v); save(); render(); };
+    $app.querySelectorAll("[data-own]").forEach((el) => el.onclick = () => { st.eigene = st.eigene.filter((x) => x !== el.dataset.own); save(); render(); });
+    $app.querySelectorAll('input[name="tier"]').forEach((el) => el.onchange = () => { $app.querySelectorAll(".option").forEach((o) => o.classList.toggle("on", o.contains(el) && el.checked)); });
+    const back = document.getElementById("obback"); if (back) back.onclick = () => { save(); i--; render(); };
+    document.getElementById("obnext").onclick = async (e) => {
+      save();
+      if (i < steps.length - 1) { i++; render(); window.scrollTo(0, 0); return; }
+      e.target.disabled = true;
+      try {
+        await api("/api/onboarding", { method: "POST", body: { displayName: st.displayName, anrede: st.anrede, tier: st.tier, ruhe: st.ruhe, situations: [...st.situations], eigene: st.eigene, anliegen: st.anliegen, antworten: st.antworten } });
+        me = await api("/api/me");
+        start();
+      } catch (err) { document.getElementById("oberr").textContent = err.message; e.target.disabled = false; }
+    };
+  };
+  render();
+}
+
 // ---------- Tabs ----------
 let me = null;
 const views = { jetzt, gespraech, aufgaben, eingang, mehr };
@@ -65,6 +136,7 @@ $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) go(b.datas
 
 async function start() {
   try { me = await api("/api/me"); } catch { return; }
+  if (!me.preferences?.onboarded) return onboarding();
   $tabs.hidden = false;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(location.hash.slice(1) || "jetzt");
@@ -225,6 +297,7 @@ async function mehr() {
       <div class="row">${cal.active ? `<button id="calnew">Neuer Link</button><button id="caloff">Beenden</button>` : `<button class="primary" id="calnew">Kalender verbinden</button>`}</div>
       <div id="calbox"></div></div>
     ${backup ? backupCard(backup) : ""}
+    <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
@@ -246,6 +319,7 @@ async function mehr() {
   });
   wireBackup();
   wirePush(push, sub);
+  document.getElementById("relife").onclick = onboarding;
   const cn = document.getElementById("calnew");
   cn.onclick = async () => {
     if (cal.active && !confirm("Neuer Link? Der alte Kalender-Abo-Link funktioniert dann nicht mehr.")) return;

@@ -14,6 +14,7 @@ import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
+import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -629,6 +630,63 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const n = await sendToUser(pool, req.userId!, { title: "Lotse", body: "So sehen Mitteilungen von mir aus. Ich melde mich nur, wenn etwas wichtig ist.", url: "/#jetzt", tag: "test" }, opts.push);
       if (!n) throw new HttpError(502, "Das hat nicht geklappt. Schalte Mitteilungen bitte noch einmal aus und ein.");
       return { sent: n };
+    });
+
+    // ---------- Onboarding ----------
+    priv.get("/api/onboarding", async () => ({ catalog: CATALOG, questions: QUESTIONS, tiers: TIERS }));
+
+    priv.post("/api/onboarding", async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length < 80).slice(0, 100) : []);
+      const tier = typeof b.tier === "string" && (TIERS as readonly string[]).includes(b.tier) ? b.tier : "versteht";
+      const displayName = str(b, "displayName", { optional: true, max: 80 })?.trim() || null;
+      const anrede = b.anrede === "sie" ? "sie" : "du";
+      const ruhe = b.ruhe === "viel" ? "viel" : b.ruhe === "wenig" ? "wenig" : "normal";
+      const anliegen = str(b, "anliegen", { optional: true, max: 2000 })?.trim() || null;
+      const areas = resolveAreas(list(b.situations), list(b.eigene));
+      const ans = resolveAnswers(list(b.situations), (b.antworten && typeof b.antworten === "object" ? b.antworten : {}) as Record<string, unknown>);
+      const created = await asUser(pool, req.userId!, async (c) => {
+        const areaIds = new Map<string, string>();
+        for (const name of areas) {
+          const existing = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [name])).rows[0];
+          areaIds.set(name, existing?.id ?? (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'nutzer') RETURNING id", [req.userId, name])).rows[0].id);
+        }
+        let tasks = 0;
+        for (const t of ans.tasks) {
+          if ((await c.query("SELECT 1 FROM obligations WHERE status = 'offen' AND lower(title) = lower($1)", [t.title])).rowCount) continue;
+          await c.query("INSERT INTO obligations (user_id, kind, title, due_at, life_area_id) VALUES ($1, $2, $3, $4, $5)",
+            [req.userId, t.kind, t.title, t.dueAt, areaIds.get(t.area) ?? null]);
+          tasks++;
+        }
+        for (const a of ans.actors) {
+          if ((await c.query("SELECT 1 FROM actors WHERE lower(name) = lower($1)", [a.name])).rowCount) continue;
+          await c.query("INSERT INTO actors (user_id, kind, name, life_area_id) VALUES ($1, $2, $3, $4)", [req.userId, a.kind, a.name, areaIds.get(a.area) ?? null]);
+        }
+        // Was den Nutzer beschäftigt, landet im Gespräch: Dort greift die KI es ab Donnerstag auf
+        if (anliegen) {
+          await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, `Was mich gerade beschäftigt: ${anliegen}`]);
+        }
+        await c.query(
+          `UPDATE users SET autonomy_tier = $2, display_name = COALESCE($3, display_name),
+             preferences = preferences || jsonb_build_object('onboarded', true, 'anrede', $4::text, 'meldungen', $5::text, 'lebenslagen', $6::jsonb, 'antworten', COALESCE(preferences->'antworten', '{}'::jsonb) || $7::jsonb)
+           WHERE id = $1`,
+          [req.userId, tier, displayName, anrede, ruhe, JSON.stringify(list(b.situations)), JSON.stringify(ans.context)],
+        );
+        await c.query(
+          "INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'onboarding', $2, 'ok')",
+          [req.userId, { title: `Eingerichtet: ${areas.length} Lebensbereiche`, areas }],
+        );
+        return { areas: areas.length, tasks };
+      });
+      return created;
+    });
+
+    priv.get("/api/life-areas", async (req) => {
+      return asUser(pool, req.userId!, async (c) => (await c.query(
+        `SELECT a.id, a.name, a.state,
+                (SELECT count(*)::int FROM obligations o WHERE o.life_area_id = a.id AND o.status = 'offen') AS open
+           FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at`,
+      )).rows);
     });
 
     priv.get("/api/calendar", async (req) => {
