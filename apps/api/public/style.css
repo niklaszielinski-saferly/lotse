@@ -560,3 +560,66 @@ button.chip.on, .topic.on { background: var(--ink); border-color: var(--ink); co
   nav#tabs button.on { background: var(--card); box-shadow: var(--shadow); }
   nav#tabs button.on::after { display: none; }
 }
+
+/* =====================================================================
+   Schippe 2: Tagesring, Zählen, Wischen, Buntstift im Eingang, Funken
+   ===================================================================== */
+/* Tagesring um Lotse */
+.dayring { position: relative; flex: none; width: 128px; height: 128px; display: grid; place-items: center; }
+.dayring .orb { width: 80px; height: 80px; margin: 0; }
+.ringsvg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.ringsvg circle { fill: none; stroke-linecap: round; }
+.ringsvg .rb { stroke: var(--line); stroke-width: 3; stroke-dasharray: 2 6; }
+.ringsvg .rf { stroke: var(--p-mint); stroke-width: 5; stroke-dasharray: 1; stroke-dashoffset: var(--to); }
+@media (prefers-reduced-motion: no-preference) { .ringsvg .rf { animation: ringfill 1.4s .3s cubic-bezier(.5,.1,.2,1) both; } }
+@keyframes ringfill { from { stroke-dashoffset: var(--from); } to { stroke-dashoffset: var(--to); } }
+.ringlabel { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--mint); color: var(--i-mint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dayring.full .ringlabel { background: var(--i-mint); color: var(--bg); }
+.sparks { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.sparks path { fill: none; stroke: var(--p-lav); stroke-width: 2.6; stroke-linecap: round; }
+@media (prefers-reduced-motion: no-preference) {
+  .sparks g { animation: twinkle 2.6s ease-in-out infinite; animation-delay: calc(var(--k) * .35s + 1.4s); transform-box: fill-box; transform-origin: center; opacity: 0; }
+  @keyframes twinkle { 0%, 100% { opacity: 0; scale: .4; } 30%, 60% { opacity: 1; scale: 1; } }
+}
+
+/* Karten gleiten herein */
+@media (prefers-reduced-motion: no-preference) {
+  .enter { animation: enter .55s cubic-bezier(.2,.9,.3,1.1) both; animation-delay: calc(var(--i, 0) * 55ms); }
+  @keyframes enter { from { opacity: 0; transform: translateY(14px); } }
+  .tile:active { transform: scale(.95); }
+}
+
+/* Wischen zum Erledigen */
+[data-swipe] { position: relative; touch-action: pan-y; transform: translateX(var(--sx, 0)); transition: transform .35s cubic-bezier(.2,.9,.3,1.2), opacity .25s ease; }
+[data-swipe].swiping { transition: none; }
+[data-swipe]::before { content: ""; position: absolute; top: 50%; left: calc(-1 * var(--sx, 0px)); width: var(--sx, 0px); height: 44px; transform: translateY(-50%); pointer-events: none;
+  background: radial-gradient(circle at center, var(--mint) 0 18px, transparent 19px) no-repeat center / 44px 44px; opacity: .35; transition: opacity .2s ease; }
+[data-swipe].armed::before { opacity: 1; background-image: radial-gradient(circle at center, var(--p-mint) 0 21px, transparent 22px); }
+[data-swipe]::after { content: "✓"; position: absolute; top: 50%; left: calc(-1 * var(--sx, 0px) / 2 - 8px); transform: translateY(-50%); color: var(--i-mint); font-weight: 700; font-size: 18px; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+[data-swipe].swiping::after { opacity: .9; }
+[data-swipe].armed::after { color: #fff; }
+[data-swipe].gone { opacity: 0; }
+.tl-item[data-swipe] { background: var(--card); }
+.task-card .decide { position: relative; }
+.task-card::marker { display: none; }
+
+/* Eingang: Beträge umkreist, abgelegt mit Pfeil */
+.circ { position: relative; display: inline-block; font-weight: 600; white-space: nowrap; padding: 0 2px; }
+.circ svg { position: absolute; left: -14%; top: -38%; width: 128%; height: 176%; overflow: visible; pointer-events: none; }
+.circ path { fill: none; stroke: var(--p-rose); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: no-preference) { .circ path { stroke-dashoffset: 1; animation: draw .8s .4s cubic-bezier(.6,.1,.3,1) forwards; } }
+.filed { display: flex; align-items: center; gap: 8px; margin: -2px 0 10px; font-size: 14px; color: var(--quiet); }
+.filed .arrow { width: 40px; height: 16px; flex: none; overflow: visible; }
+.filed .arrow path { fill: none; stroke: var(--p-blue); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.filed b { font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) { .filed .arrow path { stroke-dashoffset: 1; animation: draw .7s .5s ease forwards; } }
+
+/* Erledigt-Moment: Funken in allen vier Stiften */
+.reward-burst { position: relative; display: grid; place-items: center; }
+.burst { position: absolute; width: 230px; height: 230px; left: 50%; top: 50%; transform: translate(-50%, -50%); overflow: visible; pointer-events: none; }
+.burst path { fill: none; stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .burst path { animation: burst .7s cubic-bezier(.2,.9,.3,1) forwards; animation-delay: calc(.55s + var(--k) * 25ms); }
+  @keyframes burst { 0% { stroke-dashoffset: 1; opacity: 1; } 60% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: -1; opacity: 0; } }
+  .reward-title { animation: enter .5s .35s cubic-bezier(.2,.9,.3,1.2) both; }
+}

@@ -41,6 +41,65 @@ const orb = (cls = "") => `<div class="orb ${cls}" aria-hidden="true">${ORBIT}</
 const scrib = (word, pen = "var(--p-blue)") => `<em class="sc">${esc(word)}<svg class="scrib" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 13C22 7 40 15 60 10S88 7 98 11" stroke="${pen}" filter="url(#pencil)"/></svg></em>`;
 /** Gezeichnetes Häkchen (Buntstift, Mint). */
 const PENCHECK = `<svg class="pencheck" viewBox="0 0 64 56" aria-hidden="true"><path pathLength="1" d="M14 32C18 35 22 40 26 44 32 32 40 22 50 12" filter="url(#pencil)"/></svg>`;
+/** Tagesring um Lotse: füllt sich mit jedem erledigten Punkt. Startet beim letzten Stand und läuft zum neuen. */
+function dayRing(done, total) {
+  const p = total ? Math.min(1, done / total) : 1;
+  const prev = Number(sessionStorage.getItem("ring") ?? p);
+  sessionStorage.setItem("ring", String(p));
+  const full = total > 0 && p >= 1;
+  const sparks = full ? `<svg class="sparks" viewBox="0 0 140 140" aria-hidden="true">${[[18, 30, -40], [120, 24, 40], [128, 96, 100], [12, 104, -120]].map(([x, y, r], k) =>
+    `<g transform="translate(${x} ${y}) rotate(${r})" style="--k:${k}"><path pathLength="1" d="M0 -9V-3M0 3V9M-9 0H-3M3 0H9" filter="url(#pencil)"/></g>`).join("")}</svg>` : "";
+  return `<div class="dayring${full ? " full" : ""}" style="--from:${1 - prev};--to:${1 - p}" role="img" aria-label="${total ? `${done} von ${total} für heute geschafft` : "Heute ist nichts offen"}">
+    <svg class="ringsvg" viewBox="0 0 140 140" aria-hidden="true"><circle class="rb" cx="70" cy="70" r="64"/><circle class="rf" cx="70" cy="70" r="64" pathLength="1" filter="url(#pencil)"/></svg>
+    ${orb("breathe")}${sparks}${total ? `<span class="ringlabel">${done}/${total}</span>` : ""}</div>`;
+}
+/** Zahlen zählen hoch, statt einfach da zu sein. */
+function countUp(root = $app) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  root.querySelectorAll("[data-count]").forEach((el) => {
+    const to = Number(el.dataset.count); if (still || !to) { el.textContent = String(to); return; }
+    const t0 = performance.now(), dur = 700 + Math.min(to, 20) * 25;
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = String(Math.round(to * (1 - Math.pow(1 - k, 3)))); if (k < 1) requestAnimationFrame(step); };
+    el.textContent = "0"; requestAnimationFrame(step);
+  });
+}
+/** Karten gleiten nacheinander herein. */
+function stagger(root = $app) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  [...root.children].forEach((el, k) => { el.style.setProperty("--i", String(Math.min(k, 10))); el.classList.add("enter"); });
+}
+/** Nach rechts wischen = erledigt. Nur auf Karten mit [data-swipe] und einem [data-done]-Knopf darin. */
+function wireSwipe(root = $app) {
+  root.querySelectorAll("[data-swipe]").forEach((el) => {
+    const btn = el.querySelector("[data-done]"); if (!btn) return;
+    let x0 = 0, y0 = 0, dx = 0, on = false, id = null, buzzed = false;
+    el.addEventListener("pointerdown", (e) => { if (e.target.closest("button, a, input, textarea")) return; x0 = e.clientX; y0 = e.clientY; dx = 0; on = false; buzzed = false; id = e.pointerId; });
+    el.addEventListener("pointermove", (e) => {
+      if (id !== e.pointerId) return;
+      const mx = e.clientX - x0, my = e.clientY - y0;
+      if (!on) { if (Math.abs(my) > 12) { id = null; return; } if (mx > 12) { on = true; el.setPointerCapture(e.pointerId); el.classList.add("swiping"); } else return; }
+      dx = Math.max(0, mx);
+      const goal = dx > el.offsetWidth * 0.33;
+      if (goal && !buzzed) { haptic(); buzzed = true; } else if (!goal) buzzed = false;
+      el.classList.toggle("armed", goal);
+      el.style.setProperty("--sx", `${dx}px`);
+    });
+    const end = () => {
+      if (id === null) return; id = null;
+      if (!on) return;
+      el.classList.remove("swiping");
+      if (dx > el.offsetWidth * 0.33) { el.style.setProperty("--sx", `${el.offsetWidth + 40}px`); el.classList.add("gone"); setTimeout(() => btn.click(), 180); }
+      else { el.classList.remove("armed"); el.style.setProperty("--sx", "0px"); }
+    };
+    el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  });
+}
+/** Beträge in einem Text mit Buntstift umkreisen (Text ist schon escaped). */
+const circleAmounts = (html) => html.replace(/(\d{1,3}(?:\.\d{3})*(?:,\d{2})?\s?(?:€|Euro))/g,
+  `<span class="circ">$1<svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 12C40 0 96 4 96 26S50 52 18 44 0 20 24 8" filter="url(#pencil)"/></svg></span>`);
+const BURST = `<svg class="burst" viewBox="0 0 200 200" aria-hidden="true">${[0, 45, 90, 135, 180, 225, 270, 315].map((a, k) =>
+  `<path pathLength="1" style="--k:${k};stroke:var(${["--p-blue", "--p-lav", "--p-mint", "--p-rose"][k % 4]})" transform="rotate(${a} 100 100)" d="M100 ${k % 2 ? 26 : 18}V${k % 2 ? 40 : 34}" filter="url(#pencil)"/>`).join("")}</svg>`;
+const FILED_ARROW = `<svg class="arrow" viewBox="0 0 44 18" aria-hidden="true"><path pathLength="1" d="M2 12C12 4 24 3 38 8M31 3L38 8 31 13" filter="url(#pencil)"/></svg>`;
 const areaChip = (name) => { if (!name) return ""; const [bg, fg] = areaColor(name); return `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(name)}</span>`; };
 
 /**
@@ -54,7 +113,7 @@ function reward(title, sub = "", { undo, after } = {}) {
   const el = document.createElement("div");
   el.className = "reward";
   el.setAttribute("role", "status");
-  el.innerHTML = `<div class="reward-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
+  el.innerHTML = `<div class="reward-in"><div class="reward-burst" aria-hidden="true"><div class="reward-check">${PENCHECK}</div>${BURST}</div>
     <p class="reward-title">${esc(title)}</p>${sub ? `<p class="reward-sub">${esc(sub)}</p>` : ""}
     <button class="primary" data-ok>Weiter</button>${undo ? `<button class="ghost" data-undo>Rückgängig <span data-sec>30</span> s</button>` : ""}</div>`;
   document.body.appendChild(el);
@@ -423,7 +482,7 @@ function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
-  (views[tab] ?? jetzt)().catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
+  (views[tab] ?? jetzt)().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
 }
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
@@ -467,7 +526,7 @@ async function jetzt() {
       <h3>${esc(f.title)}</h3>${f.reason ? `<p class="muted">${esc(f.reason)}</p>` : ""}
       <div class="decide"><button class="primary" data-fja="${esc(f.id)}">Ja, erledigen</button><button data-fopen="${esc(f.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(f.id)}">Nein</button></div></section>` : "";
   const n = b.next;
-  const next = n ? `<section class="card task-card"><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
+  const next = n ? `<section class="card task-card" data-swipe><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
       <h3>${esc(n.title)}</h3>${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
       ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
       <div class="decide"><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button></div></section>`
@@ -478,12 +537,12 @@ async function jetzt() {
   badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Jetzt")}
-    <div class="hero">${orb("breathe")}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : b.headline)}</p></div></div>
-    <div class="tiles"><button class="tile t-heute" data-go="zeit"><b>${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b>${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b>${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
+    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : b.headline)}</p></div></div>
+    <div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
     ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     ${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Lotse</b><span>Rückblick ›</span></div>
-      <div class="weekstats"><div><b>${w.erledigt}</b><span>erledigt</span></div><div><b>${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b>${w.aussortiert}</b><span>aussortiert</span></div></div></section>
+      <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
@@ -517,6 +576,7 @@ function ueberblick(b, parts) {
 }
 
 function wireCommon() {
+  wireSwipe(); countUp();
   const here = () => location.hash.slice(1) || "jetzt";
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
@@ -686,7 +746,7 @@ async function zeit() {
     ["Ohne Datum", (o) => !o.dueAt],
   ];
   const short = (o) => { if (!o.dueAt) return "–"; const d = new Date(o.dueAt); return dayOf(o.dueAt) < 7 ? `${d.getDate()}.` : `${d.getDate()}.${d.getMonth() + 1}.`; };
-  const row = (o) => { const [bg, fg] = areaColor(o.lifeArea); return `<div class="tl-item"><div class="tl-date" style="background:${bg};color:${fg}">${esc(short(o))}</div>
+  const row = (o) => { const [bg, fg] = areaColor(o.lifeArea); return `<div class="tl-item" data-swipe><div class="tl-date" style="background:${bg};color:${fg}">${esc(short(o))}</div>
       <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted">${esc([o.lifeArea, o.dueLabel].filter(Boolean).join(" · "))}</div></div>
       <button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="${esc(o.title)} erledigt"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`; };
   const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
@@ -736,7 +796,8 @@ async function eingang(arg) {
     return `<article class="card post"><div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(initials(from))}</span>
         <div class="grow"><div class="post-from">${esc(from)}</div><div class="muted small">${esc([kind, fmtDate(d.receivedAt), d.area].filter(Boolean).join(" · "))}</div></div>
         <span class="zpill ${cls}">${esc(pill)}</span></div>
-      <p class="post-sum">${esc(d.readError ?? d.summary ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
+      <p class="post-sum">${d.summary && !d.readError ? circleAmounts(esc(d.summary)) : esc(d.readError ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
+      ${(d.zustand === "abgelegt" || d.zustand === "erledigt") && d.area ? `<div class="filed">${FILED_ARROW}<span>abgelegt unter <b style="color:${fg}">${esc(d.area)}</b></span></div>` : ""}
       <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
         ${ki && d.category !== "newsletter" && d.zustand !== "nicht_lesbar" && d.zustand !== "ungelesen" ? `<button class="srcchip" data-entwurf="${esc(d.id)}">Antwort entwerfen</button>` : ""}
         ${ki && d.category !== "newsletter" && (d.zustand === "nicht_lesbar" || d.summary) ? `<button class="srcchip" data-relese="${esc(d.id)}">${d.zustand === "nicht_lesbar" ? "Nochmal versuchen" : "Neu lesen"}</button>` : ""}
