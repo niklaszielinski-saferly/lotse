@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import pg from "pg";
 import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
@@ -1159,4 +1160,55 @@ test("Kontoauszug hochladen: Vorschläge, nichts wird gespeichert, als Vertrag �
   assert.equal(created.json().source, "konto");
   const again = (await app.inject({ method: "POST", url: "/api/konto/import", ...form("umsaetze.csv", DKB) })).json();
   assert.equal(again.vorschlaege.find((x: { name: string }) => x.name === "Vodafone").bekannt, true);
+});
+
+/** Liest ein ZIP aus dem Export (nur lokale Einträge, Deflate). */
+function unzipEntries(buf: Buffer): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  let o = 0;
+  while (buf.readUInt32LE(o) === 0x04034b50) {
+    const size = buf.readUInt32LE(o + 18), nlen = buf.readUInt16LE(o + 26), xlen = buf.readUInt16LE(o + 28);
+    const name = buf.subarray(o + 30, o + 30 + nlen).toString("utf8");
+    const start = o + 30 + nlen + xlen;
+    out.set(name, zlib.inflateRawSync(buf.subarray(start, start + size)));
+    o = start + size;
+  }
+  return out;
+}
+
+test("Meine Daten: Export als ZIP ohne Geheimnisse, Löschen entfernt alles", async () => {
+  const c = await register("export@test.de");
+  const other = await register("bleibt@test.de");
+  const boundary = "----lotseexp";
+  const pdf = Buffer.from("%PDF-1.4 Testbrief");
+  const body = Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="Mietvertrag.pdf"\r\nContent-Type: application/pdf\r\n\r\n`), pdf, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+  assert.equal((await app.inject({ method: "POST", url: "/api/documents", headers: { ...H, cookie: c, "content-type": `multipart/form-data; boundary=${boundary}` }, payload: body })).statusCode, 201);
+  await app.inject({ method: "POST", url: "/api/vertraege", headers: { ...H, cookie: c }, payload: { name: "Handy", amountCents: 1000 } });
+  // Ohne richtiges Passwort nichts
+  assert.equal((await app.inject({ method: "POST", url: "/api/me/export", headers: { ...H, cookie: c }, payload: { password: "falsch-falsch" } })).statusCode, 401);
+  const r = await app.inject({ method: "POST", url: "/api/me/export", headers: { ...H, cookie: c }, payload: { password: "sehr-geheimes-pw" } });
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.headers["content-type"], "application/zip");
+  const files = unzipEntries(r.rawPayload);
+  assert.ok(files.has("LIESMICH.txt"));
+  const daten = JSON.parse(files.get("daten.json")!.toString());
+  assert.equal(daten.konto.email, "export@test.de");
+  assert.equal(daten.contracts.length, 1);
+  assert.equal(daten.documents.length, 1);
+  const raw = files.get("daten.json")!.toString();
+  assert.ok(!/password_hash|totp_secret|secret_enc|storage_key|calendar_token/.test(raw));
+  const doc = [...files.keys()].find((k) => k.startsWith("dokumente/"))!;
+  assert.match(doc, /^dokumente\/\d{4}-\d{2}-\d{2} Mietvertrag\.pdf$/);
+  assert.deepEqual(files.get(doc), pdf);
+  // Löschen: Bestätigung und Passwort nötig, danach ist alles weg, andere bleiben
+  assert.equal((await app.inject({ method: "POST", url: "/api/me/loeschen", headers: { ...H, cookie: c }, payload: { password: "sehr-geheimes-pw", bestaetigung: "ja" } })).statusCode, 400);
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'export@test.de'")).rows[0].id;
+  assert.ok(fs.existsSync(path.join(filesDir, uid)));
+  const del = await app.inject({ method: "POST", url: "/api/me/loeschen", headers: { ...H, cookie: c }, payload: { password: "sehr-geheimes-pw", bestaetigung: "LÖSCHEN" } });
+  assert.equal(del.statusCode, 200);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM users WHERE id = $1", [uid])).rows[0].n, 0);
+  for (const t of ["documents", "contracts", "sessions", "credentials", "action_log"]) assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${t} WHERE user_id = $1`, [uid])).rows[0].n, 0, t);
+  assert.ok(!fs.existsSync(path.join(filesDir, uid)));
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).statusCode, 401);
+  assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: other } })).statusCode, 200);
 });

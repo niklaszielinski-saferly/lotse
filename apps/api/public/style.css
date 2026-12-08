@@ -679,3 +679,9 @@ button.chip.on, .topic.on { background: var(--ink); border-color: var(--ink); co
 .card.sugg.known { opacity: .6; }
 .card.sugg:has(input:checked) { border-color: var(--p-mint); box-shadow: 0 0 0 1px var(--p-mint), var(--shadow); }
 .lead.center { text-align: center; }
+.meinedaten .row.small { margin-top: 12px; }
+button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-rose) 50%, var(--line)); }
+.datenform { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.datenform p { margin: 0; font-size: 15px; color: var(--quiet); }
+.datenform.danger { border-top-color: var(--p-rose); }
+.datenform.danger button.primary { background: var(--i-rose); border-color: var(--i-rose); color: var(--bg); }
