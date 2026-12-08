@@ -929,3 +929,23 @@ nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var
 #planform { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 #planform input { flex: 1 1 180px; }
 .plancard .deiner { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: var(--p-mint); color: #1c1d20; font-size: .75rem; font-weight: 600; vertical-align: 2px; }
+
+/* Dezente Farbschleier wie auf unnoise.app: eine feste, statische Ebene hinter allem.
+   Nur Verläufe, kein Blur-Filter, keine Animation, eigene Ebene (kein Neuzeichnen beim Scrollen). */
+body { background-color: transparent; }
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; transform: translateZ(0);
+  --a: 24%;
+  background:
+    radial-gradient(closest-side, color-mix(in srgb, var(--p-lav) var(--a), transparent), transparent) var(--g1, -18vw -8vh) / 78vw 62vh no-repeat,
+    radial-gradient(closest-side, color-mix(in srgb, var(--p-rose) calc(var(--a) * .8), transparent), transparent) var(--g2, 52vw 46vh) / 70vw 56vh no-repeat,
+    radial-gradient(closest-side, color-mix(in srgb, var(--p-mint) calc(var(--a) * .75), transparent), transparent) var(--g3, -10vw 70vh) / 66vw 50vh no-repeat;
+}
+@media (prefers-color-scheme: dark) { body::before { --a: 13%; } }
+/* Je Bildschirm etwas anders verteilt, damit es lebendig wirkt, ohne sich zu bewegen */
+body[data-view="gespraech"]::before { --g1: 40vw -10vh; --g2: -20vw 40vh; --g3: 45vw 72vh; }
+body[data-view="zeit"]::before { --g1: 30vw 8vh; --g2: -22vw 60vh; --g3: 50vw 78vh; }
+body[data-view="du"]::before { --g1: -20vw 30vh; --g2: 48vw -6vh; --g3: 20vw 74vh; }
+body[data-view="eingang"]::before { --g1: 46vw 20vh; --g2: -16vw -4vh; --g3: -8vw 66vh; }
+body[data-view="mehr"]::before { --g1: -14vw 54vh; --g2: 44vw 70vh; --g3: 40vw -6vh; }
+@media (prefers-reduced-transparency: reduce) { body::before { display: none; } }
