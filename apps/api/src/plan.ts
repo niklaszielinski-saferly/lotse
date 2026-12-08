@@ -38,11 +38,12 @@ export const isPlan = (v: unknown): v is PlanId => PLAENE.some((p) => p.id === v
 /** SQL-Bedingung (für Tabelle users): Pearl ist wach. Betreiber haben Pearl immer. */
 export const PEARL_WACH_SQL = "(plan <> 'free' OR is_admin OR probe_bis > now())";
 
-export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; preisgruppe: Preisgruppe }
+export interface AboStand { status: string; bis: string | null; kuendigt: boolean }
+export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; preisgruppe: Preisgruppe; abo: AboStand | null }
 
 export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStand> {
-  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, preisgruppe, ${PEARL_WACH_SQL} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
-  if (!r) return { id: "free", name: "Free", pearl: false, probe: false, probeBis: null, probeTage: null, preisgruppe: "a" };
+  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, preisgruppe, abo_id, abo_status, abo_bis, abo_kuendigt, ${PEARL_WACH_SQL} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
+  if (!r) return { id: "free", name: "Free", pearl: false, probe: false, probeBis: null, probeTage: null, preisgruppe: "a", abo: null };
   const p = PLAN_TEXTE.find((x) => x.id === r.plan)!;
   const probe = r.plan === "free" && !r.is_admin && r.wach;
   const bis: Date | null = r.probe_bis;
@@ -50,6 +51,7 @@ export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStan
     id: p.id, name: p.name, pearl: !!r.wach, probe, preisgruppe: r.preisgruppe,
     probeBis: probe && bis ? bis.toISOString() : null,
     probeTage: probe && bis ? Math.max(1, Math.ceil((bis.getTime() - Date.now()) / 86400000)) : null,
+    abo: r.abo_id && r.abo_status !== "canceled" ? { status: r.abo_status, bis: r.abo_bis ? new Date(r.abo_bis).toISOString() : null, kuendigt: !!r.abo_kuendigt } : null,
   };
 }
 

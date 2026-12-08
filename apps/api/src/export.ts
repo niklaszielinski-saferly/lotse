@@ -10,7 +10,7 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 
-export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "tresor", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage"] as const;
+export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "tresor", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage", "beta_antworten", "beta_reservierungen"] as const;
 const SECRET = /secret|hash|token|embedding|storage_key|_enc$|^keys$|^p256dh$|^auth$/;
 
 /** Minimaler ZIP-Schreiber (Deflate), reicht für einen Export. */
