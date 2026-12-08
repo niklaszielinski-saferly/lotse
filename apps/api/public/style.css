@@ -925,6 +925,8 @@ nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var
 .plancard .item { align-items: flex-start; gap: 12px; }
 .plancard .item.aktiv b { color: var(--ink); }
 .plancard .preis { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plancard .preis button { margin-top: 6px; }
+.plancard #aboportal { margin-top: 8px; width: 100%; }
 .plancard .preis s { color: var(--quiet); font-size: .85em; }
 #planform { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 #planform input { flex: 1 1 180px; }
@@ -950,3 +952,24 @@ body[data-view="eingang"]::before { --g1: 46vw 20vh; --g2: -16vw -4vh; --g3: -8v
 body[data-view="mehr"]::before { --g1: -14vw 54vh; --g2: 44vw 70vh; --g3: 40vw -6vh; }
 @media (prefers-reduced-transparency: reduce) { body::before { display: none; } }
 .note.testbetrieb { border-color: color-mix(in srgb, var(--gelb) 45%, var(--line)); background: color-mix(in srgb, var(--gelb-soft) 70%, var(--card)); }
+
+/* Gespräch: Kopf und Eingabe liegen auf dem Farbschleier statt auf einer weißen Fläche */
+/* In Ruhe ganz durchsichtig. Erst wenn Nachrichten darunter durchlaufen, wird es milchig, mit weichem Rand. */
+.chathead, .composer2 { background: transparent; transition: background-color .25s ease; }
+.chathead { border-bottom: 0; }
+.chathead.schwebt, .composer2.schwebt { background: color-mix(in srgb, var(--bg) 55%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+.chathead.schwebt { -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent); mask-image: linear-gradient(#000 calc(100% - 14px), transparent); }
+.composer2.schwebt { -webkit-mask-image: linear-gradient(transparent, #000 14px); mask-image: linear-gradient(transparent, #000 14px); }
+.chathead .kennt { color: var(--quiet); }
+.composer2 { margin-inline: -20px; padding: 16px 20px 10px; }
+@media (min-width: 900px) { .composer2 { margin-inline: -40px; padding-inline: 40px; } }
+/* iOS gibt Datumsfeldern eine eigene Mindestbreite, dann ragen sie aus der Karte */
+input[type=date], input[type=time], input[type=datetime-local] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; display: block; min-height: 52px; }
+input[type=date]::-webkit-date-and-time-value { text-align: left; }
+.feldlabel { display: grid; gap: 6px; font-size: 13px; color: var(--quiet); min-width: 0; }
+/* Beta 1: Fragekarte und Gründerplatz */
+.betafrage .chips { margin: 4px 0 10px; }
+.betafrage textarea { width: 100%; margin-bottom: 8px; }
+.gpstufe { display: flex; gap: 12px; align-items: center; cursor: pointer; }
+.gpstufe.on { background: var(--accent-soft); }
+.gppreis { display: grid; justify-items: end; }

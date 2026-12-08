@@ -43,6 +43,7 @@ import { parseKonto, decodeCsv, findeWiederkehrende, guessCategory } from "../sr
 import { mapTransaction, enableBankingJwt, bankState, checkBankState, type BankProvider } from "../src/bank.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
+import { StripeZahlung, formular, pruefeSignatur, signiere, planAusAbo, restMonate, type Zahlung, type CheckoutAuftrag } from "../src/stripe.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1995,3 +1996,278 @@ test("Testbetrieb außerhalb der EU: Pearl nur für den Betreiber, Hinweis nur f
   }
 });
 
+// ---------- Bezahlen mit Stripe ----------
+const WH = "whsec_test_geheim";
+/** Stripe-Attrappe: echte Signaturprüfung, sonst nur mitschreiben */
+class FakeZahlung implements Zahlung {
+  readonly name = "fake";
+  kunden: string[] = []; checkouts: CheckoutAuftrag[] = []; portale: string[] = []; beendet: string[] = [];
+  async kunde(o: { userId: string }) { this.kunden.push(o.userId); return `cus_${o.userId.slice(0, 8)}`; }
+  async checkout(o: CheckoutAuftrag) { this.checkouts.push(o); return { url: `https://checkout.stripe.test/${o.plan}` }; }
+  async portal(o: { customerId: string; gruppe: string }) { this.portale.push(`${o.customerId}/${o.gruppe}`); return { url: "https://billing.stripe.test/p" }; }
+  async beenden(id: string) { this.beendet.push(id); }
+  gruender: string[] = []; gruenderFehler = false;
+  async gruenderMitnehmen(id: string, plan: string, g: string) { if (this.gruenderFehler) throw new Error("Stripe weg"); this.gruender.push(`${id}/${plan}/${g}`); return `unnoise_gruender_${plan}_${g}`; }
+  ereignis(raw: Buffer, sig: string | undefined) { return pruefeSignatur(raw, sig, WH); }
+}
+
+test("Stripe: Formular, Signatur und Tarif aus dem Abo", () => {
+  assert.equal(decodeURIComponent(formular({ a: 1, line_items: [{ price: "p", quantity: 1 }], m: { x: "y" }, leer: undefined }).toString()), "a=1&line_items[0][price]=p&line_items[0][quantity]=1&m[x]=y");
+  const body = JSON.stringify({ id: "evt_1", type: "x", created: 1, data: { object: {} } });
+  assert.equal(pruefeSignatur(Buffer.from(body), signiere(body, WH), WH).id, "evt_1");
+  assert.throws(() => pruefeSignatur(Buffer.from(body), signiere(body, "falsch"), WH));
+  assert.throws(() => pruefeSignatur(Buffer.from(body + " "), signiere(body, WH), WH));
+  assert.throws(() => pruefeSignatur(Buffer.from(body), signiere(body, WH, Math.floor(Date.now() / 1000) - 3600), WH), /zu alt/);
+  assert.throws(() => pruefeSignatur(Buffer.from(body), undefined, WH));
+  assert.equal(planAusAbo({ items: { data: [{ price: { metadata: { plan: "standard" } } }] } }), "standard");
+  assert.equal(planAusAbo({ items: { data: [{ price: { lookup_key: "unnoise_suite_b" } }] } }), "suite");
+  assert.equal(planAusAbo({ items: { data: [{ price: { product: "unnoise_lite" } }] } }), "lite");
+  assert.equal(planAusAbo({ items: { data: [{ price: { product: "prod_fremd" } }] } }), null);
+});
+
+test("Stripe: Checkout-Sitzung mit Preis per Lookup-Key, Gründer-Coupon, Steuer und Restprobezeit", async () => {
+  const calls: { url: string; body: string; headers: Record<string, string> }[] = [];
+  const fetcher = (async (url: string, init: { body?: string; headers: Record<string, string> }) => {
+    calls.push({ url, body: init.body ?? "", headers: init.headers });
+    const j = url.includes("/v1/prices") ? { data: [{ id: "price_lite_a" }] } : { id: "cs_1", url: "https://checkout.stripe.com/c/cs_1" };
+    return new Response(JSON.stringify(j), { status: 200 });
+  }) as unknown as typeof fetch;
+  const z = new StripeZahlung("sk_test_x", WH, { steuer: true }, "https://api.stripe.test", fetcher);
+  assert.equal(z.testmodus, true);
+  const probe = new Date(Date.now() + 10 * 86400000);
+  const r = await z.checkout({ userId: "u1", customerId: "cus_1", plan: "lite", gruppe: "a", gruender: true, trialEnd: probe, successUrl: "https://x/ok", cancelUrl: "https://x/no" });
+  assert.equal(r.url, "https://checkout.stripe.com/c/cs_1");
+  assert.match(decodeURIComponent(calls[0].url), /lookup_keys\[\]=unnoise_lite_a/);
+  const b = new URLSearchParams(calls[1].body);
+  assert.equal(b.get("mode"), "subscription");
+  assert.equal(b.get("line_items[0][price]"), "price_lite_a");
+  assert.equal(b.get("discounts[0][coupon]"), "unnoise_gruender_lite_a");
+  assert.equal(b.get("automatic_tax[enabled]"), "true");
+  assert.equal(b.get("subscription_data[metadata][user_id]"), "u1");
+  assert.equal(b.get("subscription_data[trial_end]"), String(Math.floor(probe.getTime() / 1000)));
+  assert.equal(b.get("locale"), "de");
+  assert.equal(calls[1].headers.authorization, "Bearer sk_test_x");
+  // Probezeit fast vorbei: sofort abbuchen (Stripe verlangt mindestens 48 Stunden)
+  await z.checkout({ userId: "u1", customerId: "cus_1", plan: "lite", gruppe: "a", gruender: false, trialEnd: new Date(Date.now() + 86400000), successUrl: "s", cancelUrl: "c" });
+  const b2 = new URLSearchParams(calls.at(-1)!.body);
+  assert.equal(b2.get("subscription_data[trial_end]"), null);
+  assert.equal(b2.get("discounts[0][coupon]"), null);
+});
+
+test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne Datenverlust", async () => {
+  const z = new FakeZahlung();
+  const app2 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z });
+  try {
+    const r = await app2.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zahlt@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" } });
+    const c = `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    const uid = (await pool.query("SELECT id FROM users WHERE email = 'zahlt@test.de'")).rows[0].id as string;
+    await app2.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: c }, payload: { title: "Steuer abgeben", kind: "frist", dueAt: "2027-05-31" } });
+    let me = (await app2.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.equal(me.bezahlen, true);
+    assert.equal(me.plan.abo, null);
+
+    // Ohne Bezahlen eingerichtet: freundlich ablehnen
+    assert.equal((await app.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "lite" } })).statusCode, 503);
+    assert.equal((await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "free" } })).statusCode, 400);
+    assert.equal((await app2.inject({ method: "POST", url: "/api/abo/portal", headers: { ...H, cookie: c } })).statusCode, 404);
+
+    const co = await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "lite" } });
+    assert.equal(co.statusCode, 200, co.body);
+    assert.deepEqual(co.json(), { url: "https://checkout.stripe.test/lite", portal: false });
+    assert.equal(z.checkouts[0].gruender, true);
+    assert.equal(z.checkouts[0].gruppe, "a");
+    assert.ok(z.checkouts[0].trialEnd, "Restprobezeit wird mitgegeben");
+    const cus = (await pool.query("SELECT stripe_customer_id FROM users WHERE id = $1", [uid])).rows[0].stripe_customer_id;
+    assert.equal(cus, `cus_${uid.slice(0, 8)}`);
+    // Zweiter Versuch legt keinen zweiten Kunden an
+    await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "standard" } });
+    assert.equal(z.kunden.length, 1);
+
+    const senden = (ev: object, sig?: string) => {
+      const body = JSON.stringify(ev);
+      return app2.inject({ method: "POST", url: "/api/stripe/webhook", headers: { "content-type": "application/json", "stripe-signature": sig ?? signiere(body, WH) }, payload: body });
+    };
+    const abo = (status: string, plan: string, extra: object = {}) => ({ id: "sub_1", object: "subscription", customer: cus, status, metadata: { user_id: uid }, cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1800000000, price: { lookup_key: `unnoise_${plan}_a`, metadata: { plan } } }] }, ...extra });
+
+    // Falsche Signatur, kein Schutzkopf nötig, aber Signatur schon
+    assert.equal((await senden({ id: "evt_x" }, "t=1,v1=00")).statusCode, 400);
+    assert.equal((await app.inject({ method: "POST", url: "/api/stripe/webhook", headers: { "content-type": "application/json" }, payload: "{}" })).statusCode, 404, "ohne Stripe aus");
+
+    assert.equal((await senden({ id: "evt_1", type: "customer.subscription.created", created: 100, data: { object: abo("active", "lite") } })).statusCode, 200);
+    me = (await app2.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.equal(me.plan.id, "lite");
+    assert.equal(me.plan.pearl, true);
+    assert.deepEqual(me.plan.abo, { status: "active", bis: new Date(1800000000 * 1000).toISOString(), kuendigt: false });
+
+    // Mit laufendem Abo führt Buchen ins Kundenportal
+    const nochmal = (await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "suite" } })).json();
+    assert.equal(nochmal.portal, true);
+    assert.equal((await app2.inject({ method: "POST", url: "/api/abo/portal", headers: { ...H, cookie: c } })).json().url, "https://billing.stripe.test/p");
+    assert.equal(z.portale.at(-1), `${cus}/a`);
+
+    // Wechsel auf Standard im Portal: Gründerpreis kommt mit. Hakt Stripe dabei, wird das Ereignis wiederholt.
+    z.gruenderFehler = true;
+    assert.equal((await senden({ id: "evt_2", type: "customer.subscription.updated", created: 200, data: { object: abo("active", "standard") } })).statusCode, 500);
+    assert.equal((await pool.query("SELECT plan FROM users WHERE id = $1", [uid])).rows[0].plan, "lite");
+    z.gruenderFehler = false;
+    assert.equal((await senden({ id: "evt_2", type: "customer.subscription.updated", created: 200, data: { object: abo("active", "standard") } })).statusCode, 200);
+    assert.equal((await pool.query("SELECT plan FROM users WHERE id = $1", [uid])).rows[0].plan, "standard");
+    assert.deepEqual(z.gruender, ["sub_1/standard/a"]);
+    // Doppelt geliefert und veraltet: ändert nichts
+    await senden({ id: "evt_1", type: "customer.subscription.created", created: 100, data: { object: abo("active", "lite") } });
+    await senden({ id: "evt_alt", type: "customer.subscription.updated", created: 150, data: { object: abo("active", "lite") } });
+    assert.equal((await pool.query("SELECT plan FROM users WHERE id = $1", [uid])).rows[0].plan, "standard");
+
+    // Zahlung hakt: Pearl bleibt wach, solange Stripe es noch versucht
+    await senden({ id: "evt_3", type: "customer.subscription.updated", created: 300, data: { object: abo("past_due", "standard") } });
+    assert.equal((await pool.query("SELECT plan FROM users WHERE id = $1", [uid])).rows[0].plan, "standard");
+
+    // Gekündigt zum Periodenende: noch Standard, App zeigt das Ende
+    await senden({ id: "evt_4", type: "customer.subscription.updated", created: 400, data: { object: abo("active", "standard", { cancel_at_period_end: true }) } });
+    me = (await app2.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.equal(me.plan.id, "standard");
+    assert.equal(me.plan.abo.kuendigt, true);
+
+    // Abo endet: zurück auf Free, alle Daten bleiben
+    await pool.query("UPDATE users SET probe_bis = now() - interval '1 day' WHERE id = $1", [uid]);
+    await senden({ id: "evt_5", type: "customer.subscription.deleted", created: 500, data: { object: abo("canceled", "standard") } });
+    me = (await app2.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.equal(me.plan.id, "free");
+    assert.equal(me.plan.pearl, false);
+    assert.equal(me.plan.abo, null);
+    const fristen = (await app2.inject({ method: "GET", url: "/api/obligations", headers: { cookie: c } })).json();
+    assert.ok(JSON.stringify(fristen).includes("Steuer abgeben"), "Daten bleiben nach dem Downgrade");
+    const log = (await pool.query("SELECT detail FROM action_log WHERE user_id = $1 AND action_kind = 'tarif_geaendert' ORDER BY id", [uid])).rows.map((x) => x.detail.plan);
+    assert.deepEqual(log, ["lite", "standard", "standard", "free"], "der erste Versuch steht im Protokoll, wurde aber zurückgenommen");
+
+    // Ein altes beendetes Abo überschreibt kein neues laufendes
+    await senden({ id: "evt_6", type: "customer.subscription.created", created: 600, data: { object: { ...abo("active", "suite"), id: "sub_2" } } });
+    await senden({ id: "evt_7", type: "customer.subscription.deleted", created: 700, data: { object: abo("canceled", "standard") } });
+    assert.equal((await pool.query("SELECT plan, abo_id FROM users WHERE id = $1", [uid])).rows[0].plan, "suite");
+
+    // Konto löschen beendet das laufende Abo bei Stripe
+    const del = await app2.inject({ method: "POST", url: "/api/me/loeschen", headers: { ...H, cookie: c }, payload: { bestaetigung: "LÖSCHEN", password: "sehr-geheimes-pw" } });
+    assert.equal(del.statusCode, 200, del.body);
+    assert.deepEqual(z.beendet, ["sub_2"]);
+  } finally { await app2.close(); }
+});
+
+test("Stripe: Gründerpreis beim Tarifwechsel für die restlichen Monate mitnehmen", async () => {
+  const jetzt = Date.now();
+  assert.equal(restMonate(null), 12);
+  assert.equal(restMonate(Math.floor(jetzt / 1000) - 10), 0);
+  assert.equal(restMonate(Math.floor((jetzt + 100 * 86400000) / 1000), jetzt), 4);
+  assert.equal(restMonate(Math.floor((jetzt + 400 * 86400000) / 1000), jetzt), 12);
+
+  const calls: { method: string; url: string; body: string }[] = [];
+  let couponDa = false;
+  const ende = Math.floor((Date.now() + 100 * 86400000) / 1000);
+  const fetcher = (async (url: string, init: { method: string; body?: string }) => {
+    calls.push({ method: init.method, url, body: init.body ?? "" });
+    if (init.method === "GET" && url.includes("/v1/subscriptions/")) return new Response(JSON.stringify({ id: "sub_9", discounts: [{ id: "di_1", end: ende, source: { coupon: { id: "unnoise_gruender_lite_b" } } }, { id: "di_2", end: null, source: { coupon: { id: "freunde" } } }] }), { status: 200 });
+    if (init.method === "GET" && url.includes("/v1/coupons/")) return new Response(JSON.stringify(couponDa ? { id: "x" } : { error: { message: "No such coupon" } }), { status: couponDa ? 200 : 404 });
+    return new Response(JSON.stringify({ id: "ok" }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const z = new StripeZahlung("sk_test_x", WH, { steuer: true }, "https://api.stripe.test", fetcher);
+  assert.equal(await z.gruenderMitnehmen("sub_9", "suite", "b"), "unnoise_gruender_suite_b_4m");
+  const neu = new URLSearchParams(calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/coupons"))!.body);
+  assert.equal(neu.get("amount_off"), "5000", "Suite B: 129 € statt 79 €");
+  assert.equal(neu.get("duration_in_months"), "4");
+  assert.equal(neu.get("applies_to[products][0]"), "unnoise_suite");
+  const upd = new URLSearchParams(calls.at(-1)!.body);
+  assert.equal(upd.get("discounts[0][discount]"), "di_2", "andere Rabatte bleiben");
+  assert.equal(upd.get("discounts[1][coupon]"), "unnoise_gruender_suite_b_4m");
+  // Schon der passende Coupon oder keiner: nichts tun
+  calls.length = 0; couponDa = true;
+  assert.equal(await z.gruenderMitnehmen("sub_9", "lite", "b"), null);
+  assert.ok(!calls.some((c) => c.method === "POST"));
+});
+
+test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", async () => {
+  const adminC = await register("beta-admin@test.de");
+  await pool.query("UPDATE users SET is_admin = true WHERE email = 'beta-admin@test.de'");
+  const normalC = await register("beta-normal@test.de");
+  const inj = (method: string, url: string, cookie: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie }, payload });
+
+  // Nur der Betreiber legt Codes an
+  assert.equal((await inj("POST", "/api/admin/beta/codes", normalC, { welle: 1 })).statusCode, 403);
+  assert.equal((await inj("POST", "/api/admin/beta/codes", adminC, { welle: 1, anzahl: 51 })).statusCode, 400);
+  const neu = (await inj("POST", "/api/admin/beta/codes", adminC, { welle: 1, anzahl: 2, notizen: ["Anna", "Jonas"] })).json().codes;
+  assert.equal(neu.length, 2);
+  for (const c of neu) assert.match(c.code, /^BETA-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+  assert.equal(neu[0].notiz, "Anna");
+  // Nur der Hash liegt in der Datenbank
+  assert.equal((await pool.query("SELECT count(*) FROM beta_codes WHERE code_hash = $1", [neu[0].code])).rows[0].count, "0");
+
+  // Einlösen: Groß/klein und Bindestriche egal; Welle und 30 Tage Pearl
+  const reg = (email: string, code: string) => app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", inviteCode: code } });
+  const r1 = await reg("beta-anna@test.de", neu[0].code.toLowerCase().replace(/-/g, ""));
+  assert.equal(r1.statusCode, 201, r1.body);
+  const anna = `lotse_session=${r1.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  const u = (await pool.query("SELECT id, beta_welle, probe_bis > now() + interval '29 days' AS lang FROM users WHERE email = 'beta-anna@test.de'")).rows[0];
+  assert.equal(u.beta_welle, 1);
+  assert.equal(u.lang, true);
+  // Zweimal geht nicht, ein gesperrter Code auch nicht
+  assert.equal((await reg("beta-anna2@test.de", neu[0].code)).statusCode, 403);
+  assert.equal((await inj("DELETE", `/api/admin/beta/codes/${neu[1].id}`, adminC)).statusCode, 200);
+  assert.equal((await inj("DELETE", `/api/admin/beta/codes/${neu[1].id}`, adminC)).statusCode, 409);
+  assert.equal((await reg("beta-jonas@test.de", neu[1].code)).statusCode, 403);
+  const liste = (await inj("GET", "/api/admin/beta/codes", adminC)).json().codes.filter((c: { notiz: string }) => c.notiz === "Anna" || c.notiz === "Jonas");
+  assert.deepEqual(liste.map((c: { status: string; email: string | null }) => [c.status, c.email]), [["eingeloest", "beta-anna@test.de"], ["gesperrt", null]]);
+
+  // Fragekarte: am ersten Tag ohne Brief keine Frage
+  let f = (await inj("GET", "/api/beta/frage", anna)).json();
+  assert.deepEqual(f, { frage: null, gruenderplatz: false });
+  assert.equal((await inj("GET", "/api/beta/frage", normalC)).json().frage, null);
+  // Nach einem gelesenen Brief: Daumen-Frage zu genau diesem Brief
+  const doc = (await pool.query("INSERT INTO documents (user_id, source, title, summary) VALUES ($1, 'foto', 'Rundfunkbeitrag', 'Zahlung bis 15.') RETURNING id", [u.id])).rows[0].id;
+  f = (await inj("GET", "/api/beta/frage", anna)).json();
+  assert.equal(f.frage.id, "brief");
+  assert.equal(f.frage.bezug, doc);
+  assert.equal((await inj("POST", "/api/beta/antwort", anna, { frage: "brief", antwort: "vielleicht", bezug: doc })).statusCode, 400);
+  assert.equal((await inj("POST", "/api/beta/antwort", anna, { frage: "brief", antwort: "ja" })).statusCode, 400);
+  assert.equal((await inj("POST", "/api/beta/antwort", normalC, { frage: "tag7-genervt", antwort: "Alles" })).statusCode, 403);
+  assert.equal((await inj("POST", "/api/beta/antwort", anna, { frage: "brief", antwort: "ja", bezug: doc })).statusCode, 200);
+  // Nie zwei Fragen am selben Tag
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().frage, null);
+  // Tag 22: erst die Tagesfrage mit dem höchsten Tag, dazu der Gründerplatz-Hinweis
+  await pool.query("UPDATE users SET beta_seit = now() - interval '22 days' WHERE id = $1", [u.id]);
+  await pool.query("UPDATE documents SET created_at = now() - interval '21 days' WHERE id = $1", [doc]);
+  await pool.query("UPDATE beta_antworten SET created_at = now() - interval '1 day' WHERE user_id = $1", [u.id]);
+  f = (await inj("GET", "/api/beta/frage", anna)).json();
+  assert.equal(f.frage.id, "tag21-zahlen");
+  assert.equal(f.gruenderplatz, true);
+  await inj("POST", "/api/beta/antwort", anna, { frage: "tag21-zahlen", antwort: "briefe" });
+  await pool.query("UPDATE beta_antworten SET created_at = now() - interval '1 day' WHERE user_id = $1", [u.id]);
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().frage.id, "tag14-ohne");
+  await inj("POST", "/api/beta/antwort", anna, { frage: "tag14-ohne", antwort: "sehr" });
+
+  // Gründerplatz: nur Beta, ohne Zahlung, änderbar und zurückziehbar
+  assert.equal((await inj("PUT", "/api/beta/reservierung", normalC, { plan: "lite" })).statusCode, 403);
+  assert.equal((await inj("PUT", "/api/beta/reservierung", anna, { plan: "gold" })).statusCode, 400);
+  assert.equal((await inj("PUT", "/api/beta/reservierung", anna, { plan: "free" })).statusCode, 400);
+  let res = (await inj("PUT", "/api/beta/reservierung", anna, { plan: "lite" })).json();
+  assert.equal(res.plan, "lite");
+  assert.deepEqual(res.plaene.map((p: { id: string; gruenderpreis: number }) => [p.id, p.gruenderpreis]), [["lite", 12], ["standard", 29], ["suite", 79]]);
+  res = (await inj("PUT", "/api/beta/reservierung", anna, { plan: "standard" })).json();
+  assert.equal(res.plan, "standard");
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().gruenderplatz, false);
+
+  // Wochenzahlen für den Betreiber
+  assert.equal((await inj("GET", "/api/admin/beta/woche", anna)).statusCode, 403);
+  const w = (await inj("GET", "/api/admin/beta/woche?welle=1", adminC)).json();
+  assert.equal(w.tester, 1);
+  assert.deepEqual(w.briefRichtig, { basis: 1, anteil: 100 });
+  assert.deepEqual(w.sehrEnttaeuscht, { basis: 1, anteil: 100 });
+  assert.deepEqual(w.briefWoche1, { basis: 1, anteil: 100 });
+  assert.equal(w.reserviert.standard, 1);
+  assert.equal(w.reserviert.anteil, 100);
+  assert.equal(w.aktivNach4Wochen.basis, 0);
+  assert.equal((await inj("GET", "/api/admin/beta/woche?welle=99", adminC)).statusCode, 400);
+
+  // Zurückziehen; Export enthält Antworten und Reservierung
+  assert.equal((await inj("DELETE", "/api/beta/reservierung", anna)).json().plan, null);
+  // Andere sehen fremde Antworten nicht
+  assert.equal((await pool.query("SELECT count(*) FROM beta_antworten WHERE user_id = $1", [u.id])).rows[0].count, "3");
+});

@@ -6,6 +6,7 @@ import { migrate } from "./migrate.js";
 import { buildApp } from "./app.js";
 import { EnableBanking } from "./bank.js";
 import { createAiProvider } from "./ai.js";
+import { StripeZahlung } from "./stripe.js";
 import { ImapFetcher, syncAll } from "./mail.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 
@@ -23,6 +24,7 @@ const app = await buildApp({
   push,
   ai: createAiProvider(),
   bank: EnableBanking.fromEnv(),
+  zahlung: StripeZahlung.fromEnv(),
   filesDir: process.env.FILES_DIR ?? path.resolve(here, "../../../data/files"),
   inviteCode: process.env.INVITE_CODE || undefined,
   features: (process.env.FEATURES ?? "").split(",").map((x) => x.trim()).filter(Boolean),
