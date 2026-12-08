@@ -5,7 +5,8 @@ const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 
 let RESEND = Deno.env.get("UNNOISE_RESEND_API_KEY") ?? "";
 async function resendKey() {
   if (RESEND) return RESEND;
-  const r = await sql`select decrypted_secret from vault.decrypted_secrets where name = 'unnoise_resend_api_key' limit 1`;
+  // Sende-Key; falls nicht hinterlegt, der Full-Access-Key fuer Events.
+  const r = await sql`select name, decrypted_secret from vault.decrypted_secrets where name in ('unnoise_resend_api_key','unnoise_resend_events_key') order by name limit 1`;
   RESEND = r[0]?.decrypted_secret ?? "";
   return RESEND;
 }
