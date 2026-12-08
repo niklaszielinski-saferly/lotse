@@ -913,3 +913,16 @@ nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var
 .erstweg li::before{content:counter(w);grid-row:span 2;width:1.7rem;height:1.7rem;border-radius:50%;display:grid;place-items:center;background:var(--p-mint);color:#1c1d20;font:600 .85rem/1 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .erstweg li span{color:var(--quiet);font-size:.9rem}
 .erstbrief .primary{width:100%}
+
+/* Free: was Pearl getan hätte, ruhig und ohne Druck */
+.card.haette { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; }
+.card.haette .grow { display: flex; flex-direction: column; gap: 2px; }
+.orb.mini.schlaeft { filter: grayscale(.85) brightness(1.05); opacity: .75; animation: none; }
+.plancard .list { margin-top: 8px; }
+.plancard .item { align-items: flex-start; gap: 12px; }
+.plancard .item.aktiv b { color: var(--ink); }
+.plancard .preis { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plancard .preis s { color: var(--quiet); font-size: .85em; }
+#planform { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#planform input { flex: 1 1 180px; }
+.plancard .deiner { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: var(--p-mint); color: #1c1d20; font-size: .75rem; font-weight: 600; vertical-align: 2px; }
