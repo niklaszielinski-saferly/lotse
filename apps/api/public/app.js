@@ -284,7 +284,9 @@ function showAuth(mode, msg = "") {
   $tabs.hidden = true;
   // Einladung zu einem gemeinsamen Vorhaben: direkt kostenlos registrieren
   const vlink = location.hash.match(/^#v\/([A-Za-z0-9]{8,40})$/)?.[1] ?? null;
-  mode = mode ?? (vlink ? "register" : "login");
+  // Beta-Einladung per Link: #beta/BETA-XXXX-XXXX füllt den Code vor
+  const blink = location.hash.match(/^#beta\/(BETA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})$/)?.[1] ?? null;
+  mode = mode ?? (vlink || blink ? "register" : "login");
   const reg = mode === "register";
   if (vlink && authVorhaben?.code !== vlink) {
     authVorhaben = { code: vlink, p: null };
@@ -298,7 +300,7 @@ function showAuth(mode, msg = "") {
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : `<input name="inviteCode" placeholder="Einladungscode" required>` : ""}
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : "Ich habe eine Einladung"}</button>
@@ -599,7 +601,7 @@ async function treeLoop(chat, state, thema, onTurn) {
 let me = null;
 /** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
 const an = (f) => !!me?.features?.includes(f);
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -673,7 +675,7 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Fang mit einem Brief an, den Rest mache ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
@@ -681,6 +683,7 @@ async function jetzt() {
   wireCommon();
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
+  betaKarte();
 }
 
 /** Erster Start: noch kein Brief da. Ein klarer Weg statt leerer Zahlen. */
@@ -708,13 +711,14 @@ function ueberblick(b, parts) {
       <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
     </div>
     <div class="cols2">
-      <div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div id="betajetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
         <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn in „Zeit“ ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
     </div>`;
   wireAsk();
   wireCommon();
+  betaKarte();
 }
 
 function wireCommon() {
@@ -1088,6 +1092,7 @@ async function mehr() {
     </div>
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>KI in Frankfurt</h3><p class="muted" id="kistate">${nutzung?.ki === "platzhalter" ? "Noch kein AWS-Zugang für Bedrock eingetragen. Pearl läuft ohne KI." : "Claude über Amazon Bedrock, EU-Region. Prüf kurz, ob die KI antwortet."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><h3>Mitteilungen</h3>
@@ -1176,6 +1181,7 @@ async function mehr() {
   const co = document.getElementById("caloff");
   if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
+  const ba = document.getElementById("betaadmin"); if (ba) ba.onclick = () => go("beta");
   const kc = document.getElementById("kicheck");
   if (kc) kc.onclick = async () => {
     kc.disabled = true; kc.textContent = "Ich klopfe an …";
@@ -2212,4 +2218,91 @@ async function wireBegleiten() {
     if (!confirm(`Begleitung mit ${el.dataset.name} beenden? Der Zugriff endet sofort.`)) return;
     try { await api(`/api/begleitung/${el.dataset.ende}`, { method: "DELETE" }); haptic(); wireBegleiten(); } catch (err) { alert(err.message); }
   });
+}
+
+
+// ---------- Beta 1 ----------
+/** Jetzt: höchstens eine Frage, mit einem Tippen beantwortet. Ab Tag 21 der Hinweis auf den Gründerplatz. */
+async function betaKarte() {
+  const host = document.getElementById("betajetzt"); if (!host) return;
+  let r; try { r = await api("/api/beta/frage"); } catch { return; }
+  const f = r.frage;
+  if (!f) {
+    if (r.gruenderplatz) {
+      host.innerHTML = `<button class="card haette" data-go="gruenderplatz"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Dein Gründerplatz.</b><span class="muted small">12 Monate zum Gründerpreis. Reservieren kostet nichts.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+      host.querySelector("[data-go]").onclick = () => { haptic(); go("gruenderplatz"); };
+    }
+    return;
+  }
+  host.innerHTML = `<section class="card betafrage"><span class="label">Kurze Frage aus der Beta</span><h3>${esc(f.text)}</h3>${f.bezugTitel ? `<p class="muted">${esc(f.bezugTitel)}</p>` : ""}
+    ${f.art === "wahl" ? `<div class="chips">${f.optionen.map((o) => `<button class="chip" data-antwort="${esc(o.value)}">${esc(o.label)}</button>`).join("")}</div>`
+      : `<form class="betatext"><textarea name="t" rows="3" maxlength="2000" placeholder="Ein Satz reicht"></textarea><button class="primary">Senden</button></form>`}
+    <button class="quiet small" data-spaeter>Nicht jetzt</button></section>`;
+  const senden = async (antwort) => {
+    host.querySelectorAll("button").forEach((b) => b.disabled = true);
+    try { await api("/api/beta/antwort", { method: "POST", body: { frage: f.id, antwort, bezug: f.bezug ?? undefined } }); }
+    catch (e) { host.querySelectorAll("button").forEach((b) => b.disabled = false); return alert(e.message); }
+    host.innerHTML = antwort === "uebersprungen" ? "" : `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>Danke.</h3><div class="muted">Niklas liest jede Antwort selbst.</div></div></section>`;
+    if (antwort !== "uebersprungen") setTimeout(() => { host.innerHTML = ""; }, 2500);
+  };
+  host.querySelectorAll("[data-antwort]").forEach((b) => b.onclick = () => { haptic(); senden(b.dataset.antwort); });
+  host.querySelector("[data-spaeter]").onclick = () => senden("uebersprungen");
+  const form = host.querySelector(".betatext");
+  if (form) form.onsubmit = (e) => { e.preventDefault(); const t = form.t.value.trim(); if (t) senden(t); };
+}
+
+/** Gründerplatz: Stufe reservieren, ohne Zahlung. */
+async function gruenderplatz() {
+  const r = await api("/api/beta/reservierung");
+  const zeile = (p) => `<label class="item gpstufe ${r.plan === p.id ? "on" : ""}"><input type="radio" name="plan" value="${esc(p.id)}" ${r.plan === p.id ? "checked" : ""}>
+      <span class="grow"><b>${esc(p.name)}</b><span class="muted small">${esc(p.text)}</span></span>
+      <span class="gppreis"><b>${p.gruenderpreis} €</b><s class="muted small">${p.preis} €</s></span></label>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Beta</span></div>
+    <h1>Dein ${scrib("Gründerplatz", "var(--p-mint)")}.</h1>
+    <p class="lead small-lead">Als Gründungsmitglied zahlst du 12 Monate den Gründerpreis. Reservieren kostet nichts und verpflichtet zu nichts. Bezahlt wird erst, wenn Unnoise startet, und nur, wenn du dann zusagst.</p>
+    ${!r.darf ? `<div class="card note">Gründerplätze gibt es gerade nur in der Beta.</div>` : `
+    <form id="gpform"><div class="card list">${r.plaene.map(zeile).join("")}</div>
+      <div class="row"><button class="primary">${r.plan ? "Ändern" : "Platz reservieren"}</button>${r.plan ? `<button type="button" class="quiet" id="gpweg">Reservierung zurückziehen</button>` : ""}</div>
+      <p class="muted small">Preise pro Monat, inklusive Umsatzsteuer.${r.plan ? ` Reserviert: ${esc(r.plaene.find((p) => p.id === r.plan)?.name ?? r.plan)}.` : ""}</p></form>`}`;
+  document.getElementById("back").onclick = () => go("jetzt");
+  const form = document.getElementById("gpform"); if (!form) return;
+  form.querySelectorAll("input[name=plan]").forEach((i) => i.onchange = () => form.querySelectorAll(".gpstufe").forEach((l) => l.classList.toggle("on", l.querySelector("input").checked)));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const plan = form.querySelector("input[name=plan]:checked")?.value; if (!plan) return;
+    try { await api("/api/beta/reservierung", { method: "PUT", body: { plan } }); } catch (err) { return alert(err.message); }
+    reward("Reserviert.", "Danke. Du hörst von uns, bevor irgendetwas kostet.", { after: () => go("jetzt") });
+  };
+  const weg = document.getElementById("gpweg");
+  if (weg) weg.onclick = async () => { await api("/api/beta/reservierung", { method: "DELETE" }); gruenderplatz(); };
+}
+
+/** Betreiber: Codes je Welle anlegen, Liste, Wochenzahlen. */
+async function betaAdmin(neu = null) {
+  const [codes, alle] = await Promise.all([api("/api/admin/beta/codes"), api("/api/admin/beta/woche")]);
+  const pct = (q) => q.anteil === null ? "–" : `${q.anteil} %`;
+  const zahl = (label, q, ziel) => `<div class="item"><div class="grow">${esc(label)}<div class="muted small">Ziel ${esc(ziel)} · Basis ${q.basis}</div></div><b>${pct(q)}</b></div>`;
+  const STATUS = { offen: "offen", eingeloest: "eingelöst", gesperrt: "gesperrt", abgelaufen: "abgelaufen" };
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Beta</span></div>
+    <h1>Beta 1</h1>
+    <div class="card"><h3>Diese Woche</h3><p class="muted">${alle.tester} Tester, ${alle.aktiv7} in den letzten 7 Tagen aktiv.</p>
+      <div class="list">${zahl("Pearl an 4 von 7 Tagen", alle.pearlVierTage, "40 %")}${zahl("Brief in Woche 1", alle.briefWoche1, "70 %")}${zahl("5 Dokumente oder Verträge in Woche 1", alle.fuenfDokumenteWoche1, "70 %")}
+        ${zahl("Brief richtig verstanden", alle.briefRichtig, "85 %")}${zahl("Aktiv nach 4 Wochen", alle.aktivNach4Wochen, "50 %")}${zahl("Sehr enttäuscht ohne Unnoise", alle.sehrEnttaeuscht, "40 %")}
+        ${zahl(`Gründerplatz reserviert (Lite ${alle.reserviert.lite}, Standard ${alle.reserviert.standard}, Suite ${alle.reserviert.suite})`, alle.reserviert, "30 %")}</div>
+      ${alle.genervt.length ? `<h3>Was genervt hat</h3><ul>${alle.genervt.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</div>
+    ${neu ? `<div class="card note"><b>Neue Codes, nur jetzt sichtbar</b><ul>${neu.map((c) => `<li><code>${esc(c.code)}</code>${c.notiz ? ` · ${esc(c.notiz)}` : ""}</li>`).join("")}</ul></div>` : ""}
+    <div class="card"><h3>Codes anlegen</h3><form id="bcform" style="display:grid;gap:10px">
+      <label>Welle <input name="welle" type="number" min="0" max="20" value="1" required></label>
+      <label>Namen, einer pro Zeile <textarea name="namen" rows="5" placeholder="Anna&#10;Jonas"></textarea></label>
+      <button class="primary">Codes anlegen</button></form></div>
+    <div class="card"><h3>Alle Codes</h3>${codes.codes.length ? `<div class="list">${codes.codes.map((c) => `<div class="item"><div class="grow">Welle ${c.welle}${c.notiz ? ` · ${esc(c.notiz)}` : ""}<div class="muted small">${esc(STATUS[c.status] ?? c.status)}${c.email ? ` · ${esc(c.email)}` : ""}</div></div>${c.status === "offen" ? `<button class="quiet" data-sperren="${esc(c.id)}">Sperren</button>` : ""}</div>`).join("")}</div>` : `<p class="muted">Noch keine.</p>`}</div>`;
+  document.getElementById("back").onclick = () => go("mehr");
+  const f = document.getElementById("bcform");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const namen = f.namen.value.split("\n").map((s) => s.trim()).filter(Boolean);
+    try { const r = await api("/api/admin/beta/codes", { method: "POST", body: { welle: Number(f.welle.value), anzahl: Math.max(1, namen.length), notizen: namen } }); betaAdmin(r.codes); }
+    catch (err) { alert(err.message); }
+  };
+  $app.querySelectorAll("[data-sperren]").forEach((b) => b.onclick = async () => { await api(`/api/admin/beta/codes/${b.dataset.sperren}`, { method: "DELETE" }); betaAdmin(); });
 }

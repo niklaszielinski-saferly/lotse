@@ -24,6 +24,7 @@ import { TYPEN as VORHABEN_TYPEN, isTyp as isVorhabenTyp, vorlage as vorhabenVor
 import { ARTEN as TRESOR_ARTEN, isArt as isTresorArt, zustand, erinnerung, fehlt as tresorFehlt, type Art as TresorArt } from "./tresor.js";
 import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
+import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
 import { briefPdf } from "./pdf.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
@@ -216,7 +217,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Gäste dürfen sich mit dem Link zu einem gemeinsamen Vorhaben registrieren
     const instanzCode = !!opts.inviteCode && crypto.timingSafeEqual(Buffer.from(sha256(invite)), Buffer.from(sha256(opts.inviteCode)));
     let vorhabenLink: { vorhaben_id: string } | undefined;
-    if (!instanzCode) {
+    // Beta: persönlicher Code, einmal einlösbar, mit Welle und eigener Pearl-Zeit
+    let beta: { id: string; welle: number; pearl_tage: number } | undefined;
+    if (!instanzCode && istBetaCode(invite)) {
+      throttle(`register|${req.ip}`);
+      beta = (await pool.query("SELECT id, welle, pearl_tage FROM beta_codes WHERE code_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()", [betaCodeHash(invite)])).rows[0];
+      if (!beta) throw new HttpError(403, "Dieser Beta-Code gilt nicht mehr. Schreib uns kurz, dann bekommst du einen neuen.");
+    }
+    if (!instanzCode && !beta) {
       throttle(`register|${req.ip}`);
       vorhabenLink = (await pool.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
       if (!vorhabenLink) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
@@ -235,6 +243,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
       await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
+      if (beta) {
+        const used = await client.query("UPDATE beta_codes SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL RETURNING id", [beta.id, u.rows[0].id]);
+        if (!used.rowCount) throw new HttpError(409, "Dieser Beta-Code wurde gerade schon benutzt.");
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
+      }
       if (vorhabenLink) await client.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [vorhabenLink.vorhaben_id, u.rows[0].id]);
       await client.query("COMMIT");
       await startSession(reply, u.rows[0].id);
@@ -1582,6 +1595,101 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const u = (await pool.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
       if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
       return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
+    });
+
+    // ---------- Beta 1 ----------
+    // Die eine Frage, die gerade dran ist (oder null). Nur für Beta-Tester.
+    priv.get("/api/beta/frage", async (req) => asUser(pool, req.userId!, async (c) => {
+      const frage = await naechsteFrage(c, req.userId!);
+      // Ab Tag 21 und ohne Reservierung: Hinweis auf den Gründerplatz
+      const g = (await c.query("SELECT beta_seit <= now() - interval '21 days' AS faellig, EXISTS (SELECT 1 FROM beta_reservierungen) AS hat FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
+      return { frage, gruenderplatz: !!g?.faellig && !g?.hat };
+    }));
+
+    priv.post("/api/beta/antwort", async (req) => {
+      const frage = str(req.body, "frage", { max: 40 })!;
+      const antwort = str(req.body, "antwort", { max: 2000 })!;
+      const kommentar = str(req.body, "kommentar", { optional: true, max: 2000 })?.trim() || null;
+      const bezugRaw = str(req.body, "bezug", { optional: true, max: 40 });
+      const bezug = bezugRaw ? uuidParam(bezugRaw) : null;
+      if (!FRAGE_IDS.has(frage) || !pruefeAntwort(frage, antwort)) throw new HttpError(400, "Diese Antwort passt nicht zur Frage.");
+      if ((frage === "brief") !== !!bezug) throw new HttpError(400, "Diese Antwort passt nicht zur Frage.");
+      await asUser(pool, req.userId!, async (c) => {
+        const u = (await c.query("SELECT beta_welle FROM users WHERE id = $1", [req.userId])).rows[0];
+        if (u?.beta_welle == null) throw new HttpError(403, "Die Fragen gibt es nur in der Beta.");
+        await c.query("INSERT INTO beta_antworten (user_id, frage, bezug, antwort, kommentar) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", [req.userId, frage, bezug, antwort.trim(), kommentar]);
+      });
+      return { ok: true };
+    });
+
+    // Gründerplatz: Stufe reservieren, ohne Zahlung. Beta-Tester und Betreiber.
+    const RESERVIERBAR = ["lite", "standard", "suite"] as const;
+    async function reservierungStand(userId: string) {
+      const u = (await pool.query("SELECT beta_welle, is_admin, preisgruppe FROM users WHERE id = $1", [userId])).rows[0];
+      const r = await asUser(pool, userId, async (c) => (await c.query("SELECT plan, updated_at FROM beta_reservierungen")).rows[0]);
+      return {
+        darf: u?.beta_welle != null || !!u?.is_admin,
+        plan: r?.plan ?? null, seit: r?.updated_at ?? null,
+        plaene: plaene(isPreisgruppe(u?.preisgruppe) ? u.preisgruppe : "a").filter((p) => (RESERVIERBAR as readonly string[]).includes(p.id)).map((p) => ({ id: p.id, name: p.name, text: p.text, preis: p.preis, gruenderpreis: p.gruenderpreis, gruenderMonate: p.gruenderMonate })),
+      };
+    }
+    priv.get("/api/beta/reservierung", async (req) => reservierungStand(req.userId!));
+    priv.put("/api/beta/reservierung", async (req) => {
+      const plan = str(req.body, "plan", { max: 20 })!;
+      if (!(RESERVIERBAR as readonly string[]).includes(plan)) throw new HttpError(400, "Unbekannte Stufe.");
+      if (!(await reservierungStand(req.userId!)).darf) throw new HttpError(403, "Gründerplätze gibt es gerade nur in der Beta.");
+      await asUser(pool, req.userId!, (c) => c.query(
+        "INSERT INTO beta_reservierungen (user_id, plan) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET plan = EXCLUDED.plan, updated_at = now()", [req.userId, plan]));
+      await logAction(req.userId!, null, "gruenderplatz_reserviert", { plan }, "ok");
+      return reservierungStand(req.userId!);
+    });
+    priv.delete("/api/beta/reservierung", async (req) => {
+      await asUser(pool, req.userId!, (c) => c.query("DELETE FROM beta_reservierungen"));
+      await logAction(req.userId!, null, "gruenderplatz_zurueckgezogen", {}, "ok");
+      return reservierungStand(req.userId!);
+    });
+
+    // Betreiber: Codes anlegen (Klartext nur in dieser Antwort), auflisten, sperren; Wochenzahlen
+    priv.post("/api/admin/beta/codes", async (req) => {
+      await requireAdmin(req.userId!);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const welle = Number(b.welle), anzahl = Number(b.anzahl ?? 1), gueltigTage = Number(b.gueltigTage ?? 21), pearlTage = Number(b.pearlTage ?? 30);
+      if (!Number.isInteger(welle) || welle < 0 || welle > 20) throw new HttpError(400, "Welle muss zwischen 0 und 20 liegen.");
+      if (!Number.isInteger(anzahl) || anzahl < 1 || anzahl > 50) throw new HttpError(400, "Höchstens 50 Codes auf einmal.");
+      if (!Number.isInteger(gueltigTage) || gueltigTage < 1 || gueltigTage > 90) throw new HttpError(400, "Gültigkeit zwischen 1 und 90 Tagen.");
+      if (!Number.isInteger(pearlTage) || pearlTage < 1 || pearlTage > 120) throw new HttpError(400, "Pearl-Zeit zwischen 1 und 120 Tagen.");
+      const notizen = Array.isArray(b.notizen) ? b.notizen.map((n) => String(n ?? "").trim().slice(0, 80)) : [];
+      const codes: { id: string; code: string; notiz: string | null }[] = [];
+      for (let i = 0; i < anzahl; i++) {
+        const code = neuerBetaCode();
+        const notiz = notizen[i] || null;
+        const r = await pool.query("INSERT INTO beta_codes (code_hash, welle, notiz, pearl_tage, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5)) RETURNING id",
+          [betaCodeHash(code), welle, notiz, pearlTage, gueltigTage]);
+        codes.push({ id: r.rows[0].id, code, notiz });
+      }
+      await logAction(req.userId!, null, "beta_codes_angelegt", { welle, anzahl }, "ok");
+      return { codes };
+    });
+    priv.get("/api/admin/beta/codes", async (req) => {
+      await requireAdmin(req.userId!);
+      const rows = (await pool.query(
+        `SELECT b.id, b.welle, b.notiz, b.pearl_tage, b.expires_at, b.revoked_at, b.used_at, u.email FROM beta_codes b LEFT JOIN users u ON u.id = b.used_by ORDER BY b.welle, b.created_at`)).rows;
+      return { codes: rows.map((r) => ({ id: r.id, welle: r.welle, notiz: r.notiz, pearlTage: r.pearl_tage, bis: r.expires_at, email: r.email ?? null,
+        status: r.revoked_at ? "gesperrt" : r.used_at ? "eingeloest" : new Date(r.expires_at) < new Date() ? "abgelaufen" : "offen" })) };
+    });
+    priv.delete("/api/admin/beta/codes/:id", async (req) => {
+      await requireAdmin(req.userId!);
+      const id = uuidParam((req.params as { id: string }).id);
+      const r = await pool.query("UPDATE beta_codes SET revoked_at = now() WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING id", [id]);
+      if (!r.rowCount) throw new HttpError(409, "Der Code ist schon eingelöst oder gesperrt.");
+      return { ok: true };
+    });
+    priv.get("/api/admin/beta/woche", async (req) => {
+      await requireAdmin(req.userId!);
+      const w = (req.query as { welle?: string }).welle;
+      const welle = w === undefined || w === "" ? null : Number(w);
+      if (welle !== null && (!Number.isInteger(welle) || welle < 0 || welle > 20)) throw new HttpError(400, "Unbekannte Welle.");
+      return wochenzahlen(pool, welle);
     });
 
     // ---------- Postfächer ----------
