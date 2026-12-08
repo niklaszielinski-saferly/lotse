@@ -1885,3 +1885,85 @@ test("Gemeinsame Vorhaben: anlegen, Gast per Link, Schritte und Kosten geteilt, 
   await J("POST", `/api/vorhaben/${vid}/verlassen`, {});
   assert.equal(Number((await pool.query("SELECT count(*) FROM vorhaben WHERE id = $1", [vid])).rows[0].count), 0);
 });
+
+test("Kern: Nebenmodule stehen unter Bald, Vorschau nur für den Betreiber", async () => {
+  const c = await register("kern@test.de");
+  const me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+  assert.deepEqual(me.features, []);
+  const bald = me.bald.map((b: { id: string }) => b.id);
+  for (const id of ["radar", "begleiten", "haushalt", "tresor", "postadresse"]) assert.ok(bald.includes(id), id);
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { vorschau: true } })).statusCode, 403);
+  // Erster Start: noch kein Brief da
+  assert.equal((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().counts.dokumente, 0);
+
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+  const admin = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: admin }, payload: { vorschau: true } })).statusCode, 200);
+  const am = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: admin } })).json();
+  assert.ok(am.features.includes("radar") && am.features.includes("tresor"));
+  assert.ok(!am.features.includes("postadresse"), "nicht Gebautes bleibt unter Bald");
+  assert.deepEqual(am.bald.map((b: { id: string }) => b.id), ["postadresse"]);
+  await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: admin }, payload: { vorschau: false } });
+});
+
+test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage", async () => {
+  kiAn(true);
+  try {
+    const c = await register("free@test.de");
+    let me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.equal(me.plan.id, "free");
+    assert.equal(me.plan.probe, true);
+    assert.ok(me.plan.probeTage >= 13 && me.plan.probeTage <= 14);
+    assert.equal(me.ki, "claude");
+    assert.equal(me.plan.preisgruppe, "a");
+    assert.deepEqual(me.plaene.map((p: { preis: number }) => p.preis), [0, 15, 39, 99]);
+    assert.deepEqual(me.plaene.map((p: { gruenderpreis: number | null }) => p.gruenderpreis), [null, 12, 29, 79]);
+
+    // Testphase vorbei: Pearl schläft
+    await pool.query("UPDATE users SET probe_bis = now() - interval '1 day' WHERE email = 'free@test.de'");
+    me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.equal(me.ki, "schlaeft");
+    assert.equal(me.plan.pearl, false);
+    const uid = (await pool.query("SELECT id FROM users WHERE email = 'free@test.de'")).rows[0].id;
+    const vorher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
+    const chat = (await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: { message: "Was steht an?" } })).json();
+    assert.equal(chat.ki, "schlaeft");
+    assert.match(chat.content, /ab Lite/i);
+    const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+    assert.equal(b.ki, "schlaeft");
+    assert.deepEqual(b.pearlHaette, { briefe: 0 });
+    const nachher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
+    assert.equal(nachher, vorher, "im Free-Tarif kein KI-Aufruf");
+
+    // Briefe werden abgelegt, aber nicht gelesen; Pearl zeigt, was sie getan hätte
+    const form = new FormData();
+    form.append("file", new Blob([Buffer.from("%PDF-1.4 frei")], { type: "application/pdf" }), "Brief Free.pdf");
+    const up = await app.inject({ method: "POST", url: "/api/documents", headers: { ...H, cookie: c }, payload: form as any });
+    assert.equal(up.statusCode, 201, up.body);
+    const gelesen: string[] = [];
+    const leser = new (class extends PlaceholderProvider {
+      async read(doc: ReadInput): Promise<DocReading | null> { gelesen.push(doc.title ?? ""); return null; }
+    })();
+    (leser as unknown as { name: string }).name = "claude";
+    await readPending(pool, leser, filesDir);
+    assert.ok(!gelesen.includes("Brief Free"), "Free-Briefe gehen nicht an die KI");
+    assert.deepEqual((await pool.query("SELECT status, read_attempts FROM documents WHERE id = $1", [up.json().id])).rows[0], { status: "wartet_auf_ki", read_attempts: 0 });
+    assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette, { briefe: 1 });
+
+    // Nur der Betreiber setzt Tarife
+    assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: c }, payload: { email: "free@test.de", plan: "lite" } })).statusCode, 403);
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+    const admin = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: admin }, payload: { email: "free@test.de", plan: "gold" } })).statusCode, 400);
+    assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: admin }, payload: { email: "free@test.de", plan: "lite" } })).statusCode, 200);
+    me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.equal(me.plan.id, "lite");
+    assert.equal(me.ki, "claude");
+    // Preistest: Gruppe b sieht die höheren Listenpreise, Gründerpreise bleiben
+    assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: admin }, payload: { email: "free@test.de", plan: "lite", preisgruppe: "c" } })).statusCode, 400);
+    await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: admin }, payload: { email: "free@test.de", plan: "lite", preisgruppe: "b" } });
+    me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+    assert.deepEqual(me.plaene.map((p: { preis: number }) => p.preis), [0, 19, 49, 129]);
+    assert.deepEqual(me.plaene.map((p: { gruenderpreis: number | null }) => p.gruenderpreis), [null, 12, 29, 79]);
+  } finally { kiAn(false); }
+});

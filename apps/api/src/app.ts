@@ -11,6 +11,7 @@ import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTo
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
+import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene } from "./plan.js";
 import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -41,7 +42,18 @@ export interface AppOptions {
   push?: PushSender;
   /** Kontoinformationsdienst; null = Bank verbinden ist nicht eingerichtet */
   bank?: BankProvider | null;
+  /** Zusätzlich eingeschaltete Module aus der „Bald“-Liste (sonst nur der Kern) */
+  features?: string[];
 }
+
+/** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
+export const BALD: { id: string; name: string; text: string; gebaut: boolean }[] = [
+  { id: "postadresse", name: "Digitale Postadresse", text: "Deine Papierpost kommt gescannt bei Pearl an, ohne Umweg über den Briefkasten.", gebaut: false },
+  { id: "radar", name: "Geld-Radar", text: "Abos aus dem Kontoauszug finden, doppelte Abbuchungen und Preiserhöhungen sehen, prüfen, was dir zustehen könnte.", gebaut: true },
+  { id: "begleiten", name: "Begleiten", text: "Jemandem, dem du vertraust, Einblick geben, oder deine Eltern beim Papierkram begleiten.", gebaut: true },
+  { id: "haushalt", name: "Gemeinsamer Haushalt", text: "Fixkosten fair teilen und ein Putzplan, der reihum geht.", gebaut: true },
+  { id: "tresor", name: "Dokumenten-Tresor", text: "Ausweis, Pass und Führerschein an einem Ort, mit Erinnerung vor dem Ablauf.", gebaut: true },
+];
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
@@ -199,8 +211,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await client.query("BEGIN");
       const u = await client.query(
         // Wer sich als Erstes registriert, betreibt die Instanz (Backups)
-        "INSERT INTO users (email, display_name, is_admin) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users)) ON CONFLICT (email) DO NOTHING RETURNING id",
-        [email, displayName],
+        "INSERT INTO users (email, display_name, is_admin, probe_bis, preisgruppe) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(days => $3), $4) ON CONFLICT (email) DO NOTHING RETURNING id",
+        [email, displayName, PROBE_TAGE, neuePreisgruppe()],
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
       await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
@@ -242,6 +254,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { ok: true };
   });
 
+
+  /** Was Pearl für diese Person gerade kann: claude, platzhalter (kein Schlüssel) oder schlaeft (Free). */
+  async function kiFuer(userId: string): Promise<string> {
+    if (ai.name === "platzhalter") return ai.name;
+    return (await pearlWach(pool, userId)) ? ai.name : "schlaeft";
+  }
+  const SCHLAEFT = "Im kostenlosen Unnoise schweige ich. Ab Lite lese ich deine Briefe, finde Fristen, merke mir, was dir wichtig ist, und denke mit dir mit.";
 
   // ---------- Backup ----------
   async function requireAdmin(userId: string) {
@@ -318,7 +337,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         [req.userId],
       );
       const u = r.rows[0];
-      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: ai.name };
+      // Kern immer; Bald-Module nur, wenn für die Instanz eingeschaltet oder als Vorschau für den Betreiber
+      const vorschau = !!u.is_admin && u.preferences?.vorschau === true;
+      const plan = await planStand(pool, req.userId!);
+      const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
+      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!),
+        plan, plaene: plaene(plan.preisgruppe), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -977,6 +1001,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
     priv.get("/api/briefing", async (req) => {
+      const ki = await kiFuer(req.userId!);
       const me = await pool.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
@@ -987,6 +1012,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
            WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST`,
         )).rows,
         doneToday: Number((await c.query("SELECT count(*) FROM obligations WHERE status = 'erledigt' AND done_at >= date_trunc('day', now())")).rows[0].count),
+        dokumente: Number((await c.query("SELECT count(*) FROM documents")).rows[0].count),
+        wartend: Number((await c.query("SELECT count(*) FROM documents WHERE status = 'wartet_auf_ki'")).rows[0].count),
         proposals: (await c.query("SELECT * FROM proposals WHERE status IN ('offen', 'geaendert') ORDER BY created_at")).rows,
         week: (await c.query(
           `SELECT count(*) FILTER (WHERE status = 'erledigt')::int AS erledigt,
@@ -1047,7 +1074,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ampel: red.length ? "rot" : yellow.length ? "gelb" : "gruen",
         next: red[0] ?? yellow[0] ?? null,
         later: nextGreen ?? null,
-        counts: { rot: red.length, gelb: yellow.length, offen: items.length, erledigtHeute: d.doneToday, freigaben: pending },
+        counts: { rot: red.length, gelb: yellow.length, offen: items.length, erledigtHeute: d.doneToday, freigaben: pending, dokumente: d.dokumente },
         // Die drei Kacheln: braucht dich heute, diese Woche, und was ruhig läuft
         zahlen: { heute: red.length + pending, woche: yellow.length, imGriff: items.length - red.length - yellow.length + d.week.erledigt },
         erledigt: erledigt.slice(0, 5),
@@ -1058,7 +1085,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         naechsteFrist: items.find((i) => i.dueAt && (i.kind === "frist" || i.kind === "zahlung" || i.kind === "kuendigung")) ?? null,
         bereiche: d.areas.map((a) => ({ name: a.name, offen: a.open, kontakte: a.kontakte, naechstes: a.naechstes })),
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
-        ki: ai.name,
+        ki,
+        // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
+        pearlHaette: ki === "schlaeft" ? { briefe: d.wartend } : null,
       };
     });
 
@@ -1121,6 +1150,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const patch: Record<string, boolean> = {};
       for (const k of ["toene", "haptik"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      if (typeof b.vorschau === "boolean") {
+        const admin = (await pool.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
+        if (!admin) throw new HttpError(403, "Die Vorschau gibt es nur für den Betreiber.");
+        patch.vorschau = b.vorschau;
+      }
       if (!Object.keys(patch).length) throw new HttpError(400, "Nichts zu ändern.");
       await pool.query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify(patch)]);
       return patch;
@@ -1282,6 +1316,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
            FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0]);
       if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
       if (ai.name === "platzhalter") throw new HttpError(503, "Antworten entwerfen kann ich, sobald mein KI-Schlüssel da ist.");
+      if (!(await pearlWach(pool, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl ab Lite.");
       if (!(await takeAi(pool, req.userId!, "entwurf"))) throw new HttpError(429, "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       let draft;
@@ -1426,7 +1461,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         message,
       };
       let reply;
-      if (ai.name !== "platzhalter" && !(await takeAi(pool, req.userId!, "gespraech"))) {
+      if (ai.name !== "platzhalter" && !(await pearlWach(pool, req.userId!))) {
+        reply = { text: SCHLAEFT, sources: [], provider: "schlaeft" };
+      } else if (ai.name !== "platzhalter" && !(await takeAi(pool, req.userId!, "gespraech"))) {
         reply = { text: "Für heute habe ich mein Gesprächslimit erreicht, damit die Kosten im Rahmen bleiben. Morgen bin ich wieder voll da. Deine Fristen und Post siehst du natürlich weiterhin.", sources: [], provider: ai.name };
       } else {
         try {
@@ -1442,7 +1479,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider };
     });
 
-    priv.get("/api/ki-nutzung", async (req) => ({ ki: ai.name, heute: await usageToday(pool, req.userId!) }));
+    priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(pool, req.userId!) }));
 
     // KI-Check für den Betreiber: einmal kurz anklopfen, ohne Nutzerdaten
     priv.post("/api/ki-check", async (req) => {
@@ -1452,6 +1489,19 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const started = Date.now();
       const r = await ai.ping();
       return { ...r, ki: ai.name, ms: Date.now() - started };
+    });
+
+    // Tarif setzen, solange es noch keine Bezahlung in der App gibt: nur der Betreiber
+    priv.patch("/api/admin/plan", async (req) => {
+      await requireAdmin(req.userId!);
+      const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+      const { plan, preisgruppe } = (req.body ?? {}) as { plan?: unknown; preisgruppe?: unknown };
+      if (!isPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
+      if (preisgruppe !== undefined && !isPreisgruppe(preisgruppe)) throw new HttpError(400, "Unbekannte Preisgruppe.");
+      const r = await pool.query("UPDATE users SET plan = $2, preisgruppe = coalesce($3, preisgruppe) WHERE lower(email) = $1 RETURNING id", [email, plan, preisgruppe ?? null]);
+      if (!r.rowCount) throw new HttpError(404, "Kein Konto mit dieser Adresse.");
+      await logAction(r.rows[0].id, null, "tarif_geaendert", { plan }, "ok");
+      return { ok: true, plan };
     });
 
     // ---------- Postfächer ----------
@@ -1558,7 +1608,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // ---------- Onboarding ----------
-    priv.get("/api/onboarding", async () => ({ catalog: CATALOG, questions: QUESTIONS, tiers: TIERS, ki: ai.name === "claude", introMax: INTRO_MAX }));
+    priv.get("/api/onboarding", async (req) => ({ catalog: CATALOG, questions: QUESTIONS, tiers: TIERS, ki: (await kiFuer(req.userId!)) === "claude", introMax: INTRO_MAX }));
 
     priv.post("/api/onboarding", async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
@@ -1587,7 +1637,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           if ((await c.query("SELECT 1 FROM actors WHERE lower(name) = lower($1)", [a.name])).rowCount) continue;
           await c.query("INSERT INTO actors (user_id, kind, name, life_area_id) VALUES ($1, $2, $3, $4)", [req.userId, a.kind, a.name, areaIds.get(a.area) ?? null]);
         }
-        // Was den Nutzer beschäftigt, landet im Gespräch: Dort greift die KI es ab Donnerstag auf
+        // Was den Nutzer beschäftigt, landet im Gespräch: Dort greift die KI es auf
         if (anliegen) {
           await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, `Was mich gerade beschäftigt: ${anliegen}`]);
         }

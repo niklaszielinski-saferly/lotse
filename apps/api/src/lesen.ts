@@ -5,6 +5,7 @@ import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
 import { takeAi } from "./budget.js";
+import { PEARL_WACH_SQL } from "./plan.js";
 import { notifyLetter, type PushSender } from "./push.js";
 
 const MAX_ATTEMPTS = 3;
@@ -23,7 +24,7 @@ export function loadFile(filesDir: string, userId: string, storageKey: string, m
 export interface ReadResult { gelesen: number; fehler: number }
 
 /**
- * Liest wartende Dokumente aller Nutzer. Ohne KI-Schlüssel passiert nichts, die Dokumente warten weiter.
+ * Liest wartende Dokumente aller Nutzer, bei denen Pearl wach ist. Ohne KI-Schlüssel oder im Free-Tarif warten die Dokumente weiter.
  * Läuft pro Nutzer mit dessen Rechten (RLS), die KI sieht immer nur ein Dokument eines Nutzers.
  */
 export async function readPending(
@@ -33,7 +34,7 @@ export async function readPending(
   const result: ReadResult = { gelesen: 0, fehler: 0 };
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
-  const users = (await pool.query("SELECT id, display_name FROM users")).rows;
+  const users = (await pool.query(`SELECT id, display_name FROM users WHERE ${PEARL_WACH_SQL}`)).rows;
   for (const u of users) {
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
