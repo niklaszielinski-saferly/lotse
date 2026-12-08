@@ -29,7 +29,14 @@ services:
       NODE_ENV: staging
       API_PORT: 4100
       DATABASE_URL: postgres://lotse:${POSTGRES_PASSWORD}@db:5432/lotse
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # KI nur über Amazon Bedrock in der EU (Frankfurt, EU-Inferenzprofil). Kein direkter Anthropic-Zugang.
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
+      AWS_REGION: ${AWS_REGION:-eu-central-1}
+      BEDROCK_MODEL: ${BEDROCK_MODEL:-eu.anthropic.claude-sonnet-5-5}
+      FEATURES: ${FEATURES:-}
+      PREISTEST: ${PREISTEST:-}
       FILES_KEY: ${FILES_KEY:?setzen}
       INVITE_CODE: ${INVITE_CODE:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
