@@ -81,7 +81,7 @@ export function sealBackup(plain: Buffer, recipientPublicKey: Buffer): Buffer {
 }
 
 export function openBackup(blob: Buffer, recoveryCode: string): Buffer {
-  if (blob.length < 68 || !blob.subarray(0, 8).equals(MAGIC)) throw new Error("Das ist keine Lotse-Backup-Datei.");
+  if (blob.length < 68 || !blob.subarray(0, 8).equals(MAGIC)) throw new Error("Das ist keine Unnoise-Backup-Datei.");
   const priv = privateFromCode(recoveryCode);
   const recipientPub = Buffer.from(crypto.createPublicKey(priv).export({ format: "der", type: "spki" }).subarray(-32));
   const ephPub = blob.subarray(8, 40);
@@ -166,7 +166,7 @@ export async function restoreBackup(
   try {
     const have = (await client.query("SELECT name FROM schema_migrations")).rows.map((r) => r.name as string);
     const missing = payload.migrations.filter((m) => !have.includes(m));
-    if (missing.length) throw new Error(`Diese Version kennt die Migrationen ${missing.join(", ")} nicht. Bitte eine neuere Lotse-Version verwenden.`);
+    if (missing.length) throw new Error(`Diese Version kennt die Migrationen ${missing.join(", ")} nicht. Bitte eine neuere Unnoise-Version verwenden.`);
     const users = await client.query("SELECT count(*)::int AS n FROM users");
     if (users.rows[0].n > 0) throw new Error("Die Datenbank ist nicht leer. Wiederherstellung nur in eine frische Datenbank.");
     const existing = new Set(await userTables(client));

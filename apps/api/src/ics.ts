@@ -51,8 +51,8 @@ function nextDay(yyyymmdd: string): string {
 export function buildIcs(items: CalendarItem[], opts: { appUrl: string; now?: Date }): string {
   const now = utcStamp(opts.now ?? new Date());
   const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Lotse//Fristen//DE", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
-    "X-WR-CALNAME:Lotse", `X-WR-TIMEZONE:${TZ}`, "REFRESH-INTERVAL;VALUE=DURATION:PT1H", "X-PUBLISHED-TTL:PT1H",
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Unnoise//Fristen//DE", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "X-WR-CALNAME:Unnoise", `X-WR-TIMEZONE:${TZ}`, "REFRESH-INTERVAL;VALUE=DURATION:PT1H", "X-PUBLISHED-TTL:PT1H",
   ];
   for (const it of items) {
     const label = KIND_LABEL[it.kind] ?? "Aufgabe";
@@ -67,7 +67,7 @@ export function buildIcs(items: CalendarItem[], opts: { appUrl: string; now?: Da
     }
     lines.push(
       `SUMMARY:${escapeText(`${label}: ${it.title}${amount}`)}`,
-      `DESCRIPTION:${escapeText(`Aus Lotse. Erledigt? Dort abhaken: ${opts.appUrl}`)}`,
+      `DESCRIPTION:${escapeText(`Aus Unnoise. Erledigt? Dort abhaken: ${opts.appUrl}`)}`,
       `URL:${opts.appUrl}`,
       "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${escapeText(`${label}: ${it.title}`)}`,
       timed ? "TRIGGER:-PT1H" : "TRIGGER:-PT15H", // ganztägig: am Vortag um 9 Uhr

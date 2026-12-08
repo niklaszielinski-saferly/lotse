@@ -50,7 +50,7 @@ export class Chat {
     return el;
   }
 
-  /** Lotse schreibt: kurz Tippen anzeigen, dann die Blase. Länge bestimmt die Tipp-Dauer. */
+  /** Pearl schreibt: kurz Tippen anzeigen, dann die Blase. Länge bestimmt die Tipp-Dauer. */
   async say(text, { html = false, delay } = {}) {
     const dots = this.bubble(`<span class="dots"><i></i><i></i><i></i></span>`, "lotse", "typing");
     await sleep(delay ?? Math.min(300 + String(text).length * 12, 1100));
@@ -58,7 +58,7 @@ export class Chat {
     return this.bubble(html ? text : esc(text));
   }
 
-  /** Lotse denkt nach (z. B. während die KI antwortet): Tipp-Punkte, bis die Antwort da ist. */
+  /** Pearl denkt nach (z. B. während die KI antwortet): Tipp-Punkte, bis die Antwort da ist. */
   thinking(on) {
     if (on && !this.dotsEl) this.dotsEl = this.bubble(`<span class="dots"><i></i><i></i><i></i></span>`, "lotse", "typing");
     else if (!on && this.dotsEl) { this.dotsEl.remove(); this.dotsEl = null; }

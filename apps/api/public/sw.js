@@ -1,9 +1,9 @@
-// Lotse Service Worker: nur für Mitteilungen. Kein Offline-Cache, damit nie veraltete Daten angezeigt werden.
+// Pearl Service Worker: nur für Mitteilungen. Kein Offline-Cache, damit nie veraltete Daten angezeigt werden.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("push", (event) => {
-  let msg = { title: "Lotse", body: "Es gibt etwas Neues." };
+  let msg = { title: "Pearl", body: "Es gibt etwas Neues." };
   try { if (event.data) msg = { ...msg, ...event.data.json() }; } catch {}
   event.waitUntil(self.registration.showNotification(msg.title, {
     body: msg.body, tag: msg.tag, data: { url: msg.url || "/" },

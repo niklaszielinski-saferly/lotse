@@ -92,11 +92,11 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
   }
   const daten = { exportiertAm: now.toISOString(), konto: user, ...tables, begleitung, kuemmern, haushalt };
   const liesmich = [
-    "Dein Lotse-Export",
+    "Dein Unnoise-Export",
     "",
     `Erstellt am ${now.toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}.`,
     "",
-    "daten.json  Alles, was Lotse über dich gespeichert hat, maschinenlesbar (JSON).",
+    "daten.json  Alles, was Unnoise über dich gespeichert hat, maschinenlesbar (JSON).",
     "dokumente/  Deine Briefe, Fotos und PDFs, entschlüsselt.",
     "tresor/     Die Dateien aus deinem Dokumenten-Tresor, entschlüsselt.",
     "",
