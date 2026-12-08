@@ -536,7 +536,7 @@ async function jetzt() {
       <div class="decide"><button class="primary" data-fja="${esc(f.id)}">Ja, erledigen</button><button data-fopen="${esc(f.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(f.id)}">Nein</button></div></section>` : "";
   const n = b.next;
   const next = n ? `<section class="card task-card" data-swipe><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
-      <h3>${esc(n.title)}</h3>${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
+      <h3>${esc(n.title)}</h3>${kuemmertChip(n)}${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
       ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
       <div class="decide">${n.kind === "kuendigung" ? `<button data-go="vertraege">Vertrag ansehen</button><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Behalten</button>` : `<button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>`}</div></section>`
     : !f ? `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Heute ist alles im Griff."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
@@ -549,12 +549,13 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : b.headline)}</p></div></div>
     <div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
     ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    ${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="begleitjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Lotse</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
+  begleitTeaser();
 }
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
@@ -756,7 +757,7 @@ async function zeit() {
   ];
   const short = (o) => { if (!o.dueAt) return "–"; const d = new Date(o.dueAt); return dayOf(o.dueAt) < 7 ? `${d.getDate()}.` : `${d.getDate()}.${d.getMonth() + 1}.`; };
   const row = (o) => { const [bg, fg] = areaColor(o.lifeArea); return `<div class="tl-item" data-swipe><div class="tl-date" style="background:${bg};color:${fg}">${esc(short(o))}</div>
-      <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted">${esc([o.lifeArea, o.dueLabel].filter(Boolean).join(" · "))}</div></div>
+      <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted">${esc([o.lifeArea, o.dueLabel].filter(Boolean).join(" · "))}</div>${kuemmertChip(o)}</div>
       <button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="${esc(o.title)} erledigt"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`; };
   const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
   const next = items.find((o) => o.dueAt && o.urgency === "rot") ?? items.find((o) => o.dueAt);
@@ -952,6 +953,7 @@ async function mehr() {
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
+    <div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>
     <div class="card meinedaten"><h3>Meine Daten</h3>
       <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen oder endgültig löschen.</p>
       <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
@@ -964,6 +966,7 @@ async function mehr() {
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
   wireDaten();
+  wireBegleiten();
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   document.getElementById("mailform").onsubmit = async (e) => {
     e.preventDefault();
@@ -1531,4 +1534,106 @@ async function radarBriefZeigen(f) {
   document.getElementById("rcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("rtext").select(); } };
   const m = document.getElementById("rmail");
   m.onclick = () => { m.href = `mailto:${r.an ? encodeURIComponent(r.an) : ""}?subject=${encodeURIComponent(document.getElementById("rbetreff").value)}&body=${encodeURIComponent(text())}`; };
+}
+
+// ---------- Begleiten: für die, die du liebst ----------
+const HERZ = `<svg viewBox="0 0 24 24" class="herz" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>`;
+const UMFANG = { wichtiges: ["Nur Wichtiges", "Fristen, Zahlungen und worum es in Briefen mit Aufgaben geht. Keine Briefe selbst."], alles: ["Alles", "Auch alle Briefe selbst, zum Beispiel für Eltern, die Hilfe beim Lesen brauchen."] };
+function kuemmertChip(o) {
+  return o.kuemmert ? `<div class="kchip">${HERZ}<span><b>${esc(o.kuemmert)}</b> kümmert sich${o.kuemmertNotiz ? `: ${esc(o.kuemmertNotiz)}` : ""}</span></div>` : "";
+}
+async function begleitTeaser() {
+  const host = document.getElementById("begleitjetzt");
+  if (!host) return;
+  let r; try { r = await api("/api/begleitung"); } catch { return; }
+  if (!r.ichBegleite.length) return;
+  host.innerHTML = r.ichBegleite.map((l) => `<button class="card begleitteaser ${l.dringend ? "hot" : ""}" data-begleit="${esc(l.id)}">
+      <span class="initial bavatar" aria-hidden="true">${esc(l.name.charAt(0).toUpperCase())}${HERZ}</span>
+      <span class="grow"><span class="label">Du begleitest</span><b>${esc(l.name)}</b><span class="muted small">${l.dringend ? `${l.dringend === 1 ? "Eine Sache eilt" : `${l.dringend} Sachen eilen`}` : l.offen ? `${l.offen} offen, nichts eilt` : "Alles ruhig"}</span></span><span class="chev">›</span></button>`).join("");
+  host.querySelectorAll("[data-begleit]").forEach((el) => el.onclick = () => { haptic(); begleitLage(el.dataset.begleit); });
+}
+async function begleitLage(id) {
+  const r = await api(`/api/begleitung/${id}/lage`);
+  const eilt = r.aufgaben.filter((a) => a.urgency === "rot");
+  const task = (a) => `<article class="card btask ${a.urgency}">
+      <div class="row spread"><span class="pill ${a.urgency}">${esc(a.dueLabel ?? "Offen")}</span>${a.amountCents ? `<b class="bamount">${esc(eur(a.amountCents))}</b>` : ""}</div>
+      <h3>${esc(a.title)}</h3>${a.sourceExcerpt ? `<p class="muted">${esc(a.sourceExcerpt)}</p>` : ""}
+      ${a.kuemmert ? kuemmertChip(a) : ""}
+      <div class="row small">${a.kuemmert ? `<button class="srcchip" data-loslassen="${esc(a.id)}">Doch nicht</button>` : `<button class="srcchip primarychip" data-kuemmern="${esc(a.id)}">${HERZ}Ich kümmere mich</button>`}
+        ${r.scope === "alles" && a.sourceDocumentId ? `<button class="srcchip" data-bdoc="${esc(a.sourceDocumentId)}">Brief ansehen</button>` : ""}</div></article>`;
+  const post = (p) => `<div class="item bpost"><div class="grow"><b>${esc(p.titel || p.von || "Brief")}</b><div class="muted small">${esc([p.art, p.von && p.von !== p.titel ? p.von : null, fmtDate(p.datum)].filter(Boolean).join(" · "))}</div>
+      ${p.summary ? `<p>${esc(p.summary)}</p>` : ""}</div>${p.ansehen ? `<button class="srcchip" data-bdoc="${esc(p.id)}">Ansehen</button>` : ""}</div>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Begleiten</span></div>
+    <section class="bhero"><span class="initial bavatar big" aria-hidden="true">${esc(r.name.charAt(0).toUpperCase())}${HERZ}</span>
+      <h1>Bei ${scrib(r.name, "var(--p-rose)")}</h1>
+      <p class="lead small-lead">${eilt.length ? `${eilt.length === 1 ? "Eine Sache eilt" : `${eilt.length} Sachen eilen`}. Wenn du dich drum kümmerst, sieht ${esc(r.name)} das sofort und muss sich keine Sorgen machen.` : r.aufgaben.length ? "Nichts eilt gerade. Hier ist, was ansteht." : "Alles ruhig. Nichts ist offen."}${r.erledigtWoche ? ` Diese Woche schon ${r.erledigtWoche} erledigt.` : ""}</p></section>
+    ${r.aufgaben.map(task).join("")}
+    ${r.post.length ? `<h2 class="plain">${r.scope === "alles" ? "Post" : "Briefe, die etwas brauchen"}</h2><div class="card list">${r.post.map(post).join("")}</div>` : ""}
+    <p class="muted small vnote">${esc(r.name)} hat dir „${esc(UMFANG[r.scope][0])}“ freigegeben und sieht, wann du reinschaust. Du kannst hier nichts abschicken oder bezahlen, nur helfen.</p>`;
+  document.getElementById("back").onclick = () => go("jetzt");
+  $app.querySelectorAll("[data-kuemmern]").forEach((el) => el.onclick = async () => {
+    const note = prompt(`Kurze Nachricht an ${r.name}? (freiwillig)`, "");
+    if (note === null) return;
+    el.disabled = true;
+    try { await api(`/api/begleitung/${id}/kuemmern`, { method: "POST", body: { obligationId: el.dataset.kuemmern, note: note.trim() || null } }); }
+    catch (err) { el.disabled = false; return alert(err.message); }
+    haptic("stark"); chime("fertig");
+    reward("Danke dir.", `${r.name} sieht jetzt, dass du dich kümmerst.`, { after: () => begleitLage(id) });
+  });
+  $app.querySelectorAll("[data-loslassen]").forEach((el) => el.onclick = async () => {
+    el.disabled = true;
+    try { await api(`/api/begleitung/${id}/kuemmern/${el.dataset.loslassen}`, { method: "DELETE" }); haptic(); begleitLage(id); } catch (err) { el.disabled = false; alert(err.message); }
+  });
+  $app.querySelectorAll("[data-bdoc]").forEach((el) => el.onclick = () => window.open(`/api/begleitung/${id}/dokument/${el.dataset.bdoc}`, "_blank"));
+  stagger();
+}
+async function wireBegleiten() {
+  const host = document.getElementById("begleitcard");
+  if (!host) return;
+  let r; try { r = await api("/api/begleitung"); } catch (err) { host.innerHTML = `<h3>Begleiten</h3><p class="err">${esc(err.message)}</p>`; return; }
+  const seit = (d) => new Date(d).toLocaleDateString("de-DE", { day: "numeric", month: "long" });
+  host.innerHTML = `<h3>${HERZ}Begleiten</h3>
+    <p class="muted">Für die Menschen, die dir wichtig sind. Wer dich begleitet, sieht, was bei dir ansteht, und kann sagen „Ich kümmere mich“. Du bestimmst, wie viel, und kannst es jederzeit beenden.</p>
+    ${r.begleitenMich.length ? `<div class="list blist">${r.begleitenMich.map((l) => `<div class="item"><span class="initial bavatar" aria-hidden="true">${esc(l.name.charAt(0).toUpperCase())}</span>
+        <div class="grow"><b>${esc(l.name)}</b> begleitet dich<div class="muted small">seit ${esc(seit(l.seit))}</div>
+          <div class="tiers small" role="radiogroup" aria-label="Wie viel darf ${esc(l.name)} sehen?">${Object.entries(UMFANG).map(([k, [lab]]) => `<button role="radio" aria-checked="${k === l.scope}" class="filter ${k === l.scope ? "on" : ""}" data-umfang="${k}" data-link="${esc(l.id)}">${lab}</button>`).join("")}</div></div>
+        <button class="srcchip" data-ende="${esc(l.id)}" data-name="${esc(l.name)}">Beenden</button></div>`).join("")}</div>` : ""}
+    ${r.zugriffe.length ? `<details class="zugriffe"><summary>Wer hat reingeschaut</summary>${r.zugriffe.map((z) => `<div class="muted small">${esc(z.wer)} ${esc(z.was)} · ${esc(new Date(z.am).toLocaleString("de-DE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</div>`).join("")}</details>` : ""}
+    <div class="row small"><button class="primary" id="beinladen">Jemanden dazuholen</button></div>
+    <div id="bcodebox"></div>
+    <h3 class="bsub">Ich begleite</h3>
+    ${r.ichBegleite.length ? `<div class="list blist">${r.ichBegleite.map((l) => `<div class="item"><span class="initial bavatar" aria-hidden="true">${esc(l.name.charAt(0).toUpperCase())}</span>
+        <div class="grow"><b>${esc(l.name)}</b><div class="muted small">${esc(UMFANG[l.scope][0])}${l.dringend ? ` · ${l.dringend} eilt` : ""}</div></div>
+        <button class="srcchip primarychip" data-begleit="${esc(l.id)}">Öffnen</button><button class="srcchip" data-ende="${esc(l.id)}" data-name="${esc(l.name)}">Beenden</button></div>`).join("")}</div>` : `<p class="muted small">Hat dir jemand einen Code gegeben? Hier eintragen.</p>`}
+    <form id="bcode" class="row nowrap bcodeform"><input name="code" placeholder="Code" autocomplete="off" autocapitalize="characters" maxlength="12" required><button>Verbinden</button></form>`;
+  document.getElementById("beinladen").onclick = () => {
+    const box = document.getElementById("bcodebox");
+    box.innerHTML = `<div class="bwahl"><p><b>Wie viel darf die Person sehen?</b></p>${Object.entries(UMFANG).map(([k, [lab, txt]]) => `<button class="card bopt" data-scope="${k}"><b>${lab}</b><span class="muted small">${txt}</span></button>`).join("")}</div>`;
+    box.querySelectorAll("[data-scope]").forEach((el) => el.onclick = async () => {
+      let inv; try { inv = await api("/api/begleitung/einladung", { method: "POST", body: { scope: el.dataset.scope } }); } catch (err) { return alert(err.message); }
+      haptic("stark");
+      const text = `Ich möchte, dass du mich in Lotse begleitest. Öffne Lotse, geh auf Einstellungen > Begleiten und gib diesen Code ein: ${inv.code} (gilt 48 Stunden).`;
+      box.innerHTML = `<div class="bcode"><span class="label">Dein Code</span><b>${esc(inv.code)}</b><span class="muted small">Gilt 48 Stunden und nur einmal. Gib ihn nur jemandem, dem du vertraust.</span>
+        <div class="row small">${navigator.share ? `<button class="primary" id="bshare">Teilen</button>` : ""}<button id="bcopy">Kopieren</button></div></div>`;
+      const sh = document.getElementById("bshare"); if (sh) sh.onclick = () => navigator.share({ text }).catch(() => {});
+      document.getElementById("bcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text); e.target.textContent = "Kopiert"; } catch {} };
+    });
+  };
+  document.getElementById("bcode").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button"); btn.disabled = true;
+    try {
+      const l = await api("/api/begleitung/annehmen", { method: "POST", body: { code: e.target.code.value.trim() } });
+      haptic("stark"); chime("fertig");
+      reward(`Du begleitest jetzt ${l.name}.`, l.scope === "alles" ? "Du siehst, was ansteht, und auch die Briefe." : "Du siehst, was ansteht und was eilt.", { after: () => begleitLage(l.id) });
+    } catch (err) { btn.disabled = false; alert(err.message); }
+  };
+  host.querySelectorAll("[data-begleit]").forEach((el) => el.onclick = () => begleitLage(el.dataset.begleit));
+  host.querySelectorAll("[data-umfang]").forEach((el) => el.onclick = async () => {
+    try { await api(`/api/begleitung/${el.dataset.link}`, { method: "PATCH", body: { scope: el.dataset.umfang } }); haptic(); wireBegleiten(); } catch (err) { alert(err.message); }
+  });
+  host.querySelectorAll("[data-ende]").forEach((el) => el.onclick = async () => {
+    if (!confirm(`Begleitung mit ${el.dataset.name} beenden? Der Zugriff endet sofort.`)) return;
+    try { await api(`/api/begleitung/${el.dataset.ende}`, { method: "DELETE" }); haptic(); wireBegleiten(); } catch (err) { alert(err.message); }
+  });
 }

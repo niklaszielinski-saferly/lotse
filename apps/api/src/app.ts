@@ -105,6 +105,8 @@ function mapObligation(o: Record<string, any>, now = new Date()) {
     lifeArea: o.life_area_name ?? null,
     sourceDocumentId: o.source_document_id,
     sourceExcerpt: o.source_excerpt,
+    kuemmert: o.kuemmert ?? null,
+    kuemmertNotiz: o.kuemmert_notiz ?? null,
   };
 }
 
@@ -339,7 +341,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const status = (req.query as Record<string, string>).status;
       const rows = await asUser(pool, req.userId!, async (c) =>
         (await c.query(
-          `SELECT o.*, a.name AS life_area_name FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+          `SELECT o.*, a.name AS life_area_name,
+                  (SELECT helper_name FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert,
+                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz
+             FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
            WHERE ($1::text IS NULL OR o.status = $1) ORDER BY o.status = 'offen' DESC, o.due_at NULLS LAST, o.created_at`,
           [status ?? null],
         )).rows,
@@ -511,6 +516,170 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, "vertrag_geloescht", { id, name: row.name }, "ok");
+      return { ok: true };
+    });
+
+    // ---------- Begleiten ----------
+    // Wer begleitet wird, lädt ein und bestimmt, wie viel der andere sieht. Der Server prüft jede Anfrage gegen eine aktive Verknüpfung.
+    const CODE_ZEICHEN = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const neuerCode = () => Array.from(crypto.randomBytes(8), (b) => CODE_ZEICHEN[b % CODE_ZEICHEN.length]).join("");
+    const codeHash = (c: string) => sha256(`begleiten:${c.toUpperCase().replace(/[^A-Z0-9]/g, "")}`);
+    const userName = async (id: string) => {
+      const u = (await pool.query("SELECT display_name, email FROM users WHERE id = $1", [id])).rows[0];
+      return (u?.display_name || u?.email?.split("@")[0] || "Jemand") as string;
+    };
+    /** Aktive Verknüpfung, in der ich begleite. Sonst 404, damit nichts verraten wird. */
+    const alsBegleiter = async (linkId: string, helperId: string) => {
+      const l = (await pool.query("SELECT * FROM care_links WHERE id = $1 AND helper_id = $2 AND status = 'aktiv'", [linkId, helperId])).rows[0];
+      if (!l) throw new HttpError(404, "Nicht gefunden");
+      return l as { id: string; owner_id: string; helper_id: string; scope: "wichtiges" | "alles" };
+    };
+
+    priv.post("/api/begleitung/einladung", async (req) => {
+      const scope = (req.body as Record<string, unknown> | null)?.scope === "alles" ? "alles" : "wichtiges";
+      const offen = Number((await pool.query("SELECT count(*) FROM care_invites WHERE owner_id = $1 AND used_at IS NULL AND expires_at > now()", [req.userId])).rows[0].count);
+      if (offen >= 5) throw new HttpError(429, "Du hast schon mehrere offene Einladungen. Warte, bis eine angenommen ist.");
+      const code = neuerCode();
+      const r = (await pool.query("INSERT INTO care_invites (owner_id, code_hash, scope, expires_at) VALUES ($1, $2, $3, now() + interval '48 hours') RETURNING expires_at", [req.userId, codeHash(code), scope])).rows[0];
+      await logAction(req.userId!, null, "begleitung_eingeladen", { scope }, "ok");
+      return { code: `${code.slice(0, 4)}-${code.slice(4)}`, scope, expiresAt: r.expires_at };
+    });
+
+    priv.post("/api/begleitung/annehmen", async (req) => {
+      throttle(`begleiten:${req.userId}`);
+      const code = str(req.body, "code", { max: 20 })!;
+      const inv = (await pool.query("SELECT * FROM care_invites WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()", [codeHash(code)])).rows[0];
+      if (!inv) throw new HttpError(404, "Diesen Code kenne ich nicht, oder er ist abgelaufen. Lass dir einen neuen geben.");
+      if (inv.owner_id === req.userId) throw new HttpError(400, "Das ist dein eigener Code. Gib ihn der Person, die dich begleiten soll.");
+      const c = await pool.connect();
+      try {
+        await c.query("BEGIN");
+        const used = await c.query("UPDATE care_invites SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id", [inv.id]);
+        if (!used.rowCount) throw new HttpError(404, "Dieser Code wurde gerade schon benutzt.");
+        await c.query("UPDATE care_links SET status = 'beendet', ended_at = now() WHERE owner_id = $1 AND helper_id = $2 AND status = 'aktiv'", [inv.owner_id, req.userId]);
+        const link = (await c.query("INSERT INTO care_links (owner_id, helper_id, scope) VALUES ($1, $2, $3) RETURNING id", [inv.owner_id, req.userId, inv.scope])).rows[0];
+        await c.query("COMMIT");
+        const [ich, wer] = await Promise.all([userName(req.userId!), userName(inv.owner_id)]);
+        await logAction(inv.owner_id, null, "begleitung_begonnen", { title: ich, scope: inv.scope }, "ok");
+        if (opts.push) sendToUser(pool, inv.owner_id, { title: "Lotse", body: `${ich} begleitet dich jetzt. Du kannst das jederzeit beenden.`, url: "/#mehr", tag: "begleitung" }, opts.push).catch(() => {});
+        return { id: link.id, name: wer, scope: inv.scope };
+      } catch (err) {
+        await c.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally { c.release(); }
+    });
+
+    priv.get("/api/begleitung", async (req) => {
+      const rows = (await pool.query(
+        `SELECT l.id, l.owner_id, l.helper_id, l.scope, l.created_at,
+                o.display_name AS owner_name, o.email AS owner_email, h.display_name AS helper_name, h.email AS helper_email
+           FROM care_links l JOIN users o ON o.id = l.owner_id JOIN users h ON h.id = l.helper_id
+          WHERE l.status = 'aktiv' AND (l.owner_id = $1 OR l.helper_id = $1) ORDER BY l.created_at`, [req.userId])).rows;
+      const ichBegleite = [];
+      for (const l of rows.filter((r) => r.helper_id === req.userId)) {
+        const lage = await asUser(pool, l.owner_id, async (c) => (await c.query(
+          `SELECT count(*)::int AS offen, count(*) FILTER (WHERE due_at < now() + interval '3 days')::int AS dringend FROM obligations WHERE status = 'offen'`)).rows[0]);
+        ichBegleite.push({ id: l.id, name: l.owner_name || l.owner_email.split("@")[0], scope: l.scope, seit: l.created_at, offen: lage.offen, dringend: lage.dringend });
+      }
+      const begleitenMich = rows.filter((r) => r.owner_id === req.userId).map((l) => ({ id: l.id, name: l.helper_name || l.helper_email.split("@")[0], scope: l.scope, seit: l.created_at }));
+      // Transparenz: wer hat wann bei mir reingeschaut
+      const zugriffe = begleitenMich.length ? await asUser(pool, req.userId!, async (c) => (await c.query(
+        `SELECT action_kind, detail, created_at FROM action_log WHERE action_kind IN ('begleitung_angesehen', 'begleitung_brief_geoeffnet')
+          AND created_at >= now() - interval '14 days' ORDER BY created_at DESC LIMIT 8`)).rows.map((r) => ({
+          wer: r.detail?.von ?? r.detail?.title ?? "Jemand", was: r.action_kind === "begleitung_brief_geoeffnet" ? `hat „${r.detail?.title ?? "einen Brief"}“ geöffnet` : "hat reingeschaut", am: r.created_at }))) : [];
+      return { ichBegleite, begleitenMich, zugriffe };
+    });
+
+    priv.patch("/api/begleitung/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const scope = (req.body as Record<string, unknown> | null)?.scope;
+      if (scope !== "alles" && scope !== "wichtiges") throw new HttpError(400, "Unbekannter Umfang");
+      // Nur wer begleitet wird, darf den Umfang ändern
+      const r = await pool.query("UPDATE care_links SET scope = $3 WHERE id = $1 AND owner_id = $2 AND status = 'aktiv' RETURNING id", [id, req.userId, scope]);
+      if (!r.rowCount) throw new HttpError(404, "Nicht gefunden");
+      await logAction(req.userId!, null, "begleitung_umfang", { scope }, "ok");
+      return { ok: true, scope };
+    });
+
+    priv.delete("/api/begleitung/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const r = (await pool.query("UPDATE care_links SET status = 'beendet', ended_at = now() WHERE id = $1 AND (owner_id = $2 OR helper_id = $2) AND status = 'aktiv' RETURNING owner_id, helper_id", [id, req.userId])).rows[0];
+      if (!r) throw new HttpError(404, "Nicht gefunden");
+      await pool.query("DELETE FROM care_claims WHERE link_id = $1", [id]);
+      await logAction(r.owner_id, null, "begleitung_beendet", { durch: r.owner_id === req.userId ? "dich" : "begleitung" }, "ok");
+      return { ok: true };
+    });
+
+    /** Was bei der begleiteten Person gerade wichtig ist. Jeder Blick wird in ihrem Protokoll vermerkt. */
+    priv.get("/api/begleitung/:id/lage", async (req) => {
+      const l = await alsBegleiter(uuidParam((req.params as { id: string }).id), req.userId!);
+      const d = await asUser(pool, l.owner_id, async (c) => ({
+        offen: (await c.query(
+          `SELECT o.*, a.name AS life_area_name,
+                  (SELECT helper_name FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert,
+                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz
+             FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+            WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST LIMIT 40`)).rows,
+        post: (await c.query(
+          `SELECT d.id, d.title, d.summary, d.received_at, d.mime_type, s.name AS sender_name, d.original_name,
+                  (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS open_tasks
+             FROM documents d LEFT JOIN actors s ON s.id = d.sender_id
+            WHERE d.category IS DISTINCT FROM 'newsletter' ${l.scope === "alles" ? "" : "AND EXISTS (SELECT 1 FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen')"}
+            ORDER BY d.received_at DESC LIMIT 30`)).rows,
+        erledigt: Number((await c.query("SELECT count(*) FROM obligations WHERE status = 'erledigt' AND done_at >= now() - interval '7 days'")).rows[0].count),
+      }));
+      const name = await userName(l.owner_id);
+      await logAction(l.owner_id, null, "begleitung_angesehen", { title: await userName(req.userId!) }, "ok");
+      const items = d.offen.map((o) => ({ ...mapObligation(o), kuemmert: o.kuemmert ?? null, kuemmertNotiz: o.kuemmert_notiz ?? null }));
+      return {
+        name, scope: l.scope, erledigtWoche: d.erledigt,
+        aufgaben: items,
+        post: d.post.map((x) => ({
+          id: x.id, titel: x.title, von: x.sender_name ?? x.original_name, datum: isoDay(new Date(x.received_at)),
+          // Bei „Wichtiges" nur, worum es geht, bei „Alles" auch der Brief selbst
+          summary: x.summary, offen: x.open_tasks, ansehen: l.scope === "alles",
+          art: x.mime_type === "message/rfc822" ? "Mail" : x.mime_type === "application/pdf" ? "PDF" : "Brief",
+        })),
+      };
+    });
+
+    priv.get("/api/begleitung/:id/dokument/:doc", async (req, reply) => {
+      const p = req.params as { id: string; doc: string };
+      const l = await alsBegleiter(uuidParam(p.id), req.userId!);
+      if (l.scope !== "alles") throw new HttpError(403, "Briefe selbst darfst du hier nicht öffnen. Das kann nur die Person freigeben, die du begleitest.");
+      const docId = uuidParam(p.doc);
+      const d = await asUser(pool, l.owner_id, async (c) => (await c.query("SELECT storage_key, mime_type, original_name, title, text_content FROM documents WHERE id = $1", [docId])).rows[0]);
+      if (!d) throw new HttpError(404, "Nicht gefunden");
+      await logAction(l.owner_id, null, "begleitung_brief_geoeffnet", { title: d.title ?? d.original_name ?? "Dokument", von: await userName(req.userId!) }, "ok");
+      reply.header("Cache-Control", "private, no-store");
+      reply.header("X-Content-Type-Options", "nosniff");
+      if (!d.storage_key) { reply.header("Content-Type", "text/plain; charset=utf-8"); return reply.send(`${d.title ?? ""}\n\n${d.text_content ?? ""}`); }
+      const data = decryptFile(fs.readFileSync(path.join(opts.filesDir, d.storage_key)), l.owner_id);
+      reply.header("Content-Type", d.mime_type ?? "application/octet-stream");
+      reply.header("Content-Disposition", `inline; filename="${encodeURIComponent(d.original_name ?? "dokument")}"`);
+      return reply.send(data);
+    });
+
+    priv.post("/api/begleitung/:id/kuemmern", async (req) => {
+      const l = await alsBegleiter(uuidParam((req.params as { id: string }).id), req.userId!);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const oid = uuidParam(String(b.obligationId ?? ""));
+      const note = str(b, "note", { optional: true, max: 280 }) ?? null;
+      const o = await asUser(pool, l.owner_id, async (c) => (await c.query("SELECT id, title FROM obligations WHERE id = $1 AND status = 'offen'", [oid])).rows[0]);
+      if (!o) throw new HttpError(404, "Nicht gefunden");
+      const ich = await userName(req.userId!);
+      await pool.query(
+        `INSERT INTO care_claims (link_id, owner_id, helper_id, helper_name, obligation_id, note) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (link_id, obligation_id) DO UPDATE SET note = EXCLUDED.note, created_at = now()`, [l.id, l.owner_id, req.userId, ich, oid, note]);
+      await logAction(l.owner_id, null, "begleitung_kuemmert", { title: o.title, von: ich }, "ok");
+      if (opts.push) sendToUser(pool, l.owner_id, { title: "Lotse", body: `${ich} kümmert sich um „${o.title}“.${note ? ` ${note}` : ""}`, url: "/#jetzt", tag: `kuemmert-${oid}` }, opts.push).catch(() => {});
+      return { ok: true };
+    });
+
+    priv.delete("/api/begleitung/:id/kuemmern/:oid", async (req) => {
+      const p = req.params as { id: string; oid: string };
+      const l = await alsBegleiter(uuidParam(p.id), req.userId!);
+      await pool.query("DELETE FROM care_claims WHERE link_id = $1 AND obligation_id = $2", [l.id, uuidParam(p.oid)]);
       return { ok: true };
     });
 
@@ -733,7 +902,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const me = await pool.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
-          `SELECT o.*, a.name AS life_area_name FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+          `SELECT o.*, a.name AS life_area_name,
+                  (SELECT helper_name FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert,
+                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz
+             FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
            WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST`,
         )).rows,
         doneToday: Number((await c.query("SELECT count(*) FROM obligations WHERE status = 'erledigt' AND done_at >= date_trunc('day', now())")).rows[0].count),

@@ -1431,3 +1431,70 @@ test("Geld-Radar: Funde aus dem Kontoauszug, einmal gemeldet, erledigt zählt al
   assert.ok(!r2.funde.some((f: { id: string }) => f.id === gb.id), "Verworfenes verschwindet");
   assert.equal(r2.potenzialCents, radar.potenzialCents - 4800 - 3450);
 });
+
+test("Begleiten: nur mit Code der begleiteten Person, Umfang bestimmt sie, jeder Blick wird vermerkt, beide können beenden", async () => {
+  const mama = await register("mama@test.de");
+  const kind = await register("kind@test.de");
+  const fremd = await register("neugierig@test.de");
+  const mid = (await pool.query("SELECT id FROM users WHERE email = 'mama@test.de'")).rows[0].id;
+  const as = (cookie: string) => (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie }, payload });
+  const m = as(mama), k = as(kind), f = as(fremd);
+  const brief = (await pool.query(`INSERT INTO documents (user_id, source, source_ref, title, summary, text_content, status) VALUES ($1, 'upload', 'b1', 'Nebenkostenabrechnung', 'Nachzahlung 212 Euro bis 20.12.', 'Geheimer Brieftext', 'verarbeitet') RETURNING id`, [mid])).rows[0].id;
+  const ruhig = (await pool.query(`INSERT INTO documents (user_id, source, source_ref, title, summary, status) VALUES ($1, 'upload', 'b2', 'Rentenmitteilung', 'Alles gleich.', 'verarbeitet') RETURNING id`, [mid])).rows[0].id;
+  const task = (await pool.query(`INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, source_document_id) VALUES ($1, 'zahlung', 'Nachzahlung Nebenkosten', now() + interval '2 days', 21200, $2) RETURNING id`, [mid, brief])).rows[0].id;
+
+  // Ohne Code keine Verbindung
+  assert.equal((await k("POST", "/api/begleitung/annehmen", { code: "ABCD-EFGH" })).statusCode, 404);
+  const inv = (await m("POST", "/api/begleitung/einladung", { scope: "wichtiges" })).json();
+  assert.match(inv.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.equal((await m("POST", "/api/begleitung/annehmen", { code: inv.code })).statusCode, 400, "nicht sich selbst");
+  const link = (await k("POST", "/api/begleitung/annehmen", { code: inv.code.toLowerCase() })).json();
+  assert.equal(link.name, "mama");
+  assert.equal((await f("POST", "/api/begleitung/annehmen", { code: inv.code })).statusCode, 404, "Code nur einmal");
+
+  const kl = (await k("GET", "/api/begleitung")).json();
+  assert.equal(kl.ichBegleite[0].dringend, 1);
+  assert.equal((await m("GET", "/api/begleitung")).json().begleitenMich[0].name, "kind");
+
+  // Fremde sehen nichts, auch nicht mit der Link-ID
+  assert.equal((await f("GET", `/api/begleitung/${link.id}/lage`)).statusCode, 404);
+  assert.equal((await m("GET", `/api/begleitung/${link.id}/lage`)).statusCode, 404, "Mama selbst ist nicht Begleiterin");
+
+  let lage = (await k("GET", `/api/begleitung/${link.id}/lage`)).json();
+  assert.equal(lage.aufgaben[0].title, "Nachzahlung Nebenkosten");
+  assert.deepEqual(lage.post.map((p: { titel: string }) => p.titel), ["Nebenkostenabrechnung"], "bei Wichtiges nur Post mit offener Aufgabe");
+  assert.ok(!JSON.stringify(lage).includes("Geheimer Brieftext"));
+  assert.equal((await k("GET", `/api/begleitung/${link.id}/dokument/${brief}`)).statusCode, 403);
+
+  // Nur Mama darf den Umfang ändern
+  assert.equal((await k("PATCH", `/api/begleitung/${link.id}`, { scope: "alles" })).statusCode, 404);
+  assert.equal((await m("PATCH", `/api/begleitung/${link.id}`, { scope: "alles" })).statusCode, 200);
+  lage = (await k("GET", `/api/begleitung/${link.id}/lage`)).json();
+  assert.equal(lage.post.length, 2);
+  assert.ok(lage.post.some((p: { id: string }) => p.id === ruhig));
+  const file = await k("GET", `/api/begleitung/${link.id}/dokument/${brief}`);
+  assert.equal(file.statusCode, 200);
+  assert.match(file.body, /Geheimer Brieftext/);
+
+  // Ich kümmere mich: Mama sieht es an ihrer Aufgabe
+  assert.equal((await k("POST", `/api/begleitung/${link.id}/kuemmern`, { obligationId: task, note: "Überweise ich morgen" })).statusCode, 200);
+  const mb = (await m("GET", "/api/briefing")).json();
+  const it = [mb.next, ...(mb.items ?? [])].find((x: { id: string } | null) => x?.id === task);
+  assert.equal(it.kuemmert, "kind");
+  assert.equal(it.kuemmertNotiz, "Überweise ich morgen");
+  const mo = (await m("GET", "/api/obligations")).json();
+  assert.equal((mo.items ?? mo).find((x: { id: string }) => x.id === task).kuemmert, "kind");
+  assert.equal((await f("POST", `/api/begleitung/${link.id}/kuemmern`, { obligationId: task })).statusCode, 404);
+
+  // Mama sieht, wer reingeschaut hat
+  const z = (await m("GET", "/api/begleitung")).json().zugriffe;
+  assert.ok(z.some((x: { wer: string; was: string }) => x.wer === "kind" && /Nebenkostenabrechnung/.test(x.was)));
+  assert.ok(z.some((x: { was: string }) => x.was === "hat reingeschaut"));
+
+  // Mama beendet: sofort kein Zugriff mehr, Kümmern-Hinweis verschwindet
+  assert.equal((await m("DELETE", `/api/begleitung/${link.id}`)).statusCode, 200);
+  assert.equal((await k("GET", `/api/begleitung/${link.id}/lage`)).statusCode, 404);
+  assert.equal((await k("GET", "/api/begleitung")).json().ichBegleite.length, 0);
+  const mb2 = (await m("GET", "/api/briefing")).json();
+  assert.equal([mb2.next, ...(mb2.items ?? [])].find((x: { id: string } | null) => x?.id === task).kuemmert, null);
+});
