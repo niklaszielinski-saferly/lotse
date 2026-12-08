@@ -302,6 +302,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 .tw p{font-size:15px;color:var(--soft);margin:0}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
 .consent{font-size:13px;color:var(--soft);margin:10px 0 0}.consent a{color:inherit}
+@media(max-width:480px){#familie .seg{display:flex;flex-wrap:wrap;border-radius:22px;gap:2px}#familie .seg button{flex:1 1 auto}}
 </style>
 </head>
 <body>
@@ -327,7 +328,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 
 <nav aria-label="Hauptnavigation">
   <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span data-brand>Unnoise</span></a>
-  <div class="links"><a href="#tag">Ein Tag</a><a href="#fuerwen">Für wen</a><a href="#kann">Funktionen</a><a href="#kennenlernen">Kennenlernen</a><a href="#familie">Familie</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
+  <div class="links"><a href="#tag">Ein Tag</a><a href="#fuerwen">Für wen</a><a href="#kann">Funktionen</a><a href="#kennenlernen">Kennenlernen</a><a href="#familie">Gemeinsam</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
   <a class="btn" href="#warteliste">Warteliste</a>
 </nav>
 
@@ -398,7 +399,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 <section class="band" id="mehr">
   <div class="wrap">
     <div class="head rv"><p class="kick">Sei smart</p><h2 class="big">Kopf frei für <em><span id="rot">Ideen.</span></em></h2><p class="lede">Smarte Leute verschwenden ihren Kopf nicht an Alltagsnoise. Pearl übernimmt die tausend kleinen Dinge, du die großen.</p></div>
-    <div class="ogrid"><div class="ow rv" style="background:var(--blue)"><h3>Freiraum für Großes.</h3><p>Was ansteht, ist längst vorbereitet. Du gibst frei und machst weiter mit dem, was dich wirklich interessiert.</p></div><div class="ow rv" style="background:var(--mint)"><h3>Geld, das bei dir bleibt.</h3><p>Pearl findet, wo du zu viel zahlst, und was dir zustehen könnte. Den Brief gibt es gleich dazu.</p></div><div class="ow rv" style="background:var(--lav)"><h3>Fokus, der bleibt.</h3><p>Merk dir nichts, was sich eine Maschine merken kann. Pearl denkt an jede Frist, jede Verlängerung, jeden Termin.</p></div><div class="ow rv" style="background:var(--rose)"><h3>Familie, verbunden.</h3><p>Eltern und Kinder an einem Ort. Jeder sieht, was er sehen soll, und weiß, wer was übernimmt.</p></div></div>
+    <div class="ogrid"><div class="ow rv" style="background:var(--blue)"><h3>Freiraum für Großes.</h3><p>Was ansteht, ist längst vorbereitet. Du gibst frei und machst weiter mit dem, was dich wirklich interessiert.</p></div><div class="ow rv" style="background:var(--mint)"><h3>Geld, das bei dir bleibt.</h3><p>Pearl findet, wo du zu viel zahlst, und was dir zustehen könnte. Den Brief gibt es gleich dazu.</p></div><div class="ow rv" style="background:var(--lav)"><h3>Fokus, der bleibt.</h3><p>Merk dir nichts, was sich eine Maschine merken kann. Pearl denkt an jede Frist, jede Verlängerung, jeden Termin.</p></div><div class="ow rv" style="background:var(--rose)"><h3>Deine Leute, verbunden.</h3><p>Familie, Freunde, WG oder Partner. Jeder sieht, was er sehen soll, und weiß, wer was übernimmt.</p></div></div>
   </div>
 </section>
 
@@ -447,15 +448,16 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 
 <section class="band" id="familie">
   <div class="wrap">
-    <div class="head rv"><h2>Familie. <em>Verbunden.</em></h2><p class="lede">Eltern oder Kinder: geteilte Fristen, klare Zuständigkeit. Jeder behält die Kontrolle über das Eigene.</p></div>
+    <div class="head rv"><h2>Verbunden. <em>Mit deinen Leuten.</em></h2><p class="lede">Verbinde dich mit Familie und Freunden, teile den Haushalt mit WG oder Partner. Für jede Verbindung legst du fest, wie viel sichtbar ist.</p></div>
     <div class="tile fam rv">
       <div>
-        <div class="seg" role="group" aria-label="Wen du begleitest"><button type="button" data-f="0" aria-pressed="true">Deine Eltern</button><button type="button" data-f="1" aria-pressed="false">Deine Kinder</button></div>
+        <div class="seg" role="group" aria-label="Mit wem du verbunden bist"><button type="button" data-f="0" aria-pressed="true">Eltern</button><button type="button" data-f="1" aria-pressed="false">Kinder</button><button type="button" data-f="2" aria-pressed="false">Freunde</button><button type="button" data-f="3" aria-pressed="false">WG &amp; Partner</button></div>
         <ul>
-          <li><svg><use href="#tick"/></svg><div><h3>Sie behalten die Kontrolle</h3><p>Die Einladung kommt per Code von der begleiteten Person. Sie bestimmt den Umfang und kann ihn jederzeit ändern.</p></div></li>
+          <li><svg><use href="#tick"/></svg><div><h3>Jeder behält die Kontrolle</h3><p>Verbunden wird per Einladungscode. Für jede Verbindung legt ihr fest, wie viel sichtbar ist, und könnt es jederzeit ändern.</p></div></li>
           <li><svg><use href="#tick"/></svg><div><h3>Ein Auge drauf, kein Einblick in alles</h3><p>Du siehst die geteilten Fristen, nicht jeden Brief.</p></div></li>
           <li><svg><use href="#tick"/></svg><div><h3>„Ich kümmere mich“</h3><p>Ein Tipp, und alle wissen, wer es übernimmt.</p></div></li>
           <li><svg><use href="#tick"/></svg><div><h3>Eltern in einer Minute dabei</h3><p>Schick ihnen einen Link. Ihr richtet Pearl zusammen ein, am Telefon oder am Küchentisch.</p></div></li>
+          <li><svg><use href="#tick"/></svg><div><h3>Ein Haushalt für alle</h3><p>WG oder Partner: geteilte Verträge, Fixkosten und Fristen an einem Ort, für bis zu acht Personen.</p></div></li>
         </ul>
       </div>
       <div>
@@ -507,7 +509,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
       <div><p class="kick">Gebaut von Saferly</p><h2>Deine Daten. <em>Dein Ding.</em></h2></div>
       <p class="lede">Pearl kommt aus einem Team, das im B2B Software für Qualitätsmanagement und Compliance baut. Dort ist der Umgang mit sensibelsten Daten Alltag, nicht Feature. Genau so bauen wir Pearl.</p>
     </div>
-    <div class="tgrid"><div class="tw rv" style="background:var(--blue)"><h3>Daten in Frankfurt. KI in der EU.</h3><p>Gespeichert in einem Rechenzentrum in Frankfurt am Main. Die KI arbeitet ausschließlich in der EU.</p></div><div class="tw rv" style="background:var(--mint)"><h3>Nicht zu verkaufen.</h3><p>Keine Werbung, keine Provisionen, kein Datenhandel. Bezahlt wird Pearl nur von dir.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Du schaltest frei.</h3><p>Pearl sieht nur, was du verbindest. Das Bankkonto bleibt immer optional.</p></div><div class="tw rv" style="background:var(--rose)"><h3>Pearl entwirft. Du verschickst.</h3><p>Nichts verlässt Pearl ohne dein Okay. Kein Brief, keine Mail, keine Kündigung.</p></div><div class="tw rv" style="background:var(--blue)"><h3>Export und Löschen.</h3><p>Alles gehört dir. Mitnehmen oder löschen geht jederzeit.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Familie mit Protokoll.</h3><p>Wer dich begleitet, sieht nur, was du teilst. Und du siehst jeden Zugriff.</p></div></div>
+    <div class="tgrid"><div class="tw rv" style="background:var(--blue)"><h3>Daten in Frankfurt. KI in der EU.</h3><p>Gespeichert in einem Rechenzentrum in Frankfurt am Main. Die KI arbeitet ausschließlich in der EU.</p></div><div class="tw rv" style="background:var(--mint)"><h3>Nicht zu verkaufen.</h3><p>Keine Werbung, keine Provisionen, kein Datenhandel. Bezahlt wird Pearl nur von dir.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Du schaltest frei.</h3><p>Pearl sieht nur, was du verbindest. Das Bankkonto bleibt immer optional.</p></div><div class="tw rv" style="background:var(--rose)"><h3>Pearl entwirft. Du verschickst.</h3><p>Nichts verlässt Pearl ohne dein Okay. Kein Brief, keine Mail, keine Kündigung.</p></div><div class="tw rv" style="background:var(--blue)"><h3>Export und Löschen.</h3><p>Alles gehört dir. Mitnehmen oder löschen geht jederzeit.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Verbindungen mit Protokoll.</h3><p>Wer mit dir verbunden ist, sieht nur, was du teilst. Und du siehst jeden Zugriff.</p></div></div>
   </div>
 </section>
 
@@ -544,7 +546,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
       <details><summary><span>Was ist <span data-brand>Unnoise</span>?</span></summary><p>Ein Life Manager für dein Privatleben. Pearl denkt an Fristen, Verträge, Geld und Familie, ordnet alles von allein und bereitet vor, was ansteht. So bleibt dein Kopf frei für das, was dir wichtig ist.</p></details>
       <details><summary>Muss ich etwas ausfüllen oder verbinden?</summary><p>Nein, du entscheidest. Verbindest du Postfach, Kalender oder Scans, ordnet Pearl automatisch. Ein paar optionale Fragen helfen Pearl, dich schneller kennenzulernen. Das Bankkonto ist immer optional.</p></details>
       <details><summary>Wie funktioniert die digitale Postadresse?</summary><p>Mit Suite bekommst du eine Postadresse bei einem spezialisierten Postdienstleister. Er nimmt deine Briefe an, scannt sie und gibt sie an Pearl weiter. Du entscheidest, welche Post dorthin geht, etwa per Nachsendeauftrag oder neuer Anschrift bei einzelnen Absendern. Welcher Partner es wird und was mit den Originalen passiert, steht vor dem Start fest.</p></details>
-      <details><summary>Kann ich meine Familie verbinden?</summary><p>Ja. Die begleitete Person lädt dich per Code ein und bestimmt selbst, was du siehst. Du siehst die geteilten Fristen und kannst mit „Ich kümmere mich“ zeigen, dass du übernimmst. Freigaben lassen sich jederzeit zurücknehmen.</p></details>
+      <details><summary>Kann ich mich mit anderen verbinden?</summary><p>Ja, mit beliebig vielen Menschen: Eltern, Kindern, Freunden. Verbunden wird per Einladungscode, und für jede Verbindung bestimmst du, was sichtbar ist. Mit „Ich kümmere mich“ zeigt ihr, wer übernimmt. Mit WG oder Partner teilt ihr euch zusätzlich einen Haushalt mit bis zu acht Personen. Freigaben lassen sich jederzeit zurücknehmen.</p></details>
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Frankfurt am Main, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
       <details><summary>Was kostet es?</summary><p>Geplant sind Lite für 19 €, Standard für 49 € und Suite für 129 € im Monat, dazu Concierge ab 349 €. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
@@ -631,14 +633,14 @@ const st=document.getElementById('stype'),word='Mietvertrag';let typed=false;
 new IntersectionObserver((es,o)=>{if(!es[0].isIntersecting||typed)return;typed=true;o.disconnect();if(reduce){st.textContent=word;return}let n=0;const iv=setInterval(()=>{st.textContent=word.slice(0,++n);if(n>=word.length)clearInterval(iv)},90)},{threshold:.5}).observe(st);
 
 /* family */
-const fam=[['Du','Mama','Geteilt von Mama · Beispiel','Mamas Rentenbescheid ist da. Sie hätte gern, dass du kurz mit draufschaust.'],['Du','Lea','Geteilt von Lea · Beispiel','Leas erste Nebenkostenabrechnung ist da. Pearl hat alles erklärt, sie fragt, ob es so passt.']];
+const fam=[['Du','Mama','Geteilt von Mama · Beispiel','Mamas Rentenbescheid ist da. Sie hätte gern, dass du kurz mit draufschaust.'],['Du','Lea','Geteilt von Lea · Beispiel','Leas erste Nebenkostenabrechnung ist da. Pearl hat alles erklärt, sie fragt, ob es so passt.'],['Du','Jonas','Geteilt von Jonas · Beispiel','Jonas zieht um und hat dir die Ummelde-Frist geteilt. Du hattest angeboten zu helfen.'],['Du','WG','Haushalt · Beispiel','Die Stromabrechnung ist da. Pearl hat sie auf drei aufgeteilt, Mia übernimmt die Überweisung.']];
 const famSeg=document.querySelector('#familie .seg'),fcard=document.getElementById('fcard');
 famSeg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const f=fam[+b.dataset.f];famSeg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
   fcard.style.opacity=0;setTimeout(()=>{document.getElementById('fA').textContent=f[0];document.getElementById('fB').textContent=f[1];document.getElementById('fMeta').textContent=f[2];document.getElementById('fTxt').textContent=f[3];fcard.style.opacity=1},reduce?0:250)});
 
 /* bento */
 const areas=[['Wohnen','i-home','--blue','#6E95E6','Nebenkosten im Vorjahresvergleich.',''],['Verträge','i-doc','--lav','#9B8BEA','Laufzeiten und Fristen im Blick.',''],['Versicherungen','i-shield','--rose','#EA8DB1','Was du hast, einfach erklärt.',''],['Gesundheit','i-heart','--rose','#EA8DB1','Rechnungen und Erstattungen.',''],
- ['Mobilität','i-car','--blue','#6E95E6','TÜV, Versicherung, Kfz-Steuer.',''],['Steuern','i-receipt','--lav','#9B8BEA','Belege übers Jahr gesammelt.',''],['Familie','i-people','--blue','#6E95E6','Gemeinsame Ablage mit Eltern oder Kindern, mit klaren Rechten.','wide']];
+ ['Mobilität','i-car','--blue','#6E95E6','TÜV, Versicherung, Kfz-Steuer.',''],['Steuern','i-receipt','--lav','#9B8BEA','Belege übers Jahr gesammelt.',''],['Familie','i-people','--blue','#6E95E6','Geteilt mit Familie, Freunden oder WG, mit klaren Rechten.','wide']];
 document.getElementById('bento').insertAdjacentHTML('beforeend',areas.map(a=>'<div class="b rv '+a[5]+'" style="background:var('+a[2]+');--dot:'+a[3]+'"><span class="ic"><svg><use href="#'+a[1]+'"/></svg></span><h3>'+a[0]+'</h3><p>'+a[4]+'</p></div>').join(''));
 document.querySelectorAll('#bento .rv').forEach((el,i)=>{el.style.transitionDelay=(i%4)*70+'ms';io.observe(el)});
 const cost=[['Miete','#6E95E6',890],['Versicherungen','#9B8BEA',186],['Mobilität','#A9C1F4',164],['Energie','#EA8DB1',132],['Abos','#3FB397',68],['Sonstiges','#C3C6D3',42]];
