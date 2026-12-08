@@ -901,3 +901,15 @@ h1 { line-height: 1.02; }
 .scrib { display: none; }
 nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); }
 .netzinfo, .netzcenter { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--card); }
+/* „Bald“: ruhig, ohne Werbung */
+.baldcard .list { margin-top: 8px; }
+.baldcard .item b { font-weight: 600; }
+.vorschaurow { margin-top: 12px; gap: 8px; align-items: center; }
+
+/* Erster Start: der Kernweg in drei Schritten */
+.erstbrief h3{font-size:1.35rem;margin:.2rem 0 .9rem}
+.erstweg{list-style:none;margin:0 0 1rem;padding:0;display:grid;gap:.55rem;counter-reset:w}
+.erstweg li{display:grid;grid-template-columns:1.7rem 1fr;column-gap:.6rem;align-items:baseline;counter-increment:w}
+.erstweg li::before{content:counter(w);grid-row:span 2;width:1.7rem;height:1.7rem;border-radius:50%;display:grid;place-items:center;background:var(--p-mint);color:#1c1d20;font:600 .85rem/1 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.erstweg li span{color:var(--quiet);font-size:.9rem}
+.erstbrief .primary{width:100%}

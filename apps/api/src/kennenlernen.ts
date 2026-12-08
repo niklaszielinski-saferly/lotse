@@ -1,7 +1,7 @@
 /**
  * Kennenlernen: Fragekarten zu Themen des Lebens. Ohne KI als Fragebaum:
  * Antworten schalten Folgefragen frei, füllen Lebensbereiche, Kontakte und (nur mit Datum oder bei klarem Bedarf) Aufgaben.
- * Ab Donnerstag kann die KI eigene Folgefragen ergänzen; dieser Baum bleibt die verlässliche Grundlage.
+ * Mit KI kann sie eigene Folgefragen ergänzen; dieser Baum bleibt die verlässliche Grundlage.
  */
 
 export type QType = "text" | "choice" | "yesno" | "month";
