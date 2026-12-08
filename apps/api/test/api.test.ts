@@ -34,6 +34,7 @@ import { openBackup, restoreBackup } from "../src/backup.js";
 import { buildIcs } from "../src/ics.js";
 import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenlernen.js";
 import { zustand as tresorZustand, erinnerung as tresorErinnerung } from "../src/tresor.js";
+import { vorlage as vVorlage, hinweise as vHinweise, neuerLinkCode as vLinkCode } from "../src/vorhaben.js";
 import { anteile as hhAnteile, ausgleich as hhAusgleich, naechsterTermin as hhTermin, naechsteDran as hhDran } from "../src/haushalt.js";
 import { isAllowedEndpoint, morningMessage, morningRun, letterMessage, reminderRun, isQuietHour, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
@@ -1766,4 +1767,121 @@ test("Mehrere Verbindungen: Begleiten mit Rollen, WG und Paar-Haushalt parallel,
   const nach = (await I("POST", "/api/haushalt/verlassen", { haushalt: wgH.haushalt.id })).json();
   assert.deepEqual(nach.alle.map((h: { name: string }) => h.name), ["Wir zwei"]);
   assert.equal((await W("GET", "/api/haushalt")).json().mitglieder.length, 1);
+});
+
+test("Vorhaben: Vorlagen ab Start, Pearls Hinweise nur aus eigenen Daten", () => {
+  const u = vVorlage("umzug", "2027-03-01", null, "2026-12-08");
+  assert.equal(u.find((s) => s.titel === "Kartons besorgen")!.faellig, "2027-02-15");
+  assert.ok(vVorlage("urlaub", null, null, "2026-12-08").every((s) => s.faellig === null));
+  // Vergangene Termine rutschen auf heute
+  assert.ok(vVorlage("umzug", "2026-12-10", null, "2026-12-08").every((s) => s.faellig! >= "2026-12-08"));
+  // Positive Tage zählen ab Ende, wenn es eins gibt
+  assert.equal(vVorlage("urlaub", "2027-08-01", "2027-08-14", "2026-12-08").find((s) => s.titel === "Kosten ausgleichen")!.faellig, "2027-08-17");
+  const leer = { vertraege: [], tresor: [] };
+  const basis = vHinweise("umzug", "2027-03-01", null, leer, "2026-12-08").map((h) => h.titel);
+  assert.ok(basis.includes("Ummelden beim Bürgeramt"));
+  assert.ok(basis.includes("Nachsendeauftrag einrichten"));
+  assert.ok(!basis.some((t) => /Kaution/.test(t)));
+  const eigen = { vertraege: [{ name: "Strom", provider: "Stadtwerke", category: "strom" }, { name: "Internet", provider: null, category: "internet" }, { name: "Wohnung", provider: null, category: "miete" }, { name: "Netflix", provider: null, category: "streaming" }], tresor: [{ art: "fahrzeugschein", titel: "Fahrzeugschein", fuer: null, ablauf: null }] };
+  const h = vHinweise("umzug", "2027-06-01", null, eigen, "2026-12-08");
+  const by = (re: RegExp) => h.find((x) => re.test(x.titel))!;
+  assert.equal(by(/Strom \(Stadtwerke\)/).faellig, "2027-04-20");
+  assert.equal(by(/Internet/).faellig, "2027-04-27");
+  assert.equal(by(/Alte Wohnung kündigen/).faellig, "2027-02-26");
+  assert.ok(by(/Kaution/));
+  assert.ok(by(/Fahrzeugschein/));
+  assert.ok(!h.some((x) => /Netflix/.test(x.titel)));
+  // Urlaub: Pass läuft vor Reiseende ab, Ausweis anderer Personen zählt nicht
+  const pass = { vertraege: [], tresor: [{ art: "reisepass", titel: "Reisepass", fuer: null, ablauf: "2027-08-10" }, { art: "personalausweis", titel: "Ausweis Mia", fuer: "Mia", ablauf: "2027-01-01" }] };
+  const ur = vHinweise("urlaub", "2027-08-01", "2027-08-14", pass, "2026-12-08");
+  assert.deepEqual(ur.map((x) => x.titel), ["Reisepass läuft vor Reiseende ab"]);
+  assert.equal(ur[0].faellig, "2027-06-06");
+  assert.match(vHinweise("urlaub", "2027-08-01", null, leer, "2026-12-08")[0].titel, /prüfen/);
+  assert.match(vLinkCode(crypto.randomBytes(16)), /^[A-Za-z0-9]{16}$/);
+});
+
+test("Gemeinsame Vorhaben: anlegen, Gast per Link, Schritte und Kosten geteilt, Hinweise privat, Kalender, verlassen", async () => {
+  const jonas = await register("jonas@test.de"), fremd = await register("fremd-v@test.de");
+  const as = (c: string) => (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  const J = as(jonas), F = as(fremd);
+  await J("POST", "/api/vertraege", { name: "Strom", provider: "Stadtwerke", category: "strom", amountCents: 6000 });
+  assert.equal((await J("POST", "/api/vorhaben", { typ: "party" })).statusCode, 400);
+  assert.equal((await J("POST", "/api/vorhaben", { typ: "umzug", start: "2027-05-01", ende: "2027-04-01" })).statusCode, 400);
+  const r = await J("POST", "/api/vorhaben", { typ: "umzug", titel: "Umzug nach Köln", ort: "Köln", start: "2027-05-01" });
+  assert.equal(r.statusCode, 201, r.body);
+  const v = r.json();
+  const vid = v.vorhaben.id;
+  assert.equal(v.vorhaben.typName, "Umzug");
+  assert.ok(v.schritte.some((s: { titel: string }) => s.titel === "Kartons besorgen"));
+  const hinweisTitel = v.meineHinweise.map((h: { titel: string }) => h.titel);
+  assert.ok(hinweisTitel.includes("Ummelden beim Bürgeramt"));
+  assert.ok(hinweisTitel.some((t: string) => /Strom \(Stadtwerke\)/.test(t)));
+  // Die Hinweise sind normale private Fristen
+  const meineFristen = (await J("GET", "/api/obligations")).body;
+  assert.ok(meineFristen.includes("Ummelden beim Bürgeramt"));
+  // Fremde sehen nichts
+  assert.equal((await F("GET", `/api/vorhaben/${vid}`)).statusCode, 404);
+  assert.equal((await F("POST", `/api/vorhaben/${vid}/einladung`)).statusCode, 404);
+  // Einladungslink: Vorschau ohne Anmeldung, dann Gast registriert sich damit
+  const inv = (await J("POST", `/api/vorhaben/${vid}/einladung`)).json();
+  const code = inv.link.split("#v/")[1];
+  assert.equal(code, inv.code);
+  assert.match(code, /^[A-Za-z0-9]{16}$/);
+  const pre = await app.inject({ method: "GET", url: `/api/vorhaben/link/${code}` });
+  assert.equal(pre.statusCode, 200);
+  assert.equal(pre.json().titel, "Umzug nach Köln");
+  assert.ok(!pre.body.includes("jonas@test.de"), "keine E-Mail in der Vorschau");
+  assert.equal((await app.inject({ method: "GET", url: "/api/vorhaben/link/AAAAAAAAAAAAAAAA" })).statusCode, 404);
+  const gast = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "mia@test.de", password: "sehr-geheimes-pw", displayName: "Mia", inviteCode: code } });
+  assert.equal(gast.statusCode, 201, gast.body);
+  assert.equal(gast.json().vorhaben, vid);
+  const mia = `lotse_session=${gast.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  const M = as(mia);
+  // Ein falscher Code öffnet keine Registrierung
+  assert.equal((await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "x@test.de", password: "sehr-geheimes-pw", inviteCode: "BBBBBBBBBBBBBBBB" } })).statusCode, 403);
+  const mSicht = (await M("GET", `/api/vorhaben/${vid}`)).json();
+  assert.equal(mSicht.mitglieder.length, 2);
+  assert.equal(mSicht.meineHinweise.length, 0, "Jonas' Hinweise bleiben bei Jonas");
+  assert.ok(!JSON.stringify(mSicht).includes("Stadtwerke"));
+  // Mia holt sich ihre eigenen Hinweise (ohne Verträge: die allgemeinen)
+  const mh = (await M("POST", `/api/vorhaben/${vid}/hinweise`, {})).json();
+  assert.ok(mh.meineHinweise.some((h: { titel: string }) => h.titel === "Ummelden beim Bürgeramt"));
+  assert.equal((await M("POST", `/api/vorhaben/${vid}/hinweise`, {})).json().meineHinweise.length, mh.meineHinweise.length, "keine Dubletten");
+  // Schritt zuweisen und erledigen
+  const ids = Object.fromEntries(mSicht.mitglieder.map((m: { id: string; ich: boolean }) => [m.ich ? "mia" : "jonas", m.id]));
+  const kartons = mSicht.schritte.find((s: { titel: string }) => s.titel === "Kartons besorgen");
+  assert.equal((await M("PATCH", `/api/vorhaben/schritte/${kartons.id}`, { zustaendig: ids.mia })).json().schritte.find((s: { id: string }) => s.id === kartons.id).zustaendig, ids.mia);
+  assert.equal((await F("PATCH", `/api/vorhaben/schritte/${kartons.id}`, { erledigt: true })).statusCode, 404);
+  const erl = (await J("PATCH", `/api/vorhaben/schritte/${kartons.id}`, { erledigt: true })).json();
+  assert.equal(erl.schritte.find((s: { id: string }) => s.id === kartons.id).erledigtVon, ids.jonas);
+  const neu = (await J("POST", `/api/vorhaben/${vid}/schritte`, { titel: "Schlüssel abholen", faellig: "2027-04-30", zustaendig: ids.mia })).json();
+  assert.ok(neu.schritte.some((s: { titel: string }) => s.titel === "Schlüssel abholen"));
+  // Kosten nur notieren, Ausgleich ausrechnen
+  await J("POST", `/api/vorhaben/${vid}/kosten`, { titel: "Transporter", betragCents: 12000 });
+  const k = (await M("POST", `/api/vorhaben/${vid}/kosten`, { titel: "Pizza", betragCents: 4000 })).json();
+  assert.equal(k.summeCents, 16000);
+  assert.deepEqual(k.ausgleich, [{ von: ids.mia, an: ids.jonas, cents: 4000 }]);
+  assert.equal((await M("POST", `/api/vorhaben/${vid}/kosten`, { titel: "X", betragCents: 100, bezahltVon: (await pool.query("SELECT id FROM users WHERE email='fremd-v@test.de'")).rows[0].id })).statusCode, 400);
+  assert.equal((await F("DELETE", `/api/vorhaben/kosten/${k.kosten[0].id}`)).statusCode, 404);
+  // Kalender-Abo: Mias Schritte und der Umzugstag stehen in ihrem Kalender
+  const cal = (await M("POST", "/api/calendar/token")).json();
+  const feed = (await app.inject({ method: "GET", url: new URL(cal.url).pathname })).body;
+  assert.ok(feed.includes("Schlüssel abholen"), feed);
+  assert.ok(feed.includes("Umzug nach Köln"));
+  assert.ok(!feed.includes("Kartons besorgen"), "erledigte Schritte fallen raus");
+  // Liste
+  const liste = (await M("GET", "/api/vorhaben")).json();
+  assert.equal(liste.vorhaben.length, 1);
+  assert.equal(liste.vorhaben[0].leute, 2);
+  // Mia geht: ihre Schritte werden frei, ihre offenen Hinweise verschwinden
+  await M("POST", `/api/vorhaben/${vid}/verlassen`, {});
+  assert.ok(!(await M("GET", "/api/obligations?status=offen")).body.includes("Ummelden beim Bürgeramt"));
+  const nach = (await J("GET", `/api/vorhaben/${vid}`)).json();
+  assert.equal(nach.mitglieder.length, 1);
+  assert.equal(nach.schritte.find((s: { titel: string }) => s.titel === "Schlüssel abholen").zustaendig, null);
+  // Archivieren, dann geht auch Jonas und das Vorhaben ist weg
+  assert.equal((await J("PATCH", `/api/vorhaben/${vid}`, { archiviert: true })).json().vorhaben.archiviert, true);
+  assert.equal((await app.inject({ method: "GET", url: `/api/vorhaben/link/${code}` })).statusCode, 404);
+  await J("POST", `/api/vorhaben/${vid}/verlassen`, {});
+  assert.equal(Number((await pool.query("SELECT count(*) FROM vorhaben WHERE id = $1", [vid])).rows[0].count), 0);
 });

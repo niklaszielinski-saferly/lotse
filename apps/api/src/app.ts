@@ -18,6 +18,7 @@ import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { anteile as hhAnteile, ausgleich as hhAusgleich, proMonat as hhProMonat, naechsterTermin as hhNaechsterTermin, naechsteDran as hhNaechsteDran, TAKTE as HH_TAKTE, WIEDERHOLUNGEN as HH_WIEDERHOLUNGEN, type Takt as HhTakt, type Wiederholung as HhWiederholung } from "./haushalt.js";
+import { TYPEN as VORHABEN_TYPEN, isTyp as isVorhabenTyp, vorlage as vorhabenVorlage, hinweise as vorhabenHinweise, neuerLinkCode as vorhabenLinkCode, type Typ as VorhabenTyp } from "./vorhaben.js";
 import { ARTEN as TRESOR_ARTEN, isArt as isTresorArt, zustand, erinnerung, fehlt as tresorFehlt, type Art as TresorArt } from "./tresor.js";
 import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
@@ -164,12 +165,31 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { ok: true, service: "lotse-api", env: process.env.NODE_ENV ?? "dev", ki: ai.name };
   });
 
+  const vorhabenCodeHash = (c: string) => sha256(`vorhaben:${c.replace(/[^A-Za-z0-9]/g, "")}`);
+
+  // Vorschau für einen Einladungslink (ohne Anmeldung): nur Titel, Art, Zeitraum und wer einlädt
+  app.get("/api/vorhaben/link/:code", async (req) => {
+    throttle(`vlink|${req.ip}`);
+    const code = (req.params as { code: string }).code;
+    const r = (await pool.query(
+      `SELECT v.titel, v.typ, v.start_am, v.ende_am, u.display_name, u.email FROM vorhaben_einladungen e JOIN vorhaben v ON v.id = e.vorhaben_id
+         LEFT JOIN users u ON u.id = e.created_by WHERE e.code_hash = $1 AND e.revoked_at IS NULL AND e.expires_at > now() AND v.archiviert_at IS NULL`, [vorhabenCodeHash(code)])).rows[0];
+    if (!r) throw new HttpError(404, "Dieser Link ist abgelaufen oder wurde zurückgezogen.");
+    const von = ((r.display_name || r.email?.split("@")[0] || "Jemand") as string).split(/\s+/)[0];
+    return { titel: r.titel, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null, von };
+  });
+
   // ---------- Anmeldung ----------
   app.post("/api/auth/register", async (req, reply) => {
-    if (!opts.inviteCode) throw new HttpError(403, "Registrierung ist geschlossen.");
     const invite = str(req.body, "inviteCode")!;
-    const a = Buffer.from(sha256(invite)), b = Buffer.from(sha256(opts.inviteCode));
-    if (!crypto.timingSafeEqual(a, b)) throw new HttpError(403, "Der Einladungscode stimmt nicht.");
+    // Gäste dürfen sich mit dem Link zu einem gemeinsamen Vorhaben registrieren
+    const instanzCode = !!opts.inviteCode && crypto.timingSafeEqual(Buffer.from(sha256(invite)), Buffer.from(sha256(opts.inviteCode)));
+    let vorhabenLink: { vorhaben_id: string } | undefined;
+    if (!instanzCode) {
+      throttle(`register|${req.ip}`);
+      vorhabenLink = (await pool.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
+      if (!vorhabenLink) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
+    }
     const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Die E-Mail-Adresse sieht nicht richtig aus.");
     const password = str(req.body, "password", { min: 10, max: 200 })!;
@@ -184,9 +204,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
       await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
+      if (vorhabenLink) await client.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [vorhabenLink.vorhaben_id, u.rows[0].id]);
       await client.query("COMMIT");
       await startSession(reply, u.rows[0].id);
-      return reply.status(201).send({ ok: true });
+      return reply.status(201).send({ ok: true, vorhaben: vorhabenLink?.vorhaben_id ?? null });
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       throw err;
@@ -271,7 +292,19 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       )).rows,
     );
     const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
-    const ics = buildIcs(rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, dueAt: new Date(r.due_at), amountCents: r.amount_cents === null ? null : Number(r.amount_cents) })), { appUrl: `${base}/#aufgaben` });
+    // Gemeinsame Vorhaben: offene Schritte mit Datum, die bei mir oder bei niemandem liegen, plus der Zeitraum selbst
+    const vs = (await pool.query(
+      `SELECT s.id, s.titel, s.faellig, v.titel AS vorhaben FROM vorhaben_schritte s JOIN vorhaben v ON v.id = s.vorhaben_id
+         JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
+        WHERE v.archiviert_at IS NULL AND s.erledigt_at IS NULL AND s.faellig IS NOT NULL AND s.faellig > now() - interval '30 days' AND (s.zustaendig IS NULL OR s.zustaendig = $1)
+        UNION ALL
+       SELECT v.id, v.titel, v.start_am, NULL FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
+        WHERE v.archiviert_at IS NULL AND v.start_am IS NOT NULL AND v.start_am > now() - interval '30 days' LIMIT 300`, [u.id])).rows;
+    const items = [
+      ...rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, dueAt: new Date(r.due_at), amountCents: r.amount_cents === null ? null : Number(r.amount_cents) })),
+      ...vs.map((r) => ({ id: r.id, kind: "sonstiges", title: r.vorhaben ? `${r.titel} (${r.vorhaben})` : r.titel, dueAt: new Date(`${isoDay(new Date(r.faellig))}T09:00:00Z`), amountCents: null })),
+    ];
+    const ics = buildIcs(items, { appUrl: `${base}/#aufgaben` });
     return reply.header("content-type", "text/calendar; charset=utf-8").header("cache-control", "private, max-age=300").send(ics);
   });
 
@@ -334,6 +367,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       // Alles hängt per ON DELETE CASCADE am Nutzer: Daten, Sitzungen, Zugänge, Geräte
       await pool.query("DELETE FROM users WHERE id = $1", [userId]);
       await pool.query("DELETE FROM haushalte h WHERE NOT EXISTS (SELECT 1 FROM haushalt_mitglieder m WHERE m.haushalt_id = h.id)");
+      await pool.query("DELETE FROM vorhaben v WHERE NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)");
       fs.rmSync(path.join(opts.filesDir, userId), { recursive: true, force: true });
       reply.clearCookie(SESSION_COOKIE, { path: "/" });
       app.log.info({ event: "konto_geloescht" }, "Ein Konto wurde auf Wunsch gelöscht");
@@ -1865,6 +1899,253 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const hid = await hhDerZeile(req.userId!, "haushalt_aufgaben", id);
       await pool.query("DELETE FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid]);
       return hhLage(req.userId!, hid);
+    });
+
+    // ---------- Gemeinsame Vorhaben ----------
+    async function vMitglied(userId: string, vid: string) {
+      const r = (await pool.query("SELECT t.rolle FROM vorhaben_teilnehmer t JOIN vorhaben v ON v.id = t.vorhaben_id WHERE t.vorhaben_id = $1 AND t.user_id = $2", [vid, userId])).rows[0];
+      if (!r) throw new HttpError(404, "Dieses Vorhaben gibt es für dich nicht.");
+      return r.rolle as "anleger" | "mitglied";
+    }
+    async function vDerZeile(userId: string, table: "vorhaben_schritte" | "vorhaben_kosten", id: string): Promise<string> {
+      const r = (await pool.query(`SELECT x.vorhaben_id FROM ${table} x JOIN vorhaben_teilnehmer t ON t.vorhaben_id = x.vorhaben_id AND t.user_id = $2 WHERE x.id = $1`, [id, userId])).rows[0];
+      if (!r) throw new HttpError(404, "Nicht gefunden");
+      return r.vorhaben_id;
+    }
+    const vDatum = (b: Record<string, unknown>, k: string): string | null | undefined => {
+      if (b[k] === undefined) return undefined;
+      if (b[k] === null || b[k] === "") return null;
+      const v = String(b[k]);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(v).getTime())) throw new HttpError(400, "Das Datum passt nicht.");
+      return v;
+    };
+    /** Pearls private Hinweise für eine Person: aus ihren eigenen Verträgen und dem Tresor, nur in ihren eigenen Aufgaben. */
+    async function vHinweiseAnlegen(userId: string, vid: string) {
+      const v = (await pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
+      if (!v) return 0;
+      const start = v.start_am ? isoDay(new Date(v.start_am)) : null, ende = v.ende_am ? isoDay(new Date(v.ende_am)) : null;
+      const neu = await asUser(pool, userId, async (c) => {
+        const eigen = {
+          vertraege: (await c.query("SELECT name, provider, category FROM contracts WHERE status = 'aktiv'")).rows,
+          tresor: (await c.query("SELECT art, titel, fuer, ablauf FROM tresor")).rows.map((t) => ({ ...t, ablauf: t.ablauf ? isoDay(new Date(t.ablauf)) : null })),
+        };
+        const schon = new Set((await c.query("SELECT o.title FROM obligations o WHERE o.status = 'offen'")).rows.map((r) => String(r.title).toLowerCase()));
+        const ids: string[] = [];
+        for (const h of vorhabenHinweise(v.typ, start, ende, eigen, heute())) {
+          if (schon.has(h.titel.toLowerCase())) continue;
+          ids.push((await c.query("INSERT INTO obligations (user_id, kind, title, due_at, source_excerpt) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+            [userId, h.kind, h.titel, new Date(`${h.faellig}T09:00:00Z`), `${h.text} (Aus dem Vorhaben „${v.titel}“)`])).rows[0].id);
+        }
+        return ids;
+      });
+      // Erst nach dem Commit verknüpfen: die Fristen gehören sonst noch nicht sichtbar zur Datenbank
+      for (const oid of neu) await pool.query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3)", [vid, userId, oid]);
+      return neu.length;
+    }
+    async function vLage(userId: string, vid: string) {
+      await vMitglied(userId, vid);
+      const [v, leute, schritte, kosten] = await Promise.all([
+        pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid]),
+        pool.query("SELECT t.user_id AS id, t.rolle, u.display_name, u.email FROM vorhaben_teilnehmer t JOIN users u ON u.id = t.user_id WHERE t.vorhaben_id = $1 ORDER BY t.joined_at, t.user_id", [vid]),
+        pool.query("SELECT * FROM vorhaben_schritte WHERE vorhaben_id = $1 ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, sort, created_at", [vid]),
+        pool.query("SELECT * FROM vorhaben_kosten WHERE vorhaben_id = $1 ORDER BY created_at", [vid]),
+      ]);
+      const r = v.rows[0];
+      const mitglieder = leute.rows.map((m) => ({ id: m.id as string, name: vorname((m.display_name || m.email.split("@")[0]) as string), rolle: m.rolle, ich: m.id === userId }));
+      const k = kosten.rows.map((x) => ({ id: x.id, titel: x.titel, betragCents: Number(x.betrag_cents), bezahltVon: x.bezahlt_von }));
+      const a = hhAnteile(mitglieder.map((m) => m.id), k.map((x) => ({ betragCents: x.betragCents, takt: "monat" as const, bezahltVon: x.bezahltVon })));
+      // Meine privaten Hinweise zu diesem Vorhaben (nur ich sehe sie)
+      const hids = (await pool.query("SELECT obligation_id FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId])).rows.map((x) => x.obligation_id);
+      const meine = hids.length ? await asUser(pool, userId, async (c) => (await c.query(
+        "SELECT id, title, due_at, status, source_excerpt FROM obligations WHERE id = ANY($1::uuid[]) ORDER BY status = 'offen' DESC, due_at", [hids])).rows) : [];
+      return {
+        vorhaben: { id: r.id, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], titel: r.titel, ort: r.ort,
+          start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null, archiviert: !!r.archiviert_at },
+        ich: userId,
+        mitglieder,
+        schritte: schritte.rows.map((x) => ({ id: x.id, titel: x.titel, faellig: x.faellig ? isoDay(new Date(x.faellig)) : null, zustaendig: x.zustaendig, erledigt: !!x.erledigt_at, erledigtVon: x.erledigt_von })),
+        kosten: k,
+        summeCents: k.reduce((s, x) => s + x.betragCents, 0),
+        anteile: a,
+        ausgleich: hhAusgleich(a),
+        meineHinweise: meine.map((o) => ({ id: o.id, titel: o.title, faellig: o.due_at ? isoDay(new Date(o.due_at)) : null, erledigt: o.status !== "offen", text: o.source_excerpt })),
+      };
+    }
+
+    priv.get("/api/vorhaben", async (req) => {
+      const rows = (await pool.query(
+        `SELECT v.*, t.rolle, (SELECT count(*)::int FROM vorhaben_teilnehmer x WHERE x.vorhaben_id = v.id) AS leute,
+                (SELECT count(*)::int FROM vorhaben_schritte s WHERE s.vorhaben_id = v.id AND s.erledigt_at IS NULL) AS offen,
+                (SELECT min(s.faellig) FROM vorhaben_schritte s WHERE s.vorhaben_id = v.id AND s.erledigt_at IS NULL AND (s.zustaendig IS NULL OR s.zustaendig = $1)) AS naechstes
+           FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
+          ORDER BY v.archiviert_at IS NOT NULL, v.start_am NULLS LAST, v.created_at`, [req.userId])).rows;
+      return {
+        vorhaben: rows.map((r) => ({ id: r.id, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], titel: r.titel, ort: r.ort,
+          start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null,
+          archiviert: !!r.archiviert_at, anleger: r.rolle === "anleger", leute: r.leute, offen: r.offen, naechstes: r.naechstes ? isoDay(new Date(r.naechstes)) : null })),
+        typen: VORHABEN_TYPEN,
+      };
+    });
+
+    priv.post("/api/vorhaben", async (req, reply) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (!isVorhabenTyp(b.typ)) throw new HttpError(400, "Was für ein Vorhaben ist es?");
+      const titel = str(b, "titel", { optional: true, max: 120 })?.trim() || VORHABEN_TYPEN[b.typ];
+      const ort = str(b, "ort", { optional: true, max: 120 })?.trim() || null;
+      const start = vDatum(b, "start") ?? null, ende = vDatum(b, "ende") ?? null;
+      if (start && ende && ende < start) throw new HttpError(400, "Das Ende liegt vor dem Anfang.");
+      const aktiv = Number((await pool.query("SELECT count(*) FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id WHERE t.user_id = $1 AND v.archiviert_at IS NULL", [req.userId])).rows[0].count);
+      if (aktiv >= 20) throw new HttpError(400, "Du hast schon viele offene Vorhaben. Schließ erst eins ab.");
+      const c = await pool.connect();
+      let vid: string;
+      try {
+        await c.query("BEGIN");
+        vid = (await c.query("INSERT INTO vorhaben (typ, titel, ort, start_am, ende_am, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id", [b.typ, titel, ort, start, ende, req.userId])).rows[0].id;
+        await c.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id, rolle) VALUES ($1, $2, 'anleger')", [vid, req.userId]);
+        let i = 0;
+        for (const s of vorhabenVorlage(b.typ, start, ende, heute()))
+          await c.query("INSERT INTO vorhaben_schritte (vorhaben_id, titel, faellig, sort, created_by) VALUES ($1, $2, $3, $4, $5)", [vid, s.titel, s.faellig, i++, req.userId]);
+        await c.query("COMMIT");
+      } catch (err) { await c.query("ROLLBACK").catch(() => {}); throw err; } finally { c.release(); }
+      await vHinweiseAnlegen(req.userId!, vid);
+      await logAction(req.userId!, null, "vorhaben_angelegt", { title: titel }, "ok");
+      return reply.status(201).send(await vLage(req.userId!, vid));
+    });
+
+    priv.get("/api/vorhaben/:id", async (req) => vLage(req.userId!, uuidParam((req.params as { id: string }).id)));
+
+    priv.patch("/api/vorhaben/:id", async (req) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const cur = (await pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
+      const titel = b.titel === undefined ? cur.titel : (str(b, "titel", { max: 120 })!.trim() || cur.titel);
+      const ort = b.ort === undefined ? cur.ort : (b.ort === null ? null : str(b, "ort", { optional: true, max: 120 })?.trim() || null);
+      const s = vDatum(b, "start"), e = vDatum(b, "ende");
+      const start = s === undefined ? cur.start_am : s, ende = e === undefined ? cur.ende_am : e;
+      const arch = b.archiviert === true ? new Date() : b.archiviert === false ? null : cur.archiviert_at;
+      await pool.query("UPDATE vorhaben SET titel = $2, ort = $3, start_am = $4, ende_am = $5, archiviert_at = $6 WHERE id = $1", [vid, titel, ort, start, ende, arch]);
+      return vLage(req.userId!, vid);
+    });
+
+    priv.post("/api/vorhaben/:id/einladung", async (req) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      if (Number((await pool.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Ein Vorhaben hat höchstens 12 Leute.");
+      const code = vorhabenLinkCode(crypto.randomBytes(16));
+      await pool.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
+      const r = (await pool.query("INSERT INTO vorhaben_einladungen (vorhaben_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '14 days') RETURNING expires_at", [vid, req.userId, vorhabenCodeHash(code)])).rows[0];
+      const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
+      await logAction(req.userId!, null, "vorhaben_eingeladen", {}, "ok");
+      return { code, link: `${base}/#v/${code}`, expiresAt: r.expires_at };
+    });
+
+    priv.delete("/api/vorhaben/:id/einladung", async (req) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      await pool.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
+      return { ok: true };
+    });
+
+    priv.post("/api/vorhaben/beitreten", async (req) => {
+      throttle(`vorhaben:${req.userId}`);
+      const code = str(req.body, "code", { max: 40 })!;
+      const inv = (await pool.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(code)])).rows[0];
+      if (!inv) throw new HttpError(404, "Dieser Link ist abgelaufen oder wurde zurückgezogen. Lass dir einen neuen schicken.");
+      const vid = inv.vorhaben_id as string;
+      if (Number((await pool.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Das Vorhaben ist voll.");
+      const neu = (await pool.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING user_id", [vid, req.userId])).rowCount;
+      if (neu) {
+        await vHinweiseAnlegen(req.userId!, vid);
+        const ich = vorname(await userName(req.userId!));
+        const titel = (await pool.query("SELECT titel FROM vorhaben WHERE id = $1", [vid])).rows[0].titel;
+        for (const m of (await pool.query("SELECT user_id FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id <> $2", [vid, req.userId])).rows) {
+          if (opts.push) sendToUser(pool, m.user_id, { title: "Pearl", body: `${ich} ist jetzt bei „${titel}“ dabei.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
+        }
+      }
+      return vLage(req.userId!, vid);
+    });
+
+    /** Nach einer Registrierung über den Link: Hinweise nachholen (beim Registrieren gab es noch keine eigenen Daten). */
+    priv.post("/api/vorhaben/:id/hinweise", async (req) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      const n = await vHinweiseAnlegen(req.userId!, vid);
+      return { neu: n, ...(await vLage(req.userId!, vid)) };
+    });
+
+    priv.post("/api/vorhaben/:id/verlassen", async (req) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      await pool.query("DELETE FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, req.userId]);
+      await pool.query("UPDATE vorhaben_schritte SET zustaendig = NULL WHERE vorhaben_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [vid, req.userId]);
+      // Meine privaten Hinweise dazu verwerfen, sofern noch offen
+      const ids = (await pool.query("DELETE FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2 RETURNING obligation_id", [vid, req.userId])).rows.map((r) => r.obligation_id);
+      if (ids.length) await asUser(pool, req.userId!, (c) => c.query("UPDATE obligations SET status = 'verworfen' WHERE id = ANY($1::uuid[]) AND status = 'offen'", [ids]));
+      await pool.query("DELETE FROM vorhaben v WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)", [vid]);
+      return { ok: true };
+    });
+
+    priv.post("/api/vorhaben/:id/schritte", async (req, reply) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const titel = str(b, "titel", { max: 160 })!.trim();
+      if (!titel) throw new HttpError(400, "Was steht an?");
+      const faellig = vDatum(b, "faellig") ?? null;
+      const z = b.zustaendig === undefined || b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
+      if (z) await vMitglied(z, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
+      await pool.query("INSERT INTO vorhaben_schritte (vorhaben_id, titel, faellig, zustaendig, sort, created_by) VALUES ($1, $2, $3, $4, 1000, $5)", [vid, titel, faellig, z, req.userId]);
+      return reply.status(201).send(await vLage(req.userId!, vid));
+    });
+
+    priv.patch("/api/vorhaben/schritte/:sid", async (req) => {
+      const sid = uuidParam((req.params as { sid: string }).sid);
+      const vid = await vDerZeile(req.userId!, "vorhaben_schritte", sid);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const cur = (await pool.query("SELECT * FROM vorhaben_schritte WHERE id = $1", [sid])).rows[0];
+      if (b.zustaendig !== undefined) {
+        const z = b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
+        if (z) await vMitglied(z, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
+        await pool.query("UPDATE vorhaben_schritte SET zustaendig = $2 WHERE id = $1", [sid, z]);
+        if (z && z !== req.userId && z !== cur.zustaendig && opts.push) {
+          const wer = vorname(await userName(req.userId!));
+          sendToUser(pool, z, { title: "Pearl", body: `${wer}: „${cur.titel}“ ist bei dir.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
+        }
+      }
+      const f = vDatum(b, "faellig");
+      if (f !== undefined) await pool.query("UPDATE vorhaben_schritte SET faellig = $2 WHERE id = $1", [sid, f]);
+      if (b.titel !== undefined) { const t = str(b, "titel", { max: 160 })!.trim(); if (t) await pool.query("UPDATE vorhaben_schritte SET titel = $2 WHERE id = $1", [sid, t]); }
+      if (b.erledigt === true) await pool.query("UPDATE vorhaben_schritte SET erledigt_at = coalesce(erledigt_at, now()), erledigt_von = coalesce(erledigt_von, $2) WHERE id = $1", [sid, req.userId]);
+      if (b.erledigt === false) await pool.query("UPDATE vorhaben_schritte SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [sid]);
+      return vLage(req.userId!, vid);
+    });
+
+    priv.delete("/api/vorhaben/schritte/:sid", async (req) => {
+      const sid = uuidParam((req.params as { sid: string }).sid);
+      const vid = await vDerZeile(req.userId!, "vorhaben_schritte", sid);
+      await pool.query("DELETE FROM vorhaben_schritte WHERE id = $1", [sid]);
+      return vLage(req.userId!, vid);
+    });
+
+    priv.post("/api/vorhaben/:id/kosten", async (req, reply) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const titel = str(b, "titel", { max: 120 })!.trim();
+      if (!titel) throw new HttpError(400, "Wofür war es?");
+      if (!Number.isInteger(b.betragCents) || (b.betragCents as number) <= 0 || (b.betragCents as number) > 10_000_000) throw new HttpError(400, "Der Betrag passt nicht.");
+      const von = b.bezahltVon === undefined || b.bezahltVon === null ? req.userId! : uuidParam(String(b.bezahltVon));
+      await vMitglied(von, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
+      await pool.query("INSERT INTO vorhaben_kosten (vorhaben_id, titel, betrag_cents, bezahlt_von) VALUES ($1, $2, $3, $4)", [vid, titel, b.betragCents, von]);
+      return reply.status(201).send(await vLage(req.userId!, vid));
+    });
+
+    priv.delete("/api/vorhaben/kosten/:kid", async (req) => {
+      const kid = uuidParam((req.params as { kid: string }).kid);
+      const vid = await vDerZeile(req.userId!, "vorhaben_kosten", kid);
+      await pool.query("DELETE FROM vorhaben_kosten WHERE id = $1", [kid]);
+      return vLage(req.userId!, vid);
     });
 
     // ---------- Dokumenten-Tresor ----------
