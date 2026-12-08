@@ -11,6 +11,7 @@ import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTo
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
+import { isBezahlPlan, webhookAnwenden, type Zahlung } from "./stripe.js";
 import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene } from "./plan.js";
 import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
@@ -44,6 +45,8 @@ export interface AppOptions {
   bank?: BankProvider | null;
   /** Zusätzlich eingeschaltete Module aus der „Bald“-Liste (sonst nur der Kern) */
   features?: string[];
+  /** Bezahlen (Stripe); null = Tarife setzt nur der Betreiber */
+  zahlung?: Zahlung | null;
 }
 
 /** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
@@ -168,8 +171,24 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // Schutz gegen Cross-Site-Anfragen: schreibende API-Aufrufe brauchen diesen Kopf, den nur unsere eigene Seite setzt
   app.addHook("onRequest", async (req) => {
     if (req.url.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
-      if (req.headers["x-lotse"] !== "1") throw new HttpError(403, "Anfrage abgelehnt.");
+      // Ausnahme: Stripe-Webhooks, die stattdessen ihre Signatur prüfen
+      if (req.headers["x-lotse"] !== "1" && req.url !== "/api/stripe/webhook") throw new HttpError(403, "Anfrage abgelehnt.");
     }
+  });
+
+  // ---------- Bezahlen: Stripe meldet Abo-Änderungen. Rohdaten nötig, weil die Signatur über den Originaltext geht ----------
+  app.register(async (s) => {
+    s.removeAllContentTypeParsers();
+    s.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+    s.post("/api/stripe/webhook", async (req, reply) => {
+      if (!opts.zahlung) return reply.status(404).send({ error: "Bezahlen ist nicht eingerichtet." });
+      let ev;
+      try { ev = opts.zahlung.ereignis(req.body as Buffer, req.headers["stripe-signature"] as string | undefined); }
+      catch { return reply.status(400).send({ error: "Signatur ungültig." }); }
+      const r = await webhookAnwenden(pool, ev, (uid, typ, d) => logAction(uid, null, typ, d, "ok"));
+      app.log.info({ event: "stripe_webhook", typ: ev.type, verarbeitet: r.verarbeitet, grund: r.grund }, "Stripe-Ereignis");
+      return { ok: true };
+    });
   });
 
   app.get("/health", async () => {
@@ -342,7 +361,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const plan = await planStand(pool, req.userId!);
       const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
       return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!),
-        plan, plaene: plaene(plan.preisgruppe), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+        plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -383,6 +402,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (str(req.body, "bestaetigung", { max: 20 }) !== "LÖSCHEN") throw new HttpError(400, "Bitte tippe LÖSCHEN zur Bestätigung.");
       await confirmIdentity(req);
       const userId = uuidParam(req.userId!);
+      // Laufendes Abo sofort beenden, damit nach dem Löschen nichts mehr abgebucht wird
+      const abo = (await pool.query("SELECT abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
+      if (abo?.abo_id && abo.abo_status !== "canceled") {
+        if (!opts.zahlung) throw new HttpError(503, "Dein Abo läuft noch. Bitte schreib uns, dann beenden wir es und löschen dein Konto.");
+        try { await opts.zahlung.beenden(abo.abo_id); }
+        catch (e) { app.log.error(e); throw new HttpError(502, "Dein Abo ließ sich gerade nicht beenden. Bitte versuch es gleich noch einmal."); }
+      }
       // Bank-Freigaben beim Anbieter widerrufen (best effort), dann löschen
       if (opts.bank) {
         const links = await asUser(pool, userId, async (c) => (await c.query("SELECT session_enc FROM bank_links")).rows);
@@ -1518,6 +1544,44 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!r.rowCount) throw new HttpError(404, "Kein Konto mit dieser Adresse.");
       await logAction(r.rows[0].id, null, "tarif_geaendert", { plan }, "ok");
       return { ok: true, plan };
+    });
+
+    // ---------- Bezahlen ----------
+    const appBase = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
+    async function stripeKunde(userId: string): Promise<{ customerId: string; gruppe: "a" | "b"; probeBis: Date | null; aboAktiv: boolean }> {
+      const u = (await pool.query("SELECT email, display_name, preisgruppe, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
+      let customerId: string = u.stripe_customer_id;
+      if (!customerId) {
+        customerId = await opts.zahlung!.kunde({ userId, email: u.email, name: u.display_name });
+        await pool.query("UPDATE users SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1", [userId, customerId]);
+      }
+      return { customerId, gruppe: u.preisgruppe, probeBis: u.probe_bis, aboAktiv: !!u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status) };
+    }
+
+    // Tarif buchen: führt zu Stripe Checkout. Wer schon ein Abo hat, wechselt im Kundenportal.
+    priv.post("/api/abo/checkout", async (req) => {
+      if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Unnoise startet.");
+      const { plan } = (req.body ?? {}) as { plan?: unknown };
+      if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
+      const k = await stripeKunde(req.userId!);
+      const base = appBase(req);
+      if (k.aboAktiv) return { url: (await opts.zahlung.portal({ customerId: k.customerId, gruppe: k.gruppe, returnUrl: `${base}/#mehr` })).url, portal: true };
+      const r = await opts.zahlung.checkout({
+        userId: req.userId!, customerId: k.customerId, plan, gruppe: k.gruppe,
+        gruender: process.env.GRUENDERPREIS !== "0",
+        trialEnd: k.probeBis,
+        successUrl: `${base}/?abo=danke#mehr`, cancelUrl: `${base}/#mehr`,
+      });
+      await logAction(req.userId!, null, "checkout_gestartet", { plan }, "ok");
+      return { url: r.url, portal: false };
+    });
+
+    // Kundenportal: Tarif wechseln, Zahlungsart, Rechnungen, kündigen
+    priv.post("/api/abo/portal", async (req) => {
+      if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
+      const u = (await pool.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
+      if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
+      return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
     });
 
     // ---------- Postfächer ----------

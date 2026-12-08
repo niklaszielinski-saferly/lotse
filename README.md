@@ -31,6 +31,15 @@ Konzept und Bauplan: siehe Konzeptpapier „Jarvis als Produkt“ im Projekt.
 - Postfach: iCloud per IMAP mit App-Passwort, nur lesend, alle 10 Minuten
 - Backup: verschlüsselte Gesamtsicherung inkl. FILES_KEY, nächtlich per iOS-Kurzbefehl in iCloud Drive, Wiederherstellung per Skript (siehe [docs/backup.md](docs/backup.md))
 
+## Bezahlen (Stripe)
+
+- Buchen über Stripe Checkout, Wechseln, Kündigen, Zahlungsart und Rechnungen im Stripe-Kundenportal (unter „Mehr“ → Dein Tarif).
+- Stripe meldet jede Abo-Änderung an `POST /api/stripe/webhook` (Signatur wird geprüft, jedes Ereignis zählt nur einmal). Daraus setzt die API `users.plan`. Endet ein Abo, geht es auf Free: Pearl schweigt, Daten bleiben vollständig.
+- Preise inklusive MwSt., Rechnungen mit deutscher Umsatzsteuer über Stripe Tax. Gründerpreis per Coupon für 12 Monate, Preistest-Gruppe b hat eigene Preise und ein eigenes Portal.
+- Wer noch in der Probezeit bucht, zahlt erst ab deren Ende. Wer sein Konto löscht, dessen Abo endet sofort.
+- Einrichten: `STRIPE_SECRET_KEY=sk_test_... npm run stripe:einrichten -w @lotse/api`, dann in Stripe einen Webhook auf `<PUBLIC_BASE_URL>/api/stripe/webhook` mit den Ereignissen `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` anlegen und dessen `whsec_...` als `STRIPE_WEBHOOK_SECRET` setzen.
+- Testkarte: 4242 4242 4242 4242, beliebiges Datum in der Zukunft, beliebige Prüfziffer.
+
 ## Entwickeln
 
 ```bash
