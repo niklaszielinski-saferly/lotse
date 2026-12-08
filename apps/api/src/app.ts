@@ -19,6 +19,7 @@ import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
+import { briefPdf } from "./pdf.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
@@ -769,6 +770,32 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ...brief, an: v.contactEmail, frist: v.frist };
     });
 
+    // Kündigung als PDF, zum Ausdrucken oder Hochladen beim Anbieter. Text kommt so, wie der Nutzer ihn bearbeitet hat.
+    priv.post("/api/vertraege/:id/kuendigung.pdf", async (req, reply) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const betreff = str(req.body, "betreff", { max: 300 })!;
+      const text = str(req.body, "text", { max: 8000 })!;
+      const adresse = str(req.body, "adresse", { optional: true, max: 300 });
+      const an = str(req.body, "an", { optional: true, max: 300 });
+      const v = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT name, provider FROM contracts WHERE id = $1", [id])).rows[0]);
+      if (!v) throw new HttpError(404, "Nicht gefunden");
+      const me = (await pool.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
+      if (adresse !== undefined && adresse !== me.preferences?.adresse) await pool.query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ adresse })]);
+      const meineAdresse = (adresse ?? me.preferences?.adresse ?? "") as string;
+      const ort = meineAdresse.split(/\n|,/).map((x) => x.trim()).filter(Boolean).pop()?.replace(/^\d{5}\s*/, "") ?? "";
+      const datum = new Date().toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" });
+      const pdf = briefPdf({
+        absender: [me.display_name ?? "", ...meineAdresse.split(/\n|,/).map((x) => x.trim())],
+        empfaenger: String(an ?? v.provider ?? v.name).split(/\n|,/).map((x: string) => x.trim()),
+        ortDatum: ort ? `${ort}, ${datum}` : datum, betreff, text,
+      });
+      await logAction(req.userId!, null, "kuendigung_pdf", { name: v.name }, "ok");
+      reply.header("Content-Type", "application/pdf");
+      reply.header("Content-Disposition", `attachment; filename="${encodeURIComponent(`Kuendigung-${(v.provider || v.name).replace(/[^\w-]+/g, "-")}.pdf`)}"`);
+      reply.header("Cache-Control", "private, no-store");
+      return reply.send(pdf);
+    });
+
     priv.post("/api/vertraege/:id/gekuendigt", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const row = await asUser(pool, req.userId!, async (c) => {
@@ -777,6 +804,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const f = naechsteFrist(vDaten(cur));
         await c.query("UPDATE contracts SET status = 'gekuendigt', cancelled_at = now(), ends_on = $2, updated_at = now() WHERE id = $1", [id, f?.laufzeitEnde ?? null]);
         if (cur.reminder_obligation_id) await c.query("UPDATE obligations SET status = 'erledigt', done_at = now() WHERE id = $1 AND status = 'offen'", [cur.reminder_obligation_id]);
+        // Nach zwei Wochen nachhaken, ob die Bestätigung da ist. Ohne Bestätigung gilt im Streit nichts.
+        await c.query(`INSERT INTO obligations (user_id, kind, title, due_at, life_area_id) VALUES ($1, 'antwort', $2, now() + interval '14 days', $3)`,
+          [req.userId, `Kündigungsbestätigung von ${cur.provider || cur.name} da?`, cur.life_area_id]);
         return (await c.query(`${VERTRAG_SQL} WHERE k.id = $1`, [id])).rows[0];
       });
       await logAction(req.userId!, null, "vertrag_gekuendigt", { id, name: row.name, endsOn: row.ends_on }, "ok");

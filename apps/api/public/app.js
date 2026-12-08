@@ -1247,6 +1247,10 @@ async function kuendigen(v) {
     <section class="card"><textarea id="ktext" class="letter" rows="12">${esc(r.text)}</textarea></section>
     <section class="card hint"><div class="label">So kommt sie sicher an</div>
       <p class="muted">Online abgeschlossen? Dann muss der Anbieter auf seiner Website einen Kündigungsbutton haben, das geht am schnellsten. Sonst per Mail oder Brief, und heb dir die Bestätigung auf.</p></section>
+    <details class="card kpdf"><summary><b>Als PDF-Brief</b><span class="muted small">Zum Ausdrucken, Unterschreiben oder Hochladen beim Anbieter</span></summary>
+      <label class="small">Deine Adresse<textarea id="kadr" rows="2" placeholder="Straße Nr., PLZ Ort">${esc(me?.preferences?.adresse ?? "")}</textarea></label>
+      <label class="small">An<textarea id="kan" rows="3" placeholder="Anbieter, Straße, PLZ Ort">${esc(v.provider || v.name)}</textarea></label>
+      <button id="kpdfbtn">PDF erstellen</button></details>
     <div class="decide sticky"><button class="primary" id="kcopy">Text kopieren</button>
       ${r.an ? `<a class="btnlike" id="kmail" href="#">Als Mail öffnen</a>` : ""}</div>
     <button class="focusbtn" id="kdone">${PENCHECK.replace('class="pencheck"', 'class="pencheck mini"')}Ich habe gekündigt</button>`;
@@ -1255,6 +1259,21 @@ async function kuendigen(v) {
   document.getElementById("kcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("ktext").select(); } };
   const m = document.getElementById("kmail");
   if (m) m.onclick = () => { m.href = `mailto:${encodeURIComponent(r.an)}?subject=${encodeURIComponent(r.betreff)}&body=${encodeURIComponent(text())}`; };
+  document.getElementById("kpdfbtn").onclick = async (e) => {
+    const b = e.target; b.disabled = true; b.textContent = "Erstelle …";
+    const adresse = document.getElementById("kadr").value.trim();
+    try {
+      const res = await fetch(`/api/vertraege/${v.id}/kuendigung.pdf`, { method: "POST", headers: { "content-type": "application/json", "x-lotse": "1" },
+        body: JSON.stringify({ betreff: r.betreff, text: text(), adresse, an: document.getElementById("kan").value.trim() || undefined }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Das PDF ging gerade nicht.");
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a"); a.href = url; a.download = `Kuendigung-${(v.provider || v.name).replace(/[^\wäöüÄÖÜß-]+/g, "-")}.pdf`; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      if (me?.preferences) me.preferences.adresse = adresse;
+      haptic(); b.textContent = "PDF erstellt";
+    } catch (err) { alert(err.message); b.textContent = "PDF erstellen"; }
+    b.disabled = false;
+  };
   document.getElementById("kdone").onclick = async () => {
     const g = await api(`/api/vertraege/${v.id}/gekuendigt`, { method: "POST" });
     reward("Gekündigt.", g.endsOn ? `Endet am ${datum(g.endsOn)}.${v.proMonatCents ? ` Ab dann ${eur(v.proMonatCents)} mehr im Monat.` : ""}` : "Gut gemacht.", {
