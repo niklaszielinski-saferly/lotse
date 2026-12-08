@@ -480,6 +480,7 @@ const FREIHEIT = [
 ];
 async function duMore() {
   const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), api("/api/radar").catch(() => null), api("/api/tresor").catch(() => null)]);
+  const hh = await api("/api/haushalt").catch(() => null);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
@@ -489,6 +490,7 @@ async function duMore() {
       <span class="muted small">${vt?.summe.anzahl ? `${vt.summe.anzahl} ${vt.summe.anzahl === 1 ? "Vertrag" : "Verträge"}${vf ? ` · nächste Frist ${esc(fristText(vf))}` : ""}` : "Trag deine Verträge ein, ich behalte die Fristen im Blick."}</span><span class="chev" aria-hidden="true">›</span></button>
     ${rd ? radarTeaser(rd) : ""}
     ${tr ? tresorTeaser(tr) : ""}
+    ${hh ? haushaltTeaser(hh) : ""}
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Lotse sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
@@ -528,7 +530,7 @@ async function treeLoop(chat, state, thema, onTurn) {
 
 // ---------- Tabs ----------
 let me = null;
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -594,13 +596,14 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : b.headline)}</p></div></div>
     <div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
     ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="begleitjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Lotse</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
   begleitTeaser();
+  haushaltJetzt();
 }
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
@@ -1530,6 +1533,105 @@ const FUND_ART = {
 };
 const fundBetrag = (f) => f.art === "anspruch" ? "Prüfen lohnt" : f.betragCents ? (f.proJahr ? `${eur(f.betragCents)} im Jahr` : `${eur(f.betragCents)} zurück`) : "Preis prüfen";
 const TRESOR_ICON = `<svg class="tresoricon" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="8" width="36" height="32" rx="7" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="7" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M24 17v3M24 28v3M17 24h3M28 24h3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M12 40v3M36 40v3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+const HAUS_ICON = `<svg class="tresoricon hausicon" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 22 24 9l16 13v16a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="19" cy="28" r="3.4" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="29" cy="28" r="3.4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M14 39c.8-3.5 2.6-5.3 5-5.3s4.2 1.8 5 5.3M24 39c.8-3.5 2.6-5.3 5-5.3s4.2 1.8 5 5.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+function haushaltTeaser(hh) {
+  if (!hh.haushalt) return `<button class="card radarteaser hhteaser" data-go="haushalt">${HAUS_ICON}<span class="grow"><span class="label">Gemeinsamer Haushalt</span><b>WG oder zu zweit?</b><span class="muted small">Teilt Fixkosten und Putzplan. Alles andere bleibt privat.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  const ich = hh.anteile.find((a) => a.userId === hh.ich);
+  const offen = hh.aufgaben.filter((a) => !a.erledigt && a.zustaendig === hh.ich).length;
+  return `<button class="card radarteaser hhteaser" data-go="haushalt">${HAUS_ICON}<span class="grow"><span class="label">${esc(hh.haushalt.name)}</span><b>${ich ? `Dein Anteil: ${esc(eur(ich.anteilCents))} im Monat` : "Euer Haushalt"}</b><span class="muted small">${esc(hh.mitglieder.map((m) => m.ich ? "du" : m.name).join(", "))}${offen ? ` · ${offen} ${offen === 1 ? "Aufgabe" : "Aufgaben"} bei dir` : ""}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+const TAKT_TEXT = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
+const WDH_TEXT = { woche: "jede Woche", zwei_wochen: "alle 2 Wochen", monat: "jeden Monat" };
+async function haushalt(state) {
+  const r = state ?? await api("/api/haushalt");
+  const back = () => go("du");
+  if (!r.haushalt) {
+    $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+      <h1>Gemeinsamer ${scrib("Haushalt", "var(--p-mint)")}</h1>
+      <p class="lead small-lead">Für die WG oder für euch zwei. Ihr teilt nur, was ihr hier eintragt: Fixkosten und Aufgaben. Briefe, Verträge und alles andere bleiben bei jedem privat.</p>
+      <section class="card"><h3>Haushalt gründen</h3><form id="hhneu" class="row nowrap"><input name="name" maxlength="60" placeholder="z. B. WG Südstadt"><button class="primary">Gründen</button></form></section>
+      <section class="card"><h3>Du hast einen Code bekommen?</h3><form id="hhjoin" class="row nowrap"><input name="code" maxlength="12" placeholder="CODE" autocapitalize="characters" autocomplete="off"><button>Beitreten</button></form></section>
+      <div class="err" id="hherr"></div>`;
+    document.getElementById("back").onclick = back;
+    document.getElementById("hhneu").onsubmit = async (e) => { e.preventDefault(); try { haptic(); haushalt(await api("/api/haushalt", { method: "POST", body: { name: new FormData(e.target).get("name") } })); } catch (err) { document.getElementById("hherr").textContent = err.message; } };
+    document.getElementById("hhjoin").onsubmit = async (e) => { e.preventDefault(); try { const n = await api("/api/haushalt/beitreten", { method: "POST", body: { code: new FormData(e.target).get("code") } }); haptic("leicht"); chime("fertig"); haushalt(n); } catch (err) { document.getElementById("hherr").textContent = err.message; } };
+    return;
+  }
+  const name = (id) => id === r.ich ? "du" : r.mitglieder.find((m) => m.id === id)?.name ?? "jemand";
+  const Name = (id) => { const n = name(id); return n.charAt(0).toUpperCase() + n.slice(1); };
+  const ich = r.anteile.find((a) => a.userId === r.ich);
+  const ausgleich = r.ausgleich.filter((x) => x.von === r.ich || x.an === r.ich);
+  const offen = r.aufgaben.filter((a) => !a.erledigt), erledigt = r.aufgaben.filter((a) => a.erledigt);
+  const heuteIso = new Date().toISOString().slice(0, 10);
+  const aufgabe = (a) => `<div class="item hhtask ${a.erledigt ? "done" : ""}">
+      <button class="hhcheck" data-hhdone="${esc(a.id)}" aria-label="${a.erledigt ? "Wieder öffnen" : "Erledigt"}">${a.erledigt ? "✓" : ""}</button>
+      <div class="grow"><b>${esc(a.titel)}</b><div class="muted small">${esc([a.faellig ? (a.faellig < heuteIso && !a.erledigt ? `überfällig seit ${fmtDate(a.faellig)}` : fmtDate(a.faellig)) : null, a.wiederholung ? WDH_TEXT[a.wiederholung] : null, a.erledigt ? `erledigt von ${name(a.erledigtVon)}` : null].filter(Boolean).join(" · "))}</div></div>
+      ${a.erledigt ? "" : `<button class="chip small ${a.zustaendig === r.ich ? "on" : ""}" data-hhwer="${esc(a.id)}">${esc(a.zustaendig ? Name(a.zustaendig) : "Wer?")}</button>`}</div>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+    <h1>${esc(r.haushalt.name)}</h1>
+    <div class="hhleute">${r.mitglieder.map((m) => `<span class="hhperson ${m.ich ? "ich" : ""}"><span class="initial">${esc(m.name.charAt(0).toUpperCase())}</span>${esc(m.ich ? "Du" : m.name)}</span>`).join("")}<button class="chip" id="hhinvite">+ Einladen</button></div>
+    <div id="hhcode"></div>
+    <section class="card hhgeld">
+      <span class="label">Gemeinsame Fixkosten</span>
+      <div class="vsum small"><b>${esc(eur(r.summeCents))}</b><span>im Monat</span></div>
+      ${ich ? `<p>Dein Anteil: <b>${esc(eur(ich.anteilCents))}</b> im Monat${r.mitglieder.length > 1 ? `, gleich geteilt durch ${r.mitglieder.length}` : ""}.</p>` : ""}
+      ${ausgleich.map((x) => `<p class="hhausgleich">${x.von === r.ich ? `Du überweist ${esc(Name(x.an))} <b>${esc(eur(x.cents))}</b> im Monat.` : `${esc(Name(x.von))} überweist dir <b>${esc(eur(x.cents))}</b> im Monat.`}</p>`).join("")}
+      <div class="list">${r.posten.map((p) => `<div class="item"><div class="grow"><b>${esc(p.titel)}</b><div class="muted small">${esc([p.anbieter, `${eur(p.betragCents)} ${TAKT_TEXT[p.takt]}`, p.bezahltVon ? `zahlt ${name(p.bezahltVon)}` : null].filter(Boolean).join(" · "))}</div></div><button class="ghost small" data-hhpdel="${esc(p.id)}" aria-label="Entfernen">×</button></div>`).join("") || `<p class="muted">Noch nichts eingetragen. Miete, Strom, Internet, Rundfunkbeitrag?</p>`}</div>
+      <details class="hhadd"><summary>Posten hinzufügen</summary>
+        <form id="hhposten" class="vform">
+          <label>Wofür?<input name="titel" maxlength="120" required placeholder="z. B. Miete"></label>
+          <div class="two"><label>Betrag in €<input name="betrag" inputmode="decimal" required placeholder="900"></label>
+            <label>Takt<select name="takt"><option value="monat">monatlich</option><option value="quartal">vierteljährlich</option><option value="halbjahr">halbjährlich</option><option value="jahr">jährlich</option></select></label></div>
+          <label>Wer zahlt?<select name="bezahltVon">${r.mitglieder.map((m) => `<option value="${esc(m.id)}" ${m.ich ? "selected" : ""}>${esc(m.ich ? "Ich" : m.name)}</option>`).join("")}</select></label>
+          <button class="primary">Eintragen</button></form>
+        <div id="hhvertraege"></div></details>
+    </section>
+    <h2 class="plain">Aufgaben</h2>
+    <section class="card list">${offen.map(aufgabe).join("") || `<p class="muted">Nichts offen. Ein Putzplan reihum?</p>`}
+      <details class="hhadd"><summary>Aufgabe hinzufügen</summary>
+        <form id="hhaufgabe" class="vform">
+          <label>Was?<input name="titel" maxlength="120" required placeholder="z. B. Bad putzen"></label>
+          <div class="two"><label>Wann?<input type="date" name="faellig"></label>
+            <label>Wiederholen<select name="wiederholung"><option value="">einmalig</option><option value="woche">jede Woche, reihum</option><option value="zwei_wochen">alle 2 Wochen, reihum</option><option value="monat">jeden Monat, reihum</option></select></label></div>
+          <button class="primary">Hinzufügen</button></form></details></section>
+    ${erledigt.length ? `<h2 class="plain">Zuletzt erledigt</h2><section class="card list">${erledigt.map(aufgabe).join("")}</section>` : ""}
+    <p class="muted small vnote">Lotse rechnet nur aus, wer wem wie viel schuldet. Überweisen tut ihr selbst. Du kannst den Haushalt jederzeit verlassen, deine privaten Daten sind davon nie betroffen.</p>
+    <div class="row small"><button class="ghost" id="hhleave">Haushalt verlassen</button></div>
+    <div class="err" id="hherr"></div>`;
+  const err = (e) => { document.getElementById("hherr").textContent = e.message; };
+  const run = async (fn) => { try { haptic(); haushalt(await fn()); } catch (e) { err(e); } };
+  document.getElementById("back").onclick = back;
+  document.getElementById("hhinvite").onclick = async () => {
+    try {
+      const c = await api("/api/haushalt/einladung", { method: "POST" }); haptic();
+      document.getElementById("hhcode").innerHTML = `<section class="card hhcodebox"><p class="muted">Gib diesen Code der Person, die mit einziehen soll. Er gilt 7 Tage und nur einmal.</p><b class="bcode">${esc(c.code)}</b></section>`;
+    } catch (e) { err(e); }
+  };
+  document.getElementById("hhposten").onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    const cents = Math.round(parseFloat(String(f.betrag).replace(/\./g, "").replace(",", ".")) * 100);
+    run(() => api("/api/haushalt/posten", { method: "POST", body: { titel: f.titel, betragCents: cents, takt: f.takt, bezahltVon: f.bezahltVon } })); };
+  document.getElementById("hhaufgabe").onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    run(() => api("/api/haushalt/aufgaben", { method: "POST", body: { titel: f.titel, faellig: f.faellig || null, wiederholung: f.wiederholung || null } })); };
+  $app.querySelectorAll("[data-hhpdel]").forEach((b) => b.onclick = () => run(() => api(`/api/haushalt/posten/${b.dataset.hhpdel}`, { method: "DELETE" })));
+  $app.querySelectorAll("[data-hhdone]").forEach((b) => b.onclick = () => { const a = r.aufgaben.find((x) => x.id === b.dataset.hhdone); if (!a.erledigt) chime("erledigt");
+    run(() => api(`/api/haushalt/aufgaben/${a.id}`, { method: "PATCH", body: { erledigt: !a.erledigt } })); });
+  $app.querySelectorAll("[data-hhwer]").forEach((b) => b.onclick = () => {
+    const a = r.aufgaben.find((x) => x.id === b.dataset.hhwer);
+    const ids = r.mitglieder.map((m) => m.id), i = ids.indexOf(a.zustaendig);
+    run(() => api(`/api/haushalt/aufgaben/${a.id}`, { method: "PATCH", body: { zustaendig: ids[(i + 1) % ids.length] } }));
+  });
+  document.getElementById("hhleave").onclick = (e) => { const b = e.currentTarget; if (b.dataset.sicher !== "1") { b.dataset.sicher = "1"; b.textContent = "Sicher? Nochmal tippen"; return; }
+    run(() => api("/api/haushalt/verlassen", { method: "POST" })); };
+  // Eigene Verträge mit Betrag zum Teilen anbieten
+  api("/api/vertraege").then((v) => {
+    const host = document.getElementById("hhvertraege"); if (!host) return;
+    const list = v.vertraege.filter((k) => k.status === "aktiv" && k.amountCents);
+    if (!list.length) return;
+    host.innerHTML = `<p class="muted small">Oder einen deiner Verträge teilen. Nur Name und Betrag werden sichtbar.</p><div class="chips">${list.map((k) => `<button class="chip" data-hhv="${esc(k.id)}">+ ${esc(k.name)}</button>`).join("")}</div>`;
+    host.querySelectorAll("[data-hhv]").forEach((b) => b.onclick = () => run(() => api("/api/haushalt/posten", { method: "POST", body: { vertragId: b.dataset.hhv } })));
+  }).catch(() => {});
+}
+
 function tresorTeaser(tr) {
   const n = tr.items.length, bald = tr.items.filter((i) => i.zustand === "bald" || i.zustand === "abgelaufen");
   const text = bald.length ? `${bald[0].titel}${bald[0].fuer ? ` (${bald[0].fuer})` : ""} ${bald[0].zustand === "abgelaufen" ? "ist abgelaufen" : `läuft in ${bald[0].tage} Tagen ab`}`
@@ -1690,6 +1792,18 @@ const UMFANG = { wichtiges: ["Nur Wichtiges", "Fristen, Zahlungen und worum es i
 function kuemmertChip(o) {
   return o.kuemmert ? `<div class="kchip">${HERZ}<span><b>${esc(o.kuemmert)}</b> kümmert sich${o.kuemmertNotiz ? `: ${esc(o.kuemmertNotiz)}` : ""}</span></div>` : "";
 }
+/** Jetzt: Haushaltsaufgaben, die bei mir liegen und heute oder morgen dran sind. */
+async function haushaltJetzt() {
+  const host = document.getElementById("haushaltjetzt"); if (!host) return;
+  let r; try { r = await api("/api/haushalt"); } catch { return; }
+  if (!r.haushalt) return;
+  const morgen = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const meine = r.aufgaben.filter((a) => !a.erledigt && a.zustaendig === r.ich && a.faellig && a.faellig <= morgen);
+  if (!meine.length) return;
+  host.innerHTML = `<button class="card radarteaser hhteaser hot" data-go="haushalt">${HAUS_ICON}<span class="grow"><span class="label">${esc(r.haushalt.name)}</span><b>${esc(meine[0].titel)}${meine.length > 1 ? ` und ${meine.length - 1} mehr` : ""}</b><span class="muted small">Du bist dran${meine[0].faellig < new Date().toISOString().slice(0, 10) ? ", schon überfällig" : ""}</span></span><span class="chev">›</span></button>`;
+  host.querySelector("[data-go]").onclick = () => { haptic(); go("haushalt"); };
+}
+
 async function begleitTeaser() {
   const host = document.getElementById("begleitjetzt");
   if (!host) return;

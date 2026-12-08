@@ -34,6 +34,7 @@ import { openBackup, restoreBackup } from "../src/backup.js";
 import { buildIcs } from "../src/ics.js";
 import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenlernen.js";
 import { zustand as tresorZustand, erinnerung as tresorErinnerung } from "../src/tresor.js";
+import { anteile as hhAnteile, ausgleich as hhAusgleich, naechsterTermin as hhTermin, naechsteDran as hhDran } from "../src/haushalt.js";
 import { isAllowedEndpoint, morningMessage, morningRun, letterMessage, reminderRun, isQuietHour, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
 import { naechsteFrist, proMonat, kuendigungsText, type VertragDaten } from "../src/vertraege.js";
@@ -1646,4 +1647,81 @@ test("Tresor: anlegen, Datei nur für mich, Erinnerung folgt dem Datum, Löschen
   assert.equal((await req("DELETE", `/api/tresor/${item.id}`)).statusCode, 200);
   const rest = (await pool.query("SELECT status FROM obligations o JOIN users u ON u.id = o.user_id WHERE u.email = 'tresor@test.de'")).rows;
   assert.deepEqual(rest.map((x) => x.status), ["verworfen"]);
+});
+
+test("Haushalt: gleiche Anteile, wenige Überweisungen, reihum", () => {
+  const a = hhAnteile(["a", "b", "c"], [
+    { betragCents: 90000, takt: "monat", bezahltVon: "a" },   // Miete
+    { betragCents: 4500, takt: "monat", bezahltVon: "b" },    // Internet
+    { betragCents: 21000, takt: "jahr", bezahltVon: "c" },    // Haftpflicht, 17,50 im Monat
+  ]);
+  const sum = (k: "anteilCents" | "zahltCents") => a.reduce((x, y) => x + y[k], 0);
+  assert.equal(sum("anteilCents"), 90000 + 4500 + 1750);
+  assert.equal(sum("zahltCents"), sum("anteilCents"));
+  assert.equal(a.reduce((x, y) => x + y.saldoCents, 0), 0);
+  const aus = hhAusgleich(a);
+  assert.ok(aus.length <= 2);
+  assert.ok(aus.every((x) => x.an === "a"));
+  // Nach dem Ausgleich ist jeder bei null
+  const saldo = new Map(a.map((x) => [x.userId, x.saldoCents]));
+  for (const x of aus) { saldo.set(x.von, saldo.get(x.von)! + x.cents); saldo.set(x.an, saldo.get(x.an)! - x.cents); }
+  assert.ok([...saldo.values()].every((v) => v === 0));
+  assert.deepEqual(hhAnteile([], []), []);
+  assert.equal(hhTermin("2026-12-10", "woche", "2026-12-08"), "2026-12-17");
+  assert.equal(hhTermin("2026-11-01", "zwei_wochen", "2026-12-08"), "2026-12-22"); // nie in der Vergangenheit
+  assert.equal(hhTermin("2026-12-31", "monat", "2026-12-08"), "2027-01-31");
+  assert.equal(hhDran(["a", "b", "c"], "c"), "a");
+  assert.equal(hhDran(["a", "b"], "x"), "a");
+});
+
+test("Haushalt: gründen, per Code beitreten, Vertrag teilen bleibt privat, Putzplan reihum, verlassen", async () => {
+  const lea = await register("lea@test.de"), tom = await register("tom@test.de"), fremd = await register("fremd@test.de");
+  const as = (c: string) => (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  const L = as(lea), T = as(tom), F = as(fremd);
+  assert.equal((await L("GET", "/api/haushalt")).json().haushalt, null);
+  assert.equal((await L("POST", "/api/haushalt", { name: "WG Südstadt" })).statusCode, 201);
+  assert.equal((await L("POST", "/api/haushalt", {})).statusCode, 409);
+  const { code } = (await L("POST", "/api/haushalt/einladung")).json();
+  assert.match(code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.equal((await T("POST", "/api/haushalt/beitreten", { code: "AAAA-BBBB" })).statusCode, 404);
+  const joined = (await T("POST", "/api/haushalt/beitreten", { code: code.toLowerCase() })).json();
+  assert.equal(joined.haushalt.name, "WG Südstadt");
+  assert.equal(joined.mitglieder.length, 2);
+  assert.equal((await F("POST", "/api/haushalt/beitreten", { code })).statusCode, 404); // nur einmal gültig
+  // Lea teilt ihren Internetvertrag, Tom trägt die Miete ein
+  const v = (await L("POST", "/api/vertraege", { name: "Internet", provider: "Vodafone", category: "internet", amountCents: 4000, customerNumber: "GEHEIM-123" })).json();
+  const ids = Object.fromEntries(joined.mitglieder.map((m: { id: string; ich: boolean }) => [m.ich ? "tom" : "lea", m.id]));
+  await L("POST", "/api/haushalt/posten", { vertragId: v.id });
+  assert.equal((await T("POST", "/api/haushalt/posten", { vertragId: v.id })).statusCode, 404); // fremder Vertrag
+  const st = (await T("POST", "/api/haushalt/posten", { titel: "Miete", betragCents: 80000 })).json();
+  assert.equal(st.summeCents, 84000);
+  assert.ok(!JSON.stringify(st).includes("GEHEIM"), "Vertragsdetails bleiben privat");
+  const lea_ = st.anteile.find((a: { userId: string }) => a.userId === ids.lea);
+  assert.equal(lea_.anteilCents, 42000);
+  assert.deepEqual(st.ausgleich, [{ von: ids.lea, an: ids.tom, cents: 38000 }]);
+  // Fremde sehen nichts und können nichts ändern
+  assert.equal((await F("GET", "/api/haushalt")).json().haushalt, null);
+  assert.equal((await F("DELETE", `/api/haushalt/posten/${st.posten[0].id}`)).statusCode, 404);
+  assert.equal((await T("POST", "/api/haushalt/posten", { titel: "X", betragCents: 100, bezahltVon: (await pool.query("SELECT id FROM users WHERE email='fremd@test.de'")).rows[0].id })).statusCode, 400);
+  // Putzplan: reihum
+  const p1 = (await L("POST", "/api/haushalt/aufgaben", { titel: "Bad putzen", wiederholung: "woche", faellig: "2026-12-10" })).json();
+  const bad = p1.aufgaben.find((a: { titel: string }) => a.titel === "Bad putzen");
+  assert.equal(bad.zustaendig, ids.lea);
+  const p2 = (await L("PATCH", `/api/haushalt/aufgaben/${bad.id}`, { erledigt: true })).json();
+  const next = p2.aufgaben.find((a: { titel: string; erledigt: boolean }) => a.titel === "Bad putzen" && !a.erledigt);
+  assert.equal(next.zustaendig, ids.tom);
+  assert.ok(next.faellig >= "2026-12-17");
+  // Doppelt erledigen erzeugt keine zweite Runde
+  await L("PATCH", `/api/haushalt/aufgaben/${bad.id}`, { erledigt: true });
+  assert.equal((await L("GET", "/api/haushalt")).json().aufgaben.filter((a: { titel: string; erledigt: boolean }) => a.titel === "Bad putzen" && !a.erledigt).length, 1);
+  // Export enthält den Haushalt
+  const ex = await app.inject({ method: "POST", url: "/api/me/export", headers: { ...H, cookie: tom }, payload: { password: "sehr-geheimes-pw" } });
+  assert.ok(ex.rawPayload.length > 100);
+  // Tom geht, seine Aufgabe wird frei; Lea geht, der Haushalt verschwindet
+  await T("POST", "/api/haushalt/verlassen");
+  const nachTom = (await L("GET", "/api/haushalt")).json();
+  assert.equal(nachTom.mitglieder.length, 1);
+  assert.equal(nachTom.aufgaben.find((a: { erledigt: boolean }) => !a.erledigt).zustaendig, null);
+  await L("POST", "/api/haushalt/verlassen");
+  assert.equal(Number((await pool.query("SELECT count(*) FROM haushalte WHERE name = 'WG Südstadt'")).rows[0].count), 0);
 });
