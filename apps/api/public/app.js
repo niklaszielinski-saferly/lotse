@@ -1460,8 +1460,9 @@ const FUND_ART = {
   gebuehren: ["Kontogebühren", "var(--blue)", "var(--i-blue)"],
   mahngebuehr: ["Mahngebühren", "var(--rose)", "var(--i-rose)"],
   bestandskunde: ["Lange dabei", "var(--mint)", "var(--i-mint)"],
+  anspruch: ["Könnte dir zustehen", "var(--mint)", "var(--i-mint)"],
 };
-const fundBetrag = (f) => f.betragCents ? (f.proJahr ? `${eur(f.betragCents)} im Jahr` : `${eur(f.betragCents)} zurück`) : "Preis prüfen";
+const fundBetrag = (f) => f.art === "anspruch" ? "Prüfen lohnt" : f.betragCents ? (f.proJahr ? `${eur(f.betragCents)} im Jahr` : `${eur(f.betragCents)} zurück`) : "Preis prüfen";
 function radarTeaser(rd) {
   const n = rd.offen;
   return `<button class="card radarteaser ${n ? "hot" : ""}" data-go="radar">${RADAR_MINI}
@@ -1472,6 +1473,7 @@ async function geldRadar() {
   const r = await api("/api/radar");
   const offen = r.funde.filter((f) => f.status === "offen");
   const done = r.funde.filter((f) => f.status === "erledigt");
+  const geld = offen.filter((f) => f.art !== "anspruch"), anspr = offen.filter((f) => f.art === "anspruch");
   const blips = offen.slice(0, 7).map((f, i) => { const a = (i * 137.5 + 40) * Math.PI / 180, d = 22 + (i * 11) % 22; return `<i class="blip" style="--x:${50 + Math.cos(a) * d}%;--y:${50 + Math.sin(a) * d}%;--d:${(i * 0.37) % 2}s;--c:${FUND_ART[f.art]?.[2] ?? "var(--i-lav)"}"></i>`; }).join("");
   const card = (f) => {
     const [label, bg, fg] = FUND_ART[f.art] ?? ["Fund", "var(--tile-soft)", "inherit"];
@@ -1480,9 +1482,9 @@ async function geldRadar() {
       <div class="row nowrap"><span class="fundtag" style="background:${bg};color:${fg}">${esc(label)}</span>
         <span class="fundeur" style="color:${fg}">${f.status === "erledigt" ? `${PENCHECK.replace('class="pencheck"', 'class="pencheck mini"')} ${esc(eur(f.gespartCents ?? f.betragCents ?? 0))}` : esc(fundBetrag(f))}</span></div>
       <h3>${esc(f.titel)}</h3>
-      <p>${esc(f.text)}</p>
+      <p>${esc(f.text)}</p>${f.weil ? `<p class="muted small fweil">Warum ich drauf komme: ${esc(f.weil)}</p>` : ""}
       ${f.status === "offen" && tage !== null ? `<div class="vline ${tage <= 14 ? "soon" : ""}"><span>Geht noch bis <b>${esc(datum(f.frist))}</b>${tage <= 14 ? ` · noch ${tage} ${tage === 1 ? "Tag" : "Tage"}` : ""}</span></div>` : ""}
-      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}
+      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">Offiziell prüfen</a>` : ""}
         <button class="srcchip" data-geholt="${esc(f.id)}">Erledigt</button><button class="srcchip" data-passt="${esc(f.id)}">Passt so</button></div>` : ""}
     </article>`;
   };
@@ -1493,7 +1495,8 @@ async function geldRadar() {
         : offen.length ? `<b>${offen.length}</b><span>${offen.length === 1 ? "Fund" : "Funde"} für dich</span>` : `<b class="quiet">Alles ruhig</b>`}</div>
       ${r.gespartCents ? `<p class="saved">Schon geholt: ${scrib(eur(r.gespartCents), "var(--p-mint)")}</p>` : ""}
     </section>
-    ${offen.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor, schicken tust du sie selbst, mit deinem Namen.</p>${offen.map(card).join("")}`
+    ${offen.length ? `${geld.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor, schicken tust du sie selbst, mit deinem Namen.</p>${geld.map(card).join("")}` : ""}
+      ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir beim Kennenlernen erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
       : `<section class="card"><p class="muted">Gerade nichts gefunden. Lies einen aktuellen Kontoauszug ein oder gleich deine Bank ab, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen, Gebühren und Verträgen, bei denen Nachfragen lohnt.</p>
         <div class="row small"><button class="srcchip primarychip" data-go="vertraege">Zu Verträgen und Konto</button></div></section>`}
     ${done.length ? `<h2 class="plain">Schon geholt</h2>${done.map(card).join("")}` : ""}

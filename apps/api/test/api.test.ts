@@ -13,7 +13,7 @@ import { PlaceholderProvider, parseSources, parseAskTurn, askPrompt, parseReadin
 import { takeAi, usageToday } from "../src/budget.js";
 import { readPending } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
-import { radarKonto, radarVertraege, radarBrief } from "../src/radar.js";
+import { radarKonto, radarVertraege, radarBrief, radarAnsprueche } from "../src/radar.js";
 
 /** Platzhalter, der sich für einzelne Tests wie die echte KI verhält. */
 class TestAi extends PlaceholderProvider {
@@ -1497,4 +1497,28 @@ test("Begleiten: nur mit Code der begleiteten Person, Umfang bestimmt sie, jeder
   assert.equal((await k("GET", "/api/begleitung")).json().ichBegleite.length, 0);
   const mb2 = (await m("GET", "/api/briefing")).json();
   assert.equal([mb2.next, ...(mb2.items ?? [])].find((x: { id: string } | null) => x?.id === task).kuemmert, null);
+});
+
+test("Anspruchs-Check: Hinweise passend zur Lage, nur offizielle Links, im Geld-Radar", async () => {
+  const keys = (a: Record<string, string>) => radarAnsprueche(a, 2026).map((f) => f.schluessel.split(":")[1]).sort();
+  assert.deepEqual(keys({ arbeit: "Studium oder Ausbildung", wohnform: "WG", steuer_ab: "nein" }), ["bafoeg", "rundfunk", "steuer"]);
+  assert.deepEqual(keys({ arbeit: "Studium oder Ausbildung", wohnform: "Bei Familie" }), ["bafoeg"]);
+  assert.deepEqual(keys({ arbeit: "Angestellt", wohnform: "Zur Miete", kinder: "ja", steuer_ab: "ja", steuer_hilfe: "Selbst" }), ["kiz", "wohngeld"]);
+  assert.deepEqual(keys({ arbeit: "Auf Jobsuche", wohnform: "Zur Miete" }), [], "Bürgergeld deckt die Miete schon, kein Wohngeld-Hinweis");
+  assert.deepEqual(keys({}), []);
+  for (const f of radarAnsprueche({ arbeit: "Studium oder Ausbildung", wohnform: "WG", kinder: "ja", steuer_ab: "nein" }, 2026)) {
+    assert.match(f.detail!.link!, /^https:\/\/(studierendenwerke\.de|www\.rundfunkbeitrag\.de|familienportal\.de|www\.elster\.de|www\.test\.de)\b/);
+    assert.equal(f.betragCents, null, "keine geschätzten Beträge");
+  }
+
+  const c = await register("anspruch@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'anspruch@test.de'")).rows[0].id;
+  for (const [q, a] of [["arbeit", "Studium oder Ausbildung"], ["wohnform", "WG"]]) await pool.query("INSERT INTO profile_answers (user_id, question_id, topic, question, answer) VALUES ($1, $2, 'x', 'x', $3)", [uid, q, a]);
+  const r = (await app.inject({ method: "GET", url: "/api/radar", headers: { ...H, cookie: c } })).json();
+  const a = r.funde.filter((f: { art: string }) => f.art === "anspruch");
+  assert.equal(a.length, 2);
+  assert.ok(a.every((f: { link: string; weil: string }) => f.link && f.weil));
+  assert.equal(r.potenzialCents, 0);
+  const again = (await app.inject({ method: "GET", url: "/api/radar", headers: { ...H, cookie: c } })).json();
+  assert.equal(again.funde.length, 2, "nicht doppelt");
 });

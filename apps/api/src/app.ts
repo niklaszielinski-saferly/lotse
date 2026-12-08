@@ -20,7 +20,7 @@ import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboa
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
-import { radarKonto, radarVertraege, radarBrief, type Fund } from "./radar.js";
+import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
@@ -699,6 +699,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       id: r.id, art: r.art, titel: r.titel, text: r.text, betragCents: r.betrag_cents === null ? null : Number(r.betrag_cents), proJahr: r.pro_jahr,
       frist: r.frist ? isoDay(r.frist) : null, anbieter: r.anbieter, vertragId: r.contract_id, status: r.status,
       gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art),
+      link: r.detail?.link ?? null, linkText: r.detail?.linkText ?? null, weil: r.detail?.weil ?? null,
     });
 
     priv.get("/api/radar", async (req) => {
@@ -706,6 +707,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const rows = await asUser(pool, req.userId!, async (c) => {
         const vs = (await c.query(`${VERTRAG_SQL} WHERE k.status = 'aktiv'`)).rows.map(mapVertrag);
         await saveFunde(c, req.userId!, radarVertraege(vs, today));
+        const antworten = Object.fromEntries((await c.query("SELECT question_id, answer FROM profile_answers")).rows.map((r) => [r.question_id, r.answer]));
+        // Rückwärts speichern, weil neueste zuerst angezeigt werden: so stehen sie in der gedachten Reihenfolge (BAföG vor Rundfunkbeitrag)
+        await saveFunde(c, req.userId!, radarAnsprueche(antworten, Number(today.slice(0, 4))).reverse());
         // Abgelaufene Rückgabefristen fallen raus, Erledigtes bleibt als Erfolg sichtbar
         return (await c.query(`SELECT * FROM geld_funde WHERE status <> 'verworfen' AND (status = 'erledigt' OR frist IS NULL OR frist >= $1::date)
                                 ORDER BY status = 'offen' DESC, frist NULLS LAST, betrag_cents DESC NULLS LAST, created_at DESC`, [today])).rows;

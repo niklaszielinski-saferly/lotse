@@ -3,7 +3,7 @@
 import { payeeKey, guessCategory, findeWiederkehrende, type Buchung } from "./konto.js";
 import { BILLING_MONTHS, addMonths, datumDe, iso, toDate, type Billing, type Kategorie } from "./vertraege.js";
 
-export type FundArt = "doppelt" | "preiserhoehung" | "gebuehren" | "mahngebuehr" | "bestandskunde";
+export type FundArt = "doppelt" | "preiserhoehung" | "gebuehren" | "mahngebuehr" | "bestandskunde" | "anspruch";
 export interface Fund {
   art: FundArt;
   schluessel: string;          // gleicher Fund wird nicht doppelt gemeldet
@@ -14,7 +14,7 @@ export interface Fund {
   frist: string | null;        // bis wann es geht (Lastschrift zurückgeben: 8 Wochen)
   anbieter: string | null;
   vertragId?: string | null;
-  detail?: { daten?: string[] };
+  detail?: { daten?: string[]; link?: string; linkText?: string; weil?: string };
 }
 
 const DAY = 86_400_000;
@@ -139,4 +139,35 @@ export function radarBrief(f: { art: FundArt; anbieter: string | null; betragCen
     text: `${anrede}ich bin seit einigen Jahren Kunde bei ${an}. Bevor ich meinen Vertrag verlängere oder wechsle, möchte ich fragen, ob Sie mir ein aktuelles, günstigeres Angebot machen können, so wie es Neukunden derzeit bekommen.\n\nIch freue mich auf Ihre Antwort.${gruss}`,
   };
   return null;
+}
+
+/**
+ * Anspruchs-Check: Hinweise auf Leistungen aus dem Kennenlernen. Bewusst nur „könnte passen" mit offiziellem Rechner,
+ * keine Prüfung des Einzelfalls und keine geschätzten Beträge.
+ */
+export function radarAnsprueche(a: Record<string, string | null | undefined>, jahr: number): Fund[] {
+  const out: Fund[] = [];
+  const add = (key: string, titel: string, text: string, weil: string, link: string, linkText: string) =>
+    out.push({ art: "anspruch", schluessel: `anspruch:${key}`, titel, text, betragCents: null, proJahr: false, frist: null, anbieter: null, detail: { weil, link, linkText } });
+  const arbeit = a.arbeit ?? "";
+  const miete = a.wohnform === "Zur Miete" || a.wohnform === "WG";
+  const studium = arbeit === "Studium oder Ausbildung";
+
+  if (studium) {
+    add("bafoeg", "BAföG prüfen", "Viele Studierende und Azubis rechnen nie nach, ob ihnen BAföG zusteht. Der offizielle Rechner sagt dir in ein paar Minuten, ob es sich lohnt, einen Antrag zu stellen. BAföG gibt es erst ab dem Monat, in dem du ihn beantragst.",
+      "Du studierst oder machst eine Ausbildung.", "https://studierendenwerke.de/themen/studienfinanzierung/bafoeg/bafoeg-rechner", "BAföG-Rechner der Studierendenwerke");
+    if (a.wohnform && a.wohnform !== "Bei Familie") add("rundfunk", "Vom Rundfunkbeitrag befreien lassen",
+      "Wer BAföG bekommt und nicht bei den Eltern wohnt, kann sich vom Rundfunkbeitrag befreien lassen. Das sind gut 200 € im Jahr. Die Befreiung gilt erst ab Antrag, also lieber gleich mit dem BAföG-Bescheid.",
+      "Du studierst und wohnst nicht bei deiner Familie.", "https://www.rundfunkbeitrag.de/e175/e218/Merkblatt_Befreiung_und_Ermaessigung.pdf", "Merkblatt Befreiung und Ermäßigung");
+  }
+  if (miete && !studium && arbeit !== "Auf Jobsuche") add("wohngeld", "Wohngeld könnte passen",
+    "Wohngeld ist ein Zuschuss zur Miete für Menschen mit kleinem oder mittlerem Einkommen, auch mit Job oder Rente. Viele, denen es zusteht, beantragen es nie. Ob es bei dir passt, hängt von Einkommen, Miete und Wohnort ab.",
+    `Du wohnst ${a.wohnform === "WG" ? "in einer WG" : "zur Miete"}${arbeit === "Rente" ? " und bist in Rente" : ""}.`, "https://www.test.de/Wohngeld-Anspruch-Berechnung-Antrag-Hoehe-5550229-0/", "Wohngeld erklärt bei Stiftung Warentest");
+  if (a.kinder === "ja") add("kiz", "Kinderzuschlag prüfen",
+    "Zusätzlich zum Kindergeld gibt es für Familien mit kleinerem Einkommen den Kinderzuschlag. Online geht der Antrag direkt bei der Familienkasse, vorher sagt dir ein Check, ob er in Frage kommt.",
+    "Du hast Kinder.", "https://familienportal.de/familienportal/rechner-antraege/kiz-digital", "Kinderzuschlag digital (Familienportal)");
+  if ((arbeit === "Angestellt" || arbeit === "Rente" || studium) && (a.steuer_ab === "nein" || a.steuer_hilfe === "Gar nicht")) add(`steuer:${jahr}`, "Steuererklärung kann Geld bringen",
+    "Wer angestellt ist und keine Steuererklärung abgeben muss, darf es trotzdem tun, bis zu vier Jahre rückwirkend. Oft gibt es Geld zurück, zum Beispiel für Fahrtkosten, Arbeitsmittel oder Umzug. Auch Studierende mit Nebenjob bekommen oft Lohnsteuer zurück.",
+    a.steuer_ab === "nein" ? "Deine letzte Steuererklärung ist noch nicht abgegeben." : "Du machst bisher keine Steuererklärung.", "https://www.elster.de", "ELSTER, das Steuerportal der Finanzverwaltung");
+  return out;
 }
