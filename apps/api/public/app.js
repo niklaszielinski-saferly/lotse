@@ -435,7 +435,7 @@ const FREIHEIT = [
   ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
 ];
 async function duMore() {
-  const [b, vt] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null)]);
+  const [b, vt, rd] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), api("/api/radar").catch(() => null)]);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
@@ -443,6 +443,7 @@ async function duMore() {
   host.innerHTML = `<button class="card vteaser" data-go="vertraege"><span class="label">Verträge &amp; Fixkosten</span>
       <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
       <span class="muted small">${vt?.summe.anzahl ? `${vt.summe.anzahl} ${vt.summe.anzahl === 1 ? "Vertrag" : "Verträge"}${vf ? ` · nächste Frist ${esc(fristText(vf))}` : ""}` : "Trag deine Verträge ein, ich behalte die Fristen im Blick."}</span><span class="chev" aria-hidden="true">›</span></button>
+    ${rd ? radarTeaser(rd) : ""}
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Lotse sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
@@ -482,7 +483,7 @@ async function treeLoop(chat, state, thema, onTurn) {
 
 // ---------- Tabs ----------
 let me = null;
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -1107,7 +1108,7 @@ const fristText = (f) => f.tage === 0 ? "heute" : f.tage === 1 ? "morgen" : `in 
 const BILLING = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
 
 async function vertraege() {
-  const [r, bk] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] }))]);
+  const [r, bk, rd] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] })), api("/api/radar").catch(() => null)]);
   const aktiv = r.vertraege.filter((v) => v.status === "aktiv");
   const rest = r.vertraege.filter((v) => v.status !== "aktiv");
   const nf = r.naechsteFrist;
@@ -1135,6 +1136,7 @@ async function vertraege() {
       <p class="muted">${r.summe.anzahl ? `${aktiv.length} ${aktiv.length === 1 ? "Vertrag" : "Verträge"} · ${esc(eur(r.summe.jaehrlichCents))} im Jahr` : "Noch keine Verträge. Trag deinen ersten ein, den Rest rechne ich aus."}</p>
       ${r.summe.gekuendigtMonatlichCents ? `<p class="saved">Du sparst schon ${scrib(eur(r.summe.gekuendigtMonatlichCents), "var(--p-mint)")} im Monat.</p>` : ""}
     </section>
+    ${rd ? radarTeaser(rd) : ""}
     ${nf ? `<button class="card nextfrist ${nf.tage <= 14 ? "soon" : ""}" data-v="${esc(nf.id)}"><span class="label">Nächste Kündigungsfrist</span><b>${esc(nf.name)}</b>
       <span>bis ${esc(datum(nf.kuendigenBis))}, ${esc(fristText(nf))}. Danach läuft er bis ${esc(datum(nf.laufzeitEnde))}.</span></button>` : ""}
     <div class="row spread"><h2 class="plain">Laufende Verträge</h2><button class="srcchip" id="vneu">+ Hinzufügen</button></div>
@@ -1327,6 +1329,7 @@ function vorschlaegeZeigen(r, kategorien, titel) {
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">${esc(titel)}</span></div>
     <h1>${r.vorschlaege.length ? `${scrib(String(r.vorschlaege.length), "var(--p-mint)")} ${r.vorschlaege.length === 1 ? "Abo gefunden" : "Abos und Fixkosten gefunden"}` : "Nichts Regelmäßiges gefunden"}</h1>
     <p class="lead small-lead">${r.buchungen} Buchungen${r.von ? ` vom ${esc(datum(r.von))} bis ${esc(datum(r.bis))}` : ""}. ${neu.length ? `Zusammen ${esc(eur(sumMonat))} im Monat, die du noch nicht eingetragen hast.` : r.vorschlaege.length ? "Kennst du alle schon." : "Nimm am besten die letzten drei Monate oder mehr."}</p>
+    ${r.funde ? `<button class="card radarteaser hot" data-go="radar">${RADAR_MINI}<span class="grow"><b>Geld-Radar: ${r.funde === 1 ? "ein neuer Fund" : `${r.funde} neue Funde`}</b><span class="muted small">Ich habe beim Durchsehen Geld für dich entdeckt.</span></span><span class="chev">›</span></button>` : ""}
     <div class="list sugglist">${r.vorschlaege.map((v, i) => { const [bg, fg] = katColor(v.category); return `<label class="card sugg ${v.bekannt ? "known" : ""}"><input type="checkbox" data-i="${i}" ${v.bekannt ? "" : "checked"}>
       <span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(v.name.charAt(0).toUpperCase())}</span>
       <span class="grow"><b>${esc(v.name)}</b><span class="muted small">${esc(kategorien[v.category] ?? "Sonstiges")} · ${v.anzahl}× abgebucht${v.bekannt ? " · schon eingetragen" : ""}</span></span>
@@ -1334,6 +1337,7 @@ function vorschlaegeZeigen(r, kategorien, titel) {
     <p class="muted small">Die Buchungen selbst sind schon wieder vergessen. Gespeichert wird nur, was du übernimmst. Laufzeit und Frist trägst du danach beim Vertrag ein.</p>
     ${r.vorschlaege.length ? `<div class="decide sticky"><button class="primary" id="take">Übernehmen</button></div>` : ""}`;
   document.getElementById("back").onclick = () => go("vertraege");
+  $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
   const take = document.getElementById("take");
   const label = () => { const n = $app.querySelectorAll("[data-i]:checked").length; take.textContent = n ? `${n} übernehmen` : "Nichts ausgewählt"; take.disabled = !n; };
   if (take) {
@@ -1443,4 +1447,88 @@ function suche() {
   input.onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(timer); run(); input.blur(); } };
   run();
   setTimeout(() => input.focus(), 50);
+}
+
+// ---------- Geld-Radar ----------
+const RADAR_MINI = `<span class="radar mini" aria-hidden="true"><i class="sweep"></i><i class="blip" style="--x:64%;--y:30%"></i><i class="blip" style="--x:30%;--y:62%;--d:1.1s"></i></span>`;
+const FUND_ART = {
+  doppelt: ["Doppelt abgebucht", "var(--rose)", "var(--i-rose)"],
+  preiserhoehung: ["Teurer geworden", "var(--lav)", "var(--i-lav)"],
+  gebuehren: ["Kontogebühren", "var(--blue)", "var(--i-blue)"],
+  mahngebuehr: ["Mahngebühren", "var(--rose)", "var(--i-rose)"],
+  bestandskunde: ["Lange dabei", "var(--mint)", "var(--i-mint)"],
+};
+const fundBetrag = (f) => f.betragCents ? (f.proJahr ? `${eur(f.betragCents)} im Jahr` : `${eur(f.betragCents)} zurück`) : "Preis prüfen";
+function radarTeaser(rd) {
+  const n = rd.offen;
+  return `<button class="card radarteaser ${n ? "hot" : ""}" data-go="radar">${RADAR_MINI}
+    <span class="grow"><span class="label">Geld-Radar</span><b>${n ? (rd.potenzialCents ? `${esc(eur(rd.potenzialCents))} für dich gefunden` : `${n} ${n === 1 ? "Fund" : "Funde"} für dich`) : rd.gespartCents ? `${esc(eur(rd.gespartCents))} schon geholt` : "Ich suche Geld für dich"}</b>
+      <span class="muted small">${n ? `${n} ${n === 1 ? "Sache" : "Sachen"} zum Anschauen` : "Lies einen Kontoauszug ein, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen und Gebühren."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+async function geldRadar() {
+  const r = await api("/api/radar");
+  const offen = r.funde.filter((f) => f.status === "offen");
+  const done = r.funde.filter((f) => f.status === "erledigt");
+  const blips = offen.slice(0, 7).map((f, i) => { const a = (i * 137.5 + 40) * Math.PI / 180, d = 22 + (i * 11) % 22; return `<i class="blip" style="--x:${50 + Math.cos(a) * d}%;--y:${50 + Math.sin(a) * d}%;--d:${(i * 0.37) % 2}s;--c:${FUND_ART[f.art]?.[2] ?? "var(--i-lav)"}"></i>`; }).join("");
+  const card = (f) => {
+    const [label, bg, fg] = FUND_ART[f.art] ?? ["Fund", "var(--tile-soft)", "inherit"];
+    const tage = f.frist ? Math.round((new Date(f.frist) - new Date(new Date().toISOString().slice(0, 10))) / 86400000) : null;
+    return `<article class="card fund ${f.status}" data-fund="${esc(f.id)}" data-swipe>
+      <div class="row nowrap"><span class="fundtag" style="background:${bg};color:${fg}">${esc(label)}</span>
+        <span class="fundeur" style="color:${fg}">${f.status === "erledigt" ? `${PENCHECK.replace('class="pencheck"', 'class="pencheck mini"')} ${esc(eur(f.gespartCents ?? f.betragCents ?? 0))}` : esc(fundBetrag(f))}</span></div>
+      <h3>${esc(f.titel)}</h3>
+      <p>${esc(f.text)}</p>
+      ${f.status === "offen" && tage !== null ? `<div class="vline ${tage <= 14 ? "soon" : ""}"><span>Geht noch bis <b>${esc(datum(f.frist))}</b>${tage <= 14 ? ` · noch ${tage} ${tage === 1 ? "Tag" : "Tage"}` : ""}</span></div>` : ""}
+      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}
+        <button class="srcchip" data-geholt="${esc(f.id)}">Erledigt</button><button class="srcchip" data-passt="${esc(f.id)}">Passt so</button></div>` : ""}
+    </article>`;
+  };
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Geld-Radar</span></div>
+    <section class="radarhero">
+      <div class="radar big ${offen.length ? "" : "calm"}" aria-hidden="true"><i class="ring r1"></i><i class="ring r2"></i><i class="ring r3"></i><i class="sweep"></i>${blips}</div>
+      <div class="radarnum">${offen.length && r.potenzialCents ? `<b data-count="${Math.round(r.potenzialCents / 100)}">${Math.round(r.potenzialCents / 100)}</b><span>€ für dich gefunden</span>`
+        : offen.length ? `<b>${offen.length}</b><span>${offen.length === 1 ? "Fund" : "Funde"} für dich</span>` : `<b class="quiet">Alles ruhig</b>`}</div>
+      ${r.gespartCents ? `<p class="saved">Schon geholt: ${scrib(eur(r.gespartCents), "var(--p-mint)")}</p>` : ""}
+    </section>
+    ${offen.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor, schicken tust du sie selbst, mit deinem Namen.</p>${offen.map(card).join("")}`
+      : `<section class="card"><p class="muted">Gerade nichts gefunden. Lies einen aktuellen Kontoauszug ein oder gleich deine Bank ab, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen, Gebühren und Verträgen, bei denen Nachfragen lohnt.</p>
+        <div class="row small"><button class="srcchip primarychip" data-go="vertraege">Zu Verträgen und Konto</button></div></section>`}
+    ${done.length ? `<h2 class="plain">Schon geholt</h2>${done.map(card).join("")}` : ""}
+    <p class="muted small vnote">Lotse sieht sich die Buchungen nur an und vergisst sie gleich wieder. Gespeichert wird nur der Fund. Beträge sind aus deinen Buchungen gerechnet, nichts ist geschätzt.</p>`;
+  document.getElementById("back").onclick = () => go("vertraege");
+  $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
+  $app.querySelectorAll("[data-brief]").forEach((el) => el.onclick = () => { haptic(); radarBriefZeigen(r.funde.find((f) => f.id === el.dataset.brief)); });
+  $app.querySelectorAll("[data-geholt]").forEach((el) => el.onclick = async () => {
+    const f = r.funde.find((x) => x.id === el.dataset.geholt);
+    el.disabled = true;
+    try { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { el.disabled = false; return alert(err.message); }
+    el.closest(".fund")?.classList.add("vanish");
+    haptic("stark"); chime("fertig");
+    reward(f.betragCents ? `${eur(f.betragCents)} geholt.` : "Erledigt.", f.betragCents && f.proJahr ? "Jedes Jahr. Das bleibt bei dir." : "Gut gemacht.", {
+      undo: async () => { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "offen" } }); },
+      after: () => geldRadar(),
+    });
+  });
+  $app.querySelectorAll("[data-passt]").forEach((el) => el.onclick = async () => {
+    el.disabled = true;
+    try { await api(`/api/radar/${el.dataset.passt}`, { method: "PATCH", body: { status: "verworfen" } }); haptic(); el.closest(".fund")?.classList.add("vanish"); setTimeout(() => geldRadar(), 320); }
+    catch (err) { el.disabled = false; alert(err.message); }
+  });
+  countUp(); stagger();
+}
+async function radarBriefZeigen(f) {
+  if (!f) return geldRadar();
+  const r = await api(`/api/radar/${f.id}/brief`);
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Brief</span></div>
+    <h1>An ${esc(f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
+    <p class="lead small-lead">Ich habe ihn vorgeschrieben. Lies drüber, ändere, was du willst, und schick ihn selbst ab. Die Antwort lese ich mit, wenn sie in deinem Postfach landet.</p>
+    <section class="card"><input id="rbetreff" value="${esc(r.betreff)}" aria-label="Betreff"><textarea id="rtext" class="letter" rows="13">${esc(r.text)}</textarea></section>
+    ${f.art === "doppelt" && f.frist ? `<section class="card hint"><div class="label">Schneller geht's über die Bank</div><p class="muted">Eine Lastschrift kannst du bis ${esc(datum(f.frist))} in deiner Banking-App zurückgeben. Dann ist das Geld sofort wieder da, und der Brief erklärt dem Anbieter, warum.</p></section>` : ""}
+    <div class="decide sticky"><button class="primary" id="rcopy">Text kopieren</button>
+      <a class="btnlike" id="rmail" href="#">Als Mail öffnen</a></div>`;
+  document.getElementById("back").onclick = () => geldRadar();
+  const text = () => document.getElementById("rtext").value;
+  document.getElementById("rcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("rtext").select(); } };
+  const m = document.getElementById("rmail");
+  m.onclick = () => { m.href = `mailto:${r.an ? encodeURIComponent(r.an) : ""}?subject=${encodeURIComponent(document.getElementById("rbetreff").value)}&body=${encodeURIComponent(text())}`; };
 }

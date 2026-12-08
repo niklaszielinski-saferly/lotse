@@ -20,6 +20,7 @@ import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboa
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
+import { radarKonto, radarVertraege, radarBrief, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
@@ -513,6 +514,76 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ok: true };
     });
 
+    // ---------- Geld-Radar ----------
+    const saveFunde = async (c: pg.PoolClient, userId: string, funde: Fund[]) => {
+      let neu = 0;
+      for (const f of funde) {
+        const r = await c.query(
+          `INSERT INTO geld_funde (user_id, art, schluessel, titel, text, betrag_cents, pro_jahr, frist, anbieter, contract_id, detail)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (user_id, schluessel) DO NOTHING RETURNING id`,
+          [userId, f.art, f.schluessel, f.titel, f.text, f.betragCents, f.proJahr, f.frist, f.anbieter, f.vertragId ?? null, JSON.stringify(f.detail ?? {})]);
+        neu += r.rowCount ?? 0;
+      }
+      return neu;
+    };
+    const mapFund = (r: Record<string, any>) => ({
+      id: r.id, art: r.art, titel: r.titel, text: r.text, betragCents: r.betrag_cents === null ? null : Number(r.betrag_cents), proJahr: r.pro_jahr,
+      frist: r.frist ? isoDay(r.frist) : null, anbieter: r.anbieter, vertragId: r.contract_id, status: r.status,
+      gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art),
+    });
+
+    priv.get("/api/radar", async (req) => {
+      const today = heute();
+      const rows = await asUser(pool, req.userId!, async (c) => {
+        const vs = (await c.query(`${VERTRAG_SQL} WHERE k.status = 'aktiv'`)).rows.map(mapVertrag);
+        await saveFunde(c, req.userId!, radarVertraege(vs, today));
+        // Abgelaufene Rückgabefristen fallen raus, Erledigtes bleibt als Erfolg sichtbar
+        return (await c.query(`SELECT * FROM geld_funde WHERE status <> 'verworfen' AND (status = 'erledigt' OR frist IS NULL OR frist >= $1::date)
+                                ORDER BY status = 'offen' DESC, frist NULLS LAST, betrag_cents DESC NULLS LAST, created_at DESC`, [today])).rows;
+      });
+      const funde = rows.map(mapFund);
+      const offen = funde.filter((f) => f.status === "offen");
+      return {
+        funde,
+        potenzialCents: offen.reduce((s, f) => s + (f.betragCents ?? 0), 0),
+        gespartCents: funde.filter((f) => f.status === "erledigt").reduce((s, f) => s + (f.gespartCents ?? f.betragCents ?? 0), 0),
+        offen: offen.length,
+      };
+    });
+
+    priv.patch("/api/radar/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (!["offen", "erledigt", "verworfen"].includes(String(b.status))) throw new HttpError(400, "Unbekannter Status");
+      const gespart = b.gespartCents === undefined || b.gespartCents === null ? null : Number(b.gespartCents);
+      if (gespart !== null && (!Number.isInteger(gespart) || gespart < 0 || gespart > 100_000_000)) throw new HttpError(400, "Betrag passt nicht");
+      const row = await asUser(pool, req.userId!, async (c) => (await c.query(
+        `UPDATE geld_funde SET status = $2, gespart_cents = CASE WHEN $2 = 'erledigt' THEN COALESCE($3, betrag_cents) ELSE NULL END,
+                erledigt_at = CASE WHEN $2 = 'offen' THEN NULL ELSE now() END WHERE id = $1 RETURNING *`, [id, b.status, gespart])).rows[0]);
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      await logAction(req.userId!, null, "geldfund", { art: row.art, status: row.status }, "ok");
+      return mapFund(row);
+    });
+
+    priv.get("/api/radar/:id/brief", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const { f, v, me } = await asUser(pool, req.userId!, async (c) => {
+        const f = (await c.query("SELECT * FROM geld_funde WHERE id = $1", [id])).rows[0];
+        if (!f) return { f: null, v: null, me: null };
+        // Passenden Vertrag finden: direkt verknüpft oder über den Anbieternamen
+        const v = (f.contract_id ? (await c.query("SELECT customer_number, contact_email FROM contracts WHERE id = $1", [f.contract_id])).rows[0]
+          : f.anbieter ? (await c.query(`SELECT customer_number, contact_email FROM contracts WHERE status <> 'beendet' AND (lower(provider) = lower($1) OR lower(name) = lower($1)
+              OR lower($1) LIKE lower(split_part(coalesce(provider, name), ' ', 1)) || '%') ORDER BY created_at LIMIT 1`, [f.anbieter])).rows[0] : null) ?? null;
+        const me = (await c.query("SELECT display_name FROM users WHERE id = $1", [req.userId])).rows[0];
+        return { f, v, me };
+      });
+      if (!f) throw new HttpError(404, "Nicht gefunden");
+      const brief = radarBrief({ art: f.art, anbieter: f.anbieter, betragCents: f.betrag_cents === null ? null : Number(f.betrag_cents), detail: f.detail },
+        { absender: me?.display_name ?? null, kundennummer: v?.customer_number ?? null });
+      if (!brief) throw new HttpError(404, "Dafür gibt es keinen Brief");
+      return { ...brief, an: v?.contact_email ?? null };
+    });
+
     priv.get("/api/vertraege/:id/kuendigung", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const { row, me } = await asUser(pool, req.userId!, async (c) => ({
@@ -625,8 +696,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await asUser(pool, req.userId!, (c) => c.query("UPDATE bank_links SET last_sync_at = now(), last_error = NULL WHERE id = $1", [id]));
       const vorschlaege = findeWiederkehrende(buchungen, bekannt);
       const daten = buchungen.map((b) => b.datum).sort();
-      await logAction(req.userId!, null, "bank_abgeglichen", { buchungen: buchungen.length, vorschlaege: vorschlaege.length }, "ok");
-      return { buchungen: buchungen.length, von: daten[0] ?? null, bis: daten[daten.length - 1] ?? null, vorschlaege };
+      const funde = await asUser(pool, req.userId!, (c) => saveFunde(c, req.userId!, radarKonto(buchungen, heute())));
+      await logAction(req.userId!, null, "bank_abgeglichen", { buchungen: buchungen.length, vorschlaege: vorschlaege.length, funde }, "ok");
+      return { buchungen: buchungen.length, von: daten[0] ?? null, bis: daten[daten.length - 1] ?? null, vorschlaege, funde };
     });
 
     priv.delete("/api/bank/:id", async (req) => {
@@ -651,8 +723,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         (await c.query("SELECT name, provider FROM contracts WHERE status <> 'beendet'")).rows.flatMap((r) => [r.name, r.provider].filter(Boolean)));
       const vorschlaege = findeWiederkehrende(buchungen, bekannt);
       const daten = buchungen.map((b) => b.datum).sort();
-      await logAction(req.userId!, null, "konto_ausgewertet", { buchungen: buchungen.length, vorschlaege: vorschlaege.length }, "ok");
-      return { buchungen: buchungen.length, von: daten[0] ?? null, bis: daten[daten.length - 1] ?? null, vorschlaege };
+      const funde = await asUser(pool, req.userId!, (c) => saveFunde(c, req.userId!, radarKonto(buchungen, heute())));
+      await logAction(req.userId!, null, "konto_ausgewertet", { buchungen: buchungen.length, vorschlaege: vorschlaege.length, funde }, "ok");
+      return { buchungen: buchungen.length, von: daten[0] ?? null, bis: daten[daten.length - 1] ?? null, vorschlaege, funde };
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------

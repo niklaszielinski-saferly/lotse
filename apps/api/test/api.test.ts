@@ -13,6 +13,7 @@ import { PlaceholderProvider, parseSources, parseAskTurn, askPrompt, parseReadin
 import { takeAi, usageToday } from "../src/budget.js";
 import { readPending } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
+import { radarKonto, radarVertraege, radarBrief } from "../src/radar.js";
 
 /** Platzhalter, der sich für einzelne Tests wie die echte KI verhält. */
 class TestAi extends PlaceholderProvider {
@@ -1338,4 +1339,95 @@ test("Suche über alles: Briefe im Text, Verträge, Aufgaben, nur eigene", async
   // Der andere Nutzer findet nur seinen eigenen Brief
   const f = (await call("/api/suche?q=4711", fremd)).json().treffer;
   assert.deepEqual(f.map((t: { titel: string }) => t.titel), ["HUK fremd"]);
+});
+
+const RADAR_BUCHUNGEN = [
+  // Streaming: drei Monate 13,99, dann 17,99 (Preiserhöhung)
+  { datum: "2026-07-15", name: "FLIMMER STREAMING", zweck: "Abo", cents: -1399 },
+  { datum: "2026-08-15", name: "FLIMMER STREAMING", zweck: "Abo", cents: -1399 },
+  { datum: "2026-09-15", name: "FLIMMER STREAMING", zweck: "Abo", cents: -1399 },
+  { datum: "2026-10-15", name: "FLIMMER STREAMING", zweck: "Abo", cents: -1799 },
+  { datum: "2026-11-15", name: "FLIMMER STREAMING", zweck: "Abo", cents: -1799 },
+  // Fitness: im November doppelt
+  { datum: "2026-09-01", name: "FitBox GmbH", zweck: "Beitrag", cents: -2990 },
+  { datum: "2026-10-01", name: "FitBox GmbH", zweck: "Beitrag", cents: -2990 },
+  { datum: "2026-11-01", name: "FitBox GmbH", zweck: "Beitrag", cents: -2990 },
+  { datum: "2026-11-03", name: "FitBox GmbH", zweck: "Beitrag", cents: -2990 },
+  // Supermarkt: oft, gleicher Betrag kommt vor, ist aber kein Abo
+  ...Array.from({ length: 12 }, (_, i) => ({ datum: `2026-${String(7 + (i % 5)).padStart(2, "0")}-${String(2 + i).padStart(2, "0")}`, name: "REWE Markt", zweck: "Einkauf", cents: i % 3 ? -2345 : -1999 })),
+  // Kontogebühren und eine Mahngebühr
+  ...[7, 8, 9, 10, 11].map((m) => ({ datum: `2026-${String(m).padStart(2, "0")}-30`, name: "Sparkasse", zweck: "Entgelt für Kontoführung", cents: -690 })),
+  { datum: "2026-08-20", name: "Stadtwerke", zweck: "Mahngebühr Rechnung 123", cents: -500 },
+  // Gehalt
+  { datum: "2026-11-28", name: "Arbeitgeber", zweck: "Gehalt", cents: 300000 },
+];
+
+test("Geld-Radar: doppelt abgebucht, teurer geworden, Gebühren, nur echte Funde", () => {
+  const f = radarKonto(RADAR_BUCHUNGEN, "2026-12-08");
+  const by = (art: string) => f.filter((x) => x.art === art);
+  assert.equal(by("doppelt").length, 1);
+  assert.equal(by("doppelt")[0].betragCents, 2990);
+  assert.equal(by("doppelt")[0].frist, "2026-12-29"); // 8 Wochen nach dem 3.11.
+  assert.equal(by("preiserhoehung").length, 1);
+  assert.equal(by("preiserhoehung")[0].betragCents, 4800); // 4 € im Monat mehr
+  assert.match(by("preiserhoehung")[0].text, /17,99\s€ statt 13,99\s€/);
+  assert.equal(by("gebuehren")[0].betragCents, 3450);
+  assert.equal(by("mahngebuehr")[0].betragCents, 500);
+  assert.ok(!f.some((x) => /rewe/i.test(x.titel)), "Einkäufe sind keine Funde");
+  // Nach Ablauf der 8 Wochen wird keine Rückgabe mehr vorgeschlagen
+  assert.equal(radarKonto(RADAR_BUCHUNGEN, "2027-01-10").filter((x) => x.art === "doppelt").length, 0);
+  // Gleich bleibender Preis: kein Fund
+  assert.equal(radarKonto(RADAR_BUCHUNGEN.filter((b) => b.cents !== -1799), "2026-12-08").filter((x) => x.art === "preiserhoehung").length, 0);
+
+  const v = radarVertraege([
+    { id: "a", name: "Strom", provider: "Stadtwerke", category: "strom", status: "aktiv", startDate: "2022-01-01", amountCents: 8900, billing: "monat" },
+    { id: "b", name: "Handy", provider: "Funkfix", category: "mobilfunk", status: "aktiv", startDate: "2026-01-01", amountCents: 1999, billing: "monat" },
+    { id: "c", name: "Netflix", provider: null, category: "streaming", status: "aktiv", startDate: "2020-01-01", amountCents: 1399, billing: "monat" },
+  ], "2026-12-08");
+  assert.deepEqual(v.map((x) => x.vertragId), ["a"]);
+  assert.match(v[0].titel, /4 Jahre Strom bei Stadtwerke/);
+
+  const brief = radarBrief({ art: "doppelt", anbieter: "FitBox", betragCents: 2990, detail: { daten: ["2026-11-01", "2026-11-03"] } }, { absender: "Niklas", kundennummer: "F-1" })!;
+  assert.match(brief.text, /am 01\.11\.2026 und am 03\.11\.2026 haben Sie jeweils 29,90\s€/);
+  assert.match(brief.text, /Kundennummer: F-1/);
+  assert.ok(brief.text.trimEnd().endsWith("Niklas"));
+  assert.equal(radarBrief({ art: "gebuehren", anbieter: null, betragCents: 1 }, { absender: null, kundennummer: null }), null);
+});
+
+test("Geld-Radar: Funde aus dem Kontoauszug, einmal gemeldet, erledigt zählt als gespart, nur für mich", async () => {
+  const c = await register("radar@test.de");
+  const fremd = await register("radarfremd@test.de");
+  const call = (method: string, url: string, payload?: object, cookie = c) => app.inject({ method: method as "GET", url, headers: { ...H, cookie }, payload });
+  const csv = ["Buchungstag;Beguenstigter/Zahlungspflichtiger;Verwendungszweck;Betrag",
+    ...RADAR_BUCHUNGEN.map((b) => `${b.datum.slice(8, 10)}.${b.datum.slice(5, 7)}.${b.datum.slice(0, 4)};${b.name};${b.zweck};${(b.cents / 100).toFixed(2).replace(".", ",")}`)].join("\n");
+  const boundary = "----radar";
+  const up = () => app.inject({ method: "POST", url: "/api/konto/import", headers: { ...H, cookie: c, "content-type": `multipart/form-data; boundary=${boundary}` },
+    payload: Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="k.csv"\r\nContent-Type: text/csv\r\n\r\n`), Buffer.from(csv), Buffer.from(`\r\n--${boundary}--\r\n`)]) });
+  const r1 = (await up()).json();
+  assert.ok(r1.funde >= 3, JSON.stringify(r1));
+  assert.equal((await up()).json().funde, 0, "zweimal hochladen meldet nichts doppelt");
+  await call("POST", "/api/vertraege", { name: "Fitness", provider: "FitBox", category: "fitness", amountCents: 2990, customerNumber: "F-77", contactEmail: "service@fitbox.de" });
+
+  const radar = (await call("GET", "/api/radar")).json();
+  const arten = radar.funde.map((f: { art: string }) => f.art);
+  assert.ok(arten.includes("preiserhoehung") && arten.includes("gebuehren") && arten.includes("mahngebuehr"), arten.join());
+  assert.equal(radar.gespartCents, 0);
+  assert.ok(radar.potenzialCents >= 4800 + 3450 + 500);
+  assert.equal((await call("GET", "/api/radar", undefined, fremd)).json().funde.length, 0);
+
+  const preis = radar.funde.find((f: { art: string }) => f.art === "preiserhoehung");
+  const brief = (await call("GET", `/api/radar/${preis.id}/brief`)).json();
+  assert.match(brief.text, /bisherigen Preis/);
+  const gb = radar.funde.find((f: { art: string }) => f.art === "gebuehren");
+  assert.equal((await call("GET", `/api/radar/${gb.id}/brief`)).statusCode, 404);
+  assert.equal((await call("GET", `/api/radar/${preis.id}/brief`, undefined, fremd)).statusCode, 404);
+
+  assert.equal((await call("PATCH", `/api/radar/${preis.id}`, { status: "weg" })).statusCode, 400);
+  assert.equal((await call("PATCH", `/api/radar/${preis.id}`, { status: "erledigt" }, fremd)).statusCode, 404);
+  assert.equal((await call("PATCH", `/api/radar/${preis.id}`, { status: "erledigt", gespartCents: 3000 })).json().gespartCents, 3000);
+  assert.equal((await call("PATCH", `/api/radar/${gb.id}`, { status: "verworfen" })).statusCode, 200);
+  const r2 = (await call("GET", "/api/radar")).json();
+  assert.equal(r2.gespartCents, 3000);
+  assert.ok(!r2.funde.some((f: { id: string }) => f.id === gb.id), "Verworfenes verschwindet");
+  assert.equal(r2.potenzialCents, radar.potenzialCents - 4800 - 3450);
 });
