@@ -10,7 +10,7 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 
-export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage"] as const;
+export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "tresor", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage"] as const;
 const SECRET = /secret|hash|token|embedding|storage_key|_enc$|^keys$|^p256dh$|^auth$/;
 
 /** Minimaler ZIP-Schreiber (Deflate), reicht für einen Export. */
@@ -73,6 +73,16 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
       files.push({ name: `${name}.${EXT[d.mime_type] ?? "bin"}`, data });
     } catch { /* Datei fehlt oder ist beschädigt: Metadaten stehen trotzdem in daten.json */ }
   }
+  const tresor = await asUser(pool, userId, async (c) => (await c.query("SELECT titel, fuer, mime_type, storage_key FROM tresor WHERE storage_key IS NOT NULL ORDER BY created_at")).rows);
+  for (const t of tresor) {
+    try {
+      const data = decryptFile(fs.readFileSync(path.join(filesDir, t.storage_key)), userId);
+      let name = `tresor/${safeName(t.fuer ? `${t.titel} (${t.fuer})` : t.titel)}`;
+      for (let i = 2; used.has(name); i++) name = `tresor/${safeName(t.titel)} (${i})`;
+      used.add(name);
+      files.push({ name: `${name}.${EXT[t.mime_type] ?? "bin"}`, data });
+    } catch { /* Datei fehlt: Metadaten stehen in daten.json */ }
+  }
   const daten = { exportiertAm: now.toISOString(), konto: user, ...tables, begleitung, kuemmern };
   const liesmich = [
     "Dein Lotse-Export",
@@ -81,6 +91,7 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
     "",
     "daten.json  Alles, was Lotse über dich gespeichert hat, maschinenlesbar (JSON).",
     "dokumente/  Deine Briefe, Fotos und PDFs, entschlüsselt.",
+    "tresor/     Die Dateien aus deinem Dokumenten-Tresor, entschlüsselt.",
     "",
     "Nicht enthalten sind Geheimnisse: Passwort, 2FA-Schlüssel, Zugangsdaten zu Postfächern und Banken, Kalender- und Push-Schlüssel.",
   ].join("\n");

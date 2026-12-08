@@ -479,7 +479,7 @@ const FREIHEIT = [
   ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
 ];
 async function duMore() {
-  const [b, vt, rd] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), api("/api/radar").catch(() => null)]);
+  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), api("/api/radar").catch(() => null), api("/api/tresor").catch(() => null)]);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
@@ -488,6 +488,7 @@ async function duMore() {
       <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
       <span class="muted small">${vt?.summe.anzahl ? `${vt.summe.anzahl} ${vt.summe.anzahl === 1 ? "Vertrag" : "Verträge"}${vf ? ` · nächste Frist ${esc(fristText(vf))}` : ""}` : "Trag deine Verträge ein, ich behalte die Fristen im Blick."}</span><span class="chev" aria-hidden="true">›</span></button>
     ${rd ? radarTeaser(rd) : ""}
+    ${tr ? tresorTeaser(tr) : ""}
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Lotse sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
@@ -527,7 +528,7 @@ async function treeLoop(chat, state, thema, onTurn) {
 
 // ---------- Tabs ----------
 let me = null;
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -1528,6 +1529,85 @@ const FUND_ART = {
   anspruch: ["Könnte dir zustehen", "var(--mint)", "var(--i-mint)"],
 };
 const fundBetrag = (f) => f.art === "anspruch" ? "Prüfen lohnt" : f.betragCents ? (f.proJahr ? `${eur(f.betragCents)} im Jahr` : `${eur(f.betragCents)} zurück`) : "Preis prüfen";
+const TRESOR_ICON = `<svg class="tresoricon" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="8" width="36" height="32" rx="7" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="7" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M24 17v3M24 28v3M17 24h3M28 24h3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M12 40v3M36 40v3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+function tresorTeaser(tr) {
+  const n = tr.items.length, bald = tr.items.filter((i) => i.zustand === "bald" || i.zustand === "abgelaufen");
+  const text = bald.length ? `${bald[0].titel}${bald[0].fuer ? ` (${bald[0].fuer})` : ""} ${bald[0].zustand === "abgelaufen" ? "ist abgelaufen" : `läuft in ${bald[0].tage} Tagen ab`}`
+    : n ? `${n} ${n === 1 ? "Dokument" : "Dokumente"} sicher verwahrt` : "Ausweis, Pass, Führerschein: ich erinnere dich, bevor etwas abläuft.";
+  return `<button class="card radarteaser tresorteaser ${bald.length ? "hot" : ""}" data-go="tresor">${TRESOR_ICON}
+    <span class="grow"><span class="label">Dokumenten-Tresor</span><b>${esc(text)}</b>
+      ${tr.fehlt.length && !bald.length ? `<span class="muted small">Noch nicht drin: ${esc(tr.fehlt.map((f) => f.name).join(", "))}</span>` : ""}</span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+const TRESOR_ZUSTAND = { abgelaufen: ["Abgelaufen", "var(--rose)", "var(--i-rose)"], bald: ["Bald neu beantragen", "var(--lav)", "var(--i-lav)"], ok: ["Gültig", "var(--mint)", "var(--i-mint)"], ohne: ["Ohne Ablauf", "var(--tile-soft)", "var(--quiet)"] };
+const datumKurz = (s) => new Date(`${s}T00:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
+async function tresor() {
+  const tr = await api("/api/tresor");
+  const item = (t) => {
+    const [l, bg, fg] = TRESOR_ZUSTAND[t.zustand];
+    return `<button class="card tresoritem z-${t.zustand}" data-tresor="${esc(t.id)}">
+      <span class="row nowrap"><span class="fundtag" style="background:${bg};color:${fg}">${esc(l)}</span>${t.datei ? `<span class="muted small">📎 Datei</span>` : ""}</span>
+      <b>${esc(t.titel)}${t.fuer ? ` <span class="muted">· ${esc(t.fuer)}</span>` : ""}</b>
+      <span class="muted small">${t.ablauf ? `${t.zustand === "abgelaufen" ? "Abgelaufen am" : "Gültig bis"} ${esc(datumKurz(t.ablauf))}${t.zustand === "bald" ? `, noch ${t.tage} Tage` : ""}` : esc(t.artName)}</span>
+      ${t.zustand === "bald" || t.zustand === "abgelaufen" ? `<span class="small">${esc(t.tipp ?? "")}</span>` : ""}</button>`;
+  };
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+    <h1>Dein ${scrib("Tresor", "var(--p-lav)")}</h1>
+    <p class="lead small-lead">Die wichtigen Papiere an einem Ort. Ich erinnere dich so früh, dass ein Termin beim Amt noch drin ist.</p>
+    ${tr.items.map(item).join("")}
+    ${tr.fehlt.length ? `<h2 class="plain">Fehlt noch</h2><div class="chips">${tr.fehlt.map((f) => `<button class="chip" data-neu="${esc(f.art)}">+ ${esc(f.name)}</button>`).join("")}</div>` : ""}
+    <div class="row small" style="margin-top:16px"><button class="primary" data-neu="">Dokument hinzufügen</button></div>
+    <p class="muted small vnote">Dateien im Tresor liegen verschlüsselt auf dem Lotse-Server. Sie gehen nie an die KI und tauchen nicht im Eingang auf.</p>`;
+  document.getElementById("back").onclick = () => go("du");
+  $app.querySelectorAll("[data-neu]").forEach((el) => el.onclick = () => { haptic(); tresorForm(null, tr.arten, el.dataset.neu || "personalausweis"); });
+  $app.querySelectorAll("[data-tresor]").forEach((el) => el.onclick = () => { haptic(); tresorForm(tr.items.find((t) => t.id === el.dataset.tresor), tr.arten); });
+}
+function tresorForm(t, arten, art = "personalausweis") {
+  let cur = t?.art ?? art;
+  const val = (x) => x === null || x === undefined ? "" : esc(String(x));
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button>${t ? `<button class="ghost" id="del">Löschen</button>` : ""}</div>
+    <h1>${t ? esc(t.titel) : `Neu im ${scrib("Tresor", "var(--p-lav)")}`}</h1>
+    <form id="tf" class="vform">
+      <div class="chips">${arten.map((a) => `<button type="button" class="chip ${a.art === cur ? "on" : ""}" data-art="${esc(a.art)}">${esc(a.name)}</button>`).join("")}</div>
+      <label>Bezeichnung<input name="titel" maxlength="120" value="${val(t?.titel)}" placeholder="${esc(arten.find((a) => a.art === cur)?.name ?? "")}"></label>
+      <label>Für wen? <span class="muted small">(leer lassen, wenn es deins ist)</span><input name="fuer" maxlength="60" value="${val(t?.fuer)}" placeholder="z. B. Mia"></label>
+      <label>Gültig bis<input type="date" name="ablauf" value="${val(t?.ablauf)}"></label>
+      <label>Notiz<input name="notiz" maxlength="500" value="${val(t?.notiz)}" placeholder="z. B. liegt in der blauen Mappe"></label>
+      <label>Foto oder PDF<input type="file" name="datei" accept="image/*,application/pdf"></label>
+      ${t?.datei ? `<a class="srcchip" href="/api/tresor/${esc(t.id)}/datei" target="_blank" rel="noopener">Gespeicherte Datei ansehen</a>` : ""}
+      <div class="err" id="terr"></div>
+      <div class="decide sticky"><button class="primary">${t ? "Speichern" : "In den Tresor"}</button></div>
+    </form>`;
+  document.getElementById("back").onclick = () => tresor();
+  $app.querySelectorAll("[data-art]").forEach((b) => b.onclick = () => {
+    haptic(); cur = b.dataset.art;
+    $app.querySelectorAll("[data-art]").forEach((x) => x.classList.toggle("on", x === b));
+    $app.querySelector('[name="titel"]').placeholder = arten.find((a) => a.art === cur)?.name ?? "";
+  });
+  document.getElementById("del")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    if (b.dataset.sicher !== "1") { b.dataset.sicher = "1"; b.textContent = "Sicher?"; return; }
+    await api(`/api/tresor/${t.id}`, { method: "DELETE" }); haptic(); tresor();
+  });
+  const form = document.getElementById("tf");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    const body = { art: cur, titel: f.titel || null, fuer: f.fuer || null, ablauf: f.ablauf || null, notiz: f.notiz || null };
+    if (!body.titel) delete body.titel;
+    const btn = form.querySelector("button.primary"); btn.disabled = true;
+    try {
+      const saved = await api(t ? `/api/tresor/${t.id}` : "/api/tresor", { method: t ? "PATCH" : "POST", body });
+      const file = form.querySelector('[name="datei"]').files[0];
+      if (file) {
+        const fd = new FormData(); fd.append("file", file);
+        const res = await fetch(`/api/tresor/${saved.id}/datei`, { method: "POST", headers: { "x-lotse": "1" }, body: fd });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Die Datei hat nicht geklappt.");
+      }
+      haptic("leicht"); chime("fertig"); tresor();
+    } catch (err) { document.getElementById("terr").textContent = err.message; btn.disabled = false; }
+  };
+}
+
 function radarTeaser(rd) {
   const n = rd.offen;
   return `<button class="card radarteaser ${n ? "hot" : ""}" data-go="radar">${RADAR_MINI}

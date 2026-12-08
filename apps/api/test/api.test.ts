@@ -33,6 +33,7 @@ import { totpCode, decryptFile } from "../src/security.js";
 import { openBackup, restoreBackup } from "../src/backup.js";
 import { buildIcs } from "../src/ics.js";
 import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenlernen.js";
+import { zustand as tresorZustand, erinnerung as tresorErinnerung } from "../src/tresor.js";
 import { isAllowedEndpoint, morningMessage, morningRun, letterMessage, reminderRun, isQuietHour, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
 import { naechsteFrist, proMonat, kuendigungsText, type VertragDaten } from "../src/vertraege.js";
@@ -1590,4 +1591,59 @@ test("Einwilligung Gesundheit: ohne sie keine Gesundheitsfragen, Widerruf lösch
   // Andere sehen die Einwilligung nicht
   const other = await register("gesund2@test.de");
   assert.equal((await app.inject({ method: "GET", url: "/api/einwilligungen", headers: { cookie: other } })).json().gesundheit.aktiv, false);
+});
+
+test("Tresor: Ablauf und Erinnerung rechtzeitig vor dem Amtstermin", () => {
+  assert.deepEqual(tresorZustand("personalausweis", null, "2026-12-08"), { zustand: "ohne", tage: null });
+  assert.equal(tresorZustand("personalausweis", "2026-12-01", "2026-12-08").zustand, "abgelaufen");
+  assert.equal(tresorZustand("personalausweis", "2027-01-20", "2026-12-08").zustand, "bald");
+  assert.equal(tresorZustand("personalausweis", "2028-01-20", "2026-12-08").zustand, "ok");
+  const e = tresorErinnerung("personalausweis", "Personalausweis", null, "2027-06-30", "2026-12-08")!;
+  assert.equal(e.due, "2027-05-05"); // 8 Wochen vorher
+  assert.match(e.excerpt, /30\. Juni 2027.*Bürgeramt/);
+  assert.equal(tresorErinnerung("aufenthaltstitel", "Aufenthaltstitel", null, "2027-06-30", "2026-12-08")!.due, "2027-04-07"); // 12 Wochen
+  // Schon knapp: Erinnerung ab heute, nie in der Vergangenheit
+  assert.equal(tresorErinnerung("reisepass", "Reisepass", "Mia", "2026-12-20", "2026-12-08")!.due, "2026-12-08");
+  assert.match(tresorErinnerung("reisepass", "Reisepass", "Mia", "2026-12-01", "2026-12-08")!.title, /Reisepass \(Mia\) ist abgelaufen/);
+  assert.equal(tresorErinnerung("zeugnis", "Abizeugnis", null, "2030-01-01", "2026-12-08"), null);
+  assert.equal(tresorErinnerung("personalausweis", "Perso", null, "2020-01-01", "2026-12-08"), null);
+});
+
+test("Tresor: anlegen, Datei nur für mich, Erinnerung folgt dem Datum, Löschen räumt auf, im Export", async () => {
+  const c = await register("tresor@test.de");
+  const req = (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  const leer = (await req("GET", "/api/tresor")).json();
+  assert.deepEqual(leer.fehlt.map((f: { art: string }) => f.art), ["personalausweis", "gesundheitskarte"]);
+  assert.equal((await req("POST", "/api/tresor", { art: "pass" })).statusCode, 400);
+  assert.equal((await req("POST", "/api/tresor", { art: "personalausweis", ablauf: "2027-13-01" })).statusCode, 400);
+  const soon = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  const r = await req("POST", "/api/tresor", { art: "personalausweis", ablauf: soon });
+  assert.equal(r.statusCode, 201);
+  const item = r.json();
+  assert.equal(item.titel, "Personalausweis");
+  assert.equal(item.zustand, "bald");
+  const ob = async () => (await pool.query("SELECT o.title, o.status, o.due_at FROM obligations o JOIN tresor t ON t.obligation_id = o.id WHERE t.id = $1", [item.id])).rows[0];
+  assert.match((await ob()).title, /Personalausweis läuft ab/);
+  assert.equal((await ob()).status, "offen");
+  // Neues Datum: dieselbe Erinnerung wandert mit
+  await req("PATCH", `/api/tresor/${item.id}`, { ablauf: "2036-05-01" });
+  assert.equal(new Date((await ob()).due_at).toISOString().slice(0, 10), "2036-03-06");
+  // Datei: verschlüsselt, nicht im Eingang
+  const form = "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"perso.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--x--\r\n";
+  const up = await app.inject({ method: "POST", url: `/api/tresor/${item.id}/datei`, headers: { "x-lotse": "1", cookie: c, "content-type": "multipart/form-data; boundary=x" }, payload: form });
+  assert.equal(up.statusCode, 200);
+  assert.equal((await req("GET", `/api/tresor/${item.id}/datei`)).body, "PNGDATA");
+  assert.equal((await req("GET", "/api/documents")).json().length, 0);
+  // Andere sehen nichts
+  const other = await register("tresor2@test.de");
+  assert.equal((await app.inject({ method: "GET", url: `/api/tresor/${item.id}/datei`, headers: { cookie: other } })).statusCode, 404);
+  assert.equal((await app.inject({ method: "GET", url: "/api/tresor", headers: { cookie: other } })).json().items.length, 0);
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/tresor/${item.id}`, headers: { ...H, cookie: other } })).statusCode, 404);
+  // Export enthält die Datei
+  const ex = await app.inject({ method: "POST", url: "/api/me/export", headers: { ...H, cookie: c }, payload: { password: "sehr-geheimes-pw" } });
+  assert.ok(ex.rawPayload.includes(Buffer.from("tresor/Personalausweis.png")));
+  // Löschen: Erinnerung verworfen
+  assert.equal((await req("DELETE", `/api/tresor/${item.id}`)).statusCode, 200);
+  const rest = (await pool.query("SELECT status FROM obligations o JOIN users u ON u.id = o.user_id WHERE u.email = 'tresor@test.de'")).rows;
+  assert.deepEqual(rest.map((x) => x.status), ["verworfen"]);
 });
