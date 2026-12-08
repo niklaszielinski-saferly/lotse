@@ -14,6 +14,7 @@ import { takeAi, usageToday } from "../src/budget.js";
 import { readPending } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche } from "../src/radar.js";
+import { briefPdf, umbrechen } from "../src/pdf.js";
 
 /** Platzhalter, der sich für einzelne Tests wie die echte KI verhält. */
 class TestAi extends PlaceholderProvider {
@@ -1521,4 +1522,34 @@ test("Anspruchs-Check: Hinweise passend zur Lage, nur offizielle Links, im Geld-
   assert.equal(r.potenzialCents, 0);
   const again = (await app.inject({ method: "GET", url: "/api/radar", headers: { ...H, cookie: c } })).json();
   assert.equal(again.funde.length, 2, "nicht doppelt");
+});
+
+test("Kündigung als PDF: gültiges PDF mit Umlauten, Adresse wird gemerkt, Bestätigung wird nachgehalten", async () => {
+  assert.deepEqual(umbrechen("eins zwei drei", 40), ["eins", "zwei", "drei"]);
+  assert.deepEqual(umbrechen("a\n\nb", 400), ["a", "", "b"]);
+  const p = briefPdf({ absender: ["Niklas Z.", "Weg 1", "50667 Köln"], empfaenger: ["Fit (GmbH)"], ortDatum: "Köln, 08.12.2026", betreff: "Kündigung", text: "Grüße für 29,90 € (Test) \\ ok\n".repeat(80) });
+  const s = p.toString("latin1");
+  assert.ok(s.startsWith("%PDF-1.4") && s.trimEnd().endsWith("%%EOF"));
+  assert.match(s, /\/Count [2-9] /, "langer Text bricht auf mehrere Seiten um");
+  assert.ok(s.includes("Gr\xfc\xdfe f\xfcr 29,90 \x80 \\(Test\\) \\\\ ok"), "Umlaute, Euro und Klammern richtig kodiert");
+  // xref-Offsets stimmen
+  const xref = Number(s.match(/startxref\n(\d+)/)![1]);
+  assert.equal(s.slice(xref, xref + 4), "xref");
+  for (const m of s.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)) assert.match(s.slice(Number(m[1]), Number(m[1]) + 12), /^\d+ 0 obj/);
+
+  const c = await register("pdf@test.de");
+  const fremd = await register("pdffremd@test.de");
+  const call = (method: string, url: string, payload?: object, cookie = c) => app.inject({ method: method as "GET", url, headers: { ...H, cookie }, payload });
+  const v = (await call("POST", "/api/vertraege", { name: "Fitness", provider: "FitBox", amountCents: 2990 })).json();
+  const body = { betreff: "Kündigung Fitness", text: "Hiermit kündige ich.", adresse: "Weg 1, 50667 Köln", an: "FitBox GmbH, Hauptstr. 2, 10115 Berlin" };
+  assert.equal((await call("POST", `/api/vertraege/${v.id}/kuendigung.pdf`, body, fremd)).statusCode, 404);
+  const r = await call("POST", `/api/vertraege/${v.id}/kuendigung.pdf`, body);
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.headers["content-type"], "application/pdf");
+  assert.ok(r.rawPayload.toString("latin1").includes("(K\xf6ln, "), "Ort aus der Adresse");
+  assert.equal((await call("GET", "/api/me")).json().preferences.adresse, "Weg 1, 50667 Köln");
+
+  await call("POST", `/api/vertraege/${v.id}/gekuendigt`);
+  const offen = (await call("GET", "/api/obligations?status=offen")).json();
+  assert.ok((offen.items ?? offen).some((o: { title: string; kind: string }) => o.title === "Kündigungsbestätigung von FitBox da?" && o.kind === "antwort"));
 });
