@@ -93,8 +93,10 @@ export class StripeZahlung implements Zahlung {
   ) {}
 
   static fromEnv(env = process.env): StripeZahlung | null {
-    const key = env.STRIPE_SECRET_KEY?.trim();
-    const wh = env.STRIPE_WEBHOOK_SECRET?.trim();
+    // Nicht ersetzte Platzhalter wie "${STRIPE_SECRET_KEY:-}" (manche podman-compose-Versionen) gelten als leer
+    const wert = (v: string | undefined) => { const t = v?.trim(); return t && !t.startsWith("${") ? t : undefined; };
+    const key = wert(env.STRIPE_SECRET_KEY);
+    const wh = wert(env.STRIPE_WEBHOOK_SECRET);
     if (!key || !wh) return null;
     return new StripeZahlung(key, wh, { steuer: env.STRIPE_TAX !== "0" });
   }
