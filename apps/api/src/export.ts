@@ -10,8 +10,8 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 
-export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "action_log", "ai_usage"] as const;
-const SECRET = /secret|hash|token|embedding|storage_key|^keys$|^p256dh$|^auth$/;
+export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage"] as const;
+const SECRET = /secret|hash|token|embedding|storage_key|_enc$|^keys$|^p256dh$|^auth$/;
 
 /** Minimaler ZIP-Schreiber (Deflate), reicht für einen Export. */
 export function zip(entries: { name: string; data: Buffer }[], now = new Date()): Buffer {
@@ -76,7 +76,7 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
     "daten.json  Alles, was Lotse über dich gespeichert hat, maschinenlesbar (JSON).",
     "dokumente/  Deine Briefe, Fotos und PDFs, entschlüsselt.",
     "",
-    "Nicht enthalten sind Geheimnisse: Passwort, 2FA-Schlüssel, Zugangsdaten zu Postfächern, Kalender- und Push-Schlüssel.",
+    "Nicht enthalten sind Geheimnisse: Passwort, 2FA-Schlüssel, Zugangsdaten zu Postfächern und Banken, Kalender- und Push-Schlüssel.",
   ].join("\n");
   return zip([{ name: "LIESMICH.txt", data: Buffer.from(liesmich) }, { name: "daten.json", data: Buffer.from(JSON.stringify(daten, null, 2)) }, ...files], now);
 }

@@ -502,6 +502,9 @@ async function start() {
   const h = location.hash.slice(1);
   if (h === "sprechen") { pendingVoice = true; location.hash = "gespraech"; }
   if (h === "fokus") { location.hash = "jetzt"; setTimeout(() => fokus(), 300); }
+  // Rückkehr vom Bank-Login: #vertraege?bank=ok
+  const bankBack = h.match(/^vertraege\?bank=(\w+)/);
+  if (bankBack) { pendingBank = bankBack[1]; history.replaceState(null, "", "#vertraege"); }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(location.hash.slice(1) || "jetzt");
 }
@@ -1094,6 +1097,7 @@ async function protokoll() {
 start();
 
 // ---------- Verträge & Fixkosten ----------
+let pendingBank = null;
 const KAT_TONE = { mobilfunk: TONE.blau, internet: TONE.blau, software: TONE.blau, strom: TONE.mint, gas: TONE.mint, versicherung: TONE.lila, kredit: TONE.lila, miete: TONE.lila, streaming: TONE.rose, fitness: TONE.rose, zeitung: TONE.rose };
 const katColor = (k) => KAT_TONE[k] ?? ["var(--tile-soft)", "var(--quiet)"];
 const eur = (cents, opts = {}) => (cents / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0, ...opts });
@@ -1102,7 +1106,7 @@ const fristText = (f) => f.tage === 0 ? "heute" : f.tage === 1 ? "morgen" : `in 
 const BILLING = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
 
 async function vertraege() {
-  const r = await api("/api/vertraege");
+  const [r, bk] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] }))]);
   const aktiv = r.vertraege.filter((v) => v.status === "aktiv");
   const rest = r.vertraege.filter((v) => v.status !== "aktiv");
   const nf = r.naechsteFrist;
@@ -1134,11 +1138,30 @@ async function vertraege() {
       <span>bis ${esc(datum(nf.kuendigenBis))}, ${esc(fristText(nf))}. Danach läuft er bis ${esc(datum(nf.laufzeitEnde))}.</span></button>` : ""}
     <div class="row spread"><h2 class="plain">Laufende Verträge</h2><button class="srcchip" id="vneu">+ Hinzufügen</button></div>
     ${aktiv.map(card).join("") || `<button class="snap" id="vneu2"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Ersten Vertrag eintragen</b><span class="muted small">Handy, Strom, Fitness, Streaming …</span></span></button>`}
+    ${bk.links.map((l) => `<section class="card banklink"><div class="row nowrap"><span class="initial bankicon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span>
+        <div class="grow"><div class="post-from">${esc(l.bank)}</div><div class="muted small">${esc(l.konten.map((k) => k.iban ?? k.name).filter(Boolean).join(", ") || "verbunden")}${l.abgelaufen ? " · Freigabe abgelaufen" : l.lastSyncAt ? ` · zuletzt ${esc(new Date(l.lastSyncAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" }))}` : ""}</div></div></div>
+        <div class="row small">${l.abgelaufen ? `<button class="srcchip" data-bankneu>Neu verbinden</button>` : `<button class="srcchip primarychip" data-sync="${esc(l.id)}">Abos abgleichen</button>`}<button class="srcchip" data-trenn="${esc(l.id)}">Trennen</button></div></section>`).join("")}
+    ${bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Lotse liest nur, überweisen kann es nichts.</span></span></button>` : ""}
     <button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>
     ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
     <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
   $app.querySelectorAll("#vneu, #vneu2").forEach((b) => b.onclick = () => vertragForm(null, r.kategorien));
   document.getElementById("konto").onclick = () => kontoImport(r.kategorien);
+  $app.querySelectorAll("[data-bankneu]").forEach((b) => b.onclick = () => bankWahl());
+  $app.querySelectorAll("[data-sync]").forEach((b) => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Ich gleiche ab …";
+    try { vorschlaegeZeigen(await api(`/api/bank/${b.dataset.sync}/abgleich`, { method: "POST" }), r.kategorien, "Bankabgleich"); }
+    catch (err) { b.disabled = false; b.textContent = "Abos abgleichen"; alert(err.message); }
+  });
+  $app.querySelectorAll("[data-trenn]").forEach((b) => b.onclick = async () => {
+    if (!confirm("Bank trennen? Lotse kann dann keine Buchungen mehr abholen. Deine Verträge bleiben.")) return;
+    await api(`/api/bank/${b.dataset.trenn}`, { method: "DELETE" }); haptic(); vertraege();
+  });
+  if (pendingBank) {
+    const st = pendingBank; pendingBank = null;
+    if (st === "ok") { const l = bk.links.at(-1); reward("Bank verbunden.", "Ich schaue gleich nach Abos und Fixkosten.", { after: async () => { if (l) vorschlaegeZeigen(await api(`/api/bank/${l.id}/abgleich`, { method: "POST" }).catch((e) => { alert(e.message); return null; }), r.kategorien, "Bankabgleich"); } }); }
+    else alert(st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
+  }
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
   $app.querySelectorAll("[data-kuend]").forEach((b) => b.onclick = () => kuendigen(r.vertraege.find((v) => v.id === b.dataset.kuend)));
   $app.querySelectorAll("[data-bell]").forEach((b) => b.onclick = async () => {
@@ -1251,31 +1274,7 @@ function kontoImport(kategorien) {
       $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div><section class="card"><h3>Das konnte ich nicht lesen.</h3><p class="muted">${esc(err.message)}</p></section>`;
       document.getElementById("back").onclick = () => go("vertraege"); return;
     }
-    const neu = r.vorschlaege.filter((v) => !v.bekannt);
-    const sumMonat = neu.reduce((s, v) => s + Math.round(v.amountCents / { monat: 1, quartal: 3, halbjahr: 6, jahr: 12 }[v.billing]), 0);
-    haptic("stark"); chime("fertig");
-    $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Kontoauszug</span></div>
-      <h1>${r.vorschlaege.length ? `${scrib(String(r.vorschlaege.length), "var(--p-mint)")} ${r.vorschlaege.length === 1 ? "Abo gefunden" : "Abos und Fixkosten gefunden"}` : "Nichts Regelmäßiges gefunden"}</h1>
-      <p class="lead small-lead">${r.buchungen} Buchungen${r.von ? ` vom ${esc(datum(r.von))} bis ${esc(datum(r.bis))}` : ""}. ${neu.length ? `Zusammen ${esc(eur(sumMonat))} im Monat, die du noch nicht eingetragen hast.` : r.vorschlaege.length ? "Kennst du alle schon." : "Nimm am besten die letzten drei Monate oder mehr."}</p>
-      <div class="list sugglist">${r.vorschlaege.map((v, i) => { const [bg, fg] = katColor(v.category); return `<label class="card sugg ${v.bekannt ? "known" : ""}"><input type="checkbox" data-i="${i}" ${v.bekannt ? "" : "checked"}>
-        <span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(v.name.charAt(0).toUpperCase())}</span>
-        <span class="grow"><b>${esc(v.name)}</b><span class="muted small">${esc(kategorien[v.category] ?? "Sonstiges")} · ${v.anzahl}× abgebucht${v.bekannt ? " · schon eingetragen" : ""}</span></span>
-        <span class="vprice"><b>${esc(eur(v.amountCents))}</b><span>${esc(BILLING[v.billing])}</span></span></label>`; }).join("")}</div>
-      <p class="muted small">Der Auszug selbst ist schon wieder weg. Gespeichert wird nur, was du übernimmst. Laufzeit und Frist trägst du danach beim Vertrag ein.</p>
-      ${r.vorschlaege.length ? `<div class="decide sticky"><button class="primary" id="take">Übernehmen</button></div>` : ""}`;
-    document.getElementById("back").onclick = () => go("vertraege");
-    const take = document.getElementById("take");
-    const label = () => { const n = $app.querySelectorAll("[data-i]:checked").length; take.textContent = n ? `${n} übernehmen` : "Nichts ausgewählt"; take.disabled = !n; };
-    if (take) {
-      $app.querySelectorAll("[data-i]").forEach((c) => c.onchange = () => { haptic(); label(); }); label();
-      take.onclick = async () => {
-        take.disabled = true;
-        const chosen = [...$app.querySelectorAll("[data-i]:checked")].map((c) => r.vorschlaege[Number(c.dataset.i)]);
-        for (const v of chosen) await api("/api/vertraege", { method: "POST", body: { name: v.name, provider: v.provider, category: v.category, amountCents: v.amountCents, billing: v.billing, source: "konto" } });
-        const m = chosen.reduce((s, v) => s + Math.round(v.amountCents / { monat: 1, quartal: 3, halbjahr: 6, jahr: 12 }[v.billing]), 0);
-        reward(chosen.length === 1 ? "Eingetragen." : `${chosen.length} eingetragen.`, `${eur(m)} im Monat sind jetzt im Blick.`, { after: () => go("vertraege") });
-      };
-    }
+    vorschlaegeZeigen(r, kategorien, "Kontoauszug");
   };
   pick.click();
 }
@@ -1315,4 +1314,61 @@ function wireDaten() {
     } catch (err) { document.getElementById("datenerr").textContent = err.message; }
     go_.disabled = false;
   };
+}
+
+/** Gefundene Abos zum Abhaken (aus Kontoauszug oder Bankabgleich). */
+function vorschlaegeZeigen(r, kategorien, titel) {
+  if (!r) return go("vertraege");
+  const neu = r.vorschlaege.filter((v) => !v.bekannt);
+  const sumMonat = neu.reduce((s, v) => s + Math.round(v.amountCents / { monat: 1, quartal: 3, halbjahr: 6, jahr: 12 }[v.billing]), 0);
+  haptic("stark"); chime("fertig");
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">${esc(titel)}</span></div>
+    <h1>${r.vorschlaege.length ? `${scrib(String(r.vorschlaege.length), "var(--p-mint)")} ${r.vorschlaege.length === 1 ? "Abo gefunden" : "Abos und Fixkosten gefunden"}` : "Nichts Regelmäßiges gefunden"}</h1>
+    <p class="lead small-lead">${r.buchungen} Buchungen${r.von ? ` vom ${esc(datum(r.von))} bis ${esc(datum(r.bis))}` : ""}. ${neu.length ? `Zusammen ${esc(eur(sumMonat))} im Monat, die du noch nicht eingetragen hast.` : r.vorschlaege.length ? "Kennst du alle schon." : "Nimm am besten die letzten drei Monate oder mehr."}</p>
+    <div class="list sugglist">${r.vorschlaege.map((v, i) => { const [bg, fg] = katColor(v.category); return `<label class="card sugg ${v.bekannt ? "known" : ""}"><input type="checkbox" data-i="${i}" ${v.bekannt ? "" : "checked"}>
+      <span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(v.name.charAt(0).toUpperCase())}</span>
+      <span class="grow"><b>${esc(v.name)}</b><span class="muted small">${esc(kategorien[v.category] ?? "Sonstiges")} · ${v.anzahl}× abgebucht${v.bekannt ? " · schon eingetragen" : ""}</span></span>
+      <span class="vprice"><b>${esc(eur(v.amountCents))}</b><span>${esc(BILLING[v.billing])}</span></span></label>`; }).join("")}</div>
+    <p class="muted small">Die Buchungen selbst sind schon wieder vergessen. Gespeichert wird nur, was du übernimmst. Laufzeit und Frist trägst du danach beim Vertrag ein.</p>
+    ${r.vorschlaege.length ? `<div class="decide sticky"><button class="primary" id="take">Übernehmen</button></div>` : ""}`;
+  document.getElementById("back").onclick = () => go("vertraege");
+  const take = document.getElementById("take");
+  const label = () => { const n = $app.querySelectorAll("[data-i]:checked").length; take.textContent = n ? `${n} übernehmen` : "Nichts ausgewählt"; take.disabled = !n; };
+  if (take) {
+    $app.querySelectorAll("[data-i]").forEach((c) => c.onchange = () => { haptic(); label(); }); label();
+    take.onclick = async () => {
+      take.disabled = true;
+      const chosen = [...$app.querySelectorAll("[data-i]:checked")].map((c) => r.vorschlaege[Number(c.dataset.i)]);
+      for (const v of chosen) await api("/api/vertraege", { method: "POST", body: { name: v.name, provider: v.provider, category: v.category, amountCents: v.amountCents, billing: v.billing, source: "konto" } });
+      const m = chosen.reduce((s, v) => s + Math.round(v.amountCents / { monat: 1, quartal: 3, halbjahr: 6, jahr: 12 }[v.billing]), 0);
+      reward(chosen.length === 1 ? "Eingetragen." : `${chosen.length} eingetragen.`, `${eur(m)} im Monat sind jetzt im Blick.`, { after: () => go("vertraege") });
+    };
+  }
+}
+
+/** Bank auswählen, dann weiter zum Login bei der Bank. */
+async function bankWahl() {
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Bank verbinden</span></div>
+    <h1>Welche ${scrib("Bank", "var(--p-blue)")}?</h1>
+    <p class="lead small-lead">Du meldest dich gleich direkt bei deiner Bank an. Lotse sieht nur deine Umsätze, nie dein Passwort, und kann nichts überweisen. Die Freigabe gilt 180 Tage.</p>
+    <input id="bsuche" type="search" placeholder="Bank suchen, z. B. Sparkasse Köln" autocomplete="off">
+    <div id="blist" class="banklist"><p class="muted">Lade Banken …</p></div>`;
+  document.getElementById("back").onclick = () => go("vertraege");
+  let banken = [];
+  try { banken = (await api("/api/bank/banken?land=DE")).banken; } catch (err) { document.getElementById("blist").innerHTML = `<p class="err">${esc(err.message)}</p>`; return; }
+  const TOP = ["Sparkasse", "Volksbank", "DKB", "ING", "Deutsche Bank", "Commerzbank", "Postbank", "comdirect", "N26", "Revolut", "Trade Republic"];
+  const list = document.getElementById("blist");
+  const render = (q) => {
+    const t = q.trim().toLowerCase();
+    const hits = (t ? banken.filter((b) => b.name.toLowerCase().includes(t)) : banken.filter((b) => TOP.some((x) => b.name.toLowerCase().startsWith(x.toLowerCase())))).slice(0, 40);
+    list.innerHTML = hits.map((b) => `<button class="bankrow" data-bank="${esc(b.name)}" data-land="${esc(b.country || "DE")}"><span class="initial">${esc(b.name.charAt(0))}</span><span>${esc(b.name)}${b.country && b.country !== "DE" ? ` <small class="muted">${esc(b.country)}</small>` : ""}</span><span class="chev">›</span></button>`).join("")
+      || `<p class="muted">Keine Bank gefunden. Versuch einen kürzeren Namen.</p>`;
+    list.querySelectorAll("[data-bank]").forEach((el) => el.onclick = async () => {
+      haptic(); el.disabled = true;
+      try { const { url } = await api("/api/bank/verbinden", { method: "POST", body: { bank: el.dataset.bank, land: el.dataset.land || "DE" } }); location.href = url; }
+      catch (err) { el.disabled = false; alert(err.message); }
+    });
+  };
+  render("");
+  document.getElementById("bsuche").oninput = (e) => render(e.target.value);
 }

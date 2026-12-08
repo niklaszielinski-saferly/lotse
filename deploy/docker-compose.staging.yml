@@ -32,6 +32,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       FILES_KEY: ${FILES_KEY:?setzen}
       INVITE_CODE: ${INVITE_CODE:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ENABLEBANKING_APP_ID: ${ENABLEBANKING_APP_ID:-}
+      ENABLEBANKING_KEY_B64: ${ENABLEBANKING_KEY_B64:-}
     volumes:
       - lotse_files:/data/files
     ports:

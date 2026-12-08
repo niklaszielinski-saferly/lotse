@@ -685,3 +685,15 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .datenform p { margin: 0; font-size: 15px; color: var(--quiet); }
 .datenform.danger { border-top-color: var(--p-rose); }
 .datenform.danger button.primary { background: var(--i-rose); border-color: var(--i-rose); color: var(--bg); }
+/* Bank */
+.banklink { padding: 16px 18px; }
+.bankicon { background: var(--blue); color: var(--i-blue); }
+.bankicon svg, .banksnap .snap-i svg, .kontosnap .snap-i svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.srcchip.primarychip { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }
+.banksnap { margin-top: 14px; background: linear-gradient(135deg, var(--blue), var(--lav)); border-style: solid; border-color: transparent; }
+.kontosnap { background: var(--card); border-color: var(--line); }
+.banklist { display: grid; gap: 6px; margin-top: 12px; }
+.bankrow { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); font-weight: 500; }
+.bankrow .initial { background: var(--blue); color: var(--i-blue); }
+.bankrow .chev { margin-left: auto; color: var(--quiet); font-size: 22px; }
+#bsuche { border-radius: 999px; padding-left: 20px; }
