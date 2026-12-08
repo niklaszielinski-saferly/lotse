@@ -1444,6 +1444,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return { obligations, documents, history, known, actors, areas, me };
       });
       const now = new Date();
+      // Geteiltes Gedächtnis: nur Vorhaben, bei denen diese Person mitmacht, und nur was im Vorhaben selbst steht
+      const vh = (await pool.query(
+        `SELECT v.id, v.titel, v.typ, v.start_am, v.ende_am, (SELECT count(*)::int FROM vorhaben_teilnehmer x WHERE x.vorhaben_id = v.id) AS leute
+           FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
+          WHERE v.archiviert_at IS NULL ORDER BY v.start_am NULLS LAST LIMIT 5`, [req.userId])).rows;
+      const schritte = vh.length ? (await pool.query(
+        `SELECT vorhaben_id, titel, faellig, zustaendig FROM vorhaben_schritte WHERE vorhaben_id = ANY($1) AND erledigt_at IS NULL ORDER BY faellig NULLS LAST, sort LIMIT 60`,
+        [vh.map((v) => v.id)])).rows : [];
+      const tag = (d: Date | null) => (d ? isoDay(new Date(d)) : null);
+      const chatVorhaben = vh.map((v) => ({
+        titel: v.titel, art: VORHABEN_TYPEN[v.typ as VorhabenTyp] ?? v.typ, leute: v.leute,
+        zeitraum: v.start_am ? `${tag(v.start_am)}${v.ende_am ? ` bis ${tag(v.ende_am)}` : ""}` : null,
+        schritte: schritte.filter((x) => x.vorhaben_id === v.id).slice(0, 12).map((x) => ({
+          titel: x.titel, faellig: tag(x.faellig), bei: (x.zustaendig === req.userId ? "dir" : x.zustaendig ? "jemand anderem" : "offen") as "dir" | "jemand anderem" | "offen" })),
+      }));
       const chatCtx = {
         displayName: ctx.me.display_name,
         anrede: (ctx.me.preferences?.anrede === "sie" ? "sie" : "du") as "du" | "sie",
@@ -1457,6 +1472,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         known: ctx.known.map((k) => ({ topic: k.topic, answer: k.answer, private: !!k.private })),
         actors: ctx.actors.map((a) => ({ name: a.name, kind: a.kind, area: a.area })),
         areas: ctx.areas,
+        vorhaben: chatVorhaben,
         history: ctx.history,
         message,
       };

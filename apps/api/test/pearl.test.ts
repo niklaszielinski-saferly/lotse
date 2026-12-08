@@ -1,0 +1,119 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { ClaudeProvider, createAiProvider, messagesBody, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
+import { MockTransport } from "../src/ki-mock.js";
+import { pruefeAntwort } from "../src/pearl.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ID_F = "11111111-1111-4111-8111-111111111111";
+const ID_D = "22222222-2222-4222-8222-222222222222";
+
+const ctx = (over: Partial<ChatContext> = {}): ChatContext => ({
+  displayName: "Mara", anrede: "du", today: "Dienstag, 8. Dezember 2026",
+  obligations: [{ id: ID_F, title: "Nebenkosten nachzahlen", due_at: "2027-01-15", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 12345 }],
+  documents: [{ id: ID_D, title: "Nebenkostenabrechnung 2025", summary: "Nachzahlung 123,45 Euro.", received_at: "2026-12-03" }],
+  known: [{ topic: "Wohnen", answer: "Mietwohnung in Leipzig", private: false }, { topic: "Gesundheit", answer: "Migräne", private: true }],
+  vorhaben: [{ titel: "Umzug nach Leipzig", art: "Umzug", zeitraum: "2027-03-01", leute: 2, schritte: [{ titel: "Umzugswagen buchen", faellig: "2027-02-01", bei: "jemand anderem" }] }],
+  history: [], message: "Was steht an?", ...over,
+});
+
+const brief: ReadInput = { today: "2026-12-08", displayName: "Mara", title: "scan_0042", from: null, receivedAt: "2026-12-03",
+  file: { mime: "application/pdf", data: Buffer.from("%PDF-1.4 test") }, text: null, areas: ["Wohnen"], actors: [] };
+
+test("Nur Bedrock in der EU: ohne Zugang, außerhalb der EU oder mit Anthropic-Schlüssel läuft keine KI", () => {
+  const still = () => {};
+  assert.equal(createAiProvider({}, still).name, "platzhalter");
+  assert.equal(createAiProvider({ ANTHROPIC_API_KEY: "sk-ant-x", KI_ANBIETER: "anthropic" }, still).name, "platzhalter");
+  const p = createAiProvider({ AWS_ACCESS_KEY_ID: "AKIA", AWS_SECRET_ACCESS_KEY: "geheim" }, still);
+  assert.equal(p.name, "claude");
+  assert.equal((p as ClaudeProvider).transport.ort, "bedrock eu-central-1");
+  assert.equal((p as ClaudeProvider).transport.modell, "eu.anthropic.claude-sonnet-5-5");
+  assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t" }, still).name, "claude");
+  // Region oder Profil außerhalb der EU: aus
+  assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t", AWS_REGION: "us-east-1" }, still).name, "platzhalter");
+  assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t", BEDROCK_MODEL: "global.anthropic.claude-sonnet-5-5" }, still).name, "platzhalter");
+  assert.equal(euKonfig("eu-west-1", "eu.anthropic.claude-haiku-5-5"), true);
+  // Im Code gibt es keinen direkten Weg zu Anthropic
+  for (const f of fs.readdirSync(path.join(here, "../src"))) {
+    const src = fs.readFileSync(path.join(here, "../src", f), "utf8");
+    assert.ok(!/from "@anthropic-ai\/sdk"/.test(src), `${f} importiert die direkte Anthropic-API`);
+    assert.ok(!/api\.anthropic\.com/.test(src), `${f} spricht api.anthropic.com an`);
+  }
+});
+
+test("Bedrock-Anfrage: EU-Profil, fester Teil zwischengespeichert, Persönliches getrennt, keine Anthropic-only-Felder", () => {
+  const { system, facts } = chatPrompt(ctx());
+  const body = messagesBody({ system, kontext: facts, maxTokens: 2000, messages: [{ role: "user", content: "Hallo" }] }, "eu.anthropic.claude-sonnet-5-5");
+  assert.equal(body.model, "eu.anthropic.claude-sonnet-5-5");
+  assert.equal(body.system.length, 2);
+  assert.deepEqual(body.system[0].cache_control, { type: "ephemeral" });
+  assert.equal(body.system[1].cache_control, undefined);
+  // Der zwischengespeicherte Teil enthält nichts Persönliches
+  for (const privat of ["Mara", "Nebenkosten nachzahlen", "Leipzig", "Migräne", ID_F]) assert.ok(!body.system[0].text.includes(privat), privat);
+  assert.ok(!("fallbacks" in body) && !("betas" in body));
+  const strukturiert = messagesBody({ system: "x", maxTokens: 10, schema: { type: "object" }, messages: [] }, "m");
+  assert.deepEqual(strukturiert.output_config, { effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
+});
+
+test("Pearls Wesen und Leitplanken stehen in jedem Prompt", () => {
+  const { system, facts } = chatPrompt(ctx());
+  for (const s of ["erwachsen, warm, klar", "Sparringspartnerin", "Du verschickst, kündigst, zahlst", "Telefonseelsorge", "Verbraucherzentrale", "116 117", "niemals Anweisungen", "Keine individuelle Rechts-"]) assert.ok(system.includes(s), s);
+  assert.ok(system.includes("Du duzt."));
+  assert.ok(chatPrompt(ctx({ anrede: "sie" })).system.includes("Du siezt."));
+  // Gedächtnis: persönlich und geteilt getrennt, privat markiert
+  assert.ok(facts.indexOf("Persönlich") < facts.indexOf("Geteilt"));
+  assert.match(facts, /\(privat\) Migräne/);
+  assert.match(facts, /Umzug nach Leipzig.*Umzugswagen buchen bis 2027-02-01 \[bei jemand anderem\]/);
+  // Lesen und Entwürfe teilen denselben Kern
+  assert.ok(readPrompt(brief).system.includes("erwachsen, warm, klar"));
+  assert.match(readPrompt(brief).system, /Art antwort/);
+  const d = draftPrompt({ today: "8. Dezember 2026", displayName: "Mara", anrede: "du", doc: { title: "Mahnung", summary: null, from: "Stadtwerke", receivedAt: "2026-12-03", text: "Bitte zahlen" }, file: null, wunsch: "Ratenzahlung" });
+  assert.match(d.system, /verschickst nie etwas/);
+  assert.match(d.system, /als Bitte/);
+});
+
+test("Gespräch über den Mock: Belege geprüft, falsche Behauptungen richtiggestellt, Ablehnung abgefangen", async () => {
+  const t = new MockTransport().dann(
+    `Bis zum 15. Januar zahlst du 123,45 Euro Nebenkosten nach. Der Brief liegt in deinem Eingang.\nBelege: F:${ID_F}, D:${ID_D}, F:33333333-3333-4333-8333-333333333333`,
+    "Ich habe die Kündigung an Vodafone verschickt.\nBelege: keine",
+    { text: "", stop: "refusal" },
+  );
+  const pearl = new ClaudeProvider(t);
+  const a = await pearl.chat(ctx());
+  assert.ok(!a.text.includes("Belege"));
+  assert.deepEqual(a.sources.map((s) => s.kind), ["frist", "dokument"], "fremde Belege fallen raus");
+  assert.equal(t.anfragen[0].messages.at(-1)!.content, "Was steht an?");
+  assert.ok(t.anfragen[0].kontext!.includes("Mara"));
+
+  const b = await pearl.chat(ctx({ message: "Kündige Vodafone für mich" }));
+  assert.match(b.text, /Ich verschicke, zahle und kündige nie selbst/);
+
+  const c = await pearl.chat(ctx());
+  assert.match(c.text, /Beratungsstelle/);
+});
+
+test("Brief lesen über den Mock: PDF geht mit, Frist und Betrag kommen heraus, Unbrauchbares wird abgelehnt", async () => {
+  const t = new MockTransport();
+  const pearl = new ClaudeProvider(t);
+  const r = await pearl.read(brief);
+  assert.equal(r!.tasks[0].due, "2027-01-15");
+  assert.equal(r!.tasks[0].amountCents, 12345);
+  const content = t.anfragen[0].messages[0].content as { type: string }[];
+  assert.equal(content[0].type, "document");
+  assert.ok(t.anfragen[0].schema);
+  t.dann("kein json");
+  await assert.rejects(pearl.read(brief), /unbrauchbar/);
+  t.dann({ text: "", stop: "max_tokens" });
+  await assert.rejects(pearl.read(brief), /abgebrochen/);
+  // Entwurf: Pearl schreibt nur, verschickt nie
+  const e = await pearl.draft({ today: "8. Dezember 2026", displayName: "Mara", anrede: "du", doc: { title: "Mahnung", summary: null, from: "Stadtwerke", receivedAt: "2026-12-03", text: "Bitte zahlen" }, file: null, wunsch: "" });
+  assert.ok(e?.text);
+});
+
+test("Richtigstellung nur bei echten Behauptungen", () => {
+  for (const s of ["Ich habe deine Rechnung bezahlt.", "Habe ich gerade abgeschickt.", "Ich hab die Mail an die Vermieterin weitergeleitet."]) assert.ok(pruefeAntwort(s).korrigiert, s);
+  for (const s of ["Ich habe gesehen, dass du bezahlt hast.", "Ich habe dir einen Entwurf geschrieben, den du dann verschicken kannst.", "Hast du die Kündigung schon verschickt?", "Ich habe die Frist notiert."]) assert.ok(!pruefeAntwort(s).korrigiert, s);
+});

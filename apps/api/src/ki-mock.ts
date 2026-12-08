@@ -1,0 +1,38 @@
+/**
+ * Mock für Bedrock: verhält sich wie Claude, ohne Netz und ohne Schlüssel.
+ * Für Tests und lokale Vorschau. Merkt sich jede Anfrage, damit Tests prüfen können, was rausginge.
+ */
+import type { KiAnfrage, KiRohantwort, KiTransport } from "./ai.js";
+
+export type MockAntwort = string | Partial<KiRohantwort> | ((a: KiAnfrage) => string | Partial<KiRohantwort>);
+
+export class MockTransport implements KiTransport {
+  readonly ort = "mock eu-central-1";
+  readonly modell = "eu.anthropic.claude-sonnet-5-5";
+  readonly anfragen: KiAnfrage[] = [];
+  private warteschlange: MockAntwort[] = [];
+
+  /** Nächste Antworten vorgeben, in Reihenfolge. Ohne Vorgabe antwortet der Mock passend zur Anfrage. */
+  dann(...a: MockAntwort[]) { this.warteschlange.push(...a); return this; }
+
+  async create(a: KiAnfrage): Promise<KiRohantwort> {
+    this.anfragen.push(a);
+    const v = this.warteschlange.shift() ?? standard;
+    const r = typeof v === "function" ? v(a) : v;
+    const o = typeof r === "string" ? { text: r } : r;
+    return { text: o.text ?? "", stop: o.stop ?? "end_turn", model: o.model ?? this.modell };
+  }
+}
+
+/** Plausible Standardantworten je nach Art der Anfrage. */
+function standard(a: KiAnfrage): string {
+  const s = a.schema as { properties?: Record<string, unknown> } | undefined;
+  if (s?.properties?.tasks) return JSON.stringify({
+    title: "Nebenkostenabrechnung 2025", summary: "Deine Hausverwaltung hat abgerechnet. Du musst 123,45 Euro nachzahlen, bis zum 15. Januar.",
+    sender_name: "Hausverwaltung Meier", sender_kind: "organisation", area: "Wohnen", urgency: "gelb", werbung: false,
+    tasks: [{ kind: "zahlung", title: "Nebenkosten nachzahlen", due: "2027-01-15", amount_cents: 12345, excerpt: "zahlbar bis 15.01.2027" }],
+  });
+  if (s?.properties?.betreff) return JSON.stringify({ betreff: "Ihr Schreiben vom 3.12.2026", text: "Sehr geehrte Damen und Herren,\n\n[Text]\n\nMit freundlichen Grüßen", hinweis: "" });
+  if (s?.properties?.next) return JSON.stringify({ reaction: "", extract: { area: "", actor_name: "", actor_kind: "", task_title: "", task_kind: "", task_due: "", label: "", private: false }, next: { done: false, text: "Wie wohnst du gerade?", type: "choice", topic: "Wohnen", options: ["Miete", "Eigentum", "WG"], placeholder: "" } });
+  return "Verstanden. Ich schaue es mir an.\nBelege: keine";
+}
