@@ -264,10 +264,17 @@ function planKarte() {
   const p = me?.plan, liste = me?.plaene ?? [];
   if (!p) return "";
   const stand = p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : "Free. Pearl schläft.") : `${esc(p.name)}. Pearl ist wach.`;
+  const abo = p.abo, bezahlen = !!me.bezahlen;
+  const aboText = !abo ? "" : abo.kuendigt ? `Gekündigt. ${esc(p.name)} läuft bis ${fmtDate(abo.bis)}, danach Free. Deine Daten bleiben.`
+    : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
+  const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
+  const buchen = (x) => bezahlen && x.preis && !abo && x.id !== p.id ? `<button class="small" data-buchen="${esc(x.id)}">${esc(x.name)} buchen</button>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
-      <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}</div></div>`).join("")}</div>
-    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Buchen kannst du hier, sobald Unnoise startet. Deine Daten bleiben in jedem Tarif vollständig da.</p>
+      <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
+    ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
+    ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
+    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.</p><p class="err" id="abomsg"></p>
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
 
@@ -1117,6 +1124,17 @@ async function mehr() {
   wireCommon();
   wireDaten();
   if (an("begleiten")) wireBegleiten();
+  $app.querySelectorAll("[data-buchen]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen } }); haptic(); location.href = r.url; }
+    catch (err) { b.disabled = false; document.getElementById("abomsg").textContent = err.message; }
+  });
+  const portalBtn = document.getElementById("aboportal");
+  if (portalBtn) portalBtn.onclick = async () => {
+    portalBtn.disabled = true;
+    try { location.href = (await api("/api/abo/portal", { method: "POST" })).url; }
+    catch (err) { portalBtn.disabled = false; document.getElementById("abomsg").textContent = err.message; }
+  };
   document.getElementById("planform")?.addEventListener("submit", async (e) => {
     e.preventDefault(); const f = new FormData(e.target); const msg = document.getElementById("planmsg");
     try { await api("/api/admin/plan", { method: "PATCH", body: { email: f.get("email"), plan: f.get("plan"), preisgruppe: f.get("preisgruppe") || undefined } }); haptic(); msg.textContent = "Gesetzt."; if (String(f.get("email")).toLowerCase() === me.email.toLowerCase()) mehr(); }
