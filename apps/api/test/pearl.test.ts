@@ -117,3 +117,16 @@ test("Richtigstellung nur bei echten Behauptungen", () => {
   for (const s of ["Ich habe deine Rechnung bezahlt.", "Habe ich gerade abgeschickt.", "Ich hab die Mail an die Vermieterin weitergeleitet."]) assert.ok(pruefeAntwort(s).korrigiert, s);
   for (const s of ["Ich habe gesehen, dass du bezahlt hast.", "Ich habe dir einen Entwurf geschrieben, den du dann verschicken kannst.", "Hast du die Kündigung schon verschickt?", "Ich habe die Frist notiert."]) assert.ok(!pruefeAntwort(s).korrigiert, s);
 });
+
+test("Nicht ersetzte Compose-Platzhalter: Standardwert übernehmen, leere entfernen, KI bleibt sauber aus", async () => {
+  const { bereinigeEnv } = await import("../src/env.js");
+  const env: NodeJS.ProcessEnv = { AWS_REGION: "${AWS_REGION:-eu-central-1}", BEDROCK_MODEL: "${BEDROCK_MODEL:-eu.anthropic.claude-sonnet-5-5}", AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}", FEATURES: "${FEATURES:-}", PREISTEST: "${PREISTEST}", INVITE_CODE: "echt-123" };
+  assert.deepEqual(bereinigeEnv(env).sort(), ["AWS_ACCESS_KEY_ID", "AWS_REGION", "BEDROCK_MODEL", "FEATURES", "PREISTEST"]);
+  assert.equal(env.AWS_REGION, "eu-central-1");
+  assert.equal(env.BEDROCK_MODEL, "eu.anthropic.claude-sonnet-5-5");
+  assert.ok(!("AWS_ACCESS_KEY_ID" in env) && !("FEATURES" in env) && !("PREISTEST" in env));
+  assert.equal(env.INVITE_CODE, "echt-123");
+  assert.equal(createAiProvider(env, () => {}).name, "platzhalter");
+  // Mit echtem Zugang dazu läuft Bedrock in Frankfurt
+  assert.equal(createAiProvider({ ...env, AWS_ACCESS_KEY_ID: "AKIA", AWS_SECRET_ACCESS_KEY: "x" }, () => {}).name, "claude");
+});
