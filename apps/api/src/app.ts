@@ -17,6 +17,7 @@ import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
+import { ARTEN as TRESOR_ARTEN, isArt as isTresorArt, zustand, erinnerung, fehlt as tresorFehlt, type Art as TresorArt } from "./tresor.js";
 import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
 import { briefPdf } from "./pdf.js";
@@ -1606,6 +1607,126 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return null;
       }
     }
+
+    // ---------- Dokumenten-Tresor ----------
+    const mapTresor = (r: Record<string, any>, today: string) => {
+      const ablauf = r.ablauf ? isoDay(new Date(r.ablauf)) : null;
+      const z = zustand(r.art, ablauf, today);
+      return { id: r.id, art: r.art, artName: TRESOR_ARTEN[r.art as TresorArt].name, titel: r.titel, fuer: r.fuer, ablauf, notiz: r.notiz,
+        datei: !!r.storage_key, mimeType: r.mime_type, zustand: z.zustand, tage: z.tage, tipp: TRESOR_ARTEN[r.art as TresorArt].tipp || null };
+    };
+    function tresorInput(body: unknown, partial: boolean) {
+      const b = (body ?? {}) as Record<string, unknown>;
+      const out: { art?: TresorArt; titel?: string; fuer?: string | null; ablauf?: string | null; notiz?: string | null } = {};
+      if (!partial || b.art !== undefined) { if (!isTresorArt(b.art)) throw new HttpError(400, "Welche Art von Dokument ist es?"); out.art = b.art; }
+      if (b.titel !== undefined) out.titel = str(b, "titel", { optional: true, max: 120 })?.trim() || undefined;
+      if (b.fuer !== undefined) out.fuer = b.fuer === null ? null : str(b, "fuer", { optional: true, max: 60 })?.trim() || null;
+      if (b.notiz !== undefined) out.notiz = b.notiz === null ? null : str(b, "notiz", { optional: true, max: 500 })?.trim() || null;
+      if (b.ablauf !== undefined) {
+        if (b.ablauf === null || b.ablauf === "") out.ablauf = null;
+        else if (typeof b.ablauf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.ablauf) && !Number.isNaN(new Date(b.ablauf).getTime())) out.ablauf = b.ablauf;
+        else throw new HttpError(400, "Das Ablaufdatum passt nicht.");
+      }
+      return out;
+    }
+    /** Hält die Erinnerung passend zum Ablaufdatum. */
+    async function syncTresor(c: pg.PoolClient, userId: string, r: Record<string, any>) {
+      const today = heute();
+      const ablauf = r.ablauf ? (typeof r.ablauf === "string" ? r.ablauf : isoDay(new Date(r.ablauf))) : null;
+      const want = erinnerung(r.art, r.titel, r.fuer, ablauf, today);
+      const cur = r.obligation_id ? (await c.query("SELECT id, status FROM obligations WHERE id = $1", [r.obligation_id])).rows[0] : null;
+      if (!want) {
+        if (cur?.status === "offen") await c.query("UPDATE obligations SET status = 'verworfen' WHERE id = $1", [cur.id]);
+        return;
+      }
+      const due = new Date(`${want.due}T09:00:00Z`);
+      if (cur?.status === "offen") {
+        await c.query("UPDATE obligations SET title = $2, due_at = $3, source_excerpt = $4 WHERE id = $1", [cur.id, want.title, due, want.excerpt]);
+      } else {
+        const oid = (await c.query("INSERT INTO obligations (user_id, kind, title, due_at, source_excerpt) VALUES ($1, 'frist', $2, $3, $4) RETURNING id", [userId, want.title, due, want.excerpt])).rows[0].id;
+        await c.query("UPDATE tresor SET obligation_id = $2 WHERE id = $1", [r.id, oid]);
+      }
+    }
+
+    priv.get("/api/tresor", async (req) => {
+      const today = heute();
+      const rows = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT * FROM tresor ORDER BY ablauf NULLS LAST, created_at")).rows);
+      const items = rows.map((r) => mapTresor(r, today));
+      return {
+        items,
+        fehlt: tresorFehlt(rows.map((r) => r.art)).map((a) => ({ art: a, name: TRESOR_ARTEN[a].name })),
+        arten: Object.entries(TRESOR_ARTEN).map(([k, v]) => ({ art: k, name: v.name })),
+        bald: items.filter((i) => i.zustand === "bald" || i.zustand === "abgelaufen").length,
+      };
+    });
+
+    priv.post("/api/tresor", async (req, reply) => {
+      const v = tresorInput(req.body, false);
+      const row = await asUser(pool, req.userId!, async (c) => {
+        const r = (await c.query("INSERT INTO tresor (user_id, art, titel, fuer, ablauf, notiz) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *",
+          [req.userId, v.art, v.titel ?? TRESOR_ARTEN[v.art!].name, v.fuer ?? null, v.ablauf ?? null, v.notiz ?? null])).rows[0];
+        await syncTresor(c, req.userId!, r);
+        return (await c.query("SELECT * FROM tresor WHERE id = $1", [r.id])).rows[0];
+      });
+      await logAction(req.userId!, null, "tresor_angelegt", { art: row.art }, "ok");
+      return reply.status(201).send(mapTresor(row, heute()));
+    });
+
+    priv.patch("/api/tresor/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const v = tresorInput(req.body, true);
+      const row = await asUser(pool, req.userId!, async (c) => {
+        const cur = (await c.query("SELECT * FROM tresor WHERE id = $1", [id])).rows[0];
+        if (!cur) throw new HttpError(404, "Nicht gefunden");
+        const next = { ...cur, ...Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined)) };
+        const r = (await c.query("UPDATE tresor SET art = $2, titel = $3, fuer = $4, ablauf = $5, notiz = $6, updated_at = now() WHERE id = $1 RETURNING *",
+          [id, next.art, next.titel, next.fuer, next.ablauf, next.notiz])).rows[0];
+        await syncTresor(c, req.userId!, r);
+        return (await c.query("SELECT * FROM tresor WHERE id = $1", [id])).rows[0];
+      });
+      return mapTresor(row, heute());
+    });
+
+    priv.delete("/api/tresor/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const key = await asUser(pool, req.userId!, async (c) => {
+        const r = (await c.query("DELETE FROM tresor WHERE id = $1 RETURNING storage_key, obligation_id", [id])).rows[0];
+        if (!r) throw new HttpError(404, "Nicht gefunden");
+        if (r.obligation_id) await c.query("UPDATE obligations SET status = 'verworfen' WHERE id = $1 AND status = 'offen'", [r.obligation_id]);
+        return r.storage_key as string | null;
+      });
+      if (key) fs.rmSync(path.join(opts.filesDir, key), { force: true });
+      await logAction(req.userId!, null, "tresor_geloescht", {}, "ok");
+      return { ok: true };
+    });
+
+    // Foto oder PDF dazu: verschlüsselt, geht nie an die KI, erscheint nicht im Eingang
+    priv.post("/api/tresor/:id/datei", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const exists = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT storage_key FROM tresor WHERE id = $1", [id])).rows[0]);
+      if (!exists) throw new HttpError(404, "Nicht gefunden");
+      const file = await req.file();
+      if (!file) throw new HttpError(400, "Keine Datei erhalten.");
+      if (!ALLOWED_MIME.has(file.mimetype)) throw new HttpError(415, "Bitte ein Foto oder ein PDF hochladen.");
+      const data = await file.toBuffer();
+      if (file.file.truncated) throw new HttpError(413, "Die Datei ist größer als 20 MB.");
+      fs.mkdirSync(path.join(opts.filesDir, req.userId!), { recursive: true, mode: 0o700 });
+      const storageKey = `${req.userId}/tresor-${crypto.randomUUID()}`;
+      fs.writeFileSync(path.join(opts.filesDir, storageKey), encryptFile(data, req.userId!), { mode: 0o600 });
+      await asUser(pool, req.userId!, (c) => c.query("UPDATE tresor SET storage_key = $2, mime_type = $3, size_bytes = $4, updated_at = now() WHERE id = $1", [id, storageKey, file.mimetype, data.length]));
+      if (exists.storage_key) fs.rmSync(path.join(opts.filesDir, exists.storage_key), { force: true });
+      return { ok: true };
+    });
+
+    priv.get("/api/tresor/:id/datei", async (req, reply) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const r = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT storage_key, mime_type FROM tresor WHERE id = $1", [id])).rows[0]);
+      if (!r?.storage_key) throw new HttpError(404, "Nicht gefunden");
+      const data = decryptFile(fs.readFileSync(path.join(opts.filesDir, r.storage_key)), req.userId!);
+      await logAction(req.userId!, null, "tresor_angesehen", { id }, "ok");
+      return reply.header("Content-Type", r.mime_type ?? "application/octet-stream").header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "private, no-store").header("Content-Disposition", "inline").send(data);
+    });
 
     // ---------- Einwilligungen (Art. 9 DSGVO) ----------
     async function einwilligungAktiv(c: pg.PoolClient, art: string): Promise<boolean> {

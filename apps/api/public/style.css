@@ -801,3 +801,10 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 #ewcard summary { cursor: pointer; font-size: 14px; }
 
 .einwilligung button:disabled { opacity: .4; cursor: default; }
+
+/* Dokumenten-Tresor */
+.tresoricon { width: 44px; height: 44px; flex: none; color: var(--i-lav); }
+.tresoritem { width: 100%; text-align: left; display: grid; gap: 6px; margin-bottom: 12px; }
+.tresoritem b { font-size: 18px; }
+.tresoritem.z-abgelaufen { border-color: var(--p-rose); }
+.tresoritem.z-bald { border-color: var(--p-lav); }
