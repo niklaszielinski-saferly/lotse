@@ -948,8 +948,18 @@ async function mehr() {
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
+    <div class="card meinedaten"><h3>Meine Daten</h3>
+      <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen oder endgültig löschen.</p>
+      <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
+      <form id="datenform" hidden class="datenform">
+        <p id="datenhint"></p>
+        <input type="password" name="password" autocomplete="current-password" placeholder="Dein Passwort" required>
+        ${me.totpEnabled ? `<input name="totp" inputmode="numeric" autocomplete="one-time-code" placeholder="Code aus der Authenticator-App">` : ""}
+        <input name="bestaetigung" placeholder="Zur Bestätigung LÖSCHEN tippen" autocomplete="off" hidden>
+        <button class="primary" id="datengo"></button><div class="err" id="datenerr"></div></form></div>
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
+  wireDaten();
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   document.getElementById("mailform").onsubmit = async (e) => {
     e.preventDefault();
@@ -1268,4 +1278,41 @@ function kontoImport(kategorien) {
     }
   };
   pick.click();
+}
+
+/** Export (ZIP) und Konto löschen, beides nur mit Passwort. */
+function wireDaten() {
+  const form = document.getElementById("datenform"); if (!form) return;
+  let mode = "export";
+  const hint = document.getElementById("datenhint"), go_ = document.getElementById("datengo"), conf = form.querySelector('[name="bestaetigung"]');
+  document.querySelectorAll("[data-daten]").forEach((b) => b.onclick = () => {
+    mode = b.dataset.daten; haptic();
+    form.hidden = false; form.classList.toggle("danger", mode === "loeschen");
+    conf.hidden = mode !== "loeschen"; conf.required = mode === "loeschen";
+    hint.innerHTML = mode === "export" ? "Du bekommst eine ZIP-Datei mit allen Daten (maschinenlesbar) und deinen Briefen. Passwörter und Zugangsdaten sind nicht dabei."
+      : "<b>Das lässt sich nicht rückgängig machen.</b> Briefe, Verträge, Aufgaben, Gespräche, Netz und Login werden sofort gelöscht. Lade dir vorher am besten alles herunter.";
+    go_.textContent = mode === "export" ? "Export erstellen" : "Endgültig löschen";
+    document.getElementById("datenerr").textContent = "";
+    form.querySelector('[name="password"]').focus();
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(form));
+    go_.disabled = true;
+    try {
+      const res = await fetch(mode === "export" ? "/api/me/export" : "/api/me/loeschen", { method: "POST", headers: { "content-type": "application/json", "x-lotse": "1" }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Das hat nicht geklappt.");
+      if (mode === "export") {
+        const blob = await res.blob();
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+        a.download = (res.headers.get("content-disposition")?.match(/filename="([^"]+)"/) ?? [])[1] ?? "lotse-export.zip";
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        form.reset(); form.hidden = true; haptic(); chime("fertig");
+      } else {
+        $tabs.hidden = true;
+        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Lotse ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
+      }
+    } catch (err) { document.getElementById("datenerr").textContent = err.message; }
+    go_.disabled = false;
+  };
 }

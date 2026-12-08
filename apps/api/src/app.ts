@@ -18,6 +18,7 @@ import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
+import { buildExport } from "./export.js";
 import { parseKonto, decodeCsv, findeWiederkehrende } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
@@ -290,6 +291,36 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const r = await pool.query("SELECT totp_secret FROM credentials WHERE user_id = $1", [req.userId]);
       if (!r.rows[0]?.totp_secret || !verifyTotp(r.rows[0].totp_secret, code)) throw new HttpError(400, "Der Code stimmt nicht.");
       await pool.query("UPDATE credentials SET totp_enabled = true, updated_at = now() WHERE user_id = $1", [req.userId]);
+      return { ok: true };
+    });
+
+    // ---------- Meine Daten: Export und Löschen (nur mit Passwort, ggf. 2FA) ----------
+    async function confirmIdentity(req: FastifyRequest) {
+      const password = str(req.body, "password", { max: 200 })!;
+      const code = str(req.body, "totp", { optional: true, max: 10 });
+      throttle(`konto|${req.userId}|${req.ip}`);
+      const c = (await pool.query("SELECT password_hash, totp_secret, totp_enabled FROM credentials WHERE user_id = $1", [req.userId])).rows[0];
+      if (!c || !verifyPassword(password, c.password_hash)) throw new HttpError(401, "Das Passwort stimmt nicht.");
+      if (c.totp_enabled && (!code || !verifyTotp(c.totp_secret, code))) throw new HttpError(401, code ? "Der Code stimmt nicht." : "Bitte gib auch den Code aus deiner Authenticator-App ein.");
+    }
+
+    priv.post("/api/me/export", async (req, reply) => {
+      await confirmIdentity(req);
+      const data = await buildExport(pool, opts.filesDir, req.userId!);
+      await logAction(req.userId!, null, "daten_exportiert", { bytes: data.length }, "ok");
+      const day = new Date().toISOString().slice(0, 10);
+      return reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="lotse-export-${day}.zip"`).header("cache-control", "no-store").send(data);
+    });
+
+    priv.post("/api/me/loeschen", async (req, reply) => {
+      if (str(req.body, "bestaetigung", { max: 20 }) !== "LÖSCHEN") throw new HttpError(400, "Bitte tippe LÖSCHEN zur Bestätigung.");
+      await confirmIdentity(req);
+      const userId = uuidParam(req.userId!);
+      // Alles hängt per ON DELETE CASCADE am Nutzer: Daten, Sitzungen, Zugänge, Geräte
+      await pool.query("DELETE FROM users WHERE id = $1", [userId]);
+      fs.rmSync(path.join(opts.filesDir, userId), { recursive: true, force: true });
+      reply.clearCookie(SESSION_COOKIE, { path: "/" });
+      app.log.info({ event: "konto_geloescht" }, "Ein Konto wurde auf Wunsch gelöscht");
       return { ok: true };
     });
 
