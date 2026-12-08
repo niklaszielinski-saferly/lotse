@@ -367,6 +367,18 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 .soonlist{margin:0;padding-left:1.1em;font-size:14px;color:var(--soft);display:grid;gap:4px}
 .head .tag2{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px}
 @media(min-width:761px){.plans{grid-template-columns:repeat(2,minmax(0,1fr))!important;max-width:820px;margin-inline:auto}}
+
+/* free + lebendig */
+@media(min-width:761px){.plans{grid-template-columns:repeat(2,minmax(0,1fr))!important;max-width:none!important}}
+@media(min-width:1100px){.plans{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
+.plan h3{font-size:36px}
+.pstate{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--soft)}
+.pstate svg{width:22px;height:22px}
+.plan.sleep .pstate svg{filter:grayscale(1);opacity:.45}
+.plan.hi .pstate{color:var(--ink)}
+.plan.hi .pstate svg{filter:drop-shadow(0 0 6px rgba(155,139,234,.8))}
+.plan.sleep{background:transparent}
+.plan.sleep li svg{color:var(--soft)}
 /* RUHE-PASS: Farben wie zuvor, aber kein Karo, kein Gekritzel, mehr Luft. */
 body{background-image:none;letter-spacing:-.003em}
 .scrib{display:none!important}
@@ -653,7 +665,7 @@ h2{font-size:clamp(38px,5vw,68px)}
 
 <section class="band" id="preise">
   <div class="wrap">
-    <div class="head rv"><h2>Wähle, <em>wie viel</em> Pearl übernimmt.</h2><p class="lede">Vom klugen Helfer bis zum Rundum-Service. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis.</p></div>
+    <div class="head rv"><h2>Free hält dein Leben zusammen. <em>Pearl macht es lebendig.</em></h2><p class="lede">Kalender, Listen, Dokumente und gemeinsame Pläne sind kostenlos. Mit Lite erwacht Pearl: liest mit, erinnert, schreibt Entwürfe und sparrt mit dir. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis.</p></div>
     <div class="plans" id="plans"></div>
     <p class="concierge rv"><span class="note">Geplante Preise, Stand Konzept.</span></p>
   </div>
@@ -719,7 +731,7 @@ h2{font-size:clamp(38px,5vw,68px)}
       <details><summary>Warum nicht einfach einen Chatbot fragen?</summary><p>Ein Chatbot erklärt dir einen Brief und vergisst ihn wieder. Pearl merkt sich über Monate, was ansteht: Fristen, Laufzeiten, Verträge, Pläne. Es erinnert rechtzeitig, legt Entwürfe bereit, plant mit anderen und findet alles wieder. Deine Daten liegen in Frankfurt, die KI arbeitet in der EU.</p></details>
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Frankfurt am Main, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
-      <details><summary>Was kostet es?</summary><p>Geplant sind Standard für 49 € und Suite für 129 € im Monat. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis: Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
+      <details><summary>Was kostet es?</summary><p>Free kostet nichts und hält Kalender, Listen, Dokumente und gemeinsame Pläne zusammen, ganz ohne KI. Pearl wird ab Lite lebendig: Lite 19 €, Standard 49 €, Suite 129 € im Monat. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
     </div>
   </div>
 </section>
@@ -858,9 +870,11 @@ mio.observe(document.getElementById('moneyPanel'));
 
 /* plans */
 const plans=[
- ['Standard','organisiert','49','29','hi','var(--p-blue)',['Erklärt Briefe, PDFs und Mails in einem Satz','Merkt sich jede Frist, mit Erinnerung und Kalender-Abo','Verträge mit Kündigungswecker, Kündigung als Entwurf','Gemeinsame Vorhaben, Gäste kostenlos per Link','Suche über alles, in deiner Sprache, tägliches Briefing']],
- ['Suite','managt','129','79','','var(--p-lav)',['Alles aus Standard','Digitale Postadresse über einen Postdienstleister (kommt)','Neue Funktionen zuerst: Geld-Radar, Begleiten, Haushalt']]];
-document.getElementById('plans').innerHTML=plans.map(p=>'<div class="plan rv '+p[4]+'" style="--p-dot:'+p[5]+'">'+(p[4]?'<span class="badge">Empfohlen</span>':'')+'<p class="verb">'+p[1]+'</p><h3>'+p[0]+'</h3><div class="price"><b>'+p[3]+' €</b><span>im Monat</span></div><p class="fprice"><span>Gründerpreis</span> für 12 Monate, danach '+p[2]+' €</p><ul>'+p[6].map(x=>'<li><svg><use href="#tick"/></svg><span>'+x+'</span></li>').join('')+'</ul><a class="btn" href="#warteliste">Vormerken</a></div>').join('');
+ ['Free','hält zusammen','0','','sleep','var(--soft)',['Kalender-Abo, Listen und Dokumente','Gemeinsame Vorhaben, Gäste kostenlos per Link','Mail-Postfach und Kalender verbinden','Eltern begleiten (bald)'],'Pearl schweigt.'],
+ ['Lite','wird lebendig','19','12','hi','var(--p-mint)',['Pearl liest und erklärt Briefe, PDFs und Mails','Findet jede Frist und erinnert rechtzeitig','Ein Gedächtnis über Monate','Schreibt Entwürfe, du verschickst','Sparringspartner für deine Entscheidungen'],'Pearl lebt.'],
+ ['Standard','organisiert','49','29','','var(--p-blue)',['Alles aus Lite','Fertige Briefe als PDF, druckbereit','Bank und Geld-Radar (bald)'],'Pearl rechnet mit.'],
+ ['Suite','managt','129','79','','var(--p-lav)',['Alles aus Standard','Post-Service: digitale Postadresse über einen Postdienstleister (kommt)'],'Pearl nimmt die Post an.']];
+document.getElementById('plans').innerHTML=plans.map(p=>'<div class="plan rv '+p[4]+'" style="--p-dot:'+p[5]+'">'+''+'<div class="pstate"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span>'+p[7]+'</span></div><p class="verb">'+p[1]+'</p><h3>'+p[0]+'</h3><div class="price"><b>'+(p[3]||p[2])+' €</b><span>'+(p[3]?'im Monat':'kostenlos')+'</span></div>'+(p[3]?'<p class="fprice"><span>Gründerpreis</span> für 12 Monate, danach '+p[2]+' €</p>':'<p class="fprice">Ohne KI, ohne Abo.</p>')+'<ul>'+p[6].map(x=>'<li><svg><use href="#tick"/></svg><span>'+x+'</span></li>').join('')+'</ul><a class="btn" href="#warteliste">Vormerken</a></div>').join('');
 document.querySelectorAll('#plans .rv').forEach((el,i)=>{el.style.transitionDelay=i*90+'ms';io.observe(el)});
 
 /* rotating word */
