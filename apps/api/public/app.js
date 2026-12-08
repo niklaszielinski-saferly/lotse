@@ -764,6 +764,7 @@ async function ablageWaehlen(zeile) {
     ${orte.filter((o) => o.art === "vorhaben").map((o) => btn(`vorhaben:${o.id}`, o.name, "gemeinsam")).join("")}
     ${orte.filter((o) => o.art === "bereich").map((o) => btn(`bereich:${o.id}`, o.name)).join("")}
     ${btn("", "Nirgends")}</div>`);
+  zeile.nextElementSibling.scrollIntoView({ block: "nearest", behavior: "smooth" });
   zeile.nextElementSibling.querySelectorAll("[data-ziel]").forEach((b) => b.onclick = async () => {
     try {
       const r = await api(`/api/chat/${encodeURIComponent(id)}/ablage`, { method: "PATCH", body: { ziel: b.dataset.ziel || null } });

@@ -967,3 +967,4 @@ body[data-view="mehr"]::before { --g1: -14vw 54vh; --g2: 44vw 70vh; --g3: 40vw -
 .chat.mini .msg { font-size: 14px; }
 .ablage.leer { display: none; }
 .chat > .ablage.leer:last-child { display: flex; }
+.ablage-wahl { scroll-margin-bottom: 190px; }
