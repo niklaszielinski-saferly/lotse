@@ -1680,7 +1680,6 @@ test("Haushalt: gründen, per Code beitreten, Vertrag teilen bleibt privat, Putz
   const L = as(lea), T = as(tom), F = as(fremd);
   assert.equal((await L("GET", "/api/haushalt")).json().haushalt, null);
   assert.equal((await L("POST", "/api/haushalt", { name: "WG Südstadt" })).statusCode, 201);
-  assert.equal((await L("POST", "/api/haushalt", {})).statusCode, 409);
   const { code } = (await L("POST", "/api/haushalt/einladung")).json();
   assert.match(code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   assert.equal((await T("POST", "/api/haushalt/beitreten", { code: "AAAA-BBBB" })).statusCode, 404);
@@ -1724,4 +1723,47 @@ test("Haushalt: gründen, per Code beitreten, Vertrag teilen bleibt privat, Putz
   assert.equal(nachTom.aufgaben.find((a: { erledigt: boolean }) => !a.erledigt).zustaendig, null);
   await L("POST", "/api/haushalt/verlassen");
   assert.equal(Number((await pool.query("SELECT count(*) FROM haushalte WHERE name = 'WG Südstadt'")).rows[0].count), 0);
+});
+
+test("Mehrere Verbindungen: Begleiten mit Rollen, WG und Paar-Haushalt parallel, sauber getrennt", async () => {
+  const ich = await register("multi@test.de"), mama = await register("mama2@test.de"), wg = await register("wgler@test.de"), partner = await register("partner2@test.de");
+  const as = (c: string) => (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  const I = as(ich), M = as(mama), W = as(wg), P = as(partner);
+  // Begleiten: Mama als Familie, Partner als Partner
+  assert.equal((await I("POST", "/api/begleitung/einladung", { scope: "wichtiges", rolle: "chef" })).statusCode, 400);
+  const c1 = (await I("POST", "/api/begleitung/einladung", { scope: "wichtiges", rolle: "familie" })).json();
+  const c2 = (await I("POST", "/api/begleitung/einladung", { scope: "alles", rolle: "partner" })).json();
+  assert.equal((await M("POST", "/api/begleitung/annehmen", { code: c1.code })).json().rolle, "familie");
+  assert.equal((await P("POST", "/api/begleitung/annehmen", { code: c2.code })).json().rolle, "partner");
+  const bg = (await I("GET", "/api/begleitung")).json();
+  assert.deepEqual(bg.begleitenMich.map((l: { rolle: string }) => l.rolle).sort(), ["familie", "partner"]);
+  const mamaLink = bg.begleitenMich.find((l: { rolle: string }) => l.rolle === "familie");
+  assert.equal((await I("PATCH", `/api/begleitung/${mamaLink.id}`, { rolle: "freund" })).json().rolle, "freund");
+  assert.equal((await M("PATCH", `/api/begleitung/${mamaLink.id}`, { rolle: "partner" })).statusCode, 404); // nur ich darf
+  // Zwei Haushalte: WG und Paar
+  const wgH = (await I("POST", "/api/haushalt", { name: "WG", art: "wg" })).json();
+  const paarH = (await I("POST", "/api/haushalt", { name: "Wir zwei", art: "paar" })).json();
+  assert.equal(paarH.alle.length, 2);
+  assert.equal(paarH.haushalt.art, "paar");
+  const cw = (await I("POST", "/api/haushalt/einladung", { haushalt: wgH.haushalt.id })).json().code;
+  const cp = (await I("POST", "/api/haushalt/einladung", { haushalt: paarH.haushalt.id })).json().code;
+  await W("POST", "/api/haushalt/beitreten", { code: cw });
+  await P("POST", "/api/haushalt/beitreten", { code: cp });
+  await I("POST", "/api/haushalt/posten", { haushalt: wgH.haushalt.id, titel: "WG-Miete", betragCents: 60000 });
+  const paar = (await I("POST", "/api/haushalt/posten", { haushalt: paarH.haushalt.id, titel: "Urlaubskasse", betragCents: 20000 })).json();
+  assert.deepEqual(paar.posten.map((p: { titel: string }) => p.titel), ["Urlaubskasse"]);
+  // Der WG-Mitbewohner sieht nur die WG, der Partner nur den Paar-Haushalt
+  const wSicht = (await W("GET", "/api/haushalt")).json();
+  assert.equal(wSicht.alle.length, 1);
+  assert.deepEqual(wSicht.posten.map((p: { titel: string }) => p.titel), ["WG-Miete"]);
+  assert.equal((await W("GET", `/api/haushalt?haushalt=${paarH.haushalt.id}`)).json().haushalt, null);
+  assert.equal((await W("POST", "/api/haushalt/posten", { haushalt: paarH.haushalt.id, titel: "X", betragCents: 100 })).statusCode, 404);
+  assert.equal((await W("DELETE", `/api/haushalt/posten/${paar.posten[0].id}`)).statusCode, 404);
+  // Gleicher Code nicht zweimal, und nicht in denselben Haushalt doppelt
+  const cw2 = (await I("POST", "/api/haushalt/einladung", { haushalt: wgH.haushalt.id })).json().code;
+  assert.equal((await W("POST", "/api/haushalt/beitreten", { code: cw2 })).statusCode, 409);
+  // Verlassen betrifft nur den einen Haushalt
+  const nach = (await I("POST", "/api/haushalt/verlassen", { haushalt: wgH.haushalt.id })).json();
+  assert.deepEqual(nach.alle.map((h: { name: string }) => h.name), ["Wir zwei"]);
+  assert.equal((await W("GET", "/api/haushalt")).json().mitglieder.length, 1);
 });
