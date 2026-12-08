@@ -863,3 +863,37 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .vhlead { margin-top: 18px; }
 label.chip { cursor: pointer; } label.chip.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 #vhneu label[hidden] { display: none; } .vform input, .vform select { box-sizing: border-box; max-width: 100%; min-width: 0; } .vform .two > label { min-width: 0; }
+
+/* ---------- Feinschliff: Farben bleiben, Schrift und Fläche ruhiger ---------- */
+:root { --num: "Inter", -apple-system, BlinkMacSystemFont, sans-serif; }
+/* Kein Karopapier mehr; kein festes Hintergrundbild, das beim Scrollen bremst */
+body { background-image: none; background-attachment: scroll; }
+/* Zahlen in der Grundschrift, ruhig und gleich breit */
+.tile b, .vsum b, .tl-date, .avatar, .initial, .weekstats b, .vprice b, .day b { font-family: var(--num); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.tile b { font-size: 30px; font-weight: 600; line-height: 1.05; }
+.vsum b { font-weight: 600; font-size: 56px; letter-spacing: -.035em; }
+.vsum.small b { font-size: 34px; }
+.tl-date { font-size: 14px; font-weight: 600; }
+.avatar, .initial { font-size: 15px; font-weight: 600; }
+.weekstats b { font-size: 28px; font-weight: 600; }
+.vprice b { font-size: 18px; font-weight: 600; }
+.day b { font-weight: 600; font-size: 17px; }
+/* Kopfzeile bleibt einzeilig, auch mit Fokus und Ruhemodus */
+.top { gap: 12px; }
+.top > .row { flex-wrap: nowrap; gap: 8px; }
+@media (max-width: 460px) { .top button.calm { font-size: 0; gap: 0; width: 40px; height: 40px; padding: 0; justify-content: center; } .top button.calm svg { width: 18px; height: 18px; } }
+/* Waagerechte Vorschlagsleisten laufen weich aus */
+.sugg-row, #topics { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+/* Linien-Icons für Vorhaben */
+.vhtyp svg { width: 22px; height: 22px; color: var(--i-blue); }
+.vhkopf svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px; }
+label.chip svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
+/* Schrift wie auf der Website: Newsreader für Überschriften, Inter für alles andere */
+@font-face { font-family: "Newsreader"; font-style: normal; font-weight: 300 500; font-display: swap; src: url("/fonts/newsreader-v26-cY9AfjOCX1hbuyalUrK4397yjA.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Newsreader"; font-style: normal; font-weight: 300 500; font-display: swap; src: url("/fonts/newsreader-v26-cY9AfjOCX1hbuyalUrK439DyjJBG.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Newsreader"; font-style: italic; font-weight: 300 500; font-display: swap; src: url("/fonts/newsreader-v26-cY9CfjOCX1hbuyalUrK439vCjohC.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Newsreader"; font-style: italic; font-weight: 300 500; font-display: swap; src: url("/fonts/newsreader-v26-cY9CfjOCX1hbuyalUrK439vCgIhCFpY.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+:root { --serif: "Newsreader", "Iowan Old Style", Georgia, serif; }
+h1, h2.plain, .top b, .card h3, .weekcard .row b, .vhkarte b { font-optical-sizing: auto; letter-spacing: -.022em; }
+h1, h2.plain, .top b, .card h3, .weekcard .row b { font-weight: 380; }
+h1 { line-height: 1.02; }

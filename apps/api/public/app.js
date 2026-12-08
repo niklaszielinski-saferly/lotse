@@ -38,9 +38,9 @@ const ORBIT = `<svg class="orbit" viewBox="0 0 100 100" aria-hidden="true"><g tr
   <circle class="moon" r="4.2"><animateMotion dur="11s" repeatCount="indefinite" path="M-20 52a70 19 0 1 0 140 0a70 19 0 1 0 -140 0"/><animate attributeName="opacity" dur="11s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;.6;.63;.87;.9;1"/></circle></g></svg>`;
 const orb = (cls = "") => `<div class="orb ${cls}" aria-hidden="true">${ORBIT}</div>`;
 /** Ein Wort kursiv, mit Buntstift unterstrichen (wie auf der Landingpage). */
-const scrib = (word, pen = "var(--p-blue)") => `<em class="sc">${esc(word)}<svg class="scrib" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 13C22 7 40 15 60 10S88 7 98 11" stroke="${pen}" filter="url(#pencil)"/></svg></em>`;
+const scrib = (word, pen = "var(--p-blue)") => `<em class="sc">${esc(word)}<svg class="scrib" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 13C22 7 40 15 60 10S88 7 98 11" stroke="${pen}"/></svg></em>`;
 /** Gezeichnetes Häkchen (Buntstift, Mint). */
-const PENCHECK = `<svg class="pencheck" viewBox="0 0 64 56" aria-hidden="true"><path pathLength="1" d="M14 32C18 35 22 40 26 44 32 32 40 22 50 12" filter="url(#pencil)"/></svg>`;
+const PENCHECK = `<svg class="pencheck" viewBox="0 0 64 56" aria-hidden="true"><path pathLength="1" d="M14 32C18 35 22 40 26 44 32 32 40 22 50 12"/></svg>`;
 /** Tagesring um Pearl: füllt sich mit jedem erledigten Punkt. Startet beim letzten Stand und läuft zum neuen. */
 function dayRing(done, total) {
   const p = total ? Math.min(1, done / total) : 1;
@@ -48,9 +48,9 @@ function dayRing(done, total) {
   sessionStorage.setItem("ring", String(p));
   const full = total > 0 && p >= 1;
   const sparks = full ? `<svg class="sparks" viewBox="0 0 140 140" aria-hidden="true">${[[18, 30, -40], [120, 24, 40], [128, 96, 100], [12, 104, -120]].map(([x, y, r], k) =>
-    `<g transform="translate(${x} ${y}) rotate(${r})" style="--k:${k}"><path pathLength="1" d="M0 -9V-3M0 3V9M-9 0H-3M3 0H9" filter="url(#pencil)"/></g>`).join("")}</svg>` : "";
+    `<g transform="translate(${x} ${y}) rotate(${r})" style="--k:${k}"><path pathLength="1" d="M0 -9V-3M0 3V9M-9 0H-3M3 0H9"/></g>`).join("")}</svg>` : "";
   return `<div class="dayring${full ? " full" : ""}" style="--from:${1 - prev};--to:${1 - p}" role="img" aria-label="${total ? `${done} von ${total} für heute geschafft` : "Heute ist nichts offen"}">
-    <svg class="ringsvg" viewBox="0 0 140 140" aria-hidden="true"><circle class="rb" cx="70" cy="70" r="64"/><circle class="rf" cx="70" cy="70" r="64" pathLength="1" filter="url(#pencil)"/></svg>
+    <svg class="ringsvg" viewBox="0 0 140 140" aria-hidden="true"><circle class="rb" cx="70" cy="70" r="64"/><circle class="rf" cx="70" cy="70" r="64" pathLength="1"/></svg>
     ${orb("breathe")}${sparks}${total ? `<span class="ringlabel">${done}/${total}</span>` : ""}</div>`;
 }
 /** Zahlen zählen hoch, statt einfach da zu sein. */
@@ -96,10 +96,10 @@ function wireSwipe(root = $app) {
 }
 /** Beträge in einem Text mit Buntstift umkreisen (Text ist schon escaped). */
 const circleAmounts = (html) => html.replace(/(\d{1,3}(?:\.\d{3})*(?:,\d{2})?\s?(?:€|Euro))/g,
-  `<span class="circ">$1<svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 12C40 0 96 4 96 26S50 52 18 44 0 20 24 8" filter="url(#pencil)"/></svg></span>`);
+  `<span class="circ">$1<svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 12C40 0 96 4 96 26S50 52 18 44 0 20 24 8"/></svg></span>`);
 const BURST = `<svg class="burst" viewBox="0 0 200 200" aria-hidden="true">${[0, 45, 90, 135, 180, 225, 270, 315].map((a, k) =>
-  `<path pathLength="1" style="--k:${k};stroke:var(${["--p-blue", "--p-lav", "--p-mint", "--p-rose"][k % 4]})" transform="rotate(${a} 100 100)" d="M100 ${k % 2 ? 26 : 18}V${k % 2 ? 40 : 34}" filter="url(#pencil)"/>`).join("")}</svg>`;
-const FILED_ARROW = `<svg class="arrow" viewBox="0 0 44 18" aria-hidden="true"><path pathLength="1" d="M2 12C12 4 24 3 38 8M31 3L38 8 31 13" filter="url(#pencil)"/></svg>`;
+  `<path pathLength="1" style="--k:${k};stroke:var(${["--p-blue", "--p-lav", "--p-mint", "--p-rose"][k % 4]})" transform="rotate(${a} 100 100)" d="M100 ${k % 2 ? 26 : 18}V${k % 2 ? 40 : 34}"/>`).join("")}</svg>`;
+const FILED_ARROW = `<svg class="arrow" viewBox="0 0 44 18" aria-hidden="true"><path pathLength="1" d="M2 12C12 4 24 3 38 8M31 3L38 8 31 13"/></svg>`;
 const areaChip = (name) => { if (!name) return ""; const [bg, fg] = areaColor(name); return `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(name)}</span>`; };
 
 /**
@@ -1660,7 +1660,12 @@ async function haushalt(state, { neu = false } = {}) {
 
 // ---------- Gemeinsame Vorhaben ----------
 const VORHABEN_ICON = `<svg class="tresoricon vhicon" viewBox="0 0 48 48" aria-hidden="true"><path d="M10 38c6-1 9-5 12-10s6-11 16-14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 5.2"/><circle cx="10" cy="38" r="3.6" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M33 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M41 7 31 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
-const VH_TYP = { umzug: ["Umzug", "📦"], urlaub: ["Urlaub", "🌍"], sonstiges: ["Etwas anderes", "✨"] };
+const VH_SVG = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const VH_TYP = {
+  umzug: ["Umzug", VH_SVG('<path d="M3.5 8 12 4l8.5 4v8L12 20l-8.5-4Z"/><path d="M3.5 8 12 12l8.5-4M12 12v8"/>')],
+  urlaub: ["Urlaub", VH_SVG('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.3-3.5-8.5s1.1-6.1 3.5-8.5Z"/>')],
+  sonstiges: ["Etwas anderes", VH_SVG('<path d="M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>')],
+};
 const zeitraum = (s, e) => !s ? "Noch kein Datum" : e && e !== s ? `${fmtDate(s)} bis ${fmtDate(e)}` : fmtDate(s);
 const bisDahin = (s) => { if (!s) return ""; const d = Math.round((new Date(`${s}T00:00:00`) - new Date(new Date().toDateString())) / 86_400_000); return d > 1 ? `noch ${d} Tage` : d === 1 ? "morgen" : d === 0 ? "heute" : ""; };
 function vorhabenTeaser(vl) {
