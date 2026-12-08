@@ -745,9 +745,8 @@ function renderMsg(m) {
 }
 
 async function gespraech() {
-  const [msgs, w] = await Promise.all([api("/api/chat"), api("/api/wissen").catch(() => null)]);
-  const kennt = w ? [w.dokumente && `${w.dokumente} ${w.dokumente === 1 ? "Dokument" : "Dokumente"}`, w.fristen && `${w.fristen} ${w.fristen === 1 ? "Aufgabe" : "Aufgaben"}`, w.kontakte && `${w.kontakte} ${w.kontakte === 1 ? "Kontakt" : "Kontakte"}`].filter(Boolean) : [];
-  $app.innerHTML = `<div class="top chathead"><div class="row"><div class="orb mini" aria-hidden="true"></div><div><b>Pearl</b><div class="kennt">${kennt.length ? `kennt ${esc(kennt.join(", "))}` : "lernt dich gerade kennen"}</div></div></div>
+  const msgs = await api("/api/chat");
+  $app.innerHTML = `<div class="top chathead"><div class="row"><div class="orb mini" aria-hidden="true"></div><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "denkt mit, du entscheidest"}</div></div></div>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
     ${kiNote(me?.ki)}
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
@@ -759,7 +758,19 @@ async function gespraech() {
   const chat = document.getElementById("chat");
   const form = document.getElementById("send");
   const down = () => window.scrollTo(0, document.body.scrollHeight);
+  // Kopf und Eingabe bekommen erst dann eine milchige Fläche, wenn wirklich Text darunter durchläuft
+  const kopf = $app.querySelector(".chathead"), unten = $app.querySelector(".composer2");
+  const schweben = () => {
+    if (!document.body.contains(chat)) { window.removeEventListener("scroll", schweben); return; }
+    const top = kopf.getBoundingClientRect().bottom, bot = unten.getBoundingClientRect().top;
+    const msgs = chat.querySelectorAll(".msg");
+    kopf.classList.toggle("schwebt", window.scrollY > 4 && !!msgs.length && msgs[0].getBoundingClientRect().top < top);
+    unten.classList.toggle("schwebt", !!msgs.length && msgs[msgs.length - 1].getBoundingClientRect().bottom > bot + 1);
+  };
+  window.addEventListener("scroll", schweben, { passive: true });
+  new MutationObserver(schweben).observe(chat, { childList: true, subtree: true });
   down();
+  schweben();
   wireCommon();
   const send = async (text, { speak = false } = {}) => {
     if (!chat.querySelector(".msg")) chat.innerHTML = "";
@@ -894,7 +905,7 @@ async function zeit() {
     <div id="zeitlist" ${ruhig ? "hidden" : ""}>
     ${props.length ? `<h2 class="plain">Braucht dein Ja</h2>${props.map((p) => `<div class="card freigabe-card"><h3>${esc(p.title)}</h3><p class="muted">${esc(p.reason ?? "")}</p><div class="decide"><button class="primary" data-fja="${esc(p.id)}">Ja</button><button data-fopen="${esc(p.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(p.id)}">Nein</button></div></div>`).join("")}` : ""}
     ${body || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>`}
-    <h2 class="plain">Selbst eintragen</h2><form class="card" id="add"><div style="display:grid;gap:10px"><input name="title" placeholder="Was ist zu tun?" required><input name="dueAt" type="date" aria-label="Bis wann"><button class="primary">Eintragen</button></div></form>
+    <h2 class="plain">Selbst eintragen</h2><form class="card" id="add"><div style="display:grid;gap:10px"><input name="title" placeholder="Was ist zu tun?" required><label class="feldlabel">Bis wann? (optional)<input name="dueAt" type="date"></label><button class="primary">Eintragen</button></div></form>
     </div>`;
   wireCommon();
   document.getElementById("calm").onclick = async () => {
