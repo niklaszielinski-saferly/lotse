@@ -43,7 +43,7 @@ import { parseKonto, decodeCsv, findeWiederkehrende, guessCategory } from "../sr
 import { mapTransaction, enableBankingJwt, bankState, checkBankState, type BankProvider } from "../src/bank.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
-import { StripeZahlung, formular, pruefeSignatur, signiere, planAusAbo, type Zahlung, type CheckoutAuftrag } from "../src/stripe.js";
+import { StripeZahlung, formular, pruefeSignatur, signiere, planAusAbo, restMonate, type Zahlung, type CheckoutAuftrag } from "../src/stripe.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1979,6 +1979,8 @@ class FakeZahlung implements Zahlung {
   async checkout(o: CheckoutAuftrag) { this.checkouts.push(o); return { url: `https://checkout.stripe.test/${o.plan}` }; }
   async portal(o: { customerId: string; gruppe: string }) { this.portale.push(`${o.customerId}/${o.gruppe}`); return { url: "https://billing.stripe.test/p" }; }
   async beenden(id: string) { this.beendet.push(id); }
+  gruender: string[] = []; gruenderFehler = false;
+  async gruenderMitnehmen(id: string, plan: string, g: string) { if (this.gruenderFehler) throw new Error("Stripe weg"); this.gruender.push(`${id}/${plan}/${g}`); return `unnoise_gruender_${plan}_${g}`; }
   ereignis(raw: Buffer, sig: string | undefined) { return pruefeSignatur(raw, sig, WH); }
 }
 
@@ -2077,9 +2079,14 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     assert.equal((await app2.inject({ method: "POST", url: "/api/abo/portal", headers: { ...H, cookie: c } })).json().url, "https://billing.stripe.test/p");
     assert.equal(z.portale.at(-1), `${cus}/a`);
 
-    // Wechsel auf Standard im Portal
-    await senden({ id: "evt_2", type: "customer.subscription.updated", created: 200, data: { object: abo("active", "standard") } });
+    // Wechsel auf Standard im Portal: Gründerpreis kommt mit. Hakt Stripe dabei, wird das Ereignis wiederholt.
+    z.gruenderFehler = true;
+    assert.equal((await senden({ id: "evt_2", type: "customer.subscription.updated", created: 200, data: { object: abo("active", "standard") } })).statusCode, 500);
+    assert.equal((await pool.query("SELECT plan FROM users WHERE id = $1", [uid])).rows[0].plan, "lite");
+    z.gruenderFehler = false;
+    assert.equal((await senden({ id: "evt_2", type: "customer.subscription.updated", created: 200, data: { object: abo("active", "standard") } })).statusCode, 200);
     assert.equal((await pool.query("SELECT plan FROM users WHERE id = $1", [uid])).rows[0].plan, "standard");
+    assert.deepEqual(z.gruender, ["sub_1/standard/a"]);
     // Doppelt geliefert und veraltet: ändert nichts
     await senden({ id: "evt_1", type: "customer.subscription.created", created: 100, data: { object: abo("active", "lite") } });
     await senden({ id: "evt_alt", type: "customer.subscription.updated", created: 150, data: { object: abo("active", "lite") } });
@@ -2105,7 +2112,7 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     const fristen = (await app2.inject({ method: "GET", url: "/api/obligations", headers: { cookie: c } })).json();
     assert.ok(JSON.stringify(fristen).includes("Steuer abgeben"), "Daten bleiben nach dem Downgrade");
     const log = (await pool.query("SELECT detail FROM action_log WHERE user_id = $1 AND action_kind = 'tarif_geaendert' ORDER BY id", [uid])).rows.map((x) => x.detail.plan);
-    assert.deepEqual(log, ["lite", "standard", "free"]);
+    assert.deepEqual(log, ["lite", "standard", "standard", "free"], "der erste Versuch steht im Protokoll, wurde aber zurückgenommen");
 
     // Ein altes beendetes Abo überschreibt kein neues laufendes
     await senden({ id: "evt_6", type: "customer.subscription.created", created: 600, data: { object: { ...abo("active", "suite"), id: "sub_2" } } });
@@ -2117,4 +2124,35 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     assert.equal(del.statusCode, 200, del.body);
     assert.deepEqual(z.beendet, ["sub_2"]);
   } finally { await app2.close(); }
+});
+
+test("Stripe: Gründerpreis beim Tarifwechsel für die restlichen Monate mitnehmen", async () => {
+  const jetzt = Date.now();
+  assert.equal(restMonate(null), 12);
+  assert.equal(restMonate(Math.floor(jetzt / 1000) - 10), 0);
+  assert.equal(restMonate(Math.floor((jetzt + 100 * 86400000) / 1000), jetzt), 4);
+  assert.equal(restMonate(Math.floor((jetzt + 400 * 86400000) / 1000), jetzt), 12);
+
+  const calls: { method: string; url: string; body: string }[] = [];
+  let couponDa = false;
+  const ende = Math.floor((Date.now() + 100 * 86400000) / 1000);
+  const fetcher = (async (url: string, init: { method: string; body?: string }) => {
+    calls.push({ method: init.method, url, body: init.body ?? "" });
+    if (init.method === "GET" && url.includes("/v1/subscriptions/")) return new Response(JSON.stringify({ id: "sub_9", discounts: [{ id: "di_1", end: ende, source: { coupon: { id: "unnoise_gruender_lite_b" } } }, { id: "di_2", end: null, source: { coupon: { id: "freunde" } } }] }), { status: 200 });
+    if (init.method === "GET" && url.includes("/v1/coupons/")) return new Response(JSON.stringify(couponDa ? { id: "x" } : { error: { message: "No such coupon" } }), { status: couponDa ? 200 : 404 });
+    return new Response(JSON.stringify({ id: "ok" }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const z = new StripeZahlung("sk_test_x", WH, { steuer: true }, "https://api.stripe.test", fetcher);
+  assert.equal(await z.gruenderMitnehmen("sub_9", "suite", "b"), "unnoise_gruender_suite_b_4m");
+  const neu = new URLSearchParams(calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/coupons"))!.body);
+  assert.equal(neu.get("amount_off"), "5000", "Suite B: 129 € statt 79 €");
+  assert.equal(neu.get("duration_in_months"), "4");
+  assert.equal(neu.get("applies_to[products][0]"), "unnoise_suite");
+  const upd = new URLSearchParams(calls.at(-1)!.body);
+  assert.equal(upd.get("discounts[0][discount]"), "di_2", "andere Rabatte bleiben");
+  assert.equal(upd.get("discounts[1][coupon]"), "unnoise_gruender_suite_b_4m");
+  // Schon der passende Coupon oder keiner: nichts tun
+  calls.length = 0; couponDa = true;
+  assert.equal(await z.gruenderMitnehmen("sub_9", "lite", "b"), null);
+  assert.ok(!calls.some((c) => c.method === "POST"));
 });

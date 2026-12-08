@@ -8,7 +8,7 @@
  */
 import crypto from "node:crypto";
 import type pg from "pg";
-import type { PlanId, Preisgruppe } from "./plan.js";
+import { plaene, type PlanId, type Preisgruppe } from "./plan.js";
 
 export type BezahlPlan = Exclude<PlanId, "free">;
 export const BEZAHLPLAENE: BezahlPlan[] = ["lite", "standard", "suite"];
@@ -36,6 +36,11 @@ export interface Zahlung {
   kunde(o: { userId: string; email: string; name?: string | null }): Promise<string>;
   checkout(o: CheckoutAuftrag): Promise<{ url: string }>;
   portal(o: { customerId: string; gruppe: Preisgruppe; returnUrl: string }): Promise<{ url: string }>;
+  /**
+   * Gründerpreis beim Tarifwechsel mitnehmen: Hat das Abo einen Gründer-Coupon für einen anderen Tarif,
+   * kommt der passende für den neuen Tarif drauf, nur für die restlichen Monate der ursprünglichen 12.
+   */
+  gruenderMitnehmen(aboId: string, plan: BezahlPlan, gruppe: Preisgruppe): Promise<string | null>;
   /** Sofort beenden, z. B. wenn jemand sein Konto löscht */
   beenden(aboId: string): Promise<void>;
   /** Prüft die Signatur und gibt das Ereignis zurück, sonst Fehler */
@@ -161,6 +166,27 @@ export class StripeZahlung implements Zahlung {
     return { url: r.url };
   }
 
+  async gruenderMitnehmen(aboId: string, plan: BezahlPlan, gruppe: Preisgruppe): Promise<string | null> {
+    const sub = await this.call("GET", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { "expand[]": "discounts" });
+    const alle: any[] = (sub.discounts ?? []).filter((d: any) => typeof d === "object");
+    const d = alle.find((x) => String(x?.coupon?.id ?? x?.source?.coupon?.id ?? x?.source?.coupon ?? "").startsWith("unnoise_gruender_"));
+    if (!d) return null;
+    const alt = String(d.coupon?.id ?? d.source?.coupon?.id ?? d.source?.coupon);
+    if (alt.startsWith(`unnoise_gruender_${plan}_`)) return null;
+    const monate = restMonate(d.end ?? null);
+    if (monate <= 0) return null;
+    const id = gruenderCouponFuer(plan, gruppe, monate);
+    const p = plaene(gruppe).find((x) => x.id === plan)!;
+    try { await this.call("GET", `/v1/coupons/${id}`); }
+    catch {
+      await this.call("POST", "/v1/coupons", { id, name: "Gründerpreis", amount_off: (p.preis - (p.gruenderpreis ?? p.preis)) * 100, currency: "eur", duration: "repeating", duration_in_months: monate, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: gruppe } }, `coupon-${id}`);
+    }
+    // Andere Rabatte bleiben, nur der Gründer-Coupon wird getauscht
+    const rest = alle.filter((x) => x !== d).map((x) => ({ discount: x.id }));
+    await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { discounts: [...rest, { coupon: id }] }, `gruender-${aboId}-${id}`);
+    return id;
+  }
+
   async beenden(aboId: string): Promise<void> {
     await this.call("DELETE", `/v1/subscriptions/${encodeURIComponent(aboId)}`);
   }
@@ -169,6 +195,15 @@ export class StripeZahlung implements Zahlung {
     return pruefeSignatur(raw, signatur, this.webhookSecret);
   }
 }
+
+/** Volle Monate, die vom Gründerpreis noch übrig sind (aufgerundet, angefangene zählen). Ohne Ende: unbegrenzt, also 12. */
+export function restMonate(endeSek: number | null, jetzt = Date.now()): number {
+  if (!endeSek) return 12;
+  const tage = (endeSek * 1000 - jetzt) / 86400000;
+  return tage <= 0 ? 0 : Math.min(12, Math.ceil(tage / 30.44));
+}
+/** Coupon für die Restlaufzeit; bei vollen 12 Monaten der normale */
+export const gruenderCouponFuer = (p: BezahlPlan, g: Preisgruppe, monate: number) => (monate >= 12 ? gruenderCoupon(p, g) : `${gruenderCoupon(p, g)}_${monate}m`);
 
 /** Status, bei denen der bezahlte Tarif gilt. past_due: Stripe versucht noch abzubuchen, Pearl bleibt so lange wach. */
 const AKTIV = new Set(["active", "trialing", "past_due"]);
@@ -188,7 +223,7 @@ export interface WebhookErgebnis { verarbeitet: boolean; userId?: string; plan?:
  * Ein Stripe-Ereignis auf die Datenbank anwenden. Idempotent: jedes Ereignis zählt nur einmal,
  * und ältere Abo-Ereignisse überschreiben keine neueren.
  */
-export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (userId: string, typ: string, details: Record<string, unknown>) => Promise<void>): Promise<WebhookErgebnis> {
+export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (userId: string, typ: string, details: Record<string, unknown>) => Promise<void>, zahlung?: Zahlung | null): Promise<WebhookErgebnis> {
   const neu = await pool.query("INSERT INTO stripe_events (id, typ) VALUES ($1, $2) ON CONFLICT DO NOTHING", [ev.id, ev.type]);
   if (!neu.rowCount) return { verarbeitet: false, grund: "schon verarbeitet" };
   const o = ev.data?.object ?? {};
@@ -204,7 +239,7 @@ export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (user
 
   const kunde = typeof o.customer === "string" ? o.customer : o.customer?.id;
   const u = (await pool.query(
-    "SELECT id, plan, abo_id, abo_status, abo_stand FROM users WHERE id::text = $1 OR stripe_customer_id = $2 ORDER BY (id::text = $1) DESC LIMIT 1",
+    "SELECT id, plan, preisgruppe, abo_id, abo_status, abo_stand FROM users WHERE id::text = $1 OR stripe_customer_id = $2 ORDER BY (id::text = $1) DESC LIMIT 1",
     [String(o.metadata?.user_id ?? ""), kunde ?? ""],
   )).rows[0];
   if (!u) return { verarbeitet: false, grund: "Nutzer unbekannt" };
@@ -227,5 +262,17 @@ export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (user
     [u.id, plan, o.id, status, bisSek ? new Date(bisSek * 1000) : null, kuendigt, ev.created, kunde ?? null],
   );
   if (plan !== u.plan) await log(u.id, "tarif_geaendert", { plan, von: u.plan, quelle: "stripe", status });
+
+  // Wechsel zwischen bezahlten Tarifen: Gründerpreis mitnehmen. Klappt das nicht, soll Stripe das Ereignis noch einmal schicken.
+  if (zahlung && ev.type === "customer.subscription.updated" && u.abo_id === o.id && isBezahlPlan(u.plan) && isBezahlPlan(plan) && plan !== u.plan) {
+    try {
+      const coupon = await zahlung.gruenderMitnehmen(o.id, plan, u.preisgruppe);
+      if (coupon) await log(u.id, "gruenderpreis_mitgenommen", { plan, coupon });
+    } catch (e) {
+      await pool.query("UPDATE users SET plan = $2 WHERE id = $1", [u.id, u.plan]);
+      await pool.query("DELETE FROM stripe_events WHERE id = $1", [ev.id]);
+      throw e;
+    }
+  }
   return { verarbeitet: true, userId: u.id, plan };
 }

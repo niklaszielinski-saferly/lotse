@@ -185,7 +185,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       let ev;
       try { ev = opts.zahlung.ereignis(req.body as Buffer, req.headers["stripe-signature"] as string | undefined); }
       catch { return reply.status(400).send({ error: "Signatur ungültig." }); }
-      const r = await webhookAnwenden(pool, ev, (uid, typ, d) => logAction(uid, null, typ, d, "ok"));
+      const r = await webhookAnwenden(pool, ev, (uid, typ, d) => logAction(uid, null, typ, d, "ok"), opts.zahlung);
       app.log.info({ event: "stripe_webhook", typ: ev.type, verarbeitet: r.verarbeitet, grund: r.grund }, "Stripe-Ereignis");
       return { ok: true };
     });
