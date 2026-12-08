@@ -32,6 +32,7 @@ import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenl
 import { isAllowedEndpoint, morningMessage, morningRun, letterMessage, reminderRun, isQuietHour, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
 import { urgencyFor } from "../src/ampel.js";
 import { naechsteFrist, proMonat, kuendigungsText, type VertragDaten } from "../src/vertraege.js";
+import { parseKonto, decodeCsv, findeWiederkehrende, guessCategory } from "../src/konto.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
 import type { FastifyInstance } from "fastify";
@@ -1093,4 +1094,69 @@ test("Verträge: anlegen, Erinnerung vor der Frist, Kündigung, nur für mich si
   assert.equal((await app.inject({ method: "PATCH", url: `/api/vertraege/${st.id}`, headers: { ...H, cookie: other }, payload: { name: "x" } })).statusCode, 404);
   assert.equal((await app.inject({ method: "DELETE", url: `/api/vertraege/${st.id}`, headers: { ...H, cookie: other } })).statusCode, 404);
   assert.equal((await call("DELETE", `/api/vertraege/${st.id}`)).statusCode, 200);
+});
+
+const SPARKASSE = [
+  '"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Glaeubiger ID";"Mandatsreferenz";"Kundenreferenz (End-to-End)";"Sammlerreferenz";"Lastschrift Ursprungsbetrag";"Auslagenersatz Ruecklastschrift";"Beguenstigter/Zahlungspflichtiger";"Kontonummer/IBAN";"BIC (SWIFT-Code)";"Betrag";"Waehrung";"Info"',
+  ...["15.09.25", "15.10.25", "14.11.25", "15.12.25"].map((d) => `"DE1";"${d}";"${d}";"FOLGELASTSCHRIFT";"Netflix Abo 123";"";"";"";"";"";"";"NETFLIX INTERNATIONAL B.V.";"NL1";"X";"-13,99";"EUR";"Umsatz gebucht"`),
+  ...["01.09.25", "01.10.25", "01.11.25", "01.12.25"].map((d) => `"DE1";"${d}";"${d}";"FOLGELASTSCHRIFT";"Kd-Nr 4711 Strom";"";"";"";"";"";"";"Stadtwerke Musterstadt GmbH";"DE2";"X";"-89,00";"EUR";"Umsatz gebucht"`),
+  ...["03.09.25", "17.09.25", "02.10.25", "20.10.25", "05.11.25", "28.11.25", "10.12.25"].map((d, i) => `"DE1";"${d}";"${d}";"KARTENZAHLUNG";"Einkauf";"";"";"";"";"";"";"REWE Markt GmbH";"DE3";"X";"-${23 + i * 7},45";"EUR";"Umsatz gebucht"`),
+  '"DE1";"30.09.25";"30.09.25";"GUTSCHRIFT";"Gehalt";"";"";"";"";"";"";"Arbeitgeber AG";"DE4";"X";"2.800,00";"EUR";"Umsatz gebucht"',
+  '"DE1";"02.10.25";"02.10.25";"FOLGELASTSCHRIFT";"Beitrag";"";"";"";"";"";"";"HUK-COBURG";"DE5";"X";"-312,40";"EUR";"Umsatz gebucht"',
+].join("\r\n");
+const DKB = [
+  '"Girokonto";"DE00 1234"', '"Zeitraum:";"01.09.2025 - 15.12.2025"', '',
+  '"Buchungsdatum";"Wertstellung";"Status";"Zahlungspflichtige*r";"Zahlungsempfänger*in";"Verwendungszweck";"Umsatztyp";"IBAN";"Betrag (€)";"Gläubiger-ID";"Mandatsreferenz";"Kundenreferenz"',
+  ...["05.09.25", "06.10.25", "05.11.25", "05.12.25"].map((d) => `"${d}";"${d}";"Gebucht";"Niklas";"Vodafone GmbH";"Mobilfunk Rechnung";"Ausgang";"DE6";"-39,99";"";"";""`),
+  ...["10.09.25", "10.10.25", "10.11.25"].map((d) => `"${d}";"${d}";"Gebucht";"Niklas";"McFIT GmbH";"Mitgliedsbeitrag";"Ausgang";"DE7";"-24,90";"";"";""`),
+].join("\n");
+const ING = [
+  "Umsatzanzeige;Datei erstellt am: 15.12.2025", "IBAN;DE00", "", "Sortierung;Datum absteigend", "",
+  "Buchung;Valuta;Auftraggeber/Empfänger;Buchungstext;Verwendungszweck;Saldo;Währung;Betrag;Währung",
+  ...["01.12.2025", "01.11.2025", "01.10.2025"].map((d) => `${d};${d};Spotify AB;Lastschrift;Premium;1.000,00;EUR;-10,99;EUR`),
+].join("\n");
+
+test("Kontoauszug: Sparkasse, DKB und ING verstehen, Abos finden, Einkäufe nicht", () => {
+  const sp = parseKonto(SPARKASSE);
+  assert.equal(sp.length, 4 + 4 + 7 + 2);
+  assert.deepEqual(sp[0], { datum: "2025-09-15", name: "NETFLIX INTERNATIONAL B.V.", zweck: "Netflix Abo 123", cents: -1399 });
+  const v = findeWiederkehrende(sp, ["Ökostrom Stadtwerke Musterstadt"]);
+  assert.deepEqual(v.map((x) => [x.name, x.amountCents, x.billing, x.category, x.bekannt]), [
+    ["Stadtwerke Musterstadt", 8900, "monat", "strom", true],
+    ["Netflix International B.V.", 1399, "monat", "streaming", false],
+  ]);
+  const dkb = findeWiederkehrende(parseKonto(DKB));
+  assert.deepEqual(dkb.map((x) => [x.name, x.amountCents, x.category, x.anzahl]), [["Vodafone", 3999, "mobilfunk", 4], ["McFIT", 2490, "fitness", 3]]);
+  const ing = findeWiederkehrende(parseKonto(ING));
+  assert.deepEqual(ing.map((x) => [x.name, x.amountCents, x.billing, x.zuletzt]), [["Spotify AB", 1099, "monat", "2025-12-01"]]);
+  // Windows-1252 von älteren Exporten
+  assert.equal(decodeCsv(Buffer.from([0x47, 0xe4, 0x73, 0x74, 0x65])), "Gäste");
+  assert.throws(() => parseKonto("hallo;welt\n1;2"), /Kontoauszug/);
+  assert.equal(guessCategory("Allianz Versicherungs-AG"), "versicherung");
+  assert.equal(guessCategory("Gastro Bar"), "sonstiges");
+});
+
+test("Kontoauszug hochladen: Vorschläge, nichts wird gespeichert, als Vertrag übernehmen", async () => {
+  const c = await register("konto@test.de");
+  const form = (name: string, content: string) => {
+    const boundary = "----lotse" + crypto.randomBytes(6).toString("hex");
+    const body = Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/csv\r\n\r\n`), Buffer.from(content, "latin1"), Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    return { headers: { ...H, cookie: c, "content-type": `multipart/form-data; boundary=${boundary}` }, payload: body };
+  };
+  const bad = await app.inject({ method: "POST", url: "/api/konto/import", ...form("x.csv", "nur;text\n1;2") });
+  assert.equal(bad.statusCode, 400);
+  const r = await app.inject({ method: "POST", url: "/api/konto/import", ...form("umsaetze.csv", DKB) });
+  assert.equal(r.statusCode, 200);
+  const j = r.json();
+  assert.equal(j.buchungen, 7);
+  assert.deepEqual([j.von, j.bis], ["2025-09-05", "2025-12-05"]);
+  assert.equal(j.vorschlaege.length, 2);
+  const docs = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json();
+  assert.equal(docs.length, 0);
+  const s = j.vorschlaege[0];
+  const created = await app.inject({ method: "POST", url: "/api/vertraege", headers: { ...H, cookie: c }, payload: { name: s.name, provider: s.provider, category: s.category, amountCents: s.amountCents, billing: s.billing, source: "konto" } });
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.json().source, "konto");
+  const again = (await app.inject({ method: "POST", url: "/api/konto/import", ...form("umsaetze.csv", DKB) })).json();
+  assert.equal(again.vorschlaege.find((x: { name: string }) => x.name === "Vodafone").bekannt, true);
 });

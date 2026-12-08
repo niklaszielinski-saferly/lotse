@@ -1102,7 +1102,7 @@ async function vertraege() {
     const dringend = f && f.tage <= 14;
     return `<article class="card vcard ${v.status !== "aktiv" ? "ended" : ""}" data-v="${esc(v.id)}" tabindex="0" role="button" aria-label="${esc(v.name)} bearbeiten">
       <div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc((v.provider || v.name).charAt(0).toUpperCase())}</span>
-        <div class="grow"><div class="post-from">${esc(v.name)}</div><div class="muted small">${esc([v.provider, v.categoryLabel].filter(Boolean).join(" · "))}</div></div>
+        <div class="grow"><div class="post-from">${esc(v.name)}</div><div class="muted small">${esc([v.provider !== v.name ? v.provider : null, v.categoryLabel].filter(Boolean).join(" · "))}</div></div>
         ${v.amountCents ? `<div class="vprice"><b>${esc(eur(v.amountCents))}</b><span>${esc(BILLING[v.billing])}</span></div>` : ""}</div>
       ${v.status === "gekuendigt" ? `<div class="vline done">${PENCHECK}<span>Gekündigt${v.endsOn ? `, endet am ${esc(datum(v.endsOn))}` : ""}</span></div>`
         : v.status === "beendet" ? `<div class="vline"><span class="muted">Beendet</span></div>`
@@ -1124,9 +1124,11 @@ async function vertraege() {
       <span>bis ${esc(datum(nf.kuendigenBis))}, ${esc(fristText(nf))}. Danach läuft er bis ${esc(datum(nf.laufzeitEnde))}.</span></button>` : ""}
     <div class="row spread"><h2 class="plain">Laufende Verträge</h2><button class="srcchip" id="vneu">+ Hinzufügen</button></div>
     ${aktiv.map(card).join("") || `<button class="snap" id="vneu2"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Ersten Vertrag eintragen</b><span class="muted small">Handy, Strom, Fitness, Streaming …</span></span></button>`}
+    <button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>
     ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
     <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
   $app.querySelectorAll("#vneu, #vneu2").forEach((b) => b.onclick = () => vertragForm(null, r.kategorien));
+  document.getElementById("konto").onclick = () => kontoImport(r.kategorien);
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
   $app.querySelectorAll("[data-kuend]").forEach((b) => b.onclick = () => kuendigen(r.vertraege.find((v) => v.id === b.dataset.kuend)));
   $app.querySelectorAll("[data-bell]").forEach((b) => b.onclick = async () => {
@@ -1220,4 +1222,50 @@ async function kuendigen(v) {
       after: () => go("vertraege"),
     });
   };
+}
+
+/** Kontoauszug wählen, auswerten lassen, Vorschläge abhaken und übernehmen. */
+function kontoImport(kategorien) {
+  const pick = document.createElement("input");
+  pick.type = "file"; pick.accept = ".csv,text/csv,text/plain";
+  pick.onchange = async () => {
+    const f = pick.files?.[0]; if (!f) return;
+    $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div><div class="intro-orb">${orb("breathe")}</div><p class="lead center">Ich lese deinen Auszug …</p>`;
+    document.getElementById("back").onclick = () => go("vertraege");
+    const form = new FormData(); form.append("file", f);
+    let r;
+    try {
+      const res = await fetch("/api/konto/import", { method: "POST", body: form, headers: { "x-lotse": "1" } });
+      r = await res.json(); if (!res.ok) throw new Error(r.error ?? "Das hat nicht geklappt.");
+    } catch (err) {
+      $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div><section class="card"><h3>Das konnte ich nicht lesen.</h3><p class="muted">${esc(err.message)}</p></section>`;
+      document.getElementById("back").onclick = () => go("vertraege"); return;
+    }
+    const neu = r.vorschlaege.filter((v) => !v.bekannt);
+    const sumMonat = neu.reduce((s, v) => s + Math.round(v.amountCents / { monat: 1, quartal: 3, halbjahr: 6, jahr: 12 }[v.billing]), 0);
+    haptic("stark"); chime("fertig");
+    $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Kontoauszug</span></div>
+      <h1>${r.vorschlaege.length ? `${scrib(String(r.vorschlaege.length), "var(--p-mint)")} ${r.vorschlaege.length === 1 ? "Abo gefunden" : "Abos und Fixkosten gefunden"}` : "Nichts Regelmäßiges gefunden"}</h1>
+      <p class="lead small-lead">${r.buchungen} Buchungen${r.von ? ` vom ${esc(datum(r.von))} bis ${esc(datum(r.bis))}` : ""}. ${neu.length ? `Zusammen ${esc(eur(sumMonat))} im Monat, die du noch nicht eingetragen hast.` : r.vorschlaege.length ? "Kennst du alle schon." : "Nimm am besten die letzten drei Monate oder mehr."}</p>
+      <div class="list sugglist">${r.vorschlaege.map((v, i) => { const [bg, fg] = katColor(v.category); return `<label class="card sugg ${v.bekannt ? "known" : ""}"><input type="checkbox" data-i="${i}" ${v.bekannt ? "" : "checked"}>
+        <span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(v.name.charAt(0).toUpperCase())}</span>
+        <span class="grow"><b>${esc(v.name)}</b><span class="muted small">${esc(kategorien[v.category] ?? "Sonstiges")} · ${v.anzahl}× abgebucht${v.bekannt ? " · schon eingetragen" : ""}</span></span>
+        <span class="vprice"><b>${esc(eur(v.amountCents))}</b><span>${esc(BILLING[v.billing])}</span></span></label>`; }).join("")}</div>
+      <p class="muted small">Der Auszug selbst ist schon wieder weg. Gespeichert wird nur, was du übernimmst. Laufzeit und Frist trägst du danach beim Vertrag ein.</p>
+      ${r.vorschlaege.length ? `<div class="decide sticky"><button class="primary" id="take">Übernehmen</button></div>` : ""}`;
+    document.getElementById("back").onclick = () => go("vertraege");
+    const take = document.getElementById("take");
+    const label = () => { const n = $app.querySelectorAll("[data-i]:checked").length; take.textContent = n ? `${n} übernehmen` : "Nichts ausgewählt"; take.disabled = !n; };
+    if (take) {
+      $app.querySelectorAll("[data-i]").forEach((c) => c.onchange = () => { haptic(); label(); }); label();
+      take.onclick = async () => {
+        take.disabled = true;
+        const chosen = [...$app.querySelectorAll("[data-i]:checked")].map((c) => r.vorschlaege[Number(c.dataset.i)]);
+        for (const v of chosen) await api("/api/vertraege", { method: "POST", body: { name: v.name, provider: v.provider, category: v.category, amountCents: v.amountCents, billing: v.billing, source: "konto" } });
+        const m = chosen.reduce((s, v) => s + Math.round(v.amountCents / { monat: 1, quartal: 3, halbjahr: 6, jahr: 12 }[v.billing]), 0);
+        reward(chosen.length === 1 ? "Eingetragen." : `${chosen.length} eingetragen.`, `${eur(m)} im Monat sind jetzt im Blick.`, { after: () => go("vertraege") });
+      };
+    }
+  };
+  pick.click();
 }
