@@ -1,4 +1,5 @@
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
 
 /** Ein Beleg, auf den sich eine Antwort stützt. */
@@ -53,6 +54,8 @@ export interface AblageVorschlag {
 
 export interface AiProvider {
   readonly name: "claude" | "platzhalter";
+  /** true = Testbetrieb über die Anthropic-API außerhalb der EU. Nur Staging, nur für den Betreiber. */
+  readonly testbetrieb?: boolean;
   chat(ctx: ChatContext): Promise<ChatReply>;
   /** Nächster Gesprächsschritt beim Kennenlernen. null = keine KI, der Fragebaum übernimmt. */
   ask(ctx: AskContext): Promise<AskTurn | null>;
@@ -248,6 +251,25 @@ export class BedrockTransport implements KiTransport {
   }
 }
 
+/**
+ * Nur für den Prototyp auf Staging: Claude direkt über die Anthropic-API (USA, außerhalb der EU).
+ * createAiProvider lässt das nur mit NODE_ENV=staging zu, und die App gibt Pearl dann nur dem Betreiber.
+ */
+export class AnthropicTransport implements KiTransport {
+  readonly ort = "anthropic-api (Testbetrieb, außerhalb der EU)";
+  readonly modell: string;
+  readonly testbetrieb = true;
+  private client: Anthropic;
+  constructor(o: { apiKey: string; modell?: string }) {
+    this.modell = o.modell ?? "claude-sonnet-5-5";
+    this.client = new Anthropic({ apiKey: o.apiKey });
+  }
+  async create(a: KiAnfrage): Promise<KiRohantwort> {
+    const r = await this.client.messages.create(messagesBody(a, this.modell) as any);
+    return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model };
+  }
+}
+
 const NICHTS_SAGEN = "Dazu kann ich leider nichts sagen. Wenn es wichtig ist, frag am besten eine Beratungsstelle.";
 
 const dateiBlock = (file: ReadInput["file"]): unknown[] =>
@@ -259,6 +281,7 @@ const dateiBlock = (file: ReadInput["file"]): unknown[] =>
 export class ClaudeProvider implements AiProvider {
   readonly name = "claude" as const;
   constructor(readonly transport: KiTransport) {}
+  get testbetrieb() { return (this.transport as { testbetrieb?: boolean }).testbetrieb === true; }
 
   private async json(a: KiAnfrage): Promise<unknown | null> {
     const r = await this.transport.create(a);
@@ -676,9 +699,25 @@ export function euKonfig(region: string, modell: string): boolean {
 
 /**
  * Welche KI läuft: Claude über Amazon Bedrock in Frankfurt mit EU-Inferenzprofil, sobald AWS-Zugangsdaten da sind.
- * Es gibt keinen Weg zur direkten Anthropic-API. Ohne Zugang oder mit einer Region außerhalb der EU: Platzhalter.
+ * Ohne Zugang oder mit einer Region außerhalb der EU: Platzhalter.
+ * Einzige Ausnahme: KI_PROVIDER=anthropic mit NODE_ENV=staging, als Prototyp nur für den Betreiber.
  */
 export function createAiProvider(env: NodeJS.ProcessEnv = process.env, log: (m: string) => void = console.warn): AiProvider {
+  const wahl = env.KI_PROVIDER?.trim().toLowerCase() || "bedrock";
+  if (wahl === "anthropic") {
+    // Testbetrieb: niemals in Produktion oder Beta, nur auf Staging
+    if (env.NODE_ENV !== "staging") {
+      log(`KI_PROVIDER=anthropic ist nur auf Staging erlaubt (NODE_ENV=${env.NODE_ENV ?? "leer"}). Es bleibt bei Bedrock in der EU.`);
+    } else if (!env.ANTHROPIC_API_KEY?.trim()) {
+      log("KI_PROVIDER=anthropic, aber ANTHROPIC_API_KEY fehlt. Pearl bleibt aus.");
+      return new PlaceholderProvider();
+    } else {
+      log("Testbetrieb: Pearl läuft über die Anthropic-API außerhalb der EU, nur für den Betreiber.");
+      return new ClaudeProvider(new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY.trim(), modell: env.ANTHROPIC_MODEL?.trim() || undefined }));
+    }
+  } else if (wahl !== "bedrock") {
+    log(`Unbekannter KI_PROVIDER „${wahl}“. Es bleibt bei Bedrock in der EU.`);
+  }
   const aws = !!(env.AWS_BEARER_TOKEN_BEDROCK?.trim() || (env.AWS_ACCESS_KEY_ID?.trim() && env.AWS_SECRET_ACCESS_KEY?.trim()));
   if (!aws) return new PlaceholderProvider();
   const region = env.AWS_REGION?.trim() || "eu-central-1";
