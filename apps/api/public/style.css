@@ -808,3 +808,24 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .tresoritem b { font-size: 18px; }
 .tresoritem.z-abgelaufen { border-color: var(--p-rose); }
 .tresoritem.z-bald { border-color: var(--p-lav); }
+
+/* Gemeinsamer Haushalt */
+.hausicon { color: var(--i-mint); }
+.hhleute { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 16px; }
+.hhperson { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px 4px 4px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-weight: 600; }
+.hhperson .initial { width: 28px; height: 28px; font-size: 13px; }
+.hhperson.ich { border-color: var(--p-mint); }
+.hhgeld p { margin: 8px 0 0; }
+.hhgeld .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--quiet); }
+.hhausgleich { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--mint) 55%, var(--card)); }
+.hhgeld .list { margin-top: 12px; }
+.hhadd { margin-top: 12px; }
+.hhadd summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.hhadd form { margin-top: 10px; }
+.hhtask { display: flex; align-items: center; gap: 12px; }
+.hhtask .grow { flex: 1; min-width: 0; }
+.hhtask.done b { text-decoration: line-through; color: var(--quiet); }
+.hhcheck { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 2px solid var(--line); background: transparent; padding: 0; font-weight: 700; color: var(--i-mint); }
+.hhtask.done .hhcheck { border-color: var(--p-mint); background: color-mix(in srgb, var(--mint) 60%, transparent); }
+.hhtask .chip.small { padding: 4px 12px; font-size: 13px; }
+.hhcodebox { text-align: center; }

@@ -60,6 +60,13 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
        FROM care_links WHERE owner_id = $1 OR helper_id = $1 ORDER BY created_at`, [userId])).rows;
   const kuemmern = (await pool.query(
     "SELECT obligation_id, note, created_at, CASE WHEN owner_id = $1 THEN 'fuer_mich' ELSE 'von_mir' END AS richtung FROM care_claims WHERE owner_id = $1 OR helper_id = $1 ORDER BY created_at", [userId])).rows;
+  // Gemeinsamer Haushalt: geteilte Posten und Aufgaben, ohne Kontodaten der anderen
+  const hh = (await pool.query("SELECT h.id, h.name, m.joined_at FROM haushalt_mitglieder m JOIN haushalte h ON h.id = m.haushalt_id WHERE m.user_id = $1", [userId])).rows[0];
+  const haushalt = hh ? {
+    name: hh.name, beigetreten: hh.joined_at,
+    posten: (await pool.query("SELECT titel, anbieter, betrag_cents, takt, bezahlt_von = $2 AS ich_zahle, created_at FROM haushalt_posten WHERE haushalt_id = $1", [hh.id, userId])).rows,
+    aufgaben: (await pool.query("SELECT titel, faellig, wiederholung, zustaendig = $2 AS bei_mir, erledigt_at FROM haushalt_aufgaben WHERE haushalt_id = $1", [hh.id, userId])).rows,
+  } : null;
   const docs = await asUser(pool, userId, async (c) => (await c.query("SELECT id, title, mime_type, storage_key, received_at FROM documents WHERE storage_key IS NOT NULL ORDER BY received_at")).rows);
   const files: { name: string; data: Buffer }[] = [];
   const used = new Set<string>();
@@ -83,7 +90,7 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
       files.push({ name: `${name}.${EXT[t.mime_type] ?? "bin"}`, data });
     } catch { /* Datei fehlt: Metadaten stehen in daten.json */ }
   }
-  const daten = { exportiertAm: now.toISOString(), konto: user, ...tables, begleitung, kuemmern };
+  const daten = { exportiertAm: now.toISOString(), konto: user, ...tables, begleitung, kuemmern, haushalt };
   const liesmich = [
     "Dein Lotse-Export",
     "",
