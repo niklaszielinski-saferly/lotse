@@ -554,10 +554,22 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { verfuegbar: !!bank, links: rows.map(mapLink) };
     });
 
+    const AUSLAND_LAENDER = ["LT", "NL", "IE", "AT", "BE", "ES", "FR"];
+    const DIGITALBANK = /\b(revolut|bunq|n26|wise|vivid|trade republic|openbank|klarna|c24|tomorrow)\b/i;
     priv.get("/api/bank/banken", async (req) => {
       const land = ((req.query as Record<string, string>).land ?? "DE").toUpperCase();
       if (!/^[A-Z]{2}$/.test(land)) throw new HttpError(400, "Unbekanntes Land.");
-      try { return { banken: await needBank().banks(land) }; } catch (err) { if (err instanceof HttpError) throw err; app.log.warn({ err: (err as Error).message }, "Bankliste"); throw new HttpError(502, "Die Bankliste ist gerade nicht erreichbar."); }
+      try {
+        const b = needBank();
+        const banken = [...await b.banks(land)];
+        if (land === "DE") {
+          // Digitale Banken mit Sitz im EU-Ausland (z. B. Revolut in Litauen) stehen beim Anbieter unter ihrem Heimatland.
+          const extra = await Promise.all(AUSLAND_LAENDER.map((l) => b.banks(l).catch(() => [])));
+          const seen = new Set(banken.map((x) => x.name.toLowerCase()));
+          for (const x of extra.flat()) if (DIGITALBANK.test(x.name) && !seen.has(x.name.toLowerCase())) { seen.add(x.name.toLowerCase()); banken.push(x); }
+        }
+        return { banken };
+      } catch (err) { if (err instanceof HttpError) throw err; app.log.warn({ err: (err as Error).message }, "Bankliste"); throw new HttpError(502, "Die Bankliste ist gerade nicht erreichbar."); }
     });
 
     priv.post("/api/bank/verbinden", async (req) => {

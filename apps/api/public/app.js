@@ -1356,16 +1356,16 @@ async function bankWahl() {
   document.getElementById("back").onclick = () => go("vertraege");
   let banken = [];
   try { banken = (await api("/api/bank/banken?land=DE")).banken; } catch (err) { document.getElementById("blist").innerHTML = `<p class="err">${esc(err.message)}</p>`; return; }
-  const TOP = ["Sparkasse", "Volksbank", "DKB", "ING", "Deutsche Bank", "Commerzbank", "Postbank", "comdirect", "N26"];
+  const TOP = ["Sparkasse", "Volksbank", "DKB", "ING", "Deutsche Bank", "Commerzbank", "Postbank", "comdirect", "N26", "Revolut", "Trade Republic"];
   const list = document.getElementById("blist");
   const render = (q) => {
     const t = q.trim().toLowerCase();
     const hits = (t ? banken.filter((b) => b.name.toLowerCase().includes(t)) : banken.filter((b) => TOP.some((x) => b.name.toLowerCase().startsWith(x.toLowerCase())))).slice(0, 40);
-    list.innerHTML = hits.map((b) => `<button class="bankrow" data-bank="${esc(b.name)}"><span class="initial">${esc(b.name.charAt(0))}</span><span>${esc(b.name)}</span><span class="chev">›</span></button>`).join("")
+    list.innerHTML = hits.map((b) => `<button class="bankrow" data-bank="${esc(b.name)}" data-land="${esc(b.country || "DE")}"><span class="initial">${esc(b.name.charAt(0))}</span><span>${esc(b.name)}${b.country && b.country !== "DE" ? ` <small class="muted">${esc(b.country)}</small>` : ""}</span><span class="chev">›</span></button>`).join("")
       || `<p class="muted">Keine Bank gefunden. Versuch einen kürzeren Namen.</p>`;
     list.querySelectorAll("[data-bank]").forEach((el) => el.onclick = async () => {
       haptic(); el.disabled = true;
-      try { const { url } = await api("/api/bank/verbinden", { method: "POST", body: { bank: el.dataset.bank, land: "DE" } }); location.href = url; }
+      try { const { url } = await api("/api/bank/verbinden", { method: "POST", body: { bank: el.dataset.bank, land: el.dataset.land || "DE" } }); location.href = url; }
       catch (err) { el.disabled = false; alert(err.message); }
     });
   };

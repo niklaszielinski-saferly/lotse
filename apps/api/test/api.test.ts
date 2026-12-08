@@ -79,7 +79,7 @@ class FakeBank implements BankProvider {
   started: { bank: string; state: string; redirectUrl: string }[] = [];
   deleted: string[] = [];
   fail = false;
-  async banks() { return [{ name: "Sparkasse Musterstadt", country: "DE", logo: null }, { name: "DKB", country: "DE", logo: null }]; }
+  async banks(country: string) { return country === "LT" ? [{ name: "Revolut", country: "LT", logo: null }, { name: "Swedbank", country: "LT", logo: null }] : country === "DE" ? [{ name: "Sparkasse Musterstadt", country: "DE", logo: null }, { name: "DKB", country: "DE", logo: null }] : []; }
   async startAuth(o: { bank: string; state: string; redirectUrl: string }) { this.started.push(o); return { url: `https://bank.example/login?state=${o.state}` }; }
   async createSession(code: string) {
     if (code !== "gut") throw new Error("ungültig");
@@ -1240,7 +1240,8 @@ test("Bank verbinden: Login, Rückkehr, Abgleich findet Abos, nichts gespeichert
   const c = await register("bank@test.de");
   const call = (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
   assert.equal((await call("GET", "/api/bank")).json().verfuegbar, true);
-  assert.equal((await call("GET", "/api/bank/banken?land=DE")).json().banken.length, 2);
+  const banken = (await call("GET", "/api/bank/banken?land=DE")).json().banken;
+  assert.deepEqual(banken.map((b: { name: string }) => b.name), ["Sparkasse Musterstadt", "DKB", "Revolut"], "Revolut aus Litauen dabei, andere litauische Banken nicht");
   const start = (await call("POST", "/api/bank/verbinden", { bank: "Sparkasse Musterstadt" })).json();
   assert.match(start.url, /^https:\/\/bank\.example\/login/);
   const st = fakeBank.started.at(-1)!;
