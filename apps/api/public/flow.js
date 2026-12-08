@@ -173,3 +173,16 @@ export function chime(kind = "erledigt") {
     });
   } catch { /* ohne Ton geht es auch */ }
 }
+
+/** Ein einzelner weicher Ton, z. B. fürs Entwirren-Spiel: jede gelöste Kreuzung eine Stufe höher. */
+export function ton(freq, vol = 0.05) {
+  if (!sound.on) return;
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
+    o.type = "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.65);
+  } catch { /* still */ }
+}

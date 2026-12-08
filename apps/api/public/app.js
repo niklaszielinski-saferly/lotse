@@ -406,13 +406,34 @@ async function du(thema = "") {
     <div id="dumore"></div>`;
   duMore().catch(() => {});
   const info = document.getElementById("netzinfo");
+  let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
+    onGame: (e) => netzSpiel(e),
     onSelect: (n) => {
       info.hidden = !n;
       if (n) info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>`;
     },
   });
   document.getElementById("netzcenter").onclick = () => { haptic(); netz.recenter(); };
+  // Geheim: „Entwirren“ (Pearls Kugel lange halten)
+  const sek = (ms) => (ms / 1000).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const center = document.getElementById("netzcenter");
+  netzSpiel = (e) => {
+    if (e.type === "klein") { info.hidden = false; info.innerHTML = `<b>Psst.</b><span>Dein Netz ist noch zu klein zum Entwirren. Erzähl mir mehr von dir.</span>`; return; }
+    if (e.type === "start") { center.textContent = "×"; center.setAttribute("aria-label", "Spiel beenden"); }
+    if (e.type === "start" || e.type === "zug") {
+      info.hidden = false;
+      info.innerHTML = `<b>Entwirren</b><span>${e.kreuzungen === 1 ? "Noch eine Kreuzung" : `Noch ${e.kreuzungen} Kreuzungen`}. Zieh die Punkte, bis sich nichts mehr kreuzt.</span><i class="spielbar" style="--p:${e.start ? 1 - e.kreuzungen / e.start : 0}"></i>`;
+    }
+    if (e.type === "geschafft") {
+      const key = `unnoise-entwirren-${e.links}`;
+      const alt = Number(localStorage.getItem(key)) || 0, neu = !alt || e.ms < alt;
+      if (neu) localStorage.setItem(key, String(Math.round(e.ms)));
+      chime("fertig");
+      info.innerHTML = `<b>Entwirrt in ${sek(e.ms)} Sekunden.</b><span>${neu ? (alt ? "Neue Bestzeit!" : "Deine erste Bestzeit.") : `Bestzeit: ${sek(alt)} Sekunden.`} ${e.start} Kreuzungen gelöst.</span>`;
+    }
+    if (e.type === "ende") { center.textContent = "◎"; center.setAttribute("aria-label", "Zentrieren"); info.hidden = true; }
+  };
   const refresh = async () => netz.set(await api("/api/netz"));
   await refresh();
 
