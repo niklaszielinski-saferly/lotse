@@ -332,6 +332,38 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 .zcard .ln{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .zcard small{color:var(--soft)}
 .znote{margin:4px 0 0;font-size:13px;color:var(--soft);border-top:1px dashed var(--line);padding-top:10px}
+
+/* PREMIUM PASS: ruhig, erwachsen, editorial. Kein Karo, kein Gekritzel, ein Papierton, eine Tinte, Pastell nur als Hauch. */
+:root{--bg:light-dark(#F6F4F0,#0E0E10);--ink:light-dark(#141414,#EEECE8);--soft:light-dark(#66635E,#A19E98);--line:light-dark(#E3DFD8,#26252A);
+--blue:light-dark(#EEEDEA,#161619);--lav:light-dark(#EFEDEF,#18171B);--mint:light-dark(#EDEEEA,#151817);--rose:light-dark(#F1EDEA,#1A1717);
+--tileline:light-dark(rgba(20,20,20,.07),rgba(255,255,255,.07));--card:light-dark(#FFFFFF,#1A1A1D);--screen:light-dark(#FAF9F7,#141416);
+--btn:light-dark(#141414,#EEECE8);--btnInk:light-dark(#F6F4F0,#0E0E10);--accent:light-dark(#5B57A6,#A9A5E8)}
+body{background-image:none;font-size:17px;letter-spacing:-.003em}
+.scrib{display:none!important}
+h1,h2{letter-spacing:-.025em}
+h2{font-size:clamp(44px,6.2vw,84px);line-height:.98}
+.band{padding-top:clamp(110px,14vw,200px)}
+.head{gap:20px;margin-bottom:clamp(48px,6vw,88px)}
+.lede{color:var(--soft);font-size:clamp(17px,1.4vw,19px);line-height:1.55}
+.kick,.stitle{font-size:12px!important;font-weight:500!important;letter-spacing:.16em!important;text-transform:uppercase;color:var(--soft)!important}
+.tile,.f,.ow,.pw,.b,.plan{border-radius:22px!important;box-shadow:inset 0 0 0 1px var(--tileline)!important}
+.ow,.pw,.f,.b{background:var(--card)!important}
+.plan.hi{background:var(--ink)!important;color:var(--bg)}.plan.hi .badge{background:var(--bg);color:var(--ink)}
+.plan.hi .btn{background:var(--bg);color:var(--ink)}.plan.hi li svg{color:var(--bg)}
+.plan.hi .fprice,.plan.hi .price span,.plan.hi .verb{color:color-mix(in srgb,var(--bg) 70%,transparent)}
+.price b{font-size:52px!important;letter-spacing:-.03em}
+.fprice span,.soon{background:transparent!important;color:inherit!important;box-shadow:inset 0 0 0 1px currentColor;font-weight:500!important;letter-spacing:.04em}
+.soon{color:var(--soft)!important}
+.pw .dot{display:none}
+.glowbg{opacity:.35;filter:saturate(.5)}
+.phone{box-shadow:0 3em 6em -2em rgba(20,20,20,.35),0 0 0 1px rgba(255,255,255,.12)!important}
+.btn{font-weight:500;letter-spacing:-.005em}
+nav{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+.logo{letter-spacing:-.01em}
+#leben{display:none}
+.tile.zus{background:var(--card)!important}
+[style*="--c:"]{--c:light-dark(#ECE9E4,#26252B)!important}
+.rowi i{color:var(--ink)!important}
 </style>
 </head>
 <body>
@@ -357,7 +389,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 
 <nav aria-label="Hauptnavigation">
   <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span data-brand>Unnoise</span></a>
-  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#fuerwen">Für wen</a><a href="#kann">Funktionen</a><a href="#kennenlernen">Kennenlernen</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
+  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#fuerwen">Für wen</a><a href="#kann">Funktionen</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
   <a class="btn" href="#warteliste">Warteliste</a>
 </nav>
 
@@ -555,7 +587,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 
 <section class="band" id="vorlagen">
   <div class="wrap">
-    <div class="head rv"><h2>Geschenkt. <em>Zum Mitnehmen.</em></h2><p class="lede">Zwei Checklisten, die sofort helfen, auch ohne App.</p></div>
+    <div class="head rv"><h2>Zwei Checklisten. <em>Zum Mitnehmen.</em></h2><p class="lede">Zwei Checklisten, die sofort helfen, auch ohne App.</p></div>
     <div class="vgrid">
       <div class="f rv" style="background:var(--rose)"><div class="mini"><div class="ln"><b>Notfallordner</b><span class="pill" style="--c:#FAD6E4">12 Punkte</span></div><div class="ln"><small>Vollmachten</small><small>Versicherungen</small></div><div class="ln"><small>Ärzte · Medikamente</small><small>Konten · Verträge</small></div></div><div><h3>Notfallordner für die Eltern</h3><p>Was im Ernstfall griffbereit sein sollte, und wo es liegt.</p></div></div>
       <div class="f rv" style="background:var(--mint)"><div class="mini"><div class="ln"><b>Erste eigene Wohnung</b><span class="pill" style="--c:#C3EBDF">15 Punkte</span></div><div class="ln"><small>Ummelden</small><small>Rundfunkbeitrag</small></div><div class="ln"><small>Strom · Internet</small><small>Hausrat · Kaution</small></div></div><div><h3>Erste eigene Wohnung</h3><p>Von der Übergabe bis zur ersten Nebenkostenabrechnung.</p></div></div>
