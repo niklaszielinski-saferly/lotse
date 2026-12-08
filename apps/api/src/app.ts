@@ -19,6 +19,7 @@ import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
+import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
@@ -835,6 +836,57 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // Standard: alles außer Newsletter. ?kategorie=newsletter zeigt nur die aussortierten.
+    // Suche über alles: Briefe (auch im Text), Verträge, Aufgaben und Fristen
+    priv.get("/api/suche", async (req) => {
+      const q = str(req.query, "q", { optional: true, max: 200 }) ?? "";
+      const ws = begriffe(q);
+      if (!ws.length) return { q, treffer: [] };
+      const pats = ws.map(muster);
+      const r = await asUser(pool, req.userId!, async (c) => ({
+        docs: (await c.query(
+          `SELECT d.id, d.title, d.summary, d.text_content, d.original_name, d.sender_address, d.received_at, d.category, d.mime_type, a.name AS area, s.name AS sender_name
+             FROM documents d LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
+            WHERE concat_ws(' ', d.title, d.summary, d.text_content, d.original_name, d.sender_address, a.name, s.name) ILIKE ALL($1::text[])
+            ORDER BY d.received_at DESC LIMIT 60`, [pats])).rows,
+        vertraege: (await c.query(
+          `SELECT k.id, k.name, k.provider, k.category, k.customer_number, k.note, k.status, k.amount_cents, k.billing
+             FROM contracts k
+            WHERE concat_ws(' ', k.name, k.provider, k.category, k.customer_number, k.contact_email, k.note) ILIKE ALL($1::text[])
+            LIMIT 30`, [pats])).rows,
+        aufgaben: (await c.query(
+          `SELECT o.id, o.title, o.kind, o.status, o.due_at, o.amount_cents, o.source_excerpt, o.source_document_id, a.name AS area
+             FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+            WHERE concat_ws(' ', o.title, o.source_excerpt, a.name) ILIKE ALL($1::text[])
+            ORDER BY o.status = 'offen' DESC, o.due_at NULLS LAST LIMIT 30`, [pats])).rows,
+      }));
+      const treffer = [
+        ...r.docs.map((d) => {
+          const von = d.sender_name ?? d.original_name ?? d.sender_address ?? null;
+          return {
+            typ: "dokument" as const, id: d.id, titel: d.title || von || "Dokument", von, bereich: d.area,
+            datum: new Date(d.received_at).toISOString().slice(0, 10), aussortiert: d.category === "newsletter",
+            art: d.mime_type === "message/rfc822" ? "Mail" : d.mime_type === "application/pdf" ? "PDF" : "Brief",
+            ausschnitt: ausschnitt(d.summary, ws) ?? ausschnitt(d.text_content, ws),
+            punkte: punkte({ titel: d.title, rest: [d.summary, von, d.area, d.text_content] }, ws) - (d.category === "newsletter" ? 3 : 0),
+          };
+        }),
+        ...r.vertraege.map((k) => ({
+          typ: "vertrag" as const, id: k.id, titel: k.name, von: k.provider, status: k.status,
+          betragCents: k.amount_cents === null ? null : Number(k.amount_cents), takt: k.billing,
+          ausschnitt: ausschnitt(k.note, ws) ?? (k.customer_number && ws.some((w) => String(k.customer_number).toLowerCase().includes(w)) ? `Kundennummer ${k.customer_number}` : null),
+          punkte: punkte({ titel: `${k.name} ${k.provider ?? ""}`, rest: [k.category, k.note, k.customer_number] }, ws) + 2,
+        })),
+        ...r.aufgaben.map((o) => ({
+          typ: "aufgabe" as const, id: o.id, titel: o.title, art: o.kind, status: o.status, bereich: o.area,
+          datum: o.due_at ? isoDay(new Date(o.due_at)) : null, dokument: o.source_document_id,
+          betragCents: o.amount_cents === null ? null : Number(o.amount_cents),
+          ausschnitt: ausschnitt(o.source_excerpt, ws),
+          punkte: punkte({ titel: o.title, rest: [o.source_excerpt, o.area] }, ws) + (o.status === "offen" ? 2 : 0),
+        })),
+      ].sort((a, b) => b.punkte - a.punkte).slice(0, 50).map(({ punkte: _p, ...t }) => t);
+      return { q, treffer };
+    });
+
     priv.get("/api/documents", async (req) => {
       const news = (req.query as Record<string, string>).kategorie === "newsletter";
       const rows = await asUser(pool, req.userId!, async (c) =>

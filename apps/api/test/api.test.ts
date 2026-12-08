@@ -12,6 +12,7 @@ import { buildApp } from "../src/app.js";
 import { PlaceholderProvider, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
 import { takeAi, usageToday } from "../src/budget.js";
 import { readPending } from "../src/lesen.js";
+import { begriffe, muster, ausschnitt } from "../src/suche.js";
 
 /** Platzhalter, der sich für einzelne Tests wie die echte KI verhält. */
 class TestAi extends PlaceholderProvider {
@@ -1297,4 +1298,44 @@ test("Bank: JWT, state und Buchungen aus der Schnittstelle", () => {
   assert.deepEqual(mapTransaction({ booking_date: "2026-11-05", transaction_amount: { amount: "12.50", currency: "EUR" }, credit_debit_indicator: "DBIT", creditor: { name: "Netflix" }, remittance_information: ["Abo", "Nov"] }),
     { datum: "2026-11-05", name: "Netflix", zweck: "Abo Nov", cents: -1250 });
   assert.equal(mapTransaction({ transaction_amount: { amount: "1" } }), null);
+});
+
+test("Suche: Wörter, Platzhalter und Ausschnitt", () => {
+  assert.deepEqual(begriffe("  Kfz-Versicherung 2027, HUK!! a "), ["kfz-versicherung", "2027", "huk"]);
+  assert.equal(muster("50%_x"), "%50\\%\\_x%");
+  assert.equal(ausschnitt("kurz", ["nix"]), null);
+  const lang = `${"Vorrede ".repeat(30)}Ihre Beitragsrechnung über 89,99 Euro ist fällig. ${"Nachsatz ".repeat(30)}`;
+  const a = ausschnitt(lang, ["beitragsrechnung"])!;
+  assert.ok(a.startsWith("… ") && a.endsWith(" …") && a.includes("Beitragsrechnung über 89,99"), a);
+});
+
+test("Suche über alles: Briefe im Text, Verträge, Aufgaben, nur eigene", async () => {
+  const c = await register("suche@test.de");
+  const fremd = await register("fremdsuche@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'suche@test.de'")).rows[0].id;
+  const fid = (await pool.query("SELECT id FROM users WHERE email = 'fremdsuche@test.de'")).rows[0].id;
+  const call = (url: string, cookie = c) => app.inject({ method: "GET", url, headers: { ...H, cookie } });
+  const doc = (await pool.query(
+    `INSERT INTO documents (user_id, source, source_ref, title, summary, text_content, status, original_name)
+     VALUES ($1, 'upload', 's-1', 'Beitragsrechnung 2027', 'Die HUK will 89,99 Euro.', 'Sehr geehrter Herr, Versicherungsnummer 4711-KFZ, Ihr Beitrag steigt.', 'verarbeitet', 'huk.pdf') RETURNING id`, [uid])).rows[0].id;
+  await pool.query(`INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'upload', 's-2', 'HUK fremd', '4711-KFZ', 'verarbeitet')`, [fid]);
+  await pool.query(`INSERT INTO obligations (user_id, kind, title, due_at, source_document_id) VALUES ($1, 'zahlung', 'HUK Beitrag zahlen', now() + interval '5 days', $2)`, [uid, doc]);
+  await app.inject({ method: "POST", url: "/api/vertraege", headers: { ...H, cookie: c }, payload: { name: "Kfz-Versicherung", provider: "HUK-Coburg", amountCents: 8999, billing: "jahr", customerNumber: "4711-KFZ" } });
+
+  assert.deepEqual((await call("/api/suche?q=")).json().treffer, []);
+  const huk = (await call("/api/suche?q=huk")).json().treffer;
+  assert.deepEqual(huk.map((t: { typ: string }) => t.typ).sort(), ["aufgabe", "dokument", "vertrag"]);
+  // Volltext: Versicherungsnummer steht nur im Brieftext
+  const nr = (await call("/api/suche?q=4711-kfz")).json().treffer;
+  const d = nr.find((t: { typ: string }) => t.typ === "dokument");
+  assert.equal(d.id, doc);
+  assert.match(d.ausschnitt, /4711-KFZ/);
+  assert.equal(nr.find((t: { typ: string }) => t.typ === "vertrag").ausschnitt, "Kundennummer 4711-KFZ");
+  // Alle Wörter müssen passen
+  assert.equal((await call("/api/suche?q=huk%20steuer")).json().treffer.length, 0);
+  // Platzhalter werden nicht als Joker benutzt
+  assert.equal((await call("/api/suche?q=%25%25")).json().treffer.length, 0);
+  // Der andere Nutzer findet nur seinen eigenen Brief
+  const f = (await call("/api/suche?q=4711", fremd)).json().treffer;
+  assert.deepEqual(f.map((t: { titel: string }) => t.titel), ["HUK fremd"]);
 });

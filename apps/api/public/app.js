@@ -19,7 +19,7 @@ async function api(path, { method = "GET", body, form } = {}) {
 
 const today = () => new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : "";
-const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div class="row">${extra}<button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
+const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div class="row">${extra}<button class="icon sucheb" data-suche aria-label="Suchen"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
 
 // Jeder Lebensbereich hat seine ruhige Pastellfarbe aus der Marke (Hintergrund, Schrift als CSS-Variablen)
 const TONE = { blau: ["var(--blue)", "var(--i-blue)"], lila: ["var(--lav)", "var(--i-lav)"], mint: ["var(--mint)", "var(--i-mint)"], rose: ["var(--rose)", "var(--i-rose)"] };
@@ -491,7 +491,7 @@ function go(tab) {
 }
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
-$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } });
+$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); suche(); } });
 
 async function start() {
   try { me = await api("/api/me"); } catch { return; }
@@ -1098,6 +1098,7 @@ start();
 
 // ---------- Verträge & Fixkosten ----------
 let pendingBank = null;
+let pendingVertrag = null;
 const KAT_TONE = { mobilfunk: TONE.blau, internet: TONE.blau, software: TONE.blau, strom: TONE.mint, gas: TONE.mint, versicherung: TONE.lila, kredit: TONE.lila, miete: TONE.lila, streaming: TONE.rose, fitness: TONE.rose, zeitung: TONE.rose };
 const katColor = (k) => KAT_TONE[k] ?? ["var(--tile-soft)", "var(--quiet)"];
 const eur = (cents, opts = {}) => (cents / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0, ...opts });
@@ -1163,6 +1164,7 @@ async function vertraege() {
     else alert(st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
   }
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
+  if (pendingVertrag) { const id = pendingVertrag; pendingVertrag = null; const v = r.vertraege.find((x) => x.id === id); if (v) vertragForm(v, r.kategorien); }
   $app.querySelectorAll("[data-kuend]").forEach((b) => b.onclick = () => kuendigen(r.vertraege.find((v) => v.id === b.dataset.kuend)));
   $app.querySelectorAll("[data-bell]").forEach((b) => b.onclick = async () => {
     const v = r.vertraege.find((x) => x.id === b.dataset.bell);
@@ -1371,4 +1373,74 @@ async function bankWahl() {
   };
   render("");
   document.getElementById("bsuche").oninput = (e) => render(e.target.value);
+}
+
+// ---------- Suche über alles ----------
+const SUCH_TYP = { dokument: "Post", vertrag: "Vertrag", aufgabe: "Aufgabe" };
+const SUCH_ICON = {
+  dokument: `<svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>`,
+  vertrag: `<svg viewBox="0 0 24 24"><path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>`,
+  aufgabe: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
+};
+let sucheLetzte = "";
+function suche() {
+  const back = location.hash.slice(1) || "jetzt";
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Suche</span></div>
+    <h1>Was ${scrib("suchst", "var(--p-lav)")} du?</h1>
+    <input id="squery" type="search" placeholder="Absender, Betrag, Vertragsnummer, Stichwort" autocomplete="off" enterkeyhint="search" value="${esc(sucheLetzte)}">
+    <div id="sres" class="sres"></div>`;
+  document.getElementById("back").onclick = () => go(back);
+  const input = document.getElementById("squery");
+  const res = document.getElementById("sres");
+  const leer = `<p class="muted">Ich suche in deiner Post, auch im Text der Briefe, in Verträgen und in Aufgaben.</p>
+    <div class="chips">${["Versicherung", "Rechnung", "Kündigung", "Finanzamt"].map((x) => `<button class="chip" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+  const hl = (text, q) => {
+    let out = esc(text);
+    for (const w of q.toLowerCase().split(/\s+/).filter((x) => x.length >= 2).slice(0, 6)) {
+      const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"), "gi");
+      out = out.replace(re, (m) => `<mark>${m}</mark>`);
+    }
+    return out;
+  };
+  const zeile = (t, q) => {
+    const meta = t.typ === "dokument" ? [t.art, t.von && t.von !== t.titel ? t.von : null, fmtDate(t.datum), t.aussortiert ? "aussortiert" : t.bereich]
+      : t.typ === "vertrag" ? [t.von && t.von !== t.titel ? t.von : null, t.betragCents ? `${eur(t.betragCents)} ${BILLING[t.takt] ?? ""}`.trim() : null, t.status === "aktiv" ? null : t.status === "gekuendigt" ? "gekündigt" : "beendet"]
+      : [t.datum ? `fällig ${fmtDate(t.datum)}` : null, t.status === "offen" ? null : t.status, t.betragCents ? eur(t.betragCents) : null, t.bereich];
+    return `<button class="srow" data-typ="${t.typ}" data-id="${esc(t.id)}"${t.dokument ? ` data-dok="${esc(t.dokument)}"` : ""}>
+      <span class="sico s-${t.typ}" aria-hidden="true">${SUCH_ICON[t.typ]}</span>
+      <span class="grow"><span class="stitle">${hl(t.titel, q)}</span>
+        <span class="muted small">${esc([SUCH_TYP[t.typ], ...meta].filter(Boolean).join(" · "))}</span>
+        ${t.ausschnitt ? `<span class="ssnip">${hl(t.ausschnitt, q)}</span>` : ""}</span>
+      <span class="chev">›</span></button>`;
+  };
+  let timer = null, nr = 0;
+  const run = async () => {
+    const q = input.value.trim();
+    sucheLetzte = q;
+    if (q.length < 2) { res.innerHTML = leer; wire(); return; }
+    const my = ++nr;
+    let r;
+    try { r = await api(`/api/suche?q=${encodeURIComponent(q)}`); } catch (err) { res.innerHTML = `<p class="err">${esc(err.message)}</p>`; return; }
+    if (my !== nr) return;
+    const n = r.treffer.length;
+    res.innerHTML = n ? `<p class="muted small">${n === 50 ? "Die 50 besten Treffer" : n === 1 ? "Ein Treffer" : `${n} Treffer`}</p>${r.treffer.map((t) => zeile(t, q)).join("")}`
+      : `<p class="muted">Nichts gefunden zu „${esc(q)}". Versuch ein einzelnes Stichwort.</p>`;
+    wire();
+    stagger();
+  };
+  const wire = () => {
+    res.querySelectorAll("[data-q]").forEach((el) => el.onclick = () => { input.value = el.dataset.q; run(); });
+    res.querySelectorAll(".srow").forEach((el) => el.onclick = () => {
+      haptic();
+      const { typ, id, dok } = el.dataset;
+      if (typ === "dokument") window.open(`/api/documents/${id}/file`, "_blank");
+      else if (typ === "vertrag") { pendingVertrag = id; go("vertraege"); }
+      else if (dok) window.open(`/api/documents/${dok}/file`, "_blank");
+      else go("zeit");
+    });
+  };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 220); };
+  input.onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(timer); run(); input.blur(); } };
+  run();
+  setTimeout(() => input.focus(), 50);
 }
