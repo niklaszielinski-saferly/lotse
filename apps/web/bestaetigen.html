@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bestätigt · Unnoise</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="icon" type="image/png" href="/favicon.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#FBFBFD,#0F1016);--ink:light-dark(#16181F,#F1F2F6);--soft:light-dark(#5A5E6B,#A7ABB8);--line:light-dark(#E4E6EE,#262833);--grid:light-dark(rgba(90,120,220,.075),rgba(140,160,255,.05));--lav:light-dark(#ECE8FC,#1F1B38);--card:light-dark(#fff,#1D1F28);--btn:light-dark(#16181F,#F1F2F6);--btnInk:light-dark(#FBFBFD,#0F1016)}
+*{box-sizing:border-box}
+body{margin:0;background-color:var(--bg);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:22px 22px;color:var(--ink);font:16px/1.65 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:720px;margin:0 auto;padding:40px 20px 80px}
+a{color:inherit}
+.back{display:inline-block;font-size:14px;color:var(--soft);text-decoration:none;margin-bottom:40px}
+h1{font-family:"Instrument Serif",Georgia,serif;font-weight:400;font-size:clamp(46px,8vw,72px);line-height:1;margin:0 0 12px;letter-spacing:-.015em}
+h1 em{font-style:italic}
+h2{font-size:17px;font-weight:600;margin:32px 0 6px}
+p,li{color:var(--soft)}p{margin:0 0 10px}
+.note{border:1px dashed var(--line);border-radius:16px;padding:14px 16px;font-size:14px;margin:20px 0 8px}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;border:0;background:var(--btn);color:var(--btnInk);font:500 15px/1 Inter,sans-serif;text-decoration:none;cursor:pointer}
+.chip{min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:500 14px/1 Inter,sans-serif;cursor:pointer}
+.box{background:var(--card);border-radius:24px;padding:22px;margin:24px 0;box-shadow:0 20px 40px -32px rgba(30,40,90,.5)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+code{font:500 15px Inter,sans-serif;word-break:break-all}
+</style>
+</head>
+<body><main>
+<a class="back" href="/">‹ Zur Startseite</a>
+<div id="st"><h1>Einen <em>Moment.</em></h1><p>Wir bestätigen deine Adresse.</p></div>
+</main>
+<script>
+(async()=>{const st=document.getElementById('st');const t=new URLSearchParams(location.search).get('t')||'';
+try{const r=await fetch('/api/waitlist',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'confirm',token:t})});
+ if(!r.ok)throw 0;const d=await r.json();const link='https://unnoise.app/?von='+d.ref;
+ let html='<h1>Du bist <em>dabei.</em></h1><p>Danke! Wir melden uns, sobald es losgeht.</p>';
+ if(d.source==='checklisten')html+='<div class="box"><p style="color:var(--ink);font-weight:600;margin:0 0 12px">Deine Checklisten</p><div class="row"><a class="btn" href="/checklisten/notfallordner.pdf" download>Notfallordner für die Eltern</a><a class="chip" style="display:inline-flex;align-items:center;text-decoration:none" href="/checklisten/erste-wohnung.pdf" download>Erste eigene Wohnung</a></div></div>';
+ html+='<div class="box"><p style="color:var(--ink);font-weight:600;margin:0 0 4px">Dein Einladungslink</p><p>Wer über dich kommt, rückt mit dir nach vorn.'+(d.invited?' Bisher: '+d.invited+'.':'')+'</p><div class="row"><code id="l">'+link.replace('https://','')+'</code><button class="chip" id="c" type="button">Kopieren</button><button class="chip" id="s" type="button">Teilen</button></div><p id="o" aria-live="polite" style="margin-top:10px"></p></div>';
+ st.innerHTML=html;
+ const o=()=>document.getElementById('o');
+ document.getElementById('c').onclick=async()=>{try{await navigator.clipboard.writeText(link);o().textContent='Kopiert.'}catch(e){o().textContent='Markier den Link einfach.'}};
+ document.getElementById('s').onclick=async()=>{const text='Ich hab was entdeckt: Unnoise nimmt den Alltagsnoise aus dem Leben. Komm mit auf die Warteliste.';try{if(navigator.share){await navigator.share({title:'Unnoise',text,url:link});return}await navigator.clipboard.writeText(text+' '+link);o().textContent='Text und Link kopiert.'}catch(e){}};
+}catch(e){st.innerHTML='<h1>Das hat nicht <em>geklappt.</em></h1><p>Der Link ist abgelaufen oder wurde schon genutzt. Trag dich auf der <a href="/#warteliste">Startseite</a> einfach noch einmal ein.</p>'}})();
+</script>
+</body></html>
