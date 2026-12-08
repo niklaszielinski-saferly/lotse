@@ -247,17 +247,26 @@ const kiNote = (ki) => ki === "platzhalter"
   ? `<div class="card note">Mir fehlt noch der KI-Schlüssel. Ab Donnerstag lese ich deine Post und antworte richtig. Bis dahin kann ich ablegen und erinnern.</div>` : "";
 
 // ---------- Anmeldung ----------
-function showAuth(mode = "login", msg = "") {
+let authVorhaben = null;
+function showAuth(mode, msg = "") {
   $tabs.hidden = true;
+  // Einladung zu einem gemeinsamen Vorhaben: direkt kostenlos registrieren
+  const vlink = location.hash.match(/^#v\/([A-Za-z0-9]{8,40})$/)?.[1] ?? null;
+  mode = mode ?? (vlink ? "register" : "login");
   const reg = mode === "register";
+  if (vlink && authVorhaben?.code !== vlink) {
+    authVorhaben = { code: vlink, p: null };
+    fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
+  }
   $app.innerHTML = `<div class="auth">
     <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1></div></div>
+    ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? `<input name="inviteCode" placeholder="Einladungscode" required>` : ""}
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : `<input name="inviteCode" placeholder="Einladungscode" required>` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : "Ich habe eine Einladung"}</button>
@@ -269,7 +278,8 @@ function showAuth(mode = "login", msg = "") {
     const body = Object.fromEntries(new FormData(f));
     if (!body.totp) delete body.totp;
     try {
-      await api(reg ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
+      const res = await api(reg ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
+      if (res?.vorhaben) history.replaceState(null, "", `#vorhaben/${res.vorhaben}`);
       start();
     } catch (err) {
       if (err.data?.needTotp) { f.totp.hidden = false; f.totp.focus(); }
@@ -277,6 +287,8 @@ function showAuth(mode = "login", msg = "") {
     }
   };
 }
+
+const vhAuthText = (p) => `<span class="label">${esc(p.typName)}</span><b>${esc(p.von)} lädt dich zu „${esc(p.titel)}“ ein.</b><span class="muted small">Leg dir kostenlos ein Konto an. Ihr teilt nur den Plan, alles andere bleibt privat.</span>`;
 
 // ---------- Onboarding als Gespräch ----------
 async function onboarding() {
@@ -334,7 +346,8 @@ async function onboarding() {
   await chat.say(`Fertig. ${r.areas ? `Ich habe ${r.areas} Lebensbereich${r.areas === 1 ? "" : "e"} angelegt` : "Wir starten ganz leicht"}${r.tasks ? ` und ${r.tasks} Aufgabe${r.tasks === 1 ? "" : "n"} notiert` : ""}.`);
   await chat.say("Unter „Du“ wächst ab jetzt dein Netz. Jede Antwort, jeder Brief macht es dichter.");
   me = await api("/api/me");
-  const go2 = await chat.ask({ type: "choice", options: [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
+  const wartet = location.hash.match(/^#(vorhaben\/[0-9a-f-]{36})$/)?.[1];
+  const go2 = await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
   $tabs.hidden = false;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
@@ -480,7 +493,7 @@ const FREIHEIT = [
 ];
 async function duMore() {
   const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), api("/api/radar").catch(() => null), api("/api/tresor").catch(() => null)]);
-  const hh = await api("/api/haushalt").catch(() => null);
+  const [hh, vl] = await Promise.all([api("/api/haushalt").catch(() => null), api("/api/vorhaben").catch(() => null)]);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
@@ -491,6 +504,7 @@ async function duMore() {
     ${rd ? radarTeaser(rd) : ""}
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
+    ${vl ? vorhabenTeaser(vl) : ""}
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Pearl sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
@@ -530,12 +544,14 @@ async function treeLoop(chat, state, thema, onTurn) {
 
 // ---------- Tabs ----------
 let me = null;
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
-  (views[tab] ?? jetzt)().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
+  const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
+  const view = vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
+  view().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
 }
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
@@ -1640,6 +1656,169 @@ async function haushalt(state, { neu = false } = {}) {
     host.innerHTML = `<p class="muted small">Oder einen deiner Verträge teilen. Nur Name und Betrag werden sichtbar.</p><div class="chips">${list.map((k) => `<button class="chip" data-hhv="${esc(k.id)}">+ ${esc(k.name)}</button>`).join("")}</div>`;
     host.querySelectorAll("[data-hhv]").forEach((b) => b.onclick = () => run(() => api("/api/haushalt/posten", { method: "POST", body: { haushalt: hid, vertragId: b.dataset.hhv } })));
   }).catch(() => {});
+}
+
+// ---------- Gemeinsame Vorhaben ----------
+const VORHABEN_ICON = `<svg class="tresoricon vhicon" viewBox="0 0 48 48" aria-hidden="true"><path d="M10 38c6-1 9-5 12-10s6-11 16-14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 5.2"/><circle cx="10" cy="38" r="3.6" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M33 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M41 7 31 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+const VH_TYP = { umzug: ["Umzug", "📦"], urlaub: ["Urlaub", "🌍"], sonstiges: ["Etwas anderes", "✨"] };
+const zeitraum = (s, e) => !s ? "Noch kein Datum" : e && e !== s ? `${fmtDate(s)} bis ${fmtDate(e)}` : fmtDate(s);
+const bisDahin = (s) => { if (!s) return ""; const d = Math.round((new Date(`${s}T00:00:00`) - new Date(new Date().toDateString())) / 86_400_000); return d > 1 ? `noch ${d} Tage` : d === 1 ? "morgen" : d === 0 ? "heute" : ""; };
+function vorhabenTeaser(vl) {
+  const aktiv = vl.vorhaben.filter((v) => !v.archiviert);
+  if (!aktiv.length) return `<button class="card radarteaser vhteaser" data-go="vorhaben">${VORHABEN_ICON}<span class="grow"><span class="label">Gemeinsame Vorhaben</span><b>Umzug oder Urlaub mit anderen?</b><span class="muted small">Ein Plan für alle, per Link. Pearl denkt für dich an Ummelden, Verträge und Ausweis.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  const v = aktiv[0];
+  return `<button class="card radarteaser vhteaser" data-go="vorhaben">${VORHABEN_ICON}<span class="grow"><span class="label">${aktiv.length > 1 ? `${aktiv.length} Vorhaben` : esc(v.typName)}</span><b>${esc(v.titel)}</b><span class="muted small">${esc([zeitraum(v.start, v.ende), bisDahin(v.start), v.leute > 1 ? `${v.leute} Leute` : null, v.offen ? `${v.offen} offen` : null].filter(Boolean).join(" · "))}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+async function vorhaben() {
+  const vl = await api("/api/vorhaben");
+  const karte = (v) => `<button class="card vhkarte ${v.archiviert ? "alt" : ""}" data-vh="${esc(v.id)}"><span class="vhtyp">${VH_TYP[v.typ][1]}</span>
+      <span class="grow"><b>${esc(v.titel)}</b><span class="muted small">${esc([zeitraum(v.start, v.ende), v.archiviert ? null : bisDahin(v.start), v.leute > 1 ? `${v.leute} Leute` : "nur du"].filter(Boolean).join(" · "))}</span></span>
+      ${v.archiviert ? `<span class="zpill">abgeschlossen</span>` : ""}</button>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+    <h1>Gemeinsame ${scrib("Vorhaben", "var(--p-blue)")}</h1>
+    <p class="lead small-lead vhlead">Ein Umzug, ein Urlaub: ein Plan für alle Beteiligten, per Link geteilt. Was nur dich betrifft, wie deine Verträge oder dein Ausweis, bleibt bei dir.</p>
+    ${vl.vorhaben.map(karte).join("")}
+    <section class="card"><h3>Neues Vorhaben</h3>
+      <form id="vhneu" class="vform">
+        <div class="chips">${Object.entries(VH_TYP).map(([k, [l, e]], i) => `<label class="chip ${i === 0 ? "on" : ""}"><input type="radio" name="typ" value="${k}" ${i === 0 ? "checked" : ""} hidden>${e} ${l}</label>`).join("")}</div>
+        <label>Wie heißt es?<input name="titel" maxlength="120" placeholder="z. B. Umzug nach Köln"></label>
+        <label>Wohin?<input name="ort" maxlength="120" placeholder="Ort, optional"></label>
+        <div class="two"><label><span id="vhstartl">Umzugstag</span><input type="date" name="start"></label><label id="vhendel" hidden>Bis<input type="date" name="ende"></label></div>
+        <button class="primary">Anlegen</button>
+      </form></section>
+    <p class="muted small vnote">Kosten werden hier nur notiert und fair aufgeteilt. Überweisen tut ihr selbst.</p>
+    <div class="err" id="vherr"></div>`;
+  document.getElementById("back").onclick = () => go("du");
+  $app.querySelectorAll("[data-vh]").forEach((b) => b.onclick = () => { haptic(); go(`vorhaben/${b.dataset.vh}`); });
+  const f = document.getElementById("vhneu");
+  const sync = () => {
+    const typ = f.typ.value;
+    f.querySelectorAll("label.chip").forEach((l) => l.classList.toggle("on", l.querySelector("input").checked));
+    document.getElementById("vhstartl").textContent = typ === "umzug" ? "Umzugstag" : typ === "urlaub" ? "Abreise" : "Wann?";
+    document.getElementById("vhendel").hidden = typ === "umzug";
+    f.titel.placeholder = typ === "umzug" ? "z. B. Umzug nach Köln" : typ === "urlaub" ? "z. B. Lissabon mit Jonas" : "z. B. Hochzeit von Lea";
+  };
+  f.querySelectorAll('[name="typ"]').forEach((i) => i.onchange = () => { haptic(); sync(); });
+  sync();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    try {
+      haptic();
+      const r = await api("/api/vorhaben", { method: "POST", body: { typ: d.typ, titel: d.titel || undefined, ort: d.ort || undefined, start: d.start || null, ende: d.typ === "umzug" ? null : d.ende || null } });
+      chime("fertig");
+      history.replaceState(null, "", `#vorhaben/${r.vorhaben.id}`);
+      vorhabenDetail(r.vorhaben.id, r);
+    } catch (err) { document.getElementById("vherr").textContent = err.message; }
+  };
+}
+async function vorhabenDetail(vid, state) {
+  const r = state ?? await api(`/api/vorhaben/${encodeURIComponent(vid)}`);
+  const v = r.vorhaben;
+  const name = (id) => id === r.ich ? "du" : r.mitglieder.find((m) => m.id === id)?.name ?? "jemand";
+  const Name = (id) => { const n = name(id); return n.charAt(0).toUpperCase() + n.slice(1); };
+  const heuteIso = new Date().toISOString().slice(0, 10);
+  const offen = r.schritte.filter((s) => !s.erledigt), erledigt = r.schritte.filter((s) => s.erledigt);
+  const ausgleich = r.ausgleich.filter((x) => x.von === r.ich || x.an === r.ich);
+  const ich = r.anteile.find((a) => a.userId === r.ich);
+  const hOffen = r.meineHinweise.filter((h) => !h.erledigt);
+  const gefragt = localStorage.getItem(`vh-hinweise-${v.id}`) === "1";
+  const hinweis = (h) => `<details class="item vhhinweis"><summary><b>${esc(h.titel)}</b><span class="muted small">${esc(h.faellig ? `bis ${fmtDate(h.faellig)}` : "")}</span></summary>${h.text ? `<div class="small">${esc(h.text.replace(/ \(Aus dem Vorhaben.*\)$/, ""))}</div>` : ""}</details>`;
+  const schritt = (s) => `<div class="item hhtask ${s.erledigt ? "done" : ""}">
+      <button class="hhcheck" data-vhdone="${esc(s.id)}" aria-label="${s.erledigt ? "Wieder öffnen" : "Erledigt"}">${s.erledigt ? "✓" : ""}</button>
+      <div class="grow"><b>${esc(s.titel)}</b><div class="muted small">${esc([s.faellig ? (s.faellig < heuteIso && !s.erledigt ? `überfällig seit ${fmtDate(s.faellig)}` : fmtDate(s.faellig)) : null, s.erledigt ? `erledigt von ${name(s.erledigtVon)}` : null].filter(Boolean).join(" · "))}</div></div>
+      ${s.erledigt ? "" : `<button class="chip small ${s.zustaendig === r.ich ? "on" : ""}" data-vhwer="${esc(s.id)}">${esc(s.zustaendig ? Name(s.zustaendig) : "Wer?")}</button>`}</div>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+    <span class="label vhkopf">${VH_TYP[v.typ][1]} ${esc(v.typName)}${v.ort ? ` · ${esc(v.ort)}` : ""}</span>
+    <h1>${esc(v.titel)}</h1>
+    <p class="muted vhzeit">${esc(zeitraum(v.start, v.ende))}${bisDahin(v.start) ? ` · <b>${esc(bisDahin(v.start))}</b>` : ""}</p>
+    <div class="hhleute">${r.mitglieder.map((m) => `<span class="hhperson ${m.ich ? "ich" : ""}"><span class="initial">${esc(m.name.charAt(0).toUpperCase())}</span>${esc(m.ich ? "Du" : m.name)}</span>`).join("")}${v.archiviert ? "" : `<button class="chip" id="vhinvite">+ Einladen</button>`}</div>
+    <div id="vhlink"></div>
+    <section class="card vhprivat">
+      <span class="label">Nur für dich, von Pearl</span>
+      ${hOffen.length ? `<div class="list">${hOffen.slice(0, 3).map(hinweis).join("")}</div>${hOffen.length > 3 ? `<details class="vhmehr"><summary>${hOffen.length - 3} weitere</summary><div class="list">${hOffen.slice(3).map(hinweis).join("")}</div></details>` : ""}
+        <p class="muted small">Steht auch in deinen Aufgaben und deinem Kalender. Die anderen sehen davon nichts.</p>`
+      : r.meineHinweise.length ? `<p>Alles erledigt, was nur dich betrifft.</p>`
+      : gefragt ? `<p class="muted">Gerade nichts, woran ich für dich denken müsste.</p>`
+      : `<p>Soll ich schauen, was davon nur dich betrifft? Ich nehme dafür deine eigenen Verträge und deinen Tresor, ${v.typ === "umzug" ? "zum Beispiel Ummelden, Strom und Internet" : v.typ === "urlaub" ? "zum Beispiel ob dein Ausweis bis nach der Reise gilt" : "zum Beispiel Fristen"}. Die anderen sehen davon nichts.</p><button class="primary" id="vhmit">Ja, denk mit</button>`}
+    </section>
+    <h2 class="plain">Gemeinsame Schritte</h2>
+    <section class="card list">${offen.map(schritt).join("") || `<p class="muted">Alles erledigt.</p>`}
+      <details class="hhadd"><summary>Schritt hinzufügen</summary>
+        <form id="vhschritt" class="vform">
+          <label>Was?<input name="titel" maxlength="160" required placeholder="z. B. Schlüssel abholen"></label>
+          <div class="two"><label>Bis wann?<input type="date" name="faellig"></label>
+            <label>Wer?<select name="zustaendig"><option value="">offen</option>${r.mitglieder.map((m) => `<option value="${esc(m.id)}">${esc(m.ich ? "Ich" : m.name)}</option>`).join("")}</select></label></div>
+          <button class="primary">Hinzufügen</button></form></details></section>
+    ${erledigt.length ? `<details class="vherledigt"><summary class="muted">${erledigt.length} erledigt</summary><section class="card list">${erledigt.map(schritt).join("")}</section></details>` : ""}
+    <h2 class="plain">Kosten</h2>
+    <section class="card hhgeld">
+      <div class="vsum small"><b>${esc(eur(r.summeCents))}</b><span>zusammen</span></div>
+      ${ich && r.mitglieder.length > 1 && r.summeCents ? `<p>Pro Kopf: <b>${esc(eur(ich.anteilCents))}</b>.</p>` : ""}
+      ${ausgleich.map((x) => `<p class="hhausgleich">${x.von === r.ich ? `Du überweist ${esc(Name(x.an))} <b>${esc(eur(x.cents))}</b>.` : `${esc(Name(x.von))} überweist dir <b>${esc(eur(x.cents))}</b>.`}</p>`).join("")}
+      <div class="list">${r.kosten.map((k) => `<div class="item"><div class="grow"><b>${esc(k.titel)}</b><div class="muted small">${esc(`${eur(k.betragCents)} · bezahlt von ${name(k.bezahltVon)}`)}</div></div><button class="ghost small" data-vhkdel="${esc(k.id)}" aria-label="Entfernen">×</button></div>`).join("") || `<p class="muted">Wer etwas auslegt, trägt es hier ein. Am Ende rechne ich aus, wer wem was schuldet.</p>`}</div>
+      <details class="hhadd"><summary>Ausgabe eintragen</summary>
+        <form id="vhkosten" class="vform">
+          <label>Wofür?<input name="titel" maxlength="120" required placeholder="${v.typ === "umzug" ? "z. B. Transporter" : "z. B. Ferienwohnung"}"></label>
+          <div class="two"><label>Betrag in €<input name="betrag" inputmode="decimal" required placeholder="120"></label>
+            <label>Wer hat bezahlt?<select name="bezahltVon">${r.mitglieder.map((m) => `<option value="${esc(m.id)}" ${m.ich ? "selected" : ""}>${esc(m.ich ? "Ich" : m.name)}</option>`).join("")}</select></label></div>
+          <button class="primary">Eintragen</button></form></details>
+    </section>
+    <p class="muted small vnote">Pearl rechnet nur aus. Bezahlt wird nie über Unnoise. Wenn du gehst, nimmst du nur deine privaten Hinweise mit, der Plan bleibt für die anderen.</p>
+    <div class="row small">${v.archiviert ? `<button id="vharch" data-arch="0">Wieder öffnen</button>` : `<button id="vharch" data-arch="1">Abschließen</button>`}<button class="ghost" id="vhleave">Verlassen</button></div>
+    <div class="err" id="vherr"></div>`;
+  const err = (e) => { document.getElementById("vherr").textContent = e.message; };
+  const run = async (fn) => { try { haptic(); vorhabenDetail(v.id, await fn()); } catch (e) { err(e); } };
+  document.getElementById("back").onclick = () => go("vorhaben");
+  document.getElementById("vhmit")?.addEventListener("click", () => { localStorage.setItem(`vh-hinweise-${v.id}`, "1"); chime("fertig"); run(() => api(`/api/vorhaben/${v.id}/hinweise`, { method: "POST", body: {} })); });
+  document.getElementById("vhinvite")?.addEventListener("click", async () => {
+    try {
+      const c = await api(`/api/vorhaben/${v.id}/einladung`, { method: "POST", body: {} }); haptic();
+      const host = document.getElementById("vhlink");
+      host.innerHTML = `<section class="card hhcodebox vhlinkbox"><p class="muted">Schick diesen Link an alle, die mitmachen. Wer noch kein Konto hat, kann sich damit kostenlos anmelden. Gilt 14 Tage.</p>
+        <input class="vhurl" readonly value="${esc(c.link)}" aria-label="Einladungslink"><div class="row nowrap"><button class="primary" id="vhshare">${navigator.share ? "Teilen" : "Kopieren"}</button><button class="ghost" id="vhrevoke">Link zurückziehen</button></div></section>`;
+      host.querySelector(".vhurl").onclick = (e) => e.target.select();
+      document.getElementById("vhshare").onclick = async () => {
+        haptic();
+        if (navigator.share) { try { await navigator.share({ title: v.titel, text: `Mach mit bei „${v.titel}“:`, url: c.link }); } catch {} return; }
+        await navigator.clipboard?.writeText(c.link).catch(() => {}); document.getElementById("vhshare").textContent = "Kopiert";
+      };
+      document.getElementById("vhrevoke").onclick = () => run(async () => { await api(`/api/vorhaben/${v.id}/einladung`, { method: "DELETE" }); return api(`/api/vorhaben/${v.id}`); });
+    } catch (e) { err(e); }
+  });
+  document.getElementById("vhschritt").onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    run(() => api(`/api/vorhaben/${v.id}/schritte`, { method: "POST", body: { titel: f.titel, faellig: f.faellig || null, zustaendig: f.zustaendig || null } })); };
+  document.getElementById("vhkosten").onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    const cents = Math.round(parseFloat(String(f.betrag).replace(/\./g, "").replace(",", ".")) * 100);
+    run(() => api(`/api/vorhaben/${v.id}/kosten`, { method: "POST", body: { titel: f.titel, betragCents: cents, bezahltVon: f.bezahltVon } })); };
+  $app.querySelectorAll("[data-vhkdel]").forEach((b) => b.onclick = () => run(() => api(`/api/vorhaben/kosten/${b.dataset.vhkdel}`, { method: "DELETE" })));
+  $app.querySelectorAll("[data-vhdone]").forEach((b) => b.onclick = () => { const s = r.schritte.find((x) => x.id === b.dataset.vhdone); if (!s.erledigt) chime("erledigt");
+    run(() => api(`/api/vorhaben/schritte/${s.id}`, { method: "PATCH", body: { erledigt: !s.erledigt } })); });
+  $app.querySelectorAll("[data-vhwer]").forEach((b) => b.onclick = () => {
+    const s = r.schritte.find((x) => x.id === b.dataset.vhwer);
+    const ids = [null, ...r.mitglieder.map((m) => m.id)], i = ids.indexOf(s.zustaendig);
+    run(() => api(`/api/vorhaben/schritte/${s.id}`, { method: "PATCH", body: { zustaendig: ids[(i + 1) % ids.length] } }));
+  });
+  document.getElementById("vharch").onclick = (e) => run(() => api(`/api/vorhaben/${v.id}`, { method: "PATCH", body: { archiviert: e.currentTarget.dataset.arch === "1" } }));
+  document.getElementById("vhleave").onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sicher !== "1") { b.dataset.sicher = "1"; b.textContent = "Sicher? Nochmal tippen"; return; }
+    try { await api(`/api/vorhaben/${v.id}/verlassen`, { method: "POST", body: {} }); haptic(); go("vorhaben"); } catch (e2) { err(e2); } };
+}
+/** Einladungslink #v/<code>, angemeldet: Vorschau und beitreten. */
+async function vorhabenLink(code) {
+  let p;
+  try { p = await api(`/api/vorhaben/link/${encodeURIComponent(code)}`); }
+  catch (e) { $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div><h1>Link abgelaufen</h1><p class="lead small-lead">${esc(e.message)}</p>`; document.getElementById("back").onclick = () => go("jetzt"); return; }
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+    <span class="label vhkopf">${VH_TYP[p.typ][1]} ${esc(p.typName)}</span>
+    <h1>${esc(p.titel)}</h1>
+    <p class="lead small-lead">${esc(p.von)} lädt dich ein. ${esc(zeitraum(p.start, p.ende))}.</p>
+    <section class="card"><p>Ihr teilt nur den Plan: Schritte, wer was macht und die Kosten. Deine Post, Verträge und alles andere bleiben privat.</p>
+      <button class="primary" id="vhjoin">Mitmachen</button></section><div class="err" id="vherr"></div>`;
+  document.getElementById("back").onclick = () => go("jetzt");
+  document.getElementById("vhjoin").onclick = async () => {
+    try { const r = await api("/api/vorhaben/beitreten", { method: "POST", body: { code } }); haptic("leicht"); chime("fertig"); history.replaceState(null, "", `#vorhaben/${r.vorhaben.id}`); vorhabenDetail(r.vorhaben.id, r); }
+    catch (e) { document.getElementById("vherr").textContent = e.message; }
+  };
 }
 
 function tresorTeaser(tr) {

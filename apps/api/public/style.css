@@ -833,3 +833,33 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .rollesel { field-sizing: content; width: auto; min-width: 0; height: auto; appearance: none; -webkit-appearance: none; background-image: none; box-shadow: none; border-radius: 0; font: inherit; font-size: 13px; color: inherit; background: transparent; border: 0; padding: 0; text-decoration: underline dotted; cursor: pointer; }
 .hhwahl { margin-bottom: 4px; }
 #hhneu .chips { margin-bottom: 4px; }
+
+/* Gemeinsame Vorhaben */
+.vhicon { color: var(--i-blue); }
+.vhkarte { width: 100%; text-align: left; display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+.vhkarte .grow { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.vhkarte b { font-size: 18px; }
+.vhkarte.alt { opacity: .6; }
+.vhtyp { width: 44px; height: 44px; flex: none; display: grid; place-items: center; font-size: 22px; border-radius: 14px; background: var(--blue); }
+.vhkopf { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--quiet); }
+.vhzeit { margin: -4px 0 12px; }
+.vhprivat { border-color: var(--p-lav); background: color-mix(in srgb, var(--lav) 35%, var(--card)); }
+.vhprivat .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--i-lav); font-weight: 700; }
+.vhprivat .list { margin-top: 8px; }
+.vhprivat .item .small:not(.muted) { margin-top: 4px; }
+.vhprivat button.primary { margin-top: 6px; }
+.vhlinkbox { display: grid; gap: 10px; }
+.vhurl { width: 100%; font-size: 13px; text-align: center; }
+.vhlinkbox .row { justify-content: center; }
+.vherledigt { margin: -4px 0 14px; }
+.vherledigt summary { cursor: pointer; padding: 6px 2px; }
+.vhauth { display: grid; gap: 4px; margin-bottom: 14px; text-align: left; }
+.vhauth .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--i-blue); font-weight: 700; }
+#vhneu .chips { margin-bottom: 4px; }
+.vhhinweis summary { list-style: none; cursor: pointer; display: grid; gap: 2px; }
+.vhhinweis summary::-webkit-details-marker { display: none; }
+.vhhinweis .small { margin-top: 6px; }
+.vhmehr summary { cursor: pointer; font-weight: 600; padding: 8px 0 2px; }
+.vhlead { margin-top: 18px; }
+label.chip { cursor: pointer; } label.chip.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+#vhneu label[hidden] { display: none; } .vform input, .vform select { box-sizing: border-box; max-width: 100%; min-width: 0; } .vform .two > label { min-width: 0; }
