@@ -782,3 +782,5 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .bcodeform input { flex: 1; text-transform: uppercase; letter-spacing: .08em; }
 .zugriffe { margin: 10px 0; }
 .zugriffe summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
+.fweil { margin-top: -4px; }
+.fund a.srcchip { text-decoration: none; }
