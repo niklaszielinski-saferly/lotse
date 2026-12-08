@@ -114,10 +114,10 @@ export const CARDS: Card[] = [
 export interface AnswerRow { question_id: string; answer: string | null; topic?: string }
 
 /** Fragen, die gerade dran sein dürfen: unbeantwortet, und Voraussetzung erfüllt. */
-export function availableCards(answers: AnswerRow[]): Card[] {
+export function availableCards(answers: AnswerRow[], gesperrt: readonly string[] = []): Card[] {
   const done = new Map(answers.map((a) => [a.question_id, a.answer]));
   return CARDS.filter((c) => {
-    if (done.has(c.id)) return false;
+    if (done.has(c.id) || gesperrt.includes(c.topic)) return false;
     if (!c.after) return true;
     const parent = done.get(c.after.q);
     if (parent === undefined || parent === null) return false;
@@ -129,9 +129,9 @@ export function availableCards(answers: AnswerRow[]): Card[] {
  * Nächste Karte: zuerst Folgefragen zur letzten Antwort (fühlt sich wie ein Gespräch an),
  * sonst ein zufälliges Thema, bevorzugt eins, das noch wenig beantwortet ist.
  */
-export function nextCard(answers: AnswerRow[], opts: { topic?: string; lastId?: string; random?: () => number } = {}): Card | null {
+export function nextCard(answers: AnswerRow[], opts: { topic?: string; lastId?: string; random?: () => number; gesperrt?: readonly string[] } = {}): Card | null {
   const rnd = opts.random ?? Math.random;
-  let pool = availableCards(answers);
+  let pool = availableCards(answers, opts.gesperrt);
   if (opts.topic) pool = pool.filter((c) => c.topic === opts.topic);
   if (!pool.length) return null;
   if (opts.lastId) {
@@ -155,10 +155,11 @@ export function nextCard(answers: AnswerRow[], opts: { topic?: string; lastId?: 
   return pick[Math.floor(rnd() * pick.length)];
 }
 
-export function progress(answers: AnswerRow[]): { topic: string; done: number; open: number }[] {
+export function progress(answers: AnswerRow[], gesperrt: readonly string[] = []): { topic: string; done: number; open: number; gesperrt?: true }[] {
   const avail = availableCards(answers);
   return TOPICS.map((t) => ({
     topic: t,
+    ...(gesperrt.includes(t) ? { gesperrt: true as const } : {}),
     done: answers.filter((a) => (CARDS.find((c) => c.id === a.question_id)?.topic ?? a.topic) === t).length,
     open: avail.filter((c) => c.topic === t).length,
   }));
@@ -173,3 +174,14 @@ export function normalizeAnswer(card: Card, raw: string): string | null {
   if (card.type === "month") return /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;
   return v;
 }
+
+/** Themen, die besondere Kategorien nach Art. 9 DSGVO berühren und nur mit Einwilligung gefragt werden. */
+export const EINWILLIGUNG_THEMEN: Record<string, "gesundheit"> = { Gesundheit: "gesundheit" };
+
+export const EINWILLIGUNG_GESUNDHEIT = {
+  fassung: "2026-12-08",
+  text:
+    "Ich willige ein, dass Lotse meine Angaben zu Gesundheit (zum Beispiel Krankenversicherung, Arztpraxen, Arzttermine und mein Befinden) speichert und nutzt, " +
+    "um mich an Termine zu erinnern und mir passende Hinweise zu geben. Die Angaben werden nicht an Dritte gegeben (außer an Menschen, die ich selbst unter Begleiten freigebe) und nie für Werbung genutzt. " +
+    "Ich kann die Einwilligung jederzeit unter Mehr → Gesundheitsdaten widerrufen. Dann löscht Lotse meine Gesundheitsantworten.",
+};
