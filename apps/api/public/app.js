@@ -596,6 +596,7 @@ const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertr
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
+  document.body.dataset.view = tab.split("/")[0];
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt" }[tab];
