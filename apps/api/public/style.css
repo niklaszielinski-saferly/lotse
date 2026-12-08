@@ -897,3 +897,7 @@ label.chip svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 
 h1, h2.plain, .top b, .card h3, .weekcard .row b, .vhkarte b { font-optical-sizing: auto; letter-spacing: -.022em; }
 h1, h2.plain, .top b, .card h3, .weekcard .row b { font-weight: 380; }
 h1 { line-height: 1.02; }
+/* Wie die Website: keine Kritzel-Unterstreichungen, Navigation ohne Weichzeichner (spart Rechenzeit beim Scrollen) */
+.scrib { display: none; }
+nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); }
+.netzinfo, .netzcenter { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--card); }
