@@ -1538,22 +1538,28 @@ function haushaltTeaser(hh) {
   if (!hh.haushalt) return `<button class="card radarteaser hhteaser" data-go="haushalt">${HAUS_ICON}<span class="grow"><span class="label">Gemeinsamer Haushalt</span><b>WG oder zu zweit?</b><span class="muted small">Teilt Fixkosten und Putzplan. Alles andere bleibt privat.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   const ich = hh.anteile.find((a) => a.userId === hh.ich);
   const offen = hh.aufgaben.filter((a) => !a.erledigt && a.zustaendig === hh.ich).length;
-  return `<button class="card radarteaser hhteaser" data-go="haushalt">${HAUS_ICON}<span class="grow"><span class="label">${esc(hh.haushalt.name)}</span><b>${ich ? `Dein Anteil: ${esc(eur(ich.anteilCents))} im Monat` : "Euer Haushalt"}</b><span class="muted small">${esc(hh.mitglieder.map((m) => m.ich ? "du" : m.name).join(", "))}${offen ? ` · ${offen} ${offen === 1 ? "Aufgabe" : "Aufgaben"} bei dir` : ""}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  return `<button class="card radarteaser hhteaser" data-go="haushalt">${HAUS_ICON}<span class="grow"><span class="label">${esc(hh.haushalt.name)}</span><b>${ich ? `Dein Anteil: ${esc(eur(ich.anteilCents))} im Monat` : "Euer Haushalt"}</b><span class="muted small">${esc(hh.mitglieder.map((m) => m.ich ? "du" : m.name).join(", "))}${hh.alle.length > 1 ? ` · ${hh.alle.length} Haushalte` : ""}${offen ? ` · ${offen} ${offen === 1 ? "Aufgabe" : "Aufgaben"} bei dir` : ""}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 const TAKT_TEXT = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
 const WDH_TEXT = { woche: "jede Woche", zwei_wochen: "alle 2 Wochen", monat: "jeden Monat" };
-async function haushalt(state) {
-  const r = state ?? await api("/api/haushalt");
-  const back = () => go("du");
-  if (!r.haushalt) {
+let hhAktiv = null;
+const HH_ART = { wg: "WG", paar: "Zu zweit", familie: "Familie" };
+async function haushalt(state, { neu = false } = {}) {
+  const r = state ?? await api(`/api/haushalt${hhAktiv ? `?haushalt=${encodeURIComponent(hhAktiv)}` : ""}`);
+  hhAktiv = r.haushalt?.id ?? null;
+  const back = () => { if (neu && r.haushalt) return haushalt(); go("du"); };
+  if (!r.haushalt || neu) {
     $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
-      <h1>Gemeinsamer ${scrib("Haushalt", "var(--p-mint)")}</h1>
-      <p class="lead small-lead">Für die WG oder für euch zwei. Ihr teilt nur, was ihr hier eintragt: Fixkosten und Aufgaben. Briefe, Verträge und alles andere bleiben bei jedem privat.</p>
-      <section class="card"><h3>Haushalt gründen</h3><form id="hhneu" class="row nowrap"><input name="name" maxlength="60" placeholder="z. B. WG Südstadt"><button class="primary">Gründen</button></form></section>
+      <h1>${neu ? "Noch ein" : "Gemeinsamer"} ${scrib("Haushalt", "var(--p-mint)")}</h1>
+      <p class="lead small-lead">${neu ? "Zum Beispiel die WG und daneben ein Haushalt mit deinem Partner. Jeder Haushalt sieht nur seine eigenen Posten und Aufgaben." : "Für die WG, für euch zwei oder die Familie. Ihr teilt nur, was ihr hier eintragt: Fixkosten und Aufgaben. Briefe, Verträge und alles andere bleiben bei jedem privat."}</p>
+      <section class="card"><h3>Haushalt gründen</h3><form id="hhneu" class="vform"><div class="chips">${Object.entries(HH_ART).map(([k, v], i) => `<label class="chip"><input type="radio" name="art" value="${k}" ${i === 0 ? "checked" : ""} hidden>${v}</label>`).join("")}</div>
+        <div class="row nowrap"><input name="name" maxlength="60" placeholder="z. B. WG Südstadt"><button class="primary">Gründen</button></div></form></section>
       <section class="card"><h3>Du hast einen Code bekommen?</h3><form id="hhjoin" class="row nowrap"><input name="code" maxlength="12" placeholder="CODE" autocapitalize="characters" autocomplete="off"><button>Beitreten</button></form></section>
       <div class="err" id="hherr"></div>`;
     document.getElementById("back").onclick = back;
-    document.getElementById("hhneu").onsubmit = async (e) => { e.preventDefault(); try { haptic(); haushalt(await api("/api/haushalt", { method: "POST", body: { name: new FormData(e.target).get("name") } })); } catch (err) { document.getElementById("hherr").textContent = err.message; } };
+    const syncArt = () => $app.querySelectorAll("#hhneu label.chip").forEach((l) => l.classList.toggle("on", l.querySelector("input").checked));
+    $app.querySelectorAll('#hhneu [name="art"]').forEach((i) => i.onchange = () => { haptic(); syncArt(); }); syncArt();
+    document.getElementById("hhneu").onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); try { haptic(); haushalt(await api("/api/haushalt", { method: "POST", body: { name: f.get("name"), art: f.get("art") } })); } catch (err) { document.getElementById("hherr").textContent = err.message; } };
     document.getElementById("hhjoin").onsubmit = async (e) => { e.preventDefault(); try { const n = await api("/api/haushalt/beitreten", { method: "POST", body: { code: new FormData(e.target).get("code") } }); haptic("leicht"); chime("fertig"); haushalt(n); } catch (err) { document.getElementById("hherr").textContent = err.message; } };
     return;
   }
@@ -1568,6 +1574,7 @@ async function haushalt(state) {
       <div class="grow"><b>${esc(a.titel)}</b><div class="muted small">${esc([a.faellig ? (a.faellig < heuteIso && !a.erledigt ? `überfällig seit ${fmtDate(a.faellig)}` : fmtDate(a.faellig)) : null, a.wiederholung ? WDH_TEXT[a.wiederholung] : null, a.erledigt ? `erledigt von ${name(a.erledigtVon)}` : null].filter(Boolean).join(" · "))}</div></div>
       ${a.erledigt ? "" : `<button class="chip small ${a.zustaendig === r.ich ? "on" : ""}" data-hhwer="${esc(a.id)}">${esc(a.zustaendig ? Name(a.zustaendig) : "Wer?")}</button>`}</div>`;
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
+    ${r.alle.length > 1 ? `<div class="chips hhwahl">${r.alle.map((h) => `<button class="chip ${h.id === r.haushalt.id ? "on" : ""}" data-hhwahl="${esc(h.id)}">${esc(h.name)}</button>`).join("")}</div>` : ""}
     <h1>${esc(r.haushalt.name)}</h1>
     <div class="hhleute">${r.mitglieder.map((m) => `<span class="hhperson ${m.ich ? "ich" : ""}"><span class="initial">${esc(m.name.charAt(0).toUpperCase())}</span>${esc(m.ich ? "Du" : m.name)}</span>`).join("")}<button class="chip" id="hhinvite">+ Einladen</button></div>
     <div id="hhcode"></div>
@@ -1596,22 +1603,25 @@ async function haushalt(state) {
           <button class="primary">Hinzufügen</button></form></details></section>
     ${erledigt.length ? `<h2 class="plain">Zuletzt erledigt</h2><section class="card list">${erledigt.map(aufgabe).join("")}</section>` : ""}
     <p class="muted small vnote">Pearl rechnet nur aus, wer wem wie viel schuldet. Überweisen tut ihr selbst. Du kannst den Haushalt jederzeit verlassen, deine privaten Daten sind davon nie betroffen.</p>
-    <div class="row small"><button class="ghost" id="hhleave">Haushalt verlassen</button></div>
+    <div class="row small">${r.alle.length < 5 ? `<button id="hhnoch">Weiteren Haushalt gründen oder beitreten</button>` : ""}<button class="ghost" id="hhleave">Haushalt verlassen</button></div>
     <div class="err" id="hherr"></div>`;
   const err = (e) => { document.getElementById("hherr").textContent = e.message; };
   const run = async (fn) => { try { haptic(); haushalt(await fn()); } catch (e) { err(e); } };
   document.getElementById("back").onclick = back;
+  const hid = r.haushalt.id;
+  $app.querySelectorAll("[data-hhwahl]").forEach((b) => b.onclick = () => { haptic(); hhAktiv = b.dataset.hhwahl; haushalt(); });
+  document.getElementById("hhnoch")?.addEventListener("click", () => { haptic(); haushalt(r, { neu: true }); });
   document.getElementById("hhinvite").onclick = async () => {
     try {
-      const c = await api("/api/haushalt/einladung", { method: "POST" }); haptic();
+      const c = await api("/api/haushalt/einladung", { method: "POST", body: { haushalt: hid } }); haptic();
       document.getElementById("hhcode").innerHTML = `<section class="card hhcodebox"><p class="muted">Gib diesen Code der Person, die mit einziehen soll. Er gilt 7 Tage und nur einmal.</p><b class="bcode">${esc(c.code)}</b></section>`;
     } catch (e) { err(e); }
   };
   document.getElementById("hhposten").onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
     const cents = Math.round(parseFloat(String(f.betrag).replace(/\./g, "").replace(",", ".")) * 100);
-    run(() => api("/api/haushalt/posten", { method: "POST", body: { titel: f.titel, betragCents: cents, takt: f.takt, bezahltVon: f.bezahltVon } })); };
+    run(() => api("/api/haushalt/posten", { method: "POST", body: { haushalt: hid, titel: f.titel, betragCents: cents, takt: f.takt, bezahltVon: f.bezahltVon } })); };
   document.getElementById("hhaufgabe").onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
-    run(() => api("/api/haushalt/aufgaben", { method: "POST", body: { titel: f.titel, faellig: f.faellig || null, wiederholung: f.wiederholung || null } })); };
+    run(() => api("/api/haushalt/aufgaben", { method: "POST", body: { haushalt: hid, titel: f.titel, faellig: f.faellig || null, wiederholung: f.wiederholung || null } })); };
   $app.querySelectorAll("[data-hhpdel]").forEach((b) => b.onclick = () => run(() => api(`/api/haushalt/posten/${b.dataset.hhpdel}`, { method: "DELETE" })));
   $app.querySelectorAll("[data-hhdone]").forEach((b) => b.onclick = () => { const a = r.aufgaben.find((x) => x.id === b.dataset.hhdone); if (!a.erledigt) chime("erledigt");
     run(() => api(`/api/haushalt/aufgaben/${a.id}`, { method: "PATCH", body: { erledigt: !a.erledigt } })); });
@@ -1621,14 +1631,14 @@ async function haushalt(state) {
     run(() => api(`/api/haushalt/aufgaben/${a.id}`, { method: "PATCH", body: { zustaendig: ids[(i + 1) % ids.length] } }));
   });
   document.getElementById("hhleave").onclick = (e) => { const b = e.currentTarget; if (b.dataset.sicher !== "1") { b.dataset.sicher = "1"; b.textContent = "Sicher? Nochmal tippen"; return; }
-    run(() => api("/api/haushalt/verlassen", { method: "POST" })); };
+    hhAktiv = null; run(() => api("/api/haushalt/verlassen", { method: "POST", body: { haushalt: hid } })); };
   // Eigene Verträge mit Betrag zum Teilen anbieten
   api("/api/vertraege").then((v) => {
     const host = document.getElementById("hhvertraege"); if (!host) return;
     const list = v.vertraege.filter((k) => k.status === "aktiv" && k.amountCents);
     if (!list.length) return;
     host.innerHTML = `<p class="muted small">Oder einen deiner Verträge teilen. Nur Name und Betrag werden sichtbar.</p><div class="chips">${list.map((k) => `<button class="chip" data-hhv="${esc(k.id)}">+ ${esc(k.name)}</button>`).join("")}</div>`;
-    host.querySelectorAll("[data-hhv]").forEach((b) => b.onclick = () => run(() => api("/api/haushalt/posten", { method: "POST", body: { vertragId: b.dataset.hhv } })));
+    host.querySelectorAll("[data-hhv]").forEach((b) => b.onclick = () => run(() => api("/api/haushalt/posten", { method: "POST", body: { haushalt: hid, vertragId: b.dataset.hhv } })));
   }).catch(() => {});
 }
 
@@ -1788,6 +1798,7 @@ async function radarBriefZeigen(f) {
 
 // ---------- Begleiten: für die, die du liebst ----------
 const HERZ = `<svg viewBox="0 0 24 24" class="herz" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>`;
+const ROLLE = { familie: "Familie", partner: "Partner:in", freund: "Freund:in", sonstige: "Vertraute Person" };
 const UMFANG = { wichtiges: ["Nur Wichtiges", "Fristen, Zahlungen und worum es in Briefen mit Aufgaben geht. Keine Briefe selbst."], alles: ["Alles", "Auch alle Briefe selbst, zum Beispiel für Eltern, die Hilfe beim Lesen brauchen."] };
 function kuemmertChip(o) {
   return o.kuemmert ? `<div class="kchip">${HERZ}<span><b>${esc(o.kuemmert)}</b> kümmert sich${o.kuemmertNotiz ? `: ${esc(o.kuemmertNotiz)}` : ""}</span></div>` : "";
@@ -1795,13 +1806,15 @@ function kuemmertChip(o) {
 /** Jetzt: Haushaltsaufgaben, die bei mir liegen und heute oder morgen dran sind. */
 async function haushaltJetzt() {
   const host = document.getElementById("haushaltjetzt"); if (!host) return;
-  let r; try { r = await api("/api/haushalt"); } catch { return; }
-  if (!r.haushalt) return;
+  let first; try { first = await api("/api/haushalt"); } catch { return; }
+  if (!first.haushalt) return;
+  const alle = [first, ...await Promise.all(first.alle.filter((h) => h.id !== first.haushalt.id).map((h) => api(`/api/haushalt?haushalt=${encodeURIComponent(h.id)}`).catch(() => null)))].filter(Boolean);
   const morgen = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const r = alle.find((x) => x.aufgaben.some((a) => !a.erledigt && a.zustaendig === x.ich && a.faellig && a.faellig <= morgen));
+  if (!r) return;
   const meine = r.aufgaben.filter((a) => !a.erledigt && a.zustaendig === r.ich && a.faellig && a.faellig <= morgen);
-  if (!meine.length) return;
   host.innerHTML = `<button class="card radarteaser hhteaser hot" data-go="haushalt">${HAUS_ICON}<span class="grow"><span class="label">${esc(r.haushalt.name)}</span><b>${esc(meine[0].titel)}${meine.length > 1 ? ` und ${meine.length - 1} mehr` : ""}</b><span class="muted small">Du bist dran${meine[0].faellig < new Date().toISOString().slice(0, 10) ? ", schon überfällig" : ""}</span></span><span class="chev">›</span></button>`;
-  host.querySelector("[data-go]").onclick = () => { haptic(); go("haushalt"); };
+  host.querySelector("[data-go]").onclick = () => { haptic(); hhAktiv = r.haushalt.id; go("haushalt"); };
 }
 
 async function begleitTeaser() {
@@ -1857,7 +1870,7 @@ async function wireBegleiten() {
   host.innerHTML = `<h3>${HERZ}Begleiten</h3>
     <p class="muted">Für die Menschen, die dir wichtig sind. Wer dich begleitet, sieht, was bei dir ansteht, und kann sagen „Ich kümmere mich“. Du bestimmst, wie viel, und kannst es jederzeit beenden.</p>
     ${r.begleitenMich.length ? `<div class="list blist">${r.begleitenMich.map((l) => `<div class="item"><span class="initial bavatar" aria-hidden="true">${esc(l.name.charAt(0).toUpperCase())}</span>
-        <div class="grow"><b>${esc(l.name)}</b> begleitet dich<div class="muted small">seit ${esc(seit(l.seit))}</div>
+        <div class="grow"><b>${esc(l.name)}</b> begleitet dich<div class="muted small"><select class="rollesel" data-rolle-link="${esc(l.id)}" aria-label="Rolle von ${esc(l.name)}">${Object.entries(ROLLE).map(([k, v]) => `<option value="${k}" ${k === l.rolle ? "selected" : ""}>${v}</option>`).join("")}</select> · seit ${esc(seit(l.seit))}</div>
           <div class="tiers small" role="radiogroup" aria-label="Wie viel darf ${esc(l.name)} sehen?">${Object.entries(UMFANG).map(([k, [lab]]) => `<button role="radio" aria-checked="${k === l.scope}" class="filter ${k === l.scope ? "on" : ""}" data-umfang="${k}" data-link="${esc(l.id)}">${lab}</button>`).join("")}</div></div>
         <button class="srcchip" data-ende="${esc(l.id)}" data-name="${esc(l.name)}">Beenden</button></div>`).join("")}</div>` : ""}
     ${r.zugriffe.length ? `<details class="zugriffe"><summary>Wer hat reingeschaut</summary>${r.zugriffe.map((z) => `<div class="muted small">${esc(z.wer)} ${esc(z.was)} · ${esc(new Date(z.am).toLocaleString("de-DE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</div>`).join("")}</details>` : ""}
@@ -1865,14 +1878,17 @@ async function wireBegleiten() {
     <div id="bcodebox"></div>
     <h3 class="bsub">Ich begleite</h3>
     ${r.ichBegleite.length ? `<div class="list blist">${r.ichBegleite.map((l) => `<div class="item"><span class="initial bavatar" aria-hidden="true">${esc(l.name.charAt(0).toUpperCase())}</span>
-        <div class="grow"><b>${esc(l.name)}</b><div class="muted small">${esc(UMFANG[l.scope][0])}${l.dringend ? ` · ${l.dringend} eilt` : ""}</div></div>
+        <div class="grow"><b>${esc(l.name)}</b><div class="muted small">${esc([ROLLE[l.rolle], UMFANG[l.scope][0]].filter(Boolean).join(" · "))}${l.dringend ? ` · ${l.dringend} eilt` : ""}</div></div>
         <button class="srcchip primarychip" data-begleit="${esc(l.id)}">Öffnen</button><button class="srcchip" data-ende="${esc(l.id)}" data-name="${esc(l.name)}">Beenden</button></div>`).join("")}</div>` : `<p class="muted small">Hat dir jemand einen Code gegeben? Hier eintragen.</p>`}
     <form id="bcode" class="row nowrap bcodeform"><input name="code" placeholder="Code" autocomplete="off" autocapitalize="characters" maxlength="12" required><button>Verbinden</button></form>`;
   document.getElementById("beinladen").onclick = () => {
     const box = document.getElementById("bcodebox");
-    box.innerHTML = `<div class="bwahl"><p><b>Wie viel darf die Person sehen?</b></p>${Object.entries(UMFANG).map(([k, [lab, txt]]) => `<button class="card bopt" data-scope="${k}"><b>${lab}</b><span class="muted small">${txt}</span></button>`).join("")}</div>`;
+    let rolle = "familie";
+    box.innerHTML = `<div class="bwahl"><p><b>Wer ist die Person für dich?</b></p><div class="chips">${Object.entries(ROLLE).map(([k, v]) => `<button class="chip ${k === rolle ? "on" : ""}" data-brolle="${k}">${v}</button>`).join("")}</div>
+      <p><b>Wie viel darf sie sehen?</b></p>${Object.entries(UMFANG).map(([k, [lab, txt]]) => `<button class="card bopt" data-scope="${k}"><b>${lab}</b><span class="muted small">${txt}</span></button>`).join("")}</div>`;
+    box.querySelectorAll("[data-brolle]").forEach((el) => el.onclick = () => { haptic(); rolle = el.dataset.brolle; box.querySelectorAll("[data-brolle]").forEach((x) => x.classList.toggle("on", x === el)); });
     box.querySelectorAll("[data-scope]").forEach((el) => el.onclick = async () => {
-      let inv; try { inv = await api("/api/begleitung/einladung", { method: "POST", body: { scope: el.dataset.scope } }); } catch (err) { return alert(err.message); }
+      let inv; try { inv = await api("/api/begleitung/einladung", { method: "POST", body: { scope: el.dataset.scope, rolle } }); } catch (err) { return alert(err.message); }
       haptic("stark");
       const text = `Ich möchte, dass du mich in Unnoise begleitest. Öffne Unnoise, geh auf Einstellungen > Begleiten und gib diesen Code ein: ${inv.code} (gilt 48 Stunden).`;
       box.innerHTML = `<div class="bcode"><span class="label">Dein Code</span><b>${esc(inv.code)}</b><span class="muted small">Gilt 48 Stunden und nur einmal. Gib ihn nur jemandem, dem du vertraust.</span>
@@ -1881,6 +1897,9 @@ async function wireBegleiten() {
       document.getElementById("bcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text); e.target.textContent = "Kopiert"; } catch {} };
     });
   };
+  host.querySelectorAll("[data-rolle-link]").forEach((el) => el.onchange = async () => {
+    try { await api(`/api/begleitung/${el.dataset.rolleLink}`, { method: "PATCH", body: { rolle: el.value } }); haptic(); } catch (err) { alert(err.message); }
+  });
   document.getElementById("bcode").onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector("button"); btn.disabled = true;
