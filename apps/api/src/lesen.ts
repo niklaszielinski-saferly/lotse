@@ -5,7 +5,7 @@ import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
 import { takeAi } from "./budget.js";
-import { PEARL_WACH_SQL } from "./plan.js";
+import { pearlWachSql } from "./plan.js";
 import { notifyLetter, type PushSender } from "./push.js";
 
 const MAX_ATTEMPTS = 3;
@@ -34,7 +34,7 @@ export async function readPending(
   const result: ReadResult = { gelesen: 0, fehler: 0 };
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
-  const users = (await pool.query(`SELECT id, display_name FROM users WHERE ${PEARL_WACH_SQL}`)).rows;
+  const users = (await pool.query(`SELECT id, display_name FROM users WHERE ${pearlWachSql()}`)).rows;
   for (const u of users) {
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(

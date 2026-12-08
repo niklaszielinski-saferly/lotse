@@ -36,12 +36,19 @@ export const neuePreisgruppe = (): Preisgruppe => (process.env.PREISTEST === "1"
 export const isPlan = (v: unknown): v is PlanId => PLAENE.some((p) => p.id === v);
 
 /** SQL-Bedingung (für Tabelle users): Pearl ist wach. Betreiber haben Pearl immer. */
-export const PEARL_WACH_SQL = "(plan <> 'free' OR is_admin OR probe_bis > now())";
+const WACH_NORMAL = "(plan <> 'free' OR is_admin OR probe_bis > now())";
+let nurBetreiber = false;
+/**
+ * Testbetrieb (KI außerhalb der EU, nur Staging): Pearl ist ausschließlich für den Betreiber wach.
+ * Wer sonst ein Konto hat, bekommt keine KI, egal welcher Tarif.
+ */
+export function setNurBetreiber(an: boolean) { nurBetreiber = an; }
+export const pearlWachSql = () => (nurBetreiber ? "(is_admin)" : WACH_NORMAL);
 
 export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; preisgruppe: Preisgruppe }
 
 export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStand> {
-  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, preisgruppe, ${PEARL_WACH_SQL} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
+  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, preisgruppe, ${pearlWachSql()} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
   if (!r) return { id: "free", name: "Free", pearl: false, probe: false, probeBis: null, probeTage: null, preisgruppe: "a" };
   const p = PLAN_TEXTE.find((x) => x.id === r.plan)!;
   const probe = r.plan === "free" && !r.is_admin && r.wach;
@@ -54,5 +61,5 @@ export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStan
 }
 
 export async function pearlWach(pool: pg.Pool, userId: string): Promise<boolean> {
-  return !!(await pool.query(`SELECT ${PEARL_WACH_SQL} AS wach FROM users WHERE id = $1`, [userId])).rows[0]?.wach;
+  return !!(await pool.query(`SELECT ${pearlWachSql()} AS wach FROM users WHERE id = $1`, [userId])).rows[0]?.wach;
 }

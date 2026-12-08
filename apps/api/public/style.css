@@ -949,3 +949,4 @@ body[data-view="du"]::before { --g1: -20vw 30vh; --g2: 48vw -6vh; --g3: 20vw 74v
 body[data-view="eingang"]::before { --g1: 46vw 20vh; --g2: -16vw -4vh; --g3: -8vw 66vh; }
 body[data-view="mehr"]::before { --g1: -14vw 54vh; --g2: 44vw 70vh; --g3: 40vw -6vh; }
 @media (prefers-reduced-transparency: reduce) { body::before { display: none; } }
+.note.testbetrieb { border-color: color-mix(in srgb, var(--gelb) 45%, var(--line)); background: color-mix(in srgb, var(--gelb-soft) 70%, var(--card)); }

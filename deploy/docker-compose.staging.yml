@@ -29,7 +29,11 @@ services:
       NODE_ENV: staging
       API_PORT: 4100
       DATABASE_URL: postgres://lotse:${POSTGRES_PASSWORD}@db:5432/lotse
-      # KI nur über Amazon Bedrock in der EU (Frankfurt, EU-Inferenzprofil). Kein direkter Anthropic-Zugang.
+      # KI über Amazon Bedrock in der EU (Frankfurt, EU-Inferenzprofil). Das ist der Weg für Produktion und Beta.
+      # Nur auf Staging als Prototyp: KI_PROVIDER=anthropic mit ANTHROPIC_API_KEY. Dann hat nur der Betreiber Pearl.
+      KI_PROVIDER: ${KI_PROVIDER:-bedrock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-5-5}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
