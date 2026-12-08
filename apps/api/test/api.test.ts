@@ -1885,3 +1885,23 @@ test("Gemeinsame Vorhaben: anlegen, Gast per Link, Schritte und Kosten geteilt, 
   await J("POST", `/api/vorhaben/${vid}/verlassen`, {});
   assert.equal(Number((await pool.query("SELECT count(*) FROM vorhaben WHERE id = $1", [vid])).rows[0].count), 0);
 });
+
+test("Kern: Nebenmodule stehen unter Bald, Vorschau nur für den Betreiber", async () => {
+  const c = await register("kern@test.de");
+  const me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+  assert.deepEqual(me.features, []);
+  const bald = me.bald.map((b: { id: string }) => b.id);
+  for (const id of ["radar", "begleiten", "haushalt", "tresor", "postadresse"]) assert.ok(bald.includes(id), id);
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { vorschau: true } })).statusCode, 403);
+  // Erster Start: noch kein Brief da
+  assert.equal((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().counts.dokumente, 0);
+
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+  const admin = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: admin }, payload: { vorschau: true } })).statusCode, 200);
+  const am = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: admin } })).json();
+  assert.ok(am.features.includes("radar") && am.features.includes("tresor"));
+  assert.ok(!am.features.includes("postadresse"), "nicht Gebautes bleibt unter Bald");
+  assert.deepEqual(am.bald.map((b: { id: string }) => b.id), ["postadresse"]);
+  await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: admin }, payload: { vorschau: false } });
+});

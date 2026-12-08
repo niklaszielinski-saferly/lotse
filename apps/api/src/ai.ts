@@ -143,7 +143,7 @@ export class PlaceholderProvider implements AiProvider {
     const urgent = open.filter((o) => o.urgency === "rot");
     let text =
       "Mir fehlt noch der KI-Schlüssel, deshalb kann ich noch nicht frei antworten. " +
-      "Ab Donnerstag lese und verstehe ich deine Post und antworte richtig.";
+      "Sobald sie verbunden ist, lese und verstehe ich deine Post und antworte richtig.";
     const sources: Source[] = [];
     if (open.length > 0) {
       text += ` Was ich schon sagen kann: Du hast ${open.length} offene ${open.length === 1 ? "Sache" : "Sachen"}`;

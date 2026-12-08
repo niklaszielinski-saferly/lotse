@@ -244,7 +244,7 @@ async function rueckblick() {
   show();
 }
 const kiNote = (ki) => ki === "platzhalter"
-  ? `<div class="card note">Mir fehlt noch der KI-Schlüssel. Ab Donnerstag lese ich deine Post und antworte richtig. Bis dahin kann ich ablegen und erinnern.</div>` : "";
+  ? `<div class="card note">Die KI ist gerade nicht verbunden. Ich lege ab und erinnere dich, deine Post lese ich, sobald sie wieder da ist.</div>` : "";
 
 // ---------- Anmeldung ----------
 let authVorhaben = null;
@@ -492,8 +492,8 @@ const FREIHEIT = [
   ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
 ];
 async function duMore() {
-  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), api("/api/radar").catch(() => null), api("/api/tresor").catch(() => null)]);
-  const [hh, vl] = await Promise.all([api("/api/haushalt").catch(() => null), api("/api/vorhaben").catch(() => null)]);
+  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
+  const [hh, vl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null)]);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
@@ -544,13 +544,17 @@ async function treeLoop(chat, state, thema, onTurn) {
 
 // ---------- Tabs ----------
 let me = null;
+/** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
+const an = (f) => !!me?.features?.includes(f);
 const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
-  const view = vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
+  const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt" }[tab];
+  const view = gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
+    : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   view().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
 }
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
@@ -602,15 +606,17 @@ async function jetzt() {
       <h3>${esc(n.title)}</h3>${kuemmertChip(n)}${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
       ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
       <div class="decide">${n.kind === "kuendigung" ? `<button data-go="vertraege">Vertrag ansehen</button><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Behalten</button>` : `<button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>`}</div></section>`
+    : !f && !b.counts.dokumente ? ersterBrief()
     : !f ? `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Heute ist alles im Griff."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
   const done = b.erledigt.length ? `<h2 class="plain">Schon für dich erledigt</h2><div class="card list donelist">${b.erledigt.map((e) =>
       `<div class="item"><span class="dot" aria-hidden="true"></span><div class="grow">${esc(e.text)}</div><span class="muted">${esc(new Date(e.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>` : "";
   const w = b.woche;
+  const erst = !b.counts.dokumente && !n && !f;
   badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Jetzt")}
-    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : b.headline)}</p></div></div>
-    <div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
+    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Fang mit einem Brief an, den Rest mache ich." : b.headline)}</p></div></div>
+    ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     <div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
@@ -618,8 +624,15 @@ async function jetzt() {
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
-  begleitTeaser();
-  haushaltJetzt();
+  if (an("begleiten")) begleitTeaser();
+  if (an("haushalt")) haushaltJetzt();
+}
+
+/** Erster Start: noch kein Brief da. Ein klarer Weg statt leerer Zahlen. */
+function ersterBrief() {
+  return `<section class="card erstbrief"><span class="label">So fängst du an</span><h3>Fotografier deinen ersten Brief.</h3>
+    <ol class="erstweg"><li><b>Brief rein</b><span>Foto, PDF oder Mail</span></li><li><b>Verstanden</b><span>Was er will, in einfachen Worten</span></li><li><b>Erledigt</b><span>Frist im Blick, Entwurf fertig</span></li></ol>
+    <button class="primary" data-erstbrief>Brief fotografieren</button></section>`;
 }
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
@@ -650,6 +663,7 @@ function ueberblick(b, parts) {
 }
 
 function wireCommon() {
+  document.querySelector("[data-erstbrief]")?.addEventListener("click", () => { haptic(); $file.click(); });
   wireSwipe(); countUp();
   const here = () => location.hash.slice(1) || "jetzt";
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
@@ -792,7 +806,7 @@ async function freigabe(id) {
     ${warum.length ? `<section class="card"><div class="label">Warum ich das vorschlage</div>${warum.map((w) => `<p class="bullet">${esc(w)}</p>`).join("")}</section>` : ""}
     <section class="card"><div class="row spread"><div class="label">Was rausgeht</div>${pl.kanal ? `<span class="muted">${esc(pl.kanal)}</span>` : ""}</div>
       ${pl.an ?? pl.to ? `<p class="muted">An: ${esc(pl.an ?? pl.to)}</p>` : ""}
-      ${text ? `<div class="letter">${esc(text)}</div>` : `<p class="muted">Ab Donnerstag schreibe ich hier den fertigen Text hin, den du nur noch freigibst.</p>`}
+      ${text ? `<div class="letter">${esc(text)}</div>` : `<p class="muted">Sobald die KI verbunden ist, schreibe ich hier den fertigen Text hin, den du nur noch freigibst.</p>`}
       ${pl.quelle ? `<p class="muted small">Quelle: ${esc(pl.quelle)}</p>` : ""}</section>
     <div class="decide sticky"><button class="primary" id="ja">Ja, abschicken</button><button class="quiet" id="nein">Nein</button></div>`;
   document.getElementById("back").onclick = () => go("jetzt");
@@ -864,7 +878,7 @@ async function eingang(arg) {
   const card = (d) => {
     const [bg, fg] = d.category === "newsletter" ? ["var(--tile-soft)", "var(--quiet)"] : areaColor(d.area);
     const [label, cls] = ZUSTAND[d.zustand] ?? ZUSTAND.abgelegt;
-    const pill = label ?? (ki ? "Wird gelesen" : "Lese ich ab Donnerstag");
+    const pill = label ?? (ki ? "Wird gelesen" : "Lese ich bald");
     const from = sender(d.from) || d.title || "Dokument";
     const kind = d.mimeType === "message/rfc822" ? "Mail" : d.mimeType === "application/pdf" ? "PDF" : "Brief";
     return `<article class="card post"><div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(initials(from))}</span>
@@ -890,7 +904,7 @@ async function eingang(arg) {
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
     : unread && ki ? `Ich lese gerade ${unread === 1 ? "einen Brief" : `${unread} Briefe`}. Einen Moment.`
-    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, ab Donnerstag mach ich das.` : "Alles gelesen. Nichts braucht dich.";
+    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
@@ -974,6 +988,15 @@ $file.onchange = async () => {
 };
 
 // ---------- Mehr ----------
+/** Was gebaut ist, aber erst später sichtbar wird: ruhig gelistet, ohne Werbung. */
+function baldKarte() {
+  const liste = me?.bald ?? [];
+  if (!liste.length && !me?.isAdmin) return "";
+  return `<div class="card baldcard" id="bald"><h3>Bald in Unnoise</h3>
+    <p class="muted">Wir halten Unnoise zum Start bewusst schlank. Das hier kommt als Nächstes:</p>
+    <div class="list">${liste.map((b) => `<div class="item"><div class="grow"><b>${esc(b.name)}</b><div class="muted small">${esc(b.text)}</div></div></div>`).join("")}</div>
+    ${me.isAdmin ? `<label class="row small vorschaurow"><input type="checkbox" id="vorschau" ${me.preferences?.vorschau ? "checked" : ""}> Vorschau: fertige Bald-Funktionen für mich einschalten</label>` : ""}</div>`;
+}
 async function mehr() {
   me = await api("/api/me");
   const accounts = await api("/api/mail-accounts");
@@ -1017,8 +1040,9 @@ async function mehr() {
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
-    <div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>
+    ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     <div class="card" id="ewcard"><h3>Gesundheitsdaten</h3><p class="muted">Lade …</p></div>
+    ${baldKarte()}
     <div class="card meinedaten"><h3>Meine Daten</h3>
       <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen oder endgültig löschen.</p>
       <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
@@ -1031,7 +1055,10 @@ async function mehr() {
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
   wireDaten();
-  wireBegleiten();
+  if (an("begleiten")) wireBegleiten();
+  document.getElementById("vorschau")?.addEventListener("change", async (e) => {
+    try { await api("/api/vorlieben", { method: "PATCH", body: { vorschau: e.target.checked } }); haptic(); me = await api("/api/me"); mehr(); } catch (err) { e.target.checked = !e.target.checked; }
+  });
   wireEinwilligung().catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   document.getElementById("mailform").onsubmit = async (e) => {
@@ -1177,7 +1204,7 @@ const fristText = (f) => f.tage === 0 ? "heute" : f.tage === 1 ? "morgen" : `in 
 const BILLING = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
 
 async function vertraege() {
-  const [r, bk, rd] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] })), api("/api/radar").catch(() => null)]);
+  const [r, bk, rd] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] })), an("radar") ? api("/api/radar").catch(() => null) : null]);
   const aktiv = r.vertraege.filter((v) => v.status === "aktiv");
   const rest = r.vertraege.filter((v) => v.status !== "aktiv");
   const nf = r.naechsteFrist;
@@ -1210,15 +1237,15 @@ async function vertraege() {
       <span>bis ${esc(datum(nf.kuendigenBis))}, ${esc(fristText(nf))}. Danach läuft er bis ${esc(datum(nf.laufzeitEnde))}.</span></button>` : ""}
     <div class="row spread"><h2 class="plain">Laufende Verträge</h2><button class="srcchip" id="vneu">+ Hinzufügen</button></div>
     ${aktiv.map(card).join("") || `<button class="snap" id="vneu2"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Ersten Vertrag eintragen</b><span class="muted small">Handy, Strom, Fitness, Streaming …</span></span></button>`}
-    ${bk.links.map((l) => `<section class="card banklink"><div class="row nowrap"><span class="initial bankicon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span>
+    ${!an("radar") ? "" : bk.links.map((l) => `<section class="card banklink"><div class="row nowrap"><span class="initial bankicon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span>
         <div class="grow"><div class="post-from">${esc(l.bank)}</div><div class="muted small">${esc(l.konten.map((k) => k.iban ?? k.name).filter(Boolean).join(", ") || "verbunden")}${l.abgelaufen ? " · Freigabe abgelaufen" : l.lastSyncAt ? ` · zuletzt ${esc(new Date(l.lastSyncAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" }))}` : ""}</div></div></div>
         <div class="row small">${l.abgelaufen ? `<button class="srcchip" data-bankneu>Neu verbinden</button>` : `<button class="srcchip primarychip" data-sync="${esc(l.id)}">Abos abgleichen</button>`}<button class="srcchip" data-trenn="${esc(l.id)}">Trennen</button></div></section>`).join("")}
-    ${bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Pearl liest nur, überweisen kann es nichts.</span></span></button>` : ""}
-    <button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>
+    ${an("radar") && bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Pearl liest nur, überweisen kann es nichts.</span></span></button>` : ""}
+    ${an("radar") ? `<button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>` : ""}
     ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
     <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
   $app.querySelectorAll("#vneu, #vneu2").forEach((b) => b.onclick = () => vertragForm(null, r.kategorien));
-  document.getElementById("konto").onclick = () => kontoImport(r.kategorien);
+  document.getElementById("konto")?.addEventListener("click", () => kontoImport(r.kategorien));
   $app.querySelectorAll("[data-bankneu]").forEach((b) => b.onclick = () => bankWahl());
   $app.querySelectorAll("[data-sync]").forEach((b) => b.onclick = async () => {
     b.disabled = true; b.textContent = "Ich gleiche ab …";
@@ -1417,7 +1444,7 @@ function vorschlaegeZeigen(r, kategorien, titel) {
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">${esc(titel)}</span></div>
     <h1>${r.vorschlaege.length ? `${scrib(String(r.vorschlaege.length), "var(--p-mint)")} ${r.vorschlaege.length === 1 ? "Abo gefunden" : "Abos und Fixkosten gefunden"}` : "Nichts Regelmäßiges gefunden"}</h1>
     <p class="lead small-lead">${r.buchungen} Buchungen${r.von ? ` vom ${esc(datum(r.von))} bis ${esc(datum(r.bis))}` : ""}. ${neu.length ? `Zusammen ${esc(eur(sumMonat))} im Monat, die du noch nicht eingetragen hast.` : r.vorschlaege.length ? "Kennst du alle schon." : "Nimm am besten die letzten drei Monate oder mehr."}</p>
-    ${r.funde ? `<button class="card radarteaser hot" data-go="radar">${RADAR_MINI}<span class="grow"><b>Geld-Radar: ${r.funde === 1 ? "ein neuer Fund" : `${r.funde} neue Funde`}</b><span class="muted small">Ich habe beim Durchsehen Geld für dich entdeckt.</span></span><span class="chev">›</span></button>` : ""}
+    ${r.funde && an("radar") ? `<button class="card radarteaser hot" data-go="radar">${RADAR_MINI}<span class="grow"><b>Geld-Radar: ${r.funde === 1 ? "ein neuer Fund" : `${r.funde} neue Funde`}</b><span class="muted small">Ich habe beim Durchsehen Geld für dich entdeckt.</span></span><span class="chev">›</span></button>` : ""}
     <div class="list sugglist">${r.vorschlaege.map((v, i) => { const [bg, fg] = katColor(v.category); return `<label class="card sugg ${v.bekannt ? "known" : ""}"><input type="checkbox" data-i="${i}" ${v.bekannt ? "" : "checked"}>
       <span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(v.name.charAt(0).toUpperCase())}</span>
       <span class="grow"><b>${esc(v.name)}</b><span class="muted small">${esc(kategorien[v.category] ?? "Sonstiges")} · ${v.anzahl}× abgebucht${v.bekannt ? " · schon eingetragen" : ""}</span></span>
@@ -1745,7 +1772,7 @@ async function vorhabenDetail(vid, state) {
         <p class="muted small">Steht auch in deinen Aufgaben und deinem Kalender. Die anderen sehen davon nichts.</p>`
       : r.meineHinweise.length ? `<p>Alles erledigt, was nur dich betrifft.</p>`
       : gefragt ? `<p class="muted">Gerade nichts, woran ich für dich denken müsste.</p>`
-      : `<p>Soll ich schauen, was davon nur dich betrifft? Ich nehme dafür deine eigenen Verträge und deinen Tresor, ${v.typ === "umzug" ? "zum Beispiel Ummelden, Strom und Internet" : v.typ === "urlaub" ? "zum Beispiel ob dein Ausweis bis nach der Reise gilt" : "zum Beispiel Fristen"}. Die anderen sehen davon nichts.</p><button class="primary" id="vhmit">Ja, denk mit</button>`}
+      : `<p>Soll ich schauen, was davon nur dich betrifft? Ich nehme dafür deine eigenen Verträge, ${v.typ === "umzug" ? "zum Beispiel Ummelden, Strom und Internet" : v.typ === "urlaub" ? "zum Beispiel ob dein Ausweis bis nach der Reise gilt" : "zum Beispiel Fristen"}. Die anderen sehen davon nichts.</p><button class="primary" id="vhmit">Ja, denk mit</button>`}
     </section>
     <h2 class="plain">Gemeinsame Schritte</h2>
     <section class="card list">${offen.map(schritt).join("") || `<p class="muted">Alles erledigt.</p>`}

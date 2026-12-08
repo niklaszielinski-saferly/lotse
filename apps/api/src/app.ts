@@ -41,7 +41,18 @@ export interface AppOptions {
   push?: PushSender;
   /** Kontoinformationsdienst; null = Bank verbinden ist nicht eingerichtet */
   bank?: BankProvider | null;
+  /** Zusätzlich eingeschaltete Module aus der „Bald“-Liste (sonst nur der Kern) */
+  features?: string[];
 }
+
+/** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
+export const BALD: { id: string; name: string; text: string; gebaut: boolean }[] = [
+  { id: "postadresse", name: "Digitale Postadresse", text: "Deine Papierpost kommt gescannt bei Pearl an, ohne Umweg über den Briefkasten.", gebaut: false },
+  { id: "radar", name: "Geld-Radar", text: "Abos aus dem Kontoauszug finden, doppelte Abbuchungen und Preiserhöhungen sehen, prüfen, was dir zustehen könnte.", gebaut: true },
+  { id: "begleiten", name: "Begleiten", text: "Jemandem, dem du vertraust, Einblick geben, oder deine Eltern beim Papierkram begleiten.", gebaut: true },
+  { id: "haushalt", name: "Gemeinsamer Haushalt", text: "Fixkosten fair teilen und ein Putzplan, der reihum geht.", gebaut: true },
+  { id: "tresor", name: "Dokumenten-Tresor", text: "Ausweis, Pass und Führerschein an einem Ort, mit Erinnerung vor dem Ablauf.", gebaut: true },
+];
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
@@ -318,7 +329,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         [req.userId],
       );
       const u = r.rows[0];
-      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: ai.name };
+      // Kern immer; Bald-Module nur, wenn für die Instanz eingeschaltet oder als Vorschau für den Betreiber
+      const vorschau = !!u.is_admin && u.preferences?.vorschau === true;
+      const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
+      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: ai.name,
+        features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -987,6 +1002,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
            WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST`,
         )).rows,
         doneToday: Number((await c.query("SELECT count(*) FROM obligations WHERE status = 'erledigt' AND done_at >= date_trunc('day', now())")).rows[0].count),
+        dokumente: Number((await c.query("SELECT count(*) FROM documents")).rows[0].count),
         proposals: (await c.query("SELECT * FROM proposals WHERE status IN ('offen', 'geaendert') ORDER BY created_at")).rows,
         week: (await c.query(
           `SELECT count(*) FILTER (WHERE status = 'erledigt')::int AS erledigt,
@@ -1047,7 +1063,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ampel: red.length ? "rot" : yellow.length ? "gelb" : "gruen",
         next: red[0] ?? yellow[0] ?? null,
         later: nextGreen ?? null,
-        counts: { rot: red.length, gelb: yellow.length, offen: items.length, erledigtHeute: d.doneToday, freigaben: pending },
+        counts: { rot: red.length, gelb: yellow.length, offen: items.length, erledigtHeute: d.doneToday, freigaben: pending, dokumente: d.dokumente },
         // Die drei Kacheln: braucht dich heute, diese Woche, und was ruhig läuft
         zahlen: { heute: red.length + pending, woche: yellow.length, imGriff: items.length - red.length - yellow.length + d.week.erledigt },
         erledigt: erledigt.slice(0, 5),
@@ -1121,6 +1137,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const patch: Record<string, boolean> = {};
       for (const k of ["toene", "haptik"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      if (typeof b.vorschau === "boolean") {
+        const admin = (await pool.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
+        if (!admin) throw new HttpError(403, "Die Vorschau gibt es nur für den Betreiber.");
+        patch.vorschau = b.vorschau;
+      }
       if (!Object.keys(patch).length) throw new HttpError(400, "Nichts zu ändern.");
       await pool.query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify(patch)]);
       return patch;
@@ -1587,7 +1608,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           if ((await c.query("SELECT 1 FROM actors WHERE lower(name) = lower($1)", [a.name])).rowCount) continue;
           await c.query("INSERT INTO actors (user_id, kind, name, life_area_id) VALUES ($1, $2, $3, $4)", [req.userId, a.kind, a.name, areaIds.get(a.area) ?? null]);
         }
-        // Was den Nutzer beschäftigt, landet im Gespräch: Dort greift die KI es ab Donnerstag auf
+        // Was den Nutzer beschäftigt, landet im Gespräch: Dort greift die KI es auf
         if (anliegen) {
           await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, `Was mich gerade beschäftigt: ${anliegen}`]);
         }

@@ -73,7 +73,7 @@ export function hinweise(typ: Typ, start: string | null, ende: string | null, ei
     const bis = ende ?? start;
     const knapp = ausweise.filter((t) => t.ablauf && t.ablauf <= bis);
     for (const t of knapp) h("frist", `${t.titel} läuft vor Reiseende ab`, -56, `Gültig bis ${t.ablauf}. Rechtzeitig neu beantragen, die Herstellung dauert einige Wochen.`);
-    if (!ausweise.length) h("sonstiges", "Ausweis oder Pass prüfen: bis nach der Reise gültig?", -56, "Leg ihn in den Tresor, dann erinnere ich dich selbst, bevor er abläuft.");
+    if (!ausweise.length) h("sonstiges", "Ausweis oder Pass prüfen: bis nach der Reise gültig?", -56, "Für viele Länder muss er bis nach der Rückreise gelten, ein neuer dauert einige Wochen.");
   }
   return out;
 }
