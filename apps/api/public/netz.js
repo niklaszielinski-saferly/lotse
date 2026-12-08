@@ -178,7 +178,7 @@ export class Netz {
       const glow = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 2.6);
       glow.addColorStop(0, col + "55"); glow.addColorStop(1, col + "00");
       ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, 6.283); ctx.fill();
-      // Kugel mit Licht oben links, wie das Lotse-Orb
+      // Kugel mit Licht oben links, wie das Pearl-Orb
       const body = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
       body.addColorStop(0, "#ffffff"); body.addColorStop(0.35, col); body.addColorStop(1, col);
       ctx.fillStyle = body; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();

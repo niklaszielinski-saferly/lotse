@@ -225,7 +225,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // ---------- Backup ----------
   async function requireAdmin(userId: string) {
     const r = await pool.query("SELECT is_admin FROM users WHERE id = $1", [userId]);
-    if (!r.rows[0]?.is_admin) throw new HttpError(403, "Das darf nur, wer Lotse betreibt.");
+    if (!r.rows[0]?.is_admin) throw new HttpError(403, "Das darf nur, wer Unnoise betreibt.");
   }
 
   // Abruf per Kurzbefehl (Bearer-Token) oder angemeldet im Browser. Erstellt das Backup frisch und verschlüsselt.
@@ -292,8 +292,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const secret = newTotpSecret();
       await pool.query("UPDATE credentials SET totp_secret = $2, totp_enabled = false, updated_at = now() WHERE user_id = $1", [req.userId, secret]);
       const me = await pool.query("SELECT email FROM users WHERE id = $1", [req.userId]);
-      const label = encodeURIComponent(`Lotse:${me.rows[0].email}`);
-      return { secret, otpauth: `otpauth://totp/${label}?secret=${secret}&issuer=Lotse` };
+      const label = encodeURIComponent(`Unnoise:${me.rows[0].email}`);
+      return { secret, otpauth: `otpauth://totp/${label}?secret=${secret}&issuer=Unnoise` };
     });
 
     priv.post("/api/auth/totp/enable", async (req) => {
@@ -319,7 +319,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const data = await buildExport(pool, opts.filesDir, req.userId!);
       await logAction(req.userId!, null, "daten_exportiert", { bytes: data.length }, "ok");
       const day = new Date().toISOString().slice(0, 10);
-      return reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="lotse-export-${day}.zip"`).header("cache-control", "no-store").send(data);
+      return reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="unnoise-export-${day}.zip"`).header("cache-control", "no-store").send(data);
     });
 
     priv.post("/api/me/loeschen", async (req, reply) => {
@@ -565,7 +565,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await c.query("COMMIT");
         const [ich, wer] = await Promise.all([userName(req.userId!), userName(inv.owner_id)]);
         await logAction(inv.owner_id, null, "begleitung_begonnen", { title: ich, scope: inv.scope }, "ok");
-        if (opts.push) sendToUser(pool, inv.owner_id, { title: "Lotse", body: `${ich} begleitet dich jetzt. Du kannst das jederzeit beenden.`, url: "/#mehr", tag: "begleitung" }, opts.push).catch(() => {});
+        if (opts.push) sendToUser(pool, inv.owner_id, { title: "Pearl", body: `${ich} begleitet dich jetzt. Du kannst das jederzeit beenden.`, url: "/#mehr", tag: "begleitung" }, opts.push).catch(() => {});
         return { id: link.id, name: wer, scope: inv.scope };
       } catch (err) {
         await c.query("ROLLBACK").catch(() => {});
@@ -676,7 +676,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         `INSERT INTO care_claims (link_id, owner_id, helper_id, helper_name, obligation_id, note) VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (link_id, obligation_id) DO UPDATE SET note = EXCLUDED.note, created_at = now()`, [l.id, l.owner_id, req.userId, ich, oid, note]);
       await logAction(l.owner_id, null, "begleitung_kuemmert", { title: o.title, von: ich }, "ok");
-      if (opts.push) sendToUser(pool, l.owner_id, { title: "Lotse", body: `${ich} kümmert sich um „${o.title}“.${note ? ` ${note}` : ""}`, url: "/#jetzt", tag: `kuemmert-${oid}` }, opts.push).catch(() => {});
+      if (opts.push) sendToUser(pool, l.owner_id, { title: "Pearl", body: `${ich} kümmert sich um „${o.title}“.${note ? ` ${note}` : ""}`, url: "/#jetzt", tag: `kuemmert-${oid}` }, opts.push).catch(() => {});
       return { ok: true };
     });
 
@@ -1511,7 +1511,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.post("/api/push/test", async (req) => {
       if (!opts.push) throw new HttpError(503, "Mitteilungen sind auf diesem Server nicht eingerichtet.");
-      const n = await sendToUser(pool, req.userId!, { title: "Lotse", body: "So sehen Mitteilungen von mir aus. Ich melde mich nur, wenn etwas wichtig ist.", url: "/#jetzt", tag: "test" }, opts.push);
+      const n = await sendToUser(pool, req.userId!, { title: "Pearl", body: "So sehen Mitteilungen von mir aus. Ich melde mich nur, wenn etwas wichtig ist.", url: "/#jetzt", tag: "test" }, opts.push);
       if (!n) throw new HttpError(502, "Das hat nicht geklappt. Schalte Mitteilungen bitte noch einmal aus und ein.");
       return { sent: n };
     });
@@ -1711,7 +1711,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       for (const m of await hhMitglieder(hid)) {
         if (m.id === req.userId) continue;
         await logAction(m.id, null, "haushalt_beigetreten", { title: ich }, "ok");
-        if (opts.push) sendToUser(pool, m.id, { title: "Lotse", body: `${ich} ist jetzt in eurem Haushalt.`, url: "/#haushalt", tag: "haushalt" }, opts.push).catch(() => {});
+        if (opts.push) sendToUser(pool, m.id, { title: "Pearl", body: `${ich} ist jetzt in eurem Haushalt.`, url: "/#haushalt", tag: "haushalt" }, opts.push).catch(() => {});
       }
       return hhLage(req.userId!);
     });
@@ -1784,7 +1784,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     async function hhZuteilen(hid: string, von: string, an: string | null, titel: string) {
       if (!an || an === von || !opts.push) return;
       const wer = vorname(await userName(von));
-      sendToUser(pool, an, { title: "Lotse", body: `${wer}: „${titel}“ ist bei dir.`, url: "/#haushalt", tag: `haushalt-${hid}` }, opts.push).catch(() => {});
+      sendToUser(pool, an, { title: "Pearl", body: `${wer}: „${titel}“ ist bei dir.`, url: "/#haushalt", tag: `haushalt-${hid}` }, opts.push).catch(() => {});
     }
 
     priv.post("/api/haushalt/aufgaben", async (req, reply) => {

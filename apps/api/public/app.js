@@ -1,4 +1,4 @@
-// Lotse Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
+// Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound } from "/flow.js";
 import { Netz } from "/netz.js";
 const $app = document.getElementById("app");
@@ -33,7 +33,7 @@ function areaColor(name) {
   let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return SPARE[h % SPARE.length];
 }
-/** Lotse: Perlmutt-Kugel mit Umlaufbahn; der kleine Mond läuft hinter der Kugel durch. */
+/** Pearl: Perlmutt-Kugel mit Umlaufbahn; der kleine Mond läuft hinter der Kugel durch. */
 const ORBIT = `<svg class="orbit" viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-16 50 50)"><path class="orbit-back" d="M-20 52a70 19 0 0 1 140 0"/><path class="orbit-front" d="M-20 52a70 19 0 0 0 140 0"/>
   <circle class="moon" r="4.2"><animateMotion dur="11s" repeatCount="indefinite" path="M-20 52a70 19 0 1 0 140 0a70 19 0 1 0 -140 0"/><animate attributeName="opacity" dur="11s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;.6;.63;.87;.9;1"/></circle></g></svg>`;
 const orb = (cls = "") => `<div class="orb ${cls}" aria-hidden="true">${ORBIT}</div>`;
@@ -41,7 +41,7 @@ const orb = (cls = "") => `<div class="orb ${cls}" aria-hidden="true">${ORBIT}</
 const scrib = (word, pen = "var(--p-blue)") => `<em class="sc">${esc(word)}<svg class="scrib" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 13C22 7 40 15 60 10S88 7 98 11" stroke="${pen}" filter="url(#pencil)"/></svg></em>`;
 /** Gezeichnetes Häkchen (Buntstift, Mint). */
 const PENCHECK = `<svg class="pencheck" viewBox="0 0 64 56" aria-hidden="true"><path pathLength="1" d="M14 32C18 35 22 40 26 44 32 32 40 22 50 12" filter="url(#pencil)"/></svg>`;
-/** Tagesring um Lotse: füllt sich mit jedem erledigten Punkt. Startet beim letzten Stand und läuft zum neuen. */
+/** Tagesring um Pearl: füllt sich mit jedem erledigten Punkt. Startet beim letzten Stand und läuft zum neuen. */
 function dayRing(done, total) {
   const p = total ? Math.min(1, done / total) : 1;
   const prev = Number(sessionStorage.getItem("ring") ?? p);
@@ -251,7 +251,7 @@ function showAuth(mode = "login", msg = "") {
   $tabs.hidden = true;
   const reg = mode === "register";
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Saferly Life</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1></div></div>
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1></div></div>
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
@@ -288,7 +288,7 @@ async function onboarding() {
   const body = { situations: [], eigene: [], antworten: {}, anliegen: "", tier: me.tier ?? "versteht", ruhe: "normal", anrede: "du" };
 
   if (!again) {
-    await chat.say("Hallo. Ich bin Lotse.");
+    await chat.say("Hallo. Ich bin Pearl.");
     await chat.say("Ich kümmere mich um Post, Fristen und Verträge, damit du den Kopf frei hast. Ohne dein Ja passiert nie etwas nach außen.");
     const name = await chat.ask({ placeholder: "Dein Vorname", value: me.displayName ?? "", skip: "Später" });
     body.displayName = name ?? "";
@@ -298,7 +298,7 @@ async function onboarding() {
     await chat.say("Lass uns deine Lebenslage auffrischen.");
   }
 
-  // Mit KI führt Lotse das Gespräch selbst; ohne KI läuft der feste Ablauf
+  // Mit KI führt Pearl das Gespräch selbst; ohne KI läuft der feste Ablauf
   if (!(ki && await kiGespraech(chat, "intro"))) {
     await chat.say("Was gehört gerade zu deinem Leben? Tipp alles an, was passt.");
     const sits = catalog.flatMap((g) => g.situations);
@@ -454,7 +454,7 @@ async function wireEinwilligung() {
   const st = (await api("/api/einwilligungen")).gesundheit;
   const seit = st.seit ? new Date(st.seit).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }) : "";
   el.innerHTML = `<h3>Gesundheitsdaten</h3>
-    <p class="muted">${st.aktiv ? `Du hast am ${esc(seit)} eingewilligt, dass Lotse Angaben zu deiner Gesundheit speichert.` : "Lotse fragt nichts zu deiner Gesundheit, solange du nicht einwilligst."}</p>
+    <p class="muted">${st.aktiv ? `Du hast am ${esc(seit)} eingewilligt, dass Pearl Angaben zu deiner Gesundheit speichert.` : "Pearl fragt nichts zu deiner Gesundheit, solange du nicht einwilligst."}</p>
     <details><summary>Wortlaut der Einwilligung</summary><p class="muted">${esc(st.text)}</p></details>
     <div class="row small">${st.aktiv ? `<button class="danger" id="ewweg">Widerrufen und Antworten löschen</button>` : `<button id="ewja">Im Kennenlernen einwilligen</button>`}</div>
     <div class="err" id="ewerr"></div>`;
@@ -471,7 +471,7 @@ async function wireEinwilligung() {
   });
 }
 
-/** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Lotse sein darf. */
+/** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Pearl sein darf. */
 const FREIHEIT = [
   ["Fristen und Ablage", { versteht: ["Erinnert dich", "info"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
   ["Termine im Kalender", { versteht: ["Fragt vorher", "wait"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
@@ -492,7 +492,7 @@ async function duMore() {
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
-    <h2 class="plain">Wie frei darf Lotse sein?</h2>
+    <h2 class="plain">Wie frei darf Pearl sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
       <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
       <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
@@ -559,7 +559,7 @@ async function start() {
 
 
 function askBar() {
-  return `<form class="ask" id="ask"><input name="q" placeholder="Frag Lotse etwas" autocomplete="off">
+  return `<form class="ask" id="ask"><input name="q" placeholder="Frag Pearl etwas" autocomplete="off">
     ${(window.SpeechRecognition || window.webkitSpeechRecognition) ? `<button type="button" class="icon micbtn" id="voice" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : ""}
     <button type="button" class="icon" id="cam" aria-label="Brief fotografieren"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button></form>`;
 }
@@ -597,7 +597,7 @@ async function jetzt() {
     <div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>
     ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     <div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
-    <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Lotse</b><span>Rückblick ›</span></div>
+    <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
@@ -669,13 +669,13 @@ function renderMsg(m) {
 async function gespraech() {
   const [msgs, w] = await Promise.all([api("/api/chat"), api("/api/wissen").catch(() => null)]);
   const kennt = w ? [w.dokumente && `${w.dokumente} ${w.dokumente === 1 ? "Dokument" : "Dokumente"}`, w.fristen && `${w.fristen} ${w.fristen === 1 ? "Aufgabe" : "Aufgaben"}`, w.kontakte && `${w.kontakte} ${w.kontakte === 1 ? "Kontakt" : "Kontakte"}`].filter(Boolean) : [];
-  $app.innerHTML = `<div class="top chathead"><div class="row"><div class="orb mini" aria-hidden="true"></div><div><b>Lotse</b><div class="kennt">${kennt.length ? `kennt ${esc(kennt.join(", "))}` : "lernt dich gerade kennen"}</div></div></div>
+  $app.innerHTML = `<div class="top chathead"><div class="row"><div class="orb mini" aria-hidden="true"></div><div><b>Pearl</b><div class="kennt">${kennt.length ? `kennt ${esc(kennt.join(", "))}` : "lernt dich gerade kennen"}</div></div></div>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
     ${kiNote(me?.ki)}
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
     <div class="composer2">
       <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
-      <form class="row nowrap" id="send"><label class="sr" for="m">Nachricht an Lotse</label><input id="m" name="m" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Lotse"}" autocomplete="off">
+      <form class="row nowrap" id="send"><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
     </div>`;
   const chat = document.getElementById("chat");
@@ -708,7 +708,7 @@ let pendingVoice = false;
 
 /**
  * Sprachmodus: Vollbild, ruhige atmende Kugel. Spracherkennung macht das Gerät selbst (Safari/Chrome),
- * die Antwort liest Lotse auf Wunsch vor.
+ * die Antwort liest Pearl auf Wunsch vor.
  */
 function sprachmodus(send) {
   haptic("stark");
@@ -763,7 +763,7 @@ async function decide(id, decision, back = null) {
   else { haptic(); after(); }
 }
 
-/** Freigabe mit Vorschau: Warum, was genau rausgeht, woher Lotse das weiß. */
+/** Freigabe mit Vorschau: Warum, was genau rausgeht, woher Pearl das weiß. */
 async function freigabe(id) {
   const all = await api("/api/proposals");
   const p = all.find((x) => x.id === id);
@@ -974,19 +974,19 @@ async function mehr() {
   $app.innerHTML = `${top("Einstellungen")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
     <div class="card"><h3>Postfach</h3>
-      ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Lotse liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
+      ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Pearl liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
       <details ${accounts.length ? "" : "open"}><summary class="muted">${accounts.length ? "Weiteres Postfach verbinden" : "So geht's"}</summary>
-        <ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Lotse“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
+        <ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Pearl“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
         <form id="mailform" style="display:grid;gap:10px"><input name="email" type="email" placeholder="deine@icloud.com" required><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button><div class="err" id="mailerr"></div></form>
       </details>
     </div>
     ${nutzung && nutzung.ki !== "platzhalter" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
-    ${me.isAdmin ? `<div class="card"><h3>KI-Schlüssel</h3><p class="muted" id="kistate">${nutzung?.ki === "claude" ? "Eingetragen. Prüf kurz, ob die KI antwortet." : "Noch kein Schlüssel eingetragen. Lotse läuft ohne KI."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>KI-Schlüssel</h3><p class="muted" id="kistate">${nutzung?.ki === "claude" ? "Eingetragen. Prüf kurz, ob die KI antwortet." : "Noch kein Schlüssel eingetragen. Pearl läuft ohne KI."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><h3>Mitteilungen</h3>
       ${!canPush
-        ? `<p class="muted">Auf dem iPhone geht das, wenn Lotse auf dem Home-Bildschirm liegt: In Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. Lotse von dort öffnen und hier einschalten.</p>`
+        ? `<p class="muted">Auf dem iPhone geht das, wenn Unnoise auf dem Home-Bildschirm liegt: In Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. Unnoise von dort öffnen und hier einschalten.</p>`
         : sub
           ? `<p class="muted">Eingeschaltet auf diesem Gerät. Ich melde mich morgens ab 8 Uhr, aber nur, wenn etwas ansteht.</p>
              <label class="row"><input type="checkbox" id="pmorning" ${push.morning ? "checked" : ""}> Morgen-Mitteilung</label>
@@ -1084,7 +1084,7 @@ function wirePush(push, sub) {
   if (on) on.onclick = async () => {
     on.disabled = true;
     try {
-      if (await Notification.requestPermission() !== "granted") { err("Mitteilungen sind in den Einstellungen des iPhones für Lotse ausgeschaltet."); on.disabled = false; return; }
+      if (await Notification.requestPermission() !== "granted") { err("Mitteilungen sind in den Einstellungen des iPhones für Unnoise ausgeschaltet."); on.disabled = false; return; }
       const reg = await navigator.serviceWorker.ready;
       const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(push.publicKey) });
       await api("/api/push/subscribe", { method: "POST", body: s.toJSON() });
@@ -1142,7 +1142,7 @@ function wireBackup() {
 
 async function protokoll() {
   const log = await api("/api/actions");
-  $app.innerHTML = `${top("Aktionsprotokoll")}<p class="muted">Alles, was Lotse getan hat. Nichts wird gelöscht.</p>
+  $app.innerHTML = `${top("Aktionsprotokoll")}<p class="muted">Alles, was Pearl getan hat. Nichts wird gelöscht.</p>
     <div class="card list">${log.length ? log.map((a) => `<div class="item"><div><div>${esc(a.detail?.title ?? a.actionKind)}</div><div class="muted">${esc(a.actionKind.replace(/_/g, " "))} · ${esc(new Date(a.createdAt).toLocaleString("de-DE"))}</div></div></div>`).join("") : `<p class="muted">Noch nichts passiert.</p>`}</div>
     <div class="actions"><button data-go="mehr">Zurück</button></div>`;
   wireCommon();
@@ -1197,7 +1197,7 @@ async function vertraege() {
     ${bk.links.map((l) => `<section class="card banklink"><div class="row nowrap"><span class="initial bankicon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span>
         <div class="grow"><div class="post-from">${esc(l.bank)}</div><div class="muted small">${esc(l.konten.map((k) => k.iban ?? k.name).filter(Boolean).join(", ") || "verbunden")}${l.abgelaufen ? " · Freigabe abgelaufen" : l.lastSyncAt ? ` · zuletzt ${esc(new Date(l.lastSyncAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" }))}` : ""}</div></div></div>
         <div class="row small">${l.abgelaufen ? `<button class="srcchip" data-bankneu>Neu verbinden</button>` : `<button class="srcchip primarychip" data-sync="${esc(l.id)}">Abos abgleichen</button>`}<button class="srcchip" data-trenn="${esc(l.id)}">Trennen</button></div></section>`).join("")}
-    ${bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Lotse liest nur, überweisen kann es nichts.</span></span></button>` : ""}
+    ${bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Pearl liest nur, überweisen kann es nichts.</span></span></button>` : ""}
     <button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>
     ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
     <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
@@ -1210,7 +1210,7 @@ async function vertraege() {
     catch (err) { b.disabled = false; b.textContent = "Abos abgleichen"; alert(err.message); }
   });
   $app.querySelectorAll("[data-trenn]").forEach((b) => b.onclick = async () => {
-    if (!confirm("Bank trennen? Lotse kann dann keine Buchungen mehr abholen. Deine Verträge bleiben.")) return;
+    if (!confirm("Bank trennen? Pearl kann dann keine Buchungen mehr abholen. Deine Verträge bleiben.")) return;
     await api(`/api/bank/${b.dataset.trenn}`, { method: "DELETE" }); haptic(); vertraege();
   });
   if (pendingBank) {
@@ -1380,12 +1380,12 @@ function wireDaten() {
       if (mode === "export") {
         const blob = await res.blob();
         const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-        a.download = (res.headers.get("content-disposition")?.match(/filename="([^"]+)"/) ?? [])[1] ?? "lotse-export.zip";
+        a.download = (res.headers.get("content-disposition")?.match(/filename="([^"]+)"/) ?? [])[1] ?? "unnoise-export.zip";
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         form.reset(); form.hidden = true; haptic(); chime("fertig");
       } else {
         $tabs.hidden = true;
-        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Lotse ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
+        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Unnoise ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
       }
     } catch (err) { document.getElementById("datenerr").textContent = err.message; }
     go_.disabled = false;
@@ -1428,7 +1428,7 @@ function vorschlaegeZeigen(r, kategorien, titel) {
 async function bankWahl() {
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Bank verbinden</span></div>
     <h1>Welche ${scrib("Bank", "var(--p-blue)")}?</h1>
-    <p class="lead small-lead">Du meldest dich gleich direkt bei deiner Bank an. Lotse sieht nur deine Umsätze, nie dein Passwort, und kann nichts überweisen. Die Freigabe gilt 180 Tage.</p>
+    <p class="lead small-lead">Du meldest dich gleich direkt bei deiner Bank an. Pearl sieht nur deine Umsätze, nie dein Passwort, und kann nichts überweisen. Die Freigabe gilt 180 Tage.</p>
     <input id="bsuche" type="search" placeholder="Bank suchen, z. B. Sparkasse Köln" autocomplete="off">
     <div id="blist" class="banklist"><p class="muted">Lade Banken …</p></div>`;
   document.getElementById("back").onclick = () => go("vertraege");
@@ -1595,7 +1595,7 @@ async function haushalt(state) {
             <label>Wiederholen<select name="wiederholung"><option value="">einmalig</option><option value="woche">jede Woche, reihum</option><option value="zwei_wochen">alle 2 Wochen, reihum</option><option value="monat">jeden Monat, reihum</option></select></label></div>
           <button class="primary">Hinzufügen</button></form></details></section>
     ${erledigt.length ? `<h2 class="plain">Zuletzt erledigt</h2><section class="card list">${erledigt.map(aufgabe).join("")}</section>` : ""}
-    <p class="muted small vnote">Lotse rechnet nur aus, wer wem wie viel schuldet. Überweisen tut ihr selbst. Du kannst den Haushalt jederzeit verlassen, deine privaten Daten sind davon nie betroffen.</p>
+    <p class="muted small vnote">Pearl rechnet nur aus, wer wem wie viel schuldet. Überweisen tut ihr selbst. Du kannst den Haushalt jederzeit verlassen, deine privaten Daten sind davon nie betroffen.</p>
     <div class="row small"><button class="ghost" id="hhleave">Haushalt verlassen</button></div>
     <div class="err" id="hherr"></div>`;
   const err = (e) => { document.getElementById("hherr").textContent = e.message; };
@@ -1658,7 +1658,7 @@ async function tresor() {
     ${tr.items.map(item).join("")}
     ${tr.fehlt.length ? `<h2 class="plain">Fehlt noch</h2><div class="chips">${tr.fehlt.map((f) => `<button class="chip" data-neu="${esc(f.art)}">+ ${esc(f.name)}</button>`).join("")}</div>` : ""}
     <div class="row small" style="margin-top:16px"><button class="primary" data-neu="">Dokument hinzufügen</button></div>
-    <p class="muted small vnote">Dateien im Tresor liegen verschlüsselt auf dem Lotse-Server. Sie gehen nie an die KI und tauchen nicht im Eingang auf.</p>`;
+    <p class="muted small vnote">Dateien im Tresor liegen verschlüsselt auf unserem Server in Deutschland. Sie gehen nie an die KI und tauchen nicht im Eingang auf.</p>`;
   document.getElementById("back").onclick = () => go("du");
   $app.querySelectorAll("[data-neu]").forEach((el) => el.onclick = () => { haptic(); tresorForm(null, tr.arten, el.dataset.neu || "personalausweis"); });
   $app.querySelectorAll("[data-tresor]").forEach((el) => el.onclick = () => { haptic(); tresorForm(tr.items.find((t) => t.id === el.dataset.tresor), tr.arten); });
@@ -1747,7 +1747,7 @@ async function geldRadar() {
       : `<section class="card"><p class="muted">Gerade nichts gefunden. Lies einen aktuellen Kontoauszug ein oder gleich deine Bank ab, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen, Gebühren und Verträgen, bei denen Nachfragen lohnt.</p>
         <div class="row small"><button class="srcchip primarychip" data-go="vertraege">Zu Verträgen und Konto</button></div></section>`}
     ${done.length ? `<h2 class="plain">Schon geholt</h2>${done.map(card).join("")}` : ""}
-    <p class="muted small vnote">Lotse sieht sich die Buchungen nur an und vergisst sie gleich wieder. Gespeichert wird nur der Fund. Beträge sind aus deinen Buchungen gerechnet, nichts ist geschätzt.</p>`;
+    <p class="muted small vnote">Pearl sieht sich die Buchungen nur an und vergisst sie gleich wieder. Gespeichert wird nur der Fund. Beträge sind aus deinen Buchungen gerechnet, nichts ist geschätzt.</p>`;
   document.getElementById("back").onclick = () => go("vertraege");
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
   $app.querySelectorAll("[data-brief]").forEach((el) => el.onclick = () => { haptic(); radarBriefZeigen(r.funde.find((f) => f.id === el.dataset.brief)); });
@@ -1874,7 +1874,7 @@ async function wireBegleiten() {
     box.querySelectorAll("[data-scope]").forEach((el) => el.onclick = async () => {
       let inv; try { inv = await api("/api/begleitung/einladung", { method: "POST", body: { scope: el.dataset.scope } }); } catch (err) { return alert(err.message); }
       haptic("stark");
-      const text = `Ich möchte, dass du mich in Lotse begleitest. Öffne Lotse, geh auf Einstellungen > Begleiten und gib diesen Code ein: ${inv.code} (gilt 48 Stunden).`;
+      const text = `Ich möchte, dass du mich in Unnoise begleitest. Öffne Unnoise, geh auf Einstellungen > Begleiten und gib diesen Code ein: ${inv.code} (gilt 48 Stunden).`;
       box.innerHTML = `<div class="bcode"><span class="label">Dein Code</span><b>${esc(inv.code)}</b><span class="muted small">Gilt 48 Stunden und nur einmal. Gib ihn nur jemandem, dem du vertraust.</span>
         <div class="row small">${navigator.share ? `<button class="primary" id="bshare">Teilen</button>` : ""}<button id="bcopy">Kopieren</button></div></div>`;
       const sh = document.getElementById("bshare"); if (sh) sh.onclick = () => navigator.share({ text }).catch(() => {});
