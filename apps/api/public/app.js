@@ -259,22 +259,38 @@ function probeNote() {
   if (!p?.probe || p.probeTage > 3) return "";
   return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da, nur Pearl schweigt, bis du Lite oder mehr hast.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
+const euro = (n) => `${Number(n).toLocaleString("de-DE", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })} €`;
+/** Faire Plätze: halber Preis fürs Lernen (bald) und freie Plätze über Partnerorganisationen. */
+function fairePlaetze() {
+  const st = me?.studi, p = me?.plan;
+  if (!st || !p) return "";
+  const namen = { lite: "Lite", standard: "Standard" };
+  const preise = st.plaene.map((x) => `${namen[x.id] ?? x.id} ${euro(x.preis)}`).join(", ");
+  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>Studium oder Schule</b> <span class="deiner">bald</span>
+      <div class="muted small">Solange du lernst, zahlst du für Lite und Standard die Hälfte: ${esc(preise)} im Monat. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
+      <div class="preis"><button class="small" id="studivormerken" data-an="${p.studiVorgemerkt ? "1" : ""}">${p.studiVorgemerkt ? "Nicht mehr vormerken" : "Vormerken"}</button></div></div>`;
+  const frei = `<div class="item"><div class="grow"><b>Freie Plätze</b>
+      <div class="muted small">Auf je 20 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten. Für Menschen mit kleinem Einkommen, mit Behinderung oder in rechtlicher Betreuung. Die Plätze vergeben Organisationen wie Betreuungsvereine, die Lebenshilfe oder Sozialberatungen, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
+  const admin = me.isAdmin ? `<form id="freiform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><input name="partner" placeholder="Partnerorganisation" required minlength="2" maxlength="120"><button>Freien Platz vergeben</button><button type="button" class="ghost" id="freiweg">Beenden</button></form><p class="muted small" id="freimsg"></p>` : "";
+  return `<div class="list">${studi}${frei}</div>${admin}`;
+}
 /** Tarif in „Mehr“: wo du stehst und was Pearl ab Lite kann. */
 function planKarte() {
   const p = me?.plan, liste = me?.plaene ?? [];
   if (!p) return "";
-  const stand = p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : "Free. Pearl schläft.") : `${esc(p.name)}. Pearl ist wach.`;
+  const stand = p.freierPlatz ? `${esc(p.name)} über einen freien Platz, vermittelt von ${esc(p.freierPlatz.partner)}. Pearl ist wach, es kostet dich nichts.` : p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : "Free. Pearl schläft.") : `${esc(p.name)}. Pearl ist wach.`;
   const abo = p.abo, bezahlen = !!me.bezahlen;
   const aboText = !abo ? "" : abo.kuendigt ? `Gekündigt. ${esc(p.name)} läuft bis ${fmtDate(abo.bis)}, danach Free. Deine Daten bleiben.`
     : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
   const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
-  const buchen = (x) => bezahlen && x.preis && !abo && x.id !== p.id ? `<button class="small" data-buchen="${esc(x.id)}">${esc(x.name)} buchen</button>` : "";
+  const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id ? `<button class="small" data-buchen="${esc(x.id)}">${esc(x.name)} buchen</button>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
       <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
     <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.</p><p class="err" id="abomsg"></p>
+    ${fairePlaetze()}
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
 
@@ -1140,6 +1156,29 @@ async function mehr() {
     try { location.href = (await api("/api/abo/portal", { method: "POST" })).url; }
     catch (err) { portalBtn.disabled = false; document.getElementById("abomsg").textContent = err.message; }
   };
+  const studiBtn = document.getElementById("studivormerken");
+  if (studiBtn) studiBtn.onclick = async () => {
+    studiBtn.disabled = true;
+    try { await api("/api/studi/vormerken", { method: studiBtn.dataset.an ? "DELETE" : "POST" }); haptic(); me = await api("/api/me"); mehr(); }
+    catch (err) { studiBtn.disabled = false; document.getElementById("abomsg").textContent = err.message; }
+  };
+  const freiForm = document.getElementById("freiform");
+  if (freiForm) {
+    const freiMsg = document.getElementById("freimsg");
+    const zeigeKontingent = (k) => { freiMsg.textContent = `Freie Plätze: ${k.vergeben} von ${k.gesamt} vergeben, ${k.frei} frei (${k.zahlende} zahlende${k.start ? `, Start ${k.start}` : ""}).`; };
+    api("/api/admin/freie-plaetze").then((r) => { zeigeKontingent(r.kontingent); if (r.studiVorgemerkt) freiMsg.textContent += ` Studienrabatt vorgemerkt: ${r.studiVorgemerkt}.`; }).catch(() => {});
+    freiForm.addEventListener("submit", async (e) => {
+      e.preventDefault(); const f = new FormData(freiForm);
+      try { const r = await api("/api/admin/freier-platz", { method: "PUT", body: { email: f.get("email"), partner: f.get("partner") } }); haptic(); zeigeKontingent(r.kontingent); freiMsg.textContent = "Vergeben. " + freiMsg.textContent; }
+      catch (err) { freiMsg.textContent = err.message; }
+    });
+    document.getElementById("freiweg").onclick = async () => {
+      const email = new FormData(freiForm).get("email");
+      if (!email) { freiMsg.textContent = "Bitte erst die E-Mail eintragen."; return; }
+      try { const r = await api("/api/admin/freier-platz", { method: "DELETE", body: { email } }); haptic(); zeigeKontingent(r.kontingent); freiMsg.textContent = "Beendet. " + freiMsg.textContent; }
+      catch (err) { freiMsg.textContent = err.message; }
+    };
+  }
   document.getElementById("planform")?.addEventListener("submit", async (e) => {
     e.preventDefault(); const f = new FormData(e.target); const msg = document.getElementById("planmsg");
     try { await api("/api/admin/plan", { method: "PATCH", body: { email: f.get("email"), plan: f.get("plan"), preisgruppe: f.get("preisgruppe") || undefined } }); haptic(); msg.textContent = "Gesetzt."; if (String(f.get("email")).toLowerCase() === me.email.toLowerCase()) mehr(); }

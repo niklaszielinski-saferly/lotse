@@ -2271,3 +2271,59 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   // Andere sehen fremde Antworten nicht
   assert.equal((await pool.query("SELECT count(*) FROM beta_antworten WHERE user_id = $1", [u.id])).rows[0].count, "3");
 });
+
+test("Faire Plätze: Studienrabatt vormerken, freie Plätze nur im Kontingent und nur durch den Betreiber", async () => {
+  const c = await register("fair-nutzer@test.de");
+  const admin = await register("fair-admin@test.de");
+  await pool.query("UPDATE users SET is_admin = true WHERE email = 'fair-admin@test.de'");
+  const req = (method: string, url: string, cookie: string, payload?: unknown) => app.inject({ method: method as any, url, headers: { ...H, cookie }, payload: payload as any });
+
+  // Studienrabatt: halber Preis auf Lite und Standard, vormerken und zurücknehmen
+  let me = (await req("GET", "/api/me", c)).json();
+  assert.deepEqual(me.studi.plaene, [{ id: "lite", preis: 7.5 }, { id: "standard", preis: 19.5 }]);
+  assert.equal(me.plan.studiVorgemerkt, false);
+  assert.equal((await req("POST", "/api/studi/vormerken", c)).statusCode, 200);
+  assert.equal((await req("GET", "/api/me", c)).json().plan.studiVorgemerkt, true);
+  await req("DELETE", "/api/studi/vormerken", c);
+  assert.equal((await req("GET", "/api/me", c)).json().plan.studiVorgemerkt, false);
+
+  // Nur der Betreiber vergibt Plätze
+  assert.equal((await req("PUT", "/api/admin/freier-platz", c, { email: "fair-nutzer@test.de", partner: "Betreuungsverein Nord" })).statusCode, 403);
+  // Ohne zahlende Konten und ohne Startkontingent ist nichts frei
+  let k = (await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent;
+  const basis = k.zahlende;
+  assert.equal((await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "Betreuungsverein Nord" })).statusCode, k.frei > 0 ? 200 : 409);
+  await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" });
+
+  // 20 zahlende Konten ergeben einen Platz
+  const fehlend = 20 - (basis % 20);
+  for (let i = 0; i < fehlend; i++) {
+    await pool.query("INSERT INTO users (email, display_name, plan, abo_id, abo_status) VALUES ($1, 'z', 'lite', $2, 'active')", [`zahlend-${i}@fair.test`, `sub_fair_${i}`]);
+  }
+  k = (await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent;
+  assert.equal(k.zahlende, basis + fehlend);
+  assert.equal(k.frei, k.gesamt - k.vergeben);
+  assert.ok(k.frei >= 1);
+  assert.equal((await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "x" })).statusCode, 400);
+  const r = await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "Betreuungsverein Nord" });
+  assert.equal(r.statusCode, 200, r.body);
+  me = (await req("GET", "/api/me", c)).json();
+  assert.equal(me.plan.id, "lite");
+  assert.equal(me.plan.pearl, true);
+  assert.equal(me.plan.freierPlatz.partner, "Betreuungsverein Nord");
+  // Wer einen freien Platz hat, kann nichts buchen
+  assert.notEqual((await req("POST", "/api/abo/checkout", c, { plan: "standard" })).statusCode, 200);
+
+  // Partner ändern verbraucht keinen zweiten Platz
+  const vorher = (await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent.vergeben;
+  await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "Lebenshilfe Süd" });
+  assert.equal((await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent.vergeben, vorher);
+
+  // Beenden: zurück auf Free, Platz wird wieder frei
+  assert.equal((await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" })).statusCode, 200);
+  me = (await req("GET", "/api/me", c)).json();
+  assert.equal(me.plan.id, "free");
+  assert.equal(me.plan.freierPlatz, null);
+  assert.equal((await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" })).statusCode, 404);
+  await pool.query("DELETE FROM users WHERE email LIKE '%@fair.test'");
+});

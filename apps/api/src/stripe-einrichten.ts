@@ -1,14 +1,15 @@
 /**
  * Legt in Stripe an, was Unnoise braucht, und lässt Vorhandenes in Ruhe (beliebig oft ausführbar):
  * 3 Produkte, 6 Monatspreise (Preisgruppe a und b, inkl. MwSt.), 6 Gründer-Coupons (12 Monate) und
- * 2 Kundenportal-Konfigurationen (je Preisgruppe nur die eigenen Preise).
+ * 2 Kundenportal-Konfigurationen (je Preisgruppe nur die eigenen Preise), dazu der Studien-Coupon (50 % auf Lite
+ * und Standard). Den Studien-Coupon gibt die App noch nicht aus: erst, wenn ein Prüfdienst den Nachweis übernimmt.
  *
  *   STRIPE_SECRET_KEY=sk_test_... npm run stripe:einrichten -w @lotse/api
  *
  * Mit einem Live-Schlüssel läuft es nur mit STRIPE_LIVE_OK=1.
  */
-import { StripeZahlung, BEZAHLPLAENE, produktId, preisKey, gruenderCoupon, type BezahlPlan } from "./stripe.js";
-import { plaene, PREISGRUPPEN } from "./plan.js";
+import { StripeZahlung, BEZAHLPLAENE, produktId, preisKey, gruenderCoupon, STUDI_COUPON, type BezahlPlan } from "./stripe.js";
+import { plaene, PREISGRUPPEN, STUDI_PLAENE, STUDI_RABATT_PROZENT } from "./plan.js";
 
 const key = process.env.STRIPE_SECRET_KEY?.trim();
 if (!key) { console.error("STRIPE_SECRET_KEY fehlt."); process.exit(1); }
@@ -47,6 +48,13 @@ for (const g of PREISGRUPPEN) {
       console.log(`Coupon ${cid} angelegt`);
     }
   }
+}
+
+// Studienrabatt: ein Coupon für alle Preisgruppen, prozentual, solange das Abo läuft.
+try { await s.call("GET", `/v1/coupons/${STUDI_COUPON}`); console.log(`Coupon ${STUDI_COUPON} da`); }
+catch {
+  await s.call("POST", "/v1/coupons", { id: STUDI_COUPON, name: "Studium und Schule", percent_off: STUDI_RABATT_PROZENT, duration: "forever", applies_to: { products: STUDI_PLAENE.map((p) => produktId(p as BezahlPlan)) }, metadata: { app: "unnoise", rabatt: "studi" } });
+  console.log(`Coupon ${STUDI_COUPON} angelegt`);
 }
 
 const portale = (await s.call("GET", "/v1/billing_portal/configurations", { active: true, limit: 100 })).data ?? [];
