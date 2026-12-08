@@ -333,6 +333,16 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 .zcard small{color:var(--soft)}
 .znote{margin:4px 0 0;font-size:13px;color:var(--soft);border-top:1px dashed var(--line);padding-top:10px}
 
+
+/* so funktionierts */
+.how{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(20px,3vw,40px)}
+.how li{border-top:1px solid var(--ink);padding-top:22px;display:grid;gap:10px;align-content:start}
+.how .n{font-family:var(--serif);font-size:clamp(40px,4vw,56px);line-height:1;color:var(--soft)}
+.how h3{font-family:var(--serif);font-weight:400;font-size:clamp(24px,2.2vw,30px);letter-spacing:-.01em;line-height:1.1}
+.how p{color:var(--soft);font-size:16px;line-height:1.55}
+.how-note{text-align:center;margin-top:clamp(28px,4vw,48px)}
+@media(max-width:900px){.how{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.how{grid-template-columns:minmax(0,1fr)}}
 /* PREMIUM PASS: ruhig, erwachsen, editorial. Kein Karo, kein Gekritzel, ein Papierton, eine Tinte, Pastell nur als Hauch. */
 :root{--bg:light-dark(#F6F4F0,#0E0E10);--ink:light-dark(#141414,#EEECE8);--soft:light-dark(#66635E,#A19E98);--line:light-dark(#E3DFD8,#26252A);
 --blue:light-dark(#EEEDEA,#161619);--lav:light-dark(#EFEDEF,#18171B);--mint:light-dark(#EDEEEA,#151817);--rose:light-dark(#F1EDEA,#1A1717);
@@ -398,7 +408,7 @@ h2{font-size:clamp(38px,5vw,68px)}
 
 <nav aria-label="Hauptnavigation">
   <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span data-brand>Unnoise</span></a>
-  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#fuerwen">Für wen</a><a href="#kann">Funktionen</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
+  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#sofunktionierts">So geht's</a><a href="#fuerwen">Für wen</a><a href="#kann">Funktionen</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
   <a class="btn" href="#warteliste">Warteliste</a>
 </nav>
 
@@ -538,6 +548,19 @@ h2{font-size:clamp(38px,5vw,68px)}
   <div class="wrap">
     <div class="head rv"><h2>Gebaut für <em>dein</em> Leben.</h2><p class="lede">Für alle, die ihren Kopf lieber für Wichtiges nutzen. Pearl passt sich an, nicht umgekehrt.</p></div>
     <div class="pgrid"><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Du baust etwas auf.</h3><p>Gründer, Selbstständige, Leute mit großen Plänen. Deine Energie gehört deinem Projekt, das Private läuft mit Pearl von allein.</p></div><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Du startest durch.</h3><p>Erste eigene Wohnung, Studium, erster Job. Pearl kennt die Spielregeln und zeigt, was dir zustehen könnte.</p></div><div class="pw rv" style="background:var(--lav)"><span class="dot" style="background:var(--p-lav)"></span><h3>Du hast Familie.</h3><p>Kita, Kindergeld, Versicherungen, drei Kalender. Ein Ort für alles, und alle sind im Bild.</p></div><div class="pw rv" style="background:var(--rose)"><span class="dot" style="background:var(--p-rose)"></span><h3>Du bist für deine Eltern da.</h3><p>Aus der Ferne oder um die Ecke. Ihr seht dieselben Fristen, und sie behalten die Kontrolle.</p></div><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Du magst es elegant.</h3><p>Fragen statt suchen. Pearl antwortet im Gespräch, auf den Punkt, wann immer du willst.</p></div><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Du lebst international.</h3><p>Neu in Deutschland oder mehrsprachig zuhause. Pearl übersetzt Behördendeutsch in deine Sprache, ab Donnerstag.</p></div></div>
+  </div>
+</section>
+
+<section class="band" id="sofunktionierts">
+  <div class="wrap">
+    <div class="head rv"><p class="kick">So funktioniert's</p><h2>Ein Manager für deinen Alltag. <em>Den du nie managen musst.</em></h2><p class="lede">Am Beispiel Post. Genauso läuft es mit Mails, Verträgen, Terminen und Plänen.</p></div>
+    <ol class="how">
+      <li class="rv"><span class="n">01</span><h3>Kommt an.</h3><p>Deine Post geht an deine digitale Adresse. Ein Postdienstleister öffnet und scannt sie. Mails und Fotos kommen direkt dazu.</p></li>
+      <li class="rv"><span class="n">02</span><h3>Wird verstanden.</h3><p>Pearl liest mit, sagt dir in einem Satz, worum es geht, und legt alles dort ab, wo du es wiederfindest.</p></li>
+      <li class="rv"><span class="n">03</span><h3>Liegt bereit.</h3><p>Die Frist steht im Kalender, die Antwort als Entwurf, Betrag und Datum sind notiert. Pearl erinnert rechtzeitig.</p></li>
+      <li class="rv"><span class="n">04</span><h3>Du gibst frei.</h3><p>Ein Tipp, und es geht raus. Pearl entwirft, du entscheidest. Der Rest des Tages gehört dir.</p></li>
+    </ol>
+    <p class="note how-note rv">Die digitale Postadresse gibt es mit Suite. Mit Lite und Standard teilst du Briefe per Foto oder Mail.</p>
   </div>
 </section>
 
