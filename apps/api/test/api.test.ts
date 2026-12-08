@@ -34,6 +34,7 @@ import { isAllowedEndpoint, morningMessage, morningRun, letterMessage, reminderR
 import { urgencyFor } from "../src/ampel.js";
 import { naechsteFrist, proMonat, kuendigungsText, type VertragDaten } from "../src/vertraege.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, guessCategory } from "../src/konto.js";
+import { mapTransaction, enableBankingJwt, bankState, checkBankState, type BankProvider } from "../src/bank.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
 import type { FastifyInstance } from "fastify";
@@ -72,6 +73,28 @@ class FakePush implements PushSender {
   }
 }
 const fakePush = new FakePush();
+/** Bank-Attrappe: merkt sich Logins, liefert feste Buchungen, Sitzungen lassen sich widerrufen. */
+class FakeBank implements BankProvider {
+  readonly name = "fake";
+  started: { bank: string; state: string; redirectUrl: string }[] = [];
+  deleted: string[] = [];
+  fail = false;
+  async banks() { return [{ name: "Sparkasse Musterstadt", country: "DE", logo: null }, { name: "DKB", country: "DE", logo: null }]; }
+  async startAuth(o: { bank: string; state: string; redirectUrl: string }) { this.started.push(o); return { url: `https://bank.example/login?state=${o.state}` }; }
+  async createSession(code: string) {
+    if (code !== "gut") throw new Error("ungültig");
+    return { sessionId: "sess-123", accounts: [{ uid: "acc-1", iban: "DE89370400440532013000", name: "Girokonto" }], validUntil: new Date(Date.now() + 90 * 86400000).toISOString() };
+  }
+  async transactions(uid: string) {
+    if (this.fail) throw new Error("timeout");
+    return ["2026-09-05", "2026-10-05", "2026-11-05"].flatMap((d) => [
+      mapTransaction({ booking_date: d, transaction_amount: { amount: "39.99", currency: "EUR" }, credit_debit_indicator: "DBIT", creditor: { name: "Vodafone GmbH" }, remittance_information: ["Rechnung"] })!,
+      mapTransaction({ booking_date: d, transaction_amount: { amount: "2800.00", currency: "EUR" }, credit_debit_indicator: "CRDT", debtor: { name: "Arbeitgeber AG" }, remittance_information: ["Gehalt"] })!,
+    ]).map((b) => ({ ...b, zweck: `${b.zweck} ${uid}` }));
+  }
+  async deleteSession(id: string) { this.deleted.push(id); }
+}
+const fakeBank = new FakeBank();
 const H = { "x-lotse": "1" };
 
 async function migrationsDir(admin: pg.Client): Promise<string> {
@@ -106,7 +129,7 @@ before(async () => {
   assert.equal(applied.length, fs.readdirSync(sqlDir).length);
   filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-"));
   process.env.FILES_KEY = crypto.randomBytes(32).toString("hex");
-  app = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", mail: fakeMail, push: fakePush });
+  app = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", mail: fakeMail, push: fakePush, bank: fakeBank });
 });
 
 after(async () => {
@@ -1211,4 +1234,66 @@ test("Meine Daten: Export als ZIP ohne Geheimnisse, Löschen entfernt alles", as
   assert.ok(!fs.existsSync(path.join(filesDir, uid)));
   assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).statusCode, 401);
   assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: other } })).statusCode, 200);
+});
+
+test("Bank verbinden: Login, Rückkehr, Abgleich findet Abos, nichts gespeichert, Trennen widerruft", async () => {
+  const c = await register("bank@test.de");
+  const call = (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  assert.equal((await call("GET", "/api/bank")).json().verfuegbar, true);
+  assert.equal((await call("GET", "/api/bank/banken?land=DE")).json().banken.length, 2);
+  const start = (await call("POST", "/api/bank/verbinden", { bank: "Sparkasse Musterstadt" })).json();
+  assert.match(start.url, /^https:\/\/bank\.example\/login/);
+  const st = fakeBank.started.at(-1)!;
+  assert.match(st.redirectUrl, /\/api\/bank\/callback$/);
+  // Fremder state oder Fehler: zurück in die App, nichts angelegt
+  const other = await register("bank-fremd@test.de");
+  let r = await app.inject({ method: "GET", url: `/api/bank/callback?code=gut&state=${encodeURIComponent(st.state)}`, headers: { cookie: other } });
+  assert.equal(r.headers.location, "/#vertraege?bank=abgelaufen");
+  r = await app.inject({ method: "GET", url: `/api/bank/callback?code=boese&state=${encodeURIComponent(st.state)}`, headers: { cookie: c } });
+  assert.equal(r.headers.location, "/#vertraege?bank=fehler");
+  r = await app.inject({ method: "GET", url: `/api/bank/callback?code=gut&state=${encodeURIComponent(st.state)}`, headers: { cookie: c } });
+  assert.equal(r.statusCode, 302);
+  assert.equal(r.headers.location, "/#vertraege?bank=ok");
+  const links = (await call("GET", "/api/bank")).json().links;
+  assert.equal(links.length, 1);
+  assert.equal(links[0].bank, "Sparkasse Musterstadt");
+  assert.deepEqual(links[0].konten, [{ iban: "DE89 •••• 3000", name: "Girokonto" }]);
+  // Sitzung liegt nur verschlüsselt in der Datenbank
+  const raw = (await pool.query("SELECT session_enc FROM bank_links WHERE id = $1", [links[0].id])).rows[0].session_enc as Buffer;
+  assert.ok(!raw.toString("latin1").includes("sess-123"));
+  // Abgleich: Abo gefunden, Gehalt nicht; Buchungen werden nicht gespeichert
+  const a = (await call("POST", `/api/bank/${links[0].id}/abgleich`)).json();
+  assert.equal(a.buchungen, 6);
+  assert.deepEqual(a.vorschlaege.map((v: { name: string; amountCents: number }) => [v.name, v.amountCents]), [["Vodafone", 3999]]);
+  assert.equal((await call("GET", "/api/documents")).json().length, 0);
+  assert.ok((await call("GET", "/api/bank")).json().links[0].lastSyncAt);
+  fakeBank.fail = true;
+  assert.equal((await call("POST", `/api/bank/${links[0].id}/abgleich`)).statusCode, 502);
+  assert.equal((await call("GET", "/api/bank")).json().links[0].lastError, "timeout");
+  fakeBank.fail = false;
+  // Fremde kommen nicht dran
+  assert.equal((await app.inject({ method: "POST", url: `/api/bank/${links[0].id}/abgleich`, headers: { ...H, cookie: other } })).statusCode, 404);
+  // Trennen widerruft beim Anbieter
+  assert.equal((await call("DELETE", `/api/bank/${links[0].id}`)).statusCode, 200);
+  assert.deepEqual(fakeBank.deleted, ["sess-123"]);
+  assert.equal((await call("GET", "/api/bank")).json().links.length, 0);
+});
+
+test("Bank: JWT, state und Buchungen aus der Schnittstelle", () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const jwt = enableBankingJwt("app-1", pem, 1000);
+  const [h, b, sig] = jwt.split(".");
+  assert.deepEqual(JSON.parse(Buffer.from(h, "base64url").toString()), { typ: "JWT", alg: "RS256", kid: "app-1" });
+  assert.deepEqual(JSON.parse(Buffer.from(b, "base64url").toString()), { iss: "enablebanking.com", aud: "api.enablebanking.com", iat: 1000, exp: 4600 });
+  assert.ok(crypto.verify("RSA-SHA256", Buffer.from(`${h}.${b}`), publicKey, Buffer.from(sig, "base64url")));
+  const key = crypto.randomBytes(32);
+  const st = bankState(key, "u1", "DKB", "DE", 0);
+  assert.deepEqual(checkBankState(key, st, "u1", 1000), { bank: "DKB", country: "DE" });
+  assert.equal(checkBankState(key, st, "u2", 1000), null);
+  assert.equal(checkBankState(key, st, "u1", 31 * 60_000), null);
+  assert.equal(checkBankState(key, st.replace(/.$/, "x"), "u1", 1000), null);
+  assert.deepEqual(mapTransaction({ booking_date: "2026-11-05", transaction_amount: { amount: "12.50", currency: "EUR" }, credit_debit_indicator: "DBIT", creditor: { name: "Netflix" }, remittance_information: ["Abo", "Nov"] }),
+    { datum: "2026-11-05", name: "Netflix", zweck: "Abo Nov", cents: -1250 });
+  assert.equal(mapTransaction({ transaction_amount: { amount: "1" } }), null);
 });

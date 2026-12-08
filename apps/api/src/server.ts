@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createPool } from "./db.js";
 import { migrate } from "./migrate.js";
 import { buildApp } from "./app.js";
+import { EnableBanking } from "./bank.js";
 import { createAiProvider } from "./ai.js";
 import { ImapFetcher, syncAll } from "./mail.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
@@ -20,6 +21,7 @@ const app = await buildApp({
   mail,
   push,
   ai: createAiProvider(),
+  bank: EnableBanking.fromEnv(),
   filesDir: process.env.FILES_DIR ?? path.resolve(here, "../../../data/files"),
   inviteCode: process.env.INVITE_CODE || undefined,
   secureCookies: process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test",

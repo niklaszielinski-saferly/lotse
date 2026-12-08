@@ -19,7 +19,8 @@ import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
-import { parseKonto, decodeCsv, findeWiederkehrende } from "./konto.js";
+import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
+import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 export interface AppOptions {
@@ -32,6 +33,8 @@ export interface AppOptions {
   logger?: boolean;
   mail?: MailFetcher;
   push?: PushSender;
+  /** Kontoinformationsdienst; null = Bank verbinden ist nicht eingerichtet */
+  bank?: BankProvider | null;
 }
 
 const SESSION_COOKIE = "lotse_session";
@@ -316,6 +319,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (str(req.body, "bestaetigung", { max: 20 }) !== "LÖSCHEN") throw new HttpError(400, "Bitte tippe LÖSCHEN zur Bestätigung.");
       await confirmIdentity(req);
       const userId = uuidParam(req.userId!);
+      // Bank-Freigaben beim Anbieter widerrufen (best effort), dann löschen
+      if (opts.bank) {
+        const links = await asUser(pool, userId, async (c) => (await c.query("SELECT session_enc FROM bank_links")).rows);
+        for (const l of links) await opts.bank.deleteSession(decryptFile(l.session_enc, userId).toString()).catch(() => {});
+      }
       // Alles hängt per ON DELETE CASCADE am Nutzer: Daten, Sitzungen, Zugänge, Geräte
       await pool.query("DELETE FROM users WHERE id = $1", [userId]);
       fs.rmSync(path.join(opts.filesDir, userId), { recursive: true, force: true });
@@ -528,6 +536,94 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       await logAction(req.userId!, null, "vertrag_gekuendigt", { id, name: row.name, endsOn: row.ends_on }, "ok");
       return mapVertrag(row);
+    });
+
+    // ---------- Bank verbinden ----------
+    const bank = opts.bank ?? null;
+    const bankKey = () => crypto.createHmac("sha256", fileKey()).update("lotse:bank-state").digest();
+    const baseUrl = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.headers["x-forwarded-proto"] === "https" ? "https" : req.protocol}://${req.host}`;
+    const needBank = () => { if (!bank) throw new HttpError(503, "Bank verbinden ist noch nicht eingerichtet."); return bank; };
+    const mapLink = (r: Record<string, any>) => ({
+      id: r.id, bank: r.bank_name, country: r.bank_country, validUntil: r.valid_until, lastSyncAt: r.last_sync_at, lastError: r.last_error,
+      konten: (r.accounts ?? []).map((a: { iban: string | null; name: string | null }) => ({ iban: maskIban(a.iban), name: a.name })),
+      abgelaufen: r.valid_until ? new Date(r.valid_until) < new Date() : false,
+    });
+
+    priv.get("/api/bank", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT * FROM bank_links ORDER BY created_at")).rows);
+      return { verfuegbar: !!bank, links: rows.map(mapLink) };
+    });
+
+    priv.get("/api/bank/banken", async (req) => {
+      const land = ((req.query as Record<string, string>).land ?? "DE").toUpperCase();
+      if (!/^[A-Z]{2}$/.test(land)) throw new HttpError(400, "Unbekanntes Land.");
+      try { return { banken: await needBank().banks(land) }; } catch (err) { if (err instanceof HttpError) throw err; app.log.warn({ err: (err as Error).message }, "Bankliste"); throw new HttpError(502, "Die Bankliste ist gerade nicht erreichbar."); }
+    });
+
+    priv.post("/api/bank/verbinden", async (req) => {
+      const p = needBank();
+      const name = str(req.body, "bank", { max: 200 })!;
+      const country = (str(req.body, "land", { optional: true, max: 2 }) ?? "DE").toUpperCase();
+      const validUntil = new Date(Date.now() + 180 * 86_400_000).toISOString();
+      try {
+        const r = await p.startAuth({ bank: name, country, state: bankState(bankKey(), req.userId!, name, country), redirectUrl: `${baseUrl(req)}/api/bank/callback`, validUntil });
+        return { url: r.url };
+      } catch (err) { app.log.warn({ err: (err as Error).message }, "Bank-Login starten"); throw new HttpError(502, "Die Bank ist gerade nicht erreichbar. Versuch es gleich nochmal."); }
+    });
+
+    // Rückkehr vom Bank-Login (normale Navigation, darum GET und Weiterleitung zurück in die App)
+    priv.get("/api/bank/callback", async (req, reply) => {
+      const q = req.query as Record<string, string>;
+      const back = (status: string) => reply.redirect(`/#vertraege?bank=${status}`);
+      const st = bank && q.state ? checkBankState(bankKey(), q.state, req.userId!) : null;
+      if (!bank || !st) return back("abgelaufen");
+      if (q.error || !q.code) return back("abgebrochen");
+      try {
+        const s = await bank.createSession(q.code);
+        await asUser(pool, req.userId!, (c) => c.query(
+          "INSERT INTO bank_links (user_id, provider, bank_name, bank_country, session_enc, accounts, valid_until) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+          [req.userId, bank.name, st.bank.slice(0, 200), st.country.slice(0, 2), encryptFile(Buffer.from(s.sessionId), req.userId!), JSON.stringify(s.accounts), s.validUntil || null],
+        ));
+        await logAction(req.userId!, null, "bank_verbunden", { konten: s.accounts.length }, "ok");
+        return back("ok");
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "Bank-Sitzung");
+        return back("fehler");
+      }
+    });
+
+    priv.post("/api/bank/:id/abgleich", async (req) => {
+      const p = needBank();
+      const id = uuidParam((req.params as { id: string }).id);
+      const { link, bekannt } = await asUser(pool, req.userId!, async (c) => ({
+        link: (await c.query("SELECT * FROM bank_links WHERE id = $1", [id])).rows[0],
+        bekannt: (await c.query("SELECT name, provider FROM contracts WHERE status <> 'beendet'")).rows.flatMap((r) => [r.name, r.provider].filter(Boolean)),
+      }));
+      if (!link) throw new HttpError(404, "Nicht gefunden");
+      if (link.valid_until && new Date(link.valid_until) < new Date()) throw new HttpError(409, "Die Freigabe deiner Bank ist abgelaufen. Verbinde sie bitte neu.");
+      const from = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
+      let buchungen: Buchung[] = [];
+      try {
+        for (const a of link.accounts as { uid: string }[]) buchungen = buchungen.concat(await p.transactions(a.uid, from));
+      } catch (err) {
+        await asUser(pool, req.userId!, (c) => c.query("UPDATE bank_links SET last_error = $2 WHERE id = $1", [id, (err as Error).message.slice(0, 300)]));
+        throw new HttpError(502, "Die Bank hat gerade nicht geantwortet. Versuch es gleich nochmal.");
+      }
+      await asUser(pool, req.userId!, (c) => c.query("UPDATE bank_links SET last_sync_at = now(), last_error = NULL WHERE id = $1", [id]));
+      const vorschlaege = findeWiederkehrende(buchungen, bekannt);
+      const daten = buchungen.map((b) => b.datum).sort();
+      await logAction(req.userId!, null, "bank_abgeglichen", { buchungen: buchungen.length, vorschlaege: vorschlaege.length }, "ok");
+      return { buchungen: buchungen.length, von: daten[0] ?? null, bis: daten[daten.length - 1] ?? null, vorschlaege };
+    });
+
+    priv.delete("/api/bank/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const link = await asUser(pool, req.userId!, async (c) => (await c.query("DELETE FROM bank_links WHERE id = $1 RETURNING session_enc", [id])).rows[0]);
+      if (!link) throw new HttpError(404, "Nicht gefunden");
+      // Beim Anbieter widerrufen; klappt das nicht, läuft die Freigabe spätestens zum Ablaufdatum aus
+      if (bank) await bank.deleteSession(decryptFile(link.session_enc, req.userId!).toString()).catch((err) => app.log.warn({ err: (err as Error).message }, "Bank-Sitzung widerrufen"));
+      await logAction(req.userId!, null, "bank_getrennt", {}, "ok");
+      return { ok: true };
     });
 
     // Kontoauszug: nur im Speicher auswerten, nichts davon wird gespeichert
