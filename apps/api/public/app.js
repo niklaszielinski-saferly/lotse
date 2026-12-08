@@ -243,8 +243,33 @@ async function rueckblick() {
   };
   show();
 }
-const kiNote = (ki) => ki === "platzhalter"
-  ? `<div class="card note">Die KI ist gerade nicht verbunden. Ich lege ab und erinnere dich, deine Post lese ich, sobald sie wieder da ist.</div>` : "";
+const kiNote = (ki, haette) => ki === "platzhalter"
+  ? `<div class="card note">Die KI ist gerade nicht verbunden. Ich lege ab und erinnere dich, deine Post lese ich, sobald sie wieder da ist.</div>`
+  : ki === "schlaeft" ? pearlHaette(haette) : probeNote();
+/** Free: Pearl schweigt, zeigt aber ruhig, was sie getan hätte. Ohne KI gezählt. */
+function pearlHaette(h) {
+  const n = h?.briefe ?? 0;
+  return `<button class="card haette" data-go="plan"><span class="orb mini schlaeft" aria-hidden="true"></span><span class="grow">
+    <b>${n ? `Pearl hätte ${n === 1 ? "deinen Brief" : `${n} Briefe`} schon gelesen.` : "Pearl schläft gerade."}</b>
+    <span class="muted small">${n ? "Und dir gesagt, was drinsteht und bis wann. Ab Lite liest sie alles nach, was hier wartet." : "Ab Lite liest sie deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+/** Testphase: erst in den letzten Tagen leise erwähnen. */
+function probeNote() {
+  const p = me?.plan;
+  if (!p?.probe || p.probeTage > 3) return "";
+  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da, nur Pearl schweigt, bis du Lite oder mehr hast.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+/** Tarif in „Mehr“: wo du stehst und was Pearl ab Lite kann. */
+function planKarte() {
+  const p = me?.plan, liste = me?.plaene ?? [];
+  if (!p) return "";
+  const stand = p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : "Free. Pearl schläft.") : `${esc(p.name)}. Pearl ist wach.`;
+  return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
+    <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
+      <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}</div></div>`).join("")}</div>
+    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Buchen kannst du hier, sobald Unnoise startet. Deine Daten bleiben in jedem Tarif vollständig da.</p>
+    ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
+}
 
 // ---------- Anmeldung ----------
 let authVorhaben = null;
@@ -554,6 +579,7 @@ function go(tab) {
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt" }[tab];
   const view = gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
+    : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   view().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
 }
@@ -617,7 +643,7 @@ async function jetzt() {
   $app.innerHTML = `${top("Jetzt")}
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Fang mit einem Brief an, den Rest mache ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
-    ${kiNote(b.ki)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
+    ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     <div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
@@ -873,12 +899,13 @@ async function eingang(arg) {
   const f = eingangFilter;
   const [docs, news, b] = await Promise.all([api("/api/documents"), api("/api/documents?kategorie=newsletter"), api("/api/briefing")]);
   const sender = (x) => (x ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || x;
-  const ki = b.ki !== "platzhalter";
+  const ki = b.ki === "claude";
+  const schlaeft = b.ki === "schlaeft";
   const initials = (t) => (t ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "•";
   const card = (d) => {
     const [bg, fg] = d.category === "newsletter" ? ["var(--tile-soft)", "var(--quiet)"] : areaColor(d.area);
     const [label, cls] = ZUSTAND[d.zustand] ?? ZUSTAND.abgelegt;
-    const pill = label ?? (ki ? "Wird gelesen" : "Lese ich bald");
+    const pill = label ?? (ki ? "Wird gelesen" : schlaeft ? "Abgelegt" : "Lese ich bald");
     const from = sender(d.from) || d.title || "Dokument";
     const kind = d.mimeType === "message/rfc822" ? "Mail" : d.mimeType === "application/pdf" ? "PDF" : "Brief";
     return `<article class="card post"><div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(initials(from))}</span>
@@ -904,7 +931,7 @@ async function eingang(arg) {
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
     : unread && ki ? `Ich lese gerade ${unread === 1 ? "einen Brief" : `${unread} Briefe`}. Einen Moment.`
-    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
+    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. Ab Lite liest Pearl ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
@@ -1019,7 +1046,7 @@ async function mehr() {
         <form id="mailform" style="display:grid;gap:10px"><input name="email" type="email" placeholder="deine@icloud.com" required><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button><div class="err" id="mailerr"></div></form>
       </details>
     </div>
-    ${nutzung && nutzung.ki !== "platzhalter" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
+    ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>KI-Schlüssel</h3><p class="muted" id="kistate">${nutzung?.ki === "claude" ? "Eingetragen. Prüf kurz, ob die KI antwortet." : "Noch kein Schlüssel eingetragen. Pearl läuft ohne KI."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
@@ -1042,6 +1069,7 @@ async function mehr() {
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     <div class="card" id="ewcard"><h3>Gesundheitsdaten</h3><p class="muted">Lade …</p></div>
+    ${planKarte()}
     ${baldKarte()}
     <div class="card meinedaten"><h3>Meine Daten</h3>
       <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen oder endgültig löschen.</p>
@@ -1056,6 +1084,11 @@ async function mehr() {
   wireCommon();
   wireDaten();
   if (an("begleiten")) wireBegleiten();
+  document.getElementById("planform")?.addEventListener("submit", async (e) => {
+    e.preventDefault(); const f = new FormData(e.target); const msg = document.getElementById("planmsg");
+    try { await api("/api/admin/plan", { method: "PATCH", body: { email: f.get("email"), plan: f.get("plan"), preisgruppe: f.get("preisgruppe") || undefined } }); haptic(); msg.textContent = "Gesetzt."; if (String(f.get("email")).toLowerCase() === me.email.toLowerCase()) mehr(); }
+    catch (err) { msg.textContent = err.message; }
+  });
   document.getElementById("vorschau")?.addEventListener("change", async (e) => {
     try { await api("/api/vorlieben", { method: "PATCH", body: { vorschau: e.target.checked } }); haptic(); me = await api("/api/me"); mehr(); } catch (err) { e.target.checked = !e.target.checked; }
   });
