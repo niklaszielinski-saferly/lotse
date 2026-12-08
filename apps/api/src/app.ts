@@ -18,6 +18,7 @@ import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
+import { parseKonto, decodeCsv, findeWiederkehrende } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 export interface AppOptions {
@@ -364,6 +365,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       oneOf("noticeUnit", "notice_unit", ["tage", "wochen", "monate"], true);
       int("amountCents", "amount_cents", 0, 10_000_000); int("minTermMonths", "min_term_months", 0, 120); int("renewalMonths", "renewal_months", 1, 60); int("noticeValue", "notice_value", 0, 24);
       day("startDate", "start_date"); day("termEnd", "term_end");
+      oneOf("source", "source", ["nutzer", "konto"]);
       if (has("reminder")) { if (typeof b.reminder !== "boolean") throw new HttpError(400, "Feld reminder passt nicht"); out.reminder = b.reminder; }
       if (has("area")) { const v = b.area; if (v !== null && typeof v !== "string") throw new HttpError(400, "Feld area muss Text sein"); out.area = typeof v === "string" ? v.trim().slice(0, 60) || null : null; }
       if (!partial && !out.name) throw new HttpError(400, "Wie heißt der Vertrag?");
@@ -495,6 +497,22 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       await logAction(req.userId!, null, "vertrag_gekuendigt", { id, name: row.name, endsOn: row.ends_on }, "ok");
       return mapVertrag(row);
+    });
+
+    // Kontoauszug: nur im Speicher auswerten, nichts davon wird gespeichert
+    priv.post("/api/konto/import", async (req) => {
+      const file = await req.file();
+      if (!file) throw new HttpError(400, "Keine Datei erhalten.");
+      const data = await file.toBuffer();
+      if (file.file.truncated || data.length > 5 * 1024 * 1024) throw new HttpError(413, "Der Auszug ist zu groß. Nimm höchstens ein Jahr.");
+      let buchungen;
+      try { buchungen = parseKonto(decodeCsv(data)); } catch (err) { throw new HttpError(400, (err as Error).message); }
+      const bekannt = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT name, provider FROM contracts WHERE status <> 'beendet'")).rows.flatMap((r) => [r.name, r.provider].filter(Boolean)));
+      const vorschlaege = findeWiederkehrende(buchungen, bekannt);
+      const daten = buchungen.map((b) => b.datum).sort();
+      await logAction(req.userId!, null, "konto_ausgewertet", { buchungen: buchungen.length, vorschlaege: vorschlaege.length }, "ok");
+      return { buchungen: buchungen.length, von: daten[0] ?? null, bis: daten[daten.length - 1] ?? null, vorschlaege };
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
