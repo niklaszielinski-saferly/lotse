@@ -1967,3 +1967,91 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
     assert.deepEqual(me.plaene.map((p: { gruenderpreis: number | null }) => p.gruenderpreis), [null, 12, 29, 79]);
   } finally { kiAn(false); }
 });
+
+test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", async () => {
+  const adminC = await register("beta-admin@test.de");
+  await pool.query("UPDATE users SET is_admin = true WHERE email = 'beta-admin@test.de'");
+  const normalC = await register("beta-normal@test.de");
+  const inj = (method: string, url: string, cookie: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie }, payload });
+
+  // Nur der Betreiber legt Codes an
+  assert.equal((await inj("POST", "/api/admin/beta/codes", normalC, { welle: 1 })).statusCode, 403);
+  assert.equal((await inj("POST", "/api/admin/beta/codes", adminC, { welle: 1, anzahl: 51 })).statusCode, 400);
+  const neu = (await inj("POST", "/api/admin/beta/codes", adminC, { welle: 1, anzahl: 2, notizen: ["Anna", "Jonas"] })).json().codes;
+  assert.equal(neu.length, 2);
+  for (const c of neu) assert.match(c.code, /^BETA-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+  assert.equal(neu[0].notiz, "Anna");
+  // Nur der Hash liegt in der Datenbank
+  assert.equal((await pool.query("SELECT count(*) FROM beta_codes WHERE code_hash = $1", [neu[0].code])).rows[0].count, "0");
+
+  // Einlösen: Groß/klein und Bindestriche egal; Welle und 30 Tage Pearl
+  const reg = (email: string, code: string) => app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", inviteCode: code } });
+  const r1 = await reg("beta-anna@test.de", neu[0].code.toLowerCase().replace(/-/g, ""));
+  assert.equal(r1.statusCode, 201, r1.body);
+  const anna = `lotse_session=${r1.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  const u = (await pool.query("SELECT id, beta_welle, probe_bis > now() + interval '29 days' AS lang FROM users WHERE email = 'beta-anna@test.de'")).rows[0];
+  assert.equal(u.beta_welle, 1);
+  assert.equal(u.lang, true);
+  // Zweimal geht nicht, ein gesperrter Code auch nicht
+  assert.equal((await reg("beta-anna2@test.de", neu[0].code)).statusCode, 403);
+  assert.equal((await inj("DELETE", `/api/admin/beta/codes/${neu[1].id}`, adminC)).statusCode, 200);
+  assert.equal((await inj("DELETE", `/api/admin/beta/codes/${neu[1].id}`, adminC)).statusCode, 409);
+  assert.equal((await reg("beta-jonas@test.de", neu[1].code)).statusCode, 403);
+  const liste = (await inj("GET", "/api/admin/beta/codes", adminC)).json().codes.filter((c: { notiz: string }) => c.notiz === "Anna" || c.notiz === "Jonas");
+  assert.deepEqual(liste.map((c: { status: string; email: string | null }) => [c.status, c.email]), [["eingeloest", "beta-anna@test.de"], ["gesperrt", null]]);
+
+  // Fragekarte: am ersten Tag ohne Brief keine Frage
+  let f = (await inj("GET", "/api/beta/frage", anna)).json();
+  assert.deepEqual(f, { frage: null, gruenderplatz: false });
+  assert.equal((await inj("GET", "/api/beta/frage", normalC)).json().frage, null);
+  // Nach einem gelesenen Brief: Daumen-Frage zu genau diesem Brief
+  const doc = (await pool.query("INSERT INTO documents (user_id, source, title, summary) VALUES ($1, 'foto', 'Rundfunkbeitrag', 'Zahlung bis 15.') RETURNING id", [u.id])).rows[0].id;
+  f = (await inj("GET", "/api/beta/frage", anna)).json();
+  assert.equal(f.frage.id, "brief");
+  assert.equal(f.frage.bezug, doc);
+  assert.equal((await inj("POST", "/api/beta/antwort", anna, { frage: "brief", antwort: "vielleicht", bezug: doc })).statusCode, 400);
+  assert.equal((await inj("POST", "/api/beta/antwort", anna, { frage: "brief", antwort: "ja" })).statusCode, 400);
+  assert.equal((await inj("POST", "/api/beta/antwort", normalC, { frage: "tag7-genervt", antwort: "Alles" })).statusCode, 403);
+  assert.equal((await inj("POST", "/api/beta/antwort", anna, { frage: "brief", antwort: "ja", bezug: doc })).statusCode, 200);
+  // Nie zwei Fragen am selben Tag
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().frage, null);
+  // Tag 22: erst die Tagesfrage mit dem höchsten Tag, dazu der Gründerplatz-Hinweis
+  await pool.query("UPDATE users SET beta_seit = now() - interval '22 days' WHERE id = $1", [u.id]);
+  await pool.query("UPDATE documents SET created_at = now() - interval '21 days' WHERE id = $1", [doc]);
+  await pool.query("UPDATE beta_antworten SET created_at = now() - interval '1 day' WHERE user_id = $1", [u.id]);
+  f = (await inj("GET", "/api/beta/frage", anna)).json();
+  assert.equal(f.frage.id, "tag21-zahlen");
+  assert.equal(f.gruenderplatz, true);
+  await inj("POST", "/api/beta/antwort", anna, { frage: "tag21-zahlen", antwort: "briefe" });
+  await pool.query("UPDATE beta_antworten SET created_at = now() - interval '1 day' WHERE user_id = $1", [u.id]);
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().frage.id, "tag14-ohne");
+  await inj("POST", "/api/beta/antwort", anna, { frage: "tag14-ohne", antwort: "sehr" });
+
+  // Gründerplatz: nur Beta, ohne Zahlung, änderbar und zurückziehbar
+  assert.equal((await inj("PUT", "/api/beta/reservierung", normalC, { plan: "lite" })).statusCode, 403);
+  assert.equal((await inj("PUT", "/api/beta/reservierung", anna, { plan: "gold" })).statusCode, 400);
+  assert.equal((await inj("PUT", "/api/beta/reservierung", anna, { plan: "free" })).statusCode, 400);
+  let res = (await inj("PUT", "/api/beta/reservierung", anna, { plan: "lite" })).json();
+  assert.equal(res.plan, "lite");
+  assert.deepEqual(res.plaene.map((p: { id: string; gruenderpreis: number }) => [p.id, p.gruenderpreis]), [["lite", 12], ["standard", 29], ["suite", 79]]);
+  res = (await inj("PUT", "/api/beta/reservierung", anna, { plan: "standard" })).json();
+  assert.equal(res.plan, "standard");
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().gruenderplatz, false);
+
+  // Wochenzahlen für den Betreiber
+  assert.equal((await inj("GET", "/api/admin/beta/woche", anna)).statusCode, 403);
+  const w = (await inj("GET", "/api/admin/beta/woche?welle=1", adminC)).json();
+  assert.equal(w.tester, 1);
+  assert.deepEqual(w.briefRichtig, { basis: 1, anteil: 100 });
+  assert.deepEqual(w.sehrEnttaeuscht, { basis: 1, anteil: 100 });
+  assert.deepEqual(w.briefWoche1, { basis: 1, anteil: 100 });
+  assert.equal(w.reserviert.standard, 1);
+  assert.equal(w.reserviert.anteil, 100);
+  assert.equal(w.aktivNach4Wochen.basis, 0);
+  assert.equal((await inj("GET", "/api/admin/beta/woche?welle=99", adminC)).statusCode, 400);
+
+  // Zurückziehen; Export enthält Antworten und Reservierung
+  assert.equal((await inj("DELETE", "/api/beta/reservierung", anna)).json().plan, null);
+  // Andere sehen fremde Antworten nicht
+  assert.equal((await pool.query("SELECT count(*) FROM beta_antworten WHERE user_id = $1", [u.id])).rows[0].count, "3");
+});
