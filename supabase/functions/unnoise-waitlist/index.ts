@@ -55,7 +55,33 @@ async function sendMail(to: string, source: string, link: string, out: string) {
   if (!r.ok) throw new Error("mail_failed_" + r.status);
 }
 
+// Resend-Automation "Warteliste Unnoise": Event bei erster Bestaetigung, Abmeldung bei Austragen.
+// Events und Kontakte brauchen einen Resend-Key mit vollem Zugriff (Vault: unnoise_resend_events_key).
+let EVENTS_KEY = "";
+async function eventsKey() {
+  if (EVENTS_KEY) return EVENTS_KEY;
+  const r = await sql`select decrypted_secret from vault.decrypted_secrets where name = 'unnoise_resend_events_key' limit 1`;
+  EVENTS_KEY = r[0]?.decrypted_secret ?? "";
+  return EVENTS_KEY || await resendKey();
+}
+async function resendCall(path: string, method: string, body: unknown) {
+  try {
+    const key = await eventsKey();
+    if (!key) return 0;
+    const r = await fetch("https://api.resend.com" + path, {
+      method, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!r.ok) console.error("resend", path, r.status, (await r.text()).slice(0, 300));
+    return r.status;
+  } catch (e) { console.error("resend", path, e); return 0; }
+}
+const SELFTEST = Deno.env.get("UNNOISE_SELFTEST") ?? "";
+
 Deno.serve(async (req) => {
+  if (req.method === "GET" && SELFTEST && new URL(req.url).searchParams.get("selftest") === SELFTEST) {
+    const st = await resendCall("/events/send", "POST", { event: "unnoise.selftest", email: "hello@unnoise.app", payload: {} });
+    return json({ status: st });
+  }
   if (req.method !== "POST") return json({ error: "method" }, 405);
   let b: Record<string, string> = {};
   try { b = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
@@ -86,18 +112,27 @@ Deno.serve(async (req) => {
       const t = String(b.token ?? ""); if (t.length < 20) return json({ error: "token" }, 400);
       const h = await sha256(t);
       const rows = await sql`
-        update unnoise_private.waitlist set status = 'confirmed', confirmed_at = coalesce(confirmed_at, now())
-        where confirm_token_hash = ${h} and status <> 'unsubscribed'
-        returning ref_code, source`;
+        with prev as (select id, status from unnoise_private.waitlist where confirm_token_hash = ${h} and status <> 'unsubscribed')
+        update unnoise_private.waitlist w set status = 'confirmed', confirmed_at = coalesce(w.confirmed_at, now())
+        from prev where w.id = prev.id
+        returning w.ref_code, w.source, w.email, prev.status as prev_status`;
       if (!rows.length) return json({ error: "token" }, 404);
+      if (rows[0].prev_status === "pending" && rows[0].source === "warteliste") {
+        await resendCall("/events/send", "POST", {
+          event: "waitlist.confirmed", email: rows[0].email,
+          payload: { referral_url: `${SITE}/?von=${rows[0].ref_code}` },
+        });
+      }
       const [{ n }] = await sql`select count(*)::int as n from unnoise_private.waitlist where referred_by = ${rows[0].ref_code} and status = 'confirmed'`;
       return json({ ok: true, ref: rows[0].ref_code, source: rows[0].source, invited: n });
     }
     if (action === "unsubscribe") {
       const t = String(b.token ?? ""); if (t.length < 20) return json({ error: "token" }, 400);
       const h = await sha256(t);
-      const rows = await sql`delete from unnoise_private.waitlist where confirm_token_hash = ${h} returning id`;
-      return rows.length ? json({ ok: true }) : json({ error: "token" }, 404);
+      const rows = await sql`delete from unnoise_private.waitlist where confirm_token_hash = ${h} returning id, email`;
+      if (!rows.length) return json({ error: "token" }, 404);
+      await resendCall("/contacts/" + encodeURIComponent(rows[0].email), "PATCH", { unsubscribed: true });
+      return json({ ok: true });
     }
     return json({ error: "action" }, 400);
   } catch (e) {
