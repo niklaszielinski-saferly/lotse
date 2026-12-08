@@ -2,7 +2,7 @@
   "cleanUrls": true,
   "trailingSlash": false,
   "rewrites": [
-    { "source": "/api/waitlist", "destination": "https://gtpnsnwmevwubdsxuxwa.supabase.co/functions/v1/unnoise-waitlist" }
+    { "source": "/api/waitlist", "destination": "https://gtpnsnwmevwubdsxuxwa.supabase.co/functions/v1/unnoise-waitlist?forceFunctionRegion=eu-central-1" }
   ],
   "headers": [
     { "source": "/fonts/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
