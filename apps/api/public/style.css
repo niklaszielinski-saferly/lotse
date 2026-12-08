@@ -901,6 +901,9 @@ h1 { line-height: 1.02; }
 .scrib { display: none; }
 nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); }
 .netzinfo, .netzcenter { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--card); }
+/* Entwirren: kleiner Fortschrittsbalken in der Infokarte */
+.netzinfo .spielbar { display: block; height: 4px; border-radius: 2px; margin-top: 8px; background: var(--line); position: relative; overflow: hidden; }
+.netzinfo .spielbar::after { content: ""; position: absolute; inset: 0; width: calc(var(--p) * 100%); border-radius: 2px; background: linear-gradient(90deg, var(--p-mint), var(--p-blue) 60%, var(--p-rose)); transition: width .25s ease; }
 /* „Bald“: ruhig, ohne Werbung */
 .baldcard .list { margin-top: 8px; }
 .baldcard .item b { font-weight: 600; }
