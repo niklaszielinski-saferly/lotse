@@ -1660,7 +1660,12 @@ async function haushalt(state, { neu = false } = {}) {
 
 // ---------- Gemeinsame Vorhaben ----------
 const VORHABEN_ICON = `<svg class="tresoricon vhicon" viewBox="0 0 48 48" aria-hidden="true"><path d="M10 38c6-1 9-5 12-10s6-11 16-14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 5.2"/><circle cx="10" cy="38" r="3.6" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M33 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M41 7 31 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
-const VH_TYP = { umzug: ["Umzug", "📦"], urlaub: ["Urlaub", "🌍"], sonstiges: ["Etwas anderes", "✨"] };
+const VH_SVG = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const VH_TYP = {
+  umzug: ["Umzug", VH_SVG('<path d="M3.5 8 12 4l8.5 4v8L12 20l-8.5-4Z"/><path d="M3.5 8 12 12l8.5-4M12 12v8"/>')],
+  urlaub: ["Urlaub", VH_SVG('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.3-3.5-8.5s1.1-6.1 3.5-8.5Z"/>')],
+  sonstiges: ["Etwas anderes", VH_SVG('<path d="M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>')],
+};
 const zeitraum = (s, e) => !s ? "Noch kein Datum" : e && e !== s ? `${fmtDate(s)} bis ${fmtDate(e)}` : fmtDate(s);
 const bisDahin = (s) => { if (!s) return ""; const d = Math.round((new Date(`${s}T00:00:00`) - new Date(new Date().toDateString())) / 86_400_000); return d > 1 ? `noch ${d} Tage` : d === 1 ? "morgen" : d === 0 ? "heute" : ""; };
 function vorhabenTeaser(vl) {
