@@ -127,6 +127,10 @@ export class Netz {
   }
 
   loop(now) {
+    // Sparsam: wenn das Netz zur Ruhe gekommen ist und niemand tippt, reichen 24 Bilder pro Sekunde; unsichtbar gar keins
+    const ruhig = this.alpha < 0.01 && this.pointers.size === 0;
+    if (document.hidden || (ruhig && now - (this.last ?? 0) < 41)) { this.raf = requestAnimationFrame(this.loop); return; }
+    this.last = now;
     this.step();
     const ctx = this.ctx, P = this.pal, v = this.view;
     const t = (now - this.t0) / 1000;

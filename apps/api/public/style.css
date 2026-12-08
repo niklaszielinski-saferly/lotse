@@ -864,56 +864,30 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 label.chip { cursor: pointer; } label.chip.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 #vhneu label[hidden] { display: none; } .vform input, .vform select { box-sizing: border-box; max-width: 100%; min-width: 0; } .vform .two > label { min-width: 0; }
 
-/* ---------- Feinschliff: ruhiger, wertiger ---------- */
-:root { --shadow: 0 1px 2px rgba(22,24,31,.035), 0 8px 24px -16px rgba(22,24,31,.10); --num: "Inter", -apple-system, BlinkMacSystemFont, sans-serif; }
-/* Gleiche Tokens wie die Website (Premium-Vorschau) */
-:root { --radius: 22px; --bg: #F6F4F0; --ink: #141414; --quiet: #66635E; --line: #E3DFD8; --card: #FFFFFF; --hair: rgba(20,20,20,.07); --accent-calm: #5B57A6; }
-@media (prefers-color-scheme: dark) { :root { --shadow: none; --bg: #0E0E10; --ink: #EEECE8; --quiet: #A19E98; --line: #26252A; --card: #1A1A1D; --hair: rgba(255,255,255,.07); --accent-calm: #A9A5E8; } }
-.card, .tile { border-color: var(--hair); }
-.label, .vhkopf, .date { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--quiet); }
-/* Kein Karopapier mehr: ruhige Fläche mit einem Hauch Licht oben */
-body { background-image: none; background-size: auto; background-attachment: fixed; }
-/* Keine Kritzel-Unterstreichungen: das kursive Wort trägt den Akzent allein */
-.scrib { display: none; }
-em.sc { font-style: italic; }
+/* ---------- Feinschliff: Farben bleiben, Schrift und Fläche ruhiger ---------- */
+:root { --num: "Inter", -apple-system, BlinkMacSystemFont, sans-serif; }
+/* Kein Karopapier mehr; kein festes Hintergrundbild, das beim Scrollen bremst */
+body { background-image: none; background-attachment: scroll; }
 /* Zahlen in der Grundschrift, ruhig und gleich breit */
-.tile b, .vsum b, .tl-date, .avatar, .initial, .weekstats b, .preis b, .vprice b { font-family: var(--num); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.tile b, .vsum b, .tl-date, .avatar, .initial, .weekstats b, .vprice b, .day b { font-family: var(--num); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .tile b { font-size: 30px; font-weight: 600; line-height: 1.05; }
 .vsum b { font-weight: 600; font-size: 56px; letter-spacing: -.035em; }
 .vsum.small b { font-size: 34px; }
 .tl-date { font-size: 14px; font-weight: 600; }
-.avatar { font-size: 15px; font-weight: 600; }
-.initial { font-size: 15px; font-weight: 600; }
-/* Kacheln: weiße Fläche, Farbe nur als feiner Akzent */
-.tile { background: var(--card) !important; border: 1px solid var(--line); box-shadow: var(--shadow); position: relative; padding-left: 16px; }
-.tile span { color: var(--quiet) !important; }
-.tile::before { content: ""; position: absolute; top: 16px; right: 16px; width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--p-blue)); }
-.tile:nth-child(1) { --tone: var(--p-rose); } .tile:nth-child(2) { --tone: var(--p-blue); } .tile:nth-child(3) { --tone: var(--p-mint); }
-.tile b { color: var(--ink) !important; }
-/* Karten: dünne Linie, kaum Schatten */
-.card { box-shadow: var(--shadow); }
-button.primary, a.button.primary { min-height: 48px; letter-spacing: -.005em; }
+.avatar, .initial { font-size: 15px; font-weight: 600; }
+.weekstats b { font-size: 28px; font-weight: 600; }
+.vprice b { font-size: 18px; font-weight: 600; }
+.day b { font-weight: 600; font-size: 17px; }
 /* Kopfzeile bleibt einzeilig, auch mit Fokus und Ruhemodus */
 .top { gap: 12px; }
 .top > .row { flex-wrap: nowrap; gap: 8px; }
 @media (max-width: 460px) { .top button.calm { font-size: 0; gap: 0; width: 40px; height: 40px; padding: 0; justify-content: center; } .top button.calm svg { width: 18px; height: 18px; } }
-/* Waagerechte Chip-Leisten laufen weich aus statt hart abgeschnitten */
+/* Waagerechte Vorschlagsleisten laufen weich aus */
 .sugg-row, #topics { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
-/* Leere Zustände ruhiger */
-.card.empty, .empty { text-align: center; color: var(--quiet); padding: 28px 22px; }
 /* Linien-Icons für Vorhaben */
 .vhtyp svg { width: 22px; height: 22px; color: var(--i-blue); }
 .vhkopf svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px; }
-.weekstats b { font-size: 28px; font-weight: 600; }
-.vprice b { font-size: 18px; font-weight: 600; }
 label.chip svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
-/* Feinschliff, Teil 2: Badges als Linie, neutrale Flächen, Zahlen im Wochenstreifen */
-.day b { font-family: var(--num); font-weight: 600; font-size: 17px; font-variant-numeric: tabular-nums; }
-.pill, .zpill, .fundtag { background: transparent !important; border: 1px solid currentColor; }
-.pill.rot { color: var(--i-rose); } .pill.gelb { color: var(--i-lav); } .pill.gruen { color: var(--i-mint); }
-.weekcard { background: var(--card); border: 1px solid var(--hair); box-shadow: var(--shadow); }
-.snap { background: var(--card); border: 1px dashed var(--line); }
-.snap-i { background: var(--ink) !important; color: var(--bg) !important; }
 /* Schrift wie auf der Website: Newsreader für Überschriften, Inter für alles andere */
 @font-face { font-family: "Newsreader"; font-style: normal; font-weight: 300 500; font-display: swap; src: url("/fonts/newsreader-v26-cY9AfjOCX1hbuyalUrK4397yjA.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "Newsreader"; font-style: normal; font-weight: 300 500; font-display: swap; src: url("/fonts/newsreader-v26-cY9AfjOCX1hbuyalUrK439DyjJBG.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
