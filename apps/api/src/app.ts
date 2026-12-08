@@ -12,7 +12,7 @@ import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
 import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene } from "./plan.js";
-import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
+import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
@@ -1417,10 +1417,85 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // ---------- Gespräch ----------
     priv.get("/api/chat", async (req) => {
+      const q = req.query as { vorhaben?: string; bereich?: string };
+      const vf = q.vorhaben ? uuidParam(q.vorhaben) : null, bf = q.bereich ? uuidParam(q.bereich) : null;
+      if (vf) await chatMitglied(req.userId!, vf);
       const rows = await asUser(pool, req.userId!, async (c) =>
-        (await c.query("SELECT id, role, content, sources, created_at FROM chat_messages ORDER BY id DESC LIMIT 100")).rows,
+        (await c.query(
+          `SELECT m.id, m.role, m.content, m.sources, m.created_at, m.ablage_vorhaben, m.ablage_bereich, a.name AS bereich_name,
+                  (SELECT count(*)::int FROM obligations o WHERE o.source_chat_id = m.id) AS aufgaben
+             FROM chat_messages m LEFT JOIN life_areas a ON a.id = m.ablage_bereich
+            WHERE ($1::uuid IS NULL OR m.id IN (SELECT x.id FROM chat_messages x WHERE x.ablage_vorhaben = $1 UNION SELECT (SELECT max(y.id) FROM chat_messages y WHERE y.id < x.id AND y.role = 'user') FROM chat_messages x WHERE x.ablage_vorhaben = $1))
+              AND ($2::uuid IS NULL OR m.id IN (SELECT x.id FROM chat_messages x WHERE x.ablage_bereich = $2 UNION SELECT (SELECT max(y.id) FROM chat_messages y WHERE y.id < x.id AND y.role = 'user') FROM chat_messages x WHERE x.ablage_bereich = $2))
+            ORDER BY m.id DESC LIMIT 100`, [vf, bf])).rows,
       );
-      return rows.reverse().map((m) => ({ id: Number(m.id), role: m.role, content: m.content, sources: m.sources, createdAt: m.created_at }));
+      const vids = [...new Set(rows.map((m) => m.ablage_vorhaben).filter(Boolean))];
+      const titel = new Map<string, string>(vids.length ? (await pool.query(
+        "SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $2 WHERE v.id = ANY($1::uuid[])", [vids, req.userId])).rows.map((r) => [r.id, r.titel]) : []);
+      return rows.reverse().map((m) => ({ id: Number(m.id), role: m.role, content: m.content, sources: m.sources, createdAt: m.created_at,
+        ablage: chatAblage(m, titel) }));
+    });
+
+    /** Wohin eine Antwort einsortiert ist, so wie der Chip sie zeigt. */
+    function chatAblage(m: { ablage_vorhaben: string | null; ablage_bereich: string | null; bereich_name?: string | null; aufgaben?: number }, titel: Map<string, string>) {
+      if (m.ablage_vorhaben && titel.has(m.ablage_vorhaben)) return { art: "vorhaben", id: m.ablage_vorhaben, name: titel.get(m.ablage_vorhaben)!, aufgaben: m.aufgaben ?? 0 };
+      if (m.ablage_bereich && m.bereich_name) return { art: "bereich", id: m.ablage_bereich, name: m.bereich_name, aufgaben: m.aufgaben ?? 0 };
+      return null;
+    }
+    async function chatMitglied(userId: string, vid: string) {
+      const r = await pool.query("SELECT 1 FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId]);
+      if (!r.rowCount) throw new HttpError(404, "Dieses Vorhaben gibt es für dich nicht.");
+    }
+    /** Alle Orte, an denen Gespräche liegen können: eigene Bereiche und Vorhaben, bei denen die Person mitmacht. */
+    async function ablageOrte(userId: string) {
+      const bereiche = await asUser(pool, userId, async (c) =>
+        (await c.query("SELECT id, name FROM life_areas WHERE state NOT IN ('ausgeblendet','abgeschlossen') ORDER BY name")).rows);
+      const vorhaben = (await pool.query(
+        `SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
+          WHERE v.archiviert_at IS NULL ORDER BY v.start_am NULLS LAST, v.created_at LIMIT 12`, [userId])).rows;
+      return [
+        ...vorhaben.map((v, i) => ({ code: `V${i + 1}`, art: "vorhaben" as const, id: v.id as string, name: v.titel as string })),
+        ...bereiche.map((b, i) => ({ code: `B${i + 1}`, art: "bereich" as const, id: b.id as string, name: b.name as string })),
+      ];
+    }
+
+    priv.get("/api/ablage-orte", async (req) => (await ablageOrte(req.userId!)).map(({ art, id, name }) => ({ art, id, name })));
+
+    // Gespräch umsortieren: die Antwort und die daraus notierten Aufgaben ziehen mit
+    priv.patch("/api/chat/:id/ablage", async (req) => {
+      const mid = Number((req.params as { id: string }).id);
+      if (!Number.isSafeInteger(mid) || mid <= 0) throw new HttpError(400, "Unbekannte Nachricht.");
+      const ziel = (req.body as { ziel?: unknown } | null)?.ziel ?? null;
+      let vid: string | null = null, bid: string | null = null;
+      if (ziel !== null) {
+        const m = typeof ziel === "string" ? ziel.match(/^(vorhaben|bereich):(.+)$/) : null;
+        if (!m) throw new HttpError(400, "Unbekannter Ablageort.");
+        if (m[1] === "vorhaben") { vid = uuidParam(m[2]); await chatMitglied(req.userId!, vid); } else bid = uuidParam(m[2]);
+      }
+      const r = await asUser(pool, req.userId!, async (c) => {
+        const alt = (await c.query("SELECT role, ablage_bereich, created_at FROM chat_messages WHERE id = $1", [mid])).rows[0];
+        if (!alt || alt.role !== "assistant") throw new HttpError(404, "Diese Nachricht gibt es nicht.");
+        if (bid && !(await c.query("SELECT 1 FROM life_areas WHERE id = $1", [bid])).rowCount) throw new HttpError(404, "Diesen Bereich gibt es nicht.");
+        await c.query("UPDATE chat_messages SET ablage_vorhaben = $2, ablage_bereich = $3 WHERE id = $1", [mid, vid, bid]);
+        const obl = (await c.query("UPDATE obligations SET life_area_id = $2 WHERE source_chat_id = $1 RETURNING id", [mid, bid])).rows.map((x) => x.id as string);
+        // Ein Bereich, den Pearl nur für dieses Gespräch angelegt hat und der jetzt leer ist, verschwindet wieder
+        if (alt.ablage_bereich && alt.ablage_bereich !== bid) {
+          await c.query(
+            `DELETE FROM life_areas a WHERE a.id = $1 AND a.created_by = 'jarvis' AND a.created_at >= $2::timestamptz - interval '1 minute'
+               AND NOT EXISTS (SELECT 1 FROM chat_messages x WHERE x.ablage_bereich = a.id)
+               AND NOT EXISTS (SELECT 1 FROM obligations x WHERE x.life_area_id = a.id)
+               AND NOT EXISTS (SELECT 1 FROM documents x WHERE x.life_area_id = a.id)
+               AND NOT EXISTS (SELECT 1 FROM actors x WHERE x.life_area_id = a.id)`, [alt.ablage_bereich, alt.created_at]);
+        }
+        const name = bid ? (await c.query("SELECT name FROM life_areas WHERE id = $1", [bid])).rows[0].name as string : null;
+        return { obl, name };
+      });
+      if (r.obl.length) {
+        await pool.query("DELETE FROM vorhaben_hinweise WHERE user_id = $1 AND obligation_id = ANY($2::uuid[])", [req.userId, r.obl]);
+        if (vid) for (const oid of r.obl) await pool.query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [vid, req.userId, oid]);
+      }
+      const vname = vid ? (await pool.query("SELECT titel FROM vorhaben WHERE id = $1", [vid])).rows[0]?.titel as string : null;
+      return { ablage: vid ? { art: "vorhaben", id: vid, name: vname, aufgaben: r.obl.length } : bid ? { art: "bereich", id: bid, name: r.name, aufgaben: r.obl.length } : null };
     });
 
     priv.post("/api/chat", async (req) => {
@@ -1459,6 +1534,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         schritte: schritte.filter((x) => x.vorhaben_id === v.id).slice(0, 12).map((x) => ({
           titel: x.titel, faellig: tag(x.faellig), bei: (x.zustaendig === req.userId ? "dir" : x.zustaendig ? "jemand anderem" : "offen") as "dir" | "jemand anderem" | "offen" })),
       }));
+      const orte = await ablageOrte(req.userId!);
+      const chatVorhabenIds = new Set(orte.filter((o) => o.art === "vorhaben").map((o) => o.id));
       const chatCtx = {
         displayName: ctx.me.display_name,
         anrede: (ctx.me.preferences?.anrede === "sie" ? "sie" : "du") as "du" | "sie",
@@ -1473,6 +1550,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         actors: ctx.actors.map((a) => ({ name: a.name, kind: a.kind, area: a.area })),
         areas: ctx.areas,
         vorhaben: chatVorhaben,
+        ablageOrte: orte,
         history: ctx.history,
         message,
       };
@@ -1489,10 +1567,36 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };
         }
       }
-      const saved = await asUser(pool, req.userId!, async (c) =>
-        (await c.query("INSERT INTO chat_messages (user_id, role, content, sources) VALUES ($1, 'assistant', $2, $3) RETURNING id, created_at", [req.userId, reply.text, JSON.stringify(reply.sources)])).rows[0],
-      );
-      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider };
+      // Einsortieren: Pearl hat das Thema in derselben Antwort erkannt. Nur mit echter KI, nie im Free-Tarif.
+      const vorschlag: AblageVorschlag | null = reply.provider === "claude" ? (reply as ChatReply).ablage ?? null : null;
+      const saved = await asUser(pool, req.userId!, async (c) => {
+        let vid: string | null = null, bid: string | null = null, name: string | null = null, neu = false;
+        if (vorschlag?.art === "vorhaben" && chatVorhabenIds.has(vorschlag.id!)) { vid = vorschlag.id; name = vorschlag.name; }
+        else if (vorschlag?.art === "bereich" && (await c.query("SELECT 1 FROM life_areas WHERE id = $1", [vorschlag.id])).rowCount) { bid = vorschlag.id; name = vorschlag.name; }
+        else if (vorschlag?.art === "neu") {
+          const da = (await c.query("SELECT id, name FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [vorschlag.name])).rows[0];
+          if (da) { bid = da.id; name = da.name; }
+          else { bid = (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'jarvis') RETURNING id", [req.userId, vorschlag.name])).rows[0].id; name = vorschlag.name; neu = true; }
+        }
+        const row = (await c.query(
+          "INSERT INTO chat_messages (user_id, role, content, sources, ablage_vorhaben, ablage_bereich) VALUES ($1, 'assistant', $2, $3, $4, $5) RETURNING id, created_at",
+          [req.userId, reply.text, JSON.stringify(reply.sources), vid, bid])).rows[0];
+        const obl: string[] = [];
+        if (vid || bid) {
+          const schon = new Set((await c.query("SELECT lower(title) AS t FROM obligations WHERE status = 'offen'")).rows.map((x) => x.t as string));
+          for (const a of vorschlag!.aufgaben) {
+            if (schon.has(a.titel.toLowerCase())) continue;
+            schon.add(a.titel.toLowerCase());
+            obl.push((await c.query(
+              "INSERT INTO obligations (user_id, kind, title, due_at, life_area_id, source_chat_id, source_excerpt) VALUES ($1, 'sonstiges', $2, $3, $4, $5, $6) RETURNING id",
+              [req.userId, a.titel, a.faellig ? new Date(`${a.faellig}T09:00:00Z`) : null, bid, row.id, `Aus deinem Gespräch mit Pearl: „${message.slice(0, 140)}“`])).rows[0].id);
+          }
+        }
+        return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, aufgaben: obl.length } : null, obl, vid };
+      });
+      // Private Verknüpfung erst nach dem Commit. In geteilte Schritte schreibt Pearl nie.
+      if (saved.vid) for (const oid of saved.obl) await pool.query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
+      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage };
     });
 
     priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(pool, req.userId!) }));
@@ -2024,10 +2128,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const hids = (await pool.query("SELECT obligation_id FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId])).rows.map((x) => x.obligation_id);
       const meine = hids.length ? await asUser(pool, userId, async (c) => (await c.query(
         "SELECT id, title, due_at, status, source_excerpt FROM obligations WHERE id = ANY($1::uuid[]) ORDER BY status = 'offen' DESC, due_at", [hids])).rows) : [];
+      // Wie viele meiner Gespräche mit Pearl hier einsortiert sind (nur ich sehe sie)
+      const gespraeche = await asUser(pool, userId, async (c) => Number((await c.query("SELECT count(*) FROM chat_messages WHERE ablage_vorhaben = $1", [vid])).rows[0].count));
       return {
         vorhaben: { id: r.id, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], titel: r.titel, ort: r.ort,
           start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null, archiviert: !!r.archiviert_at },
         ich: userId,
+        gespraeche,
         mitglieder,
         schritte: schritte.rows.map((x) => ({ id: x.id, titel: x.titel, faellig: x.faellig ? isoDay(new Date(x.faellig)) : null, zustaendig: x.zustaendig, erledigt: !!x.erledigt_at, erledigtVon: x.erledigt_von })),
         kosten: k,

@@ -741,7 +741,42 @@ function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
     ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
     : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
-  return `<div class="msg ${m.role}">${esc(m.content)}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>`;
+  const abl = m.role === "assistant" && m.id ? ablageZeile(m) : "";
+  return `<div class="msg ${m.role}">${esc(m.content)}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
+}
+
+/** Leise Zeile unter Pearls Antwort: wo das Gespräch liegt, und dass man es ändern kann. */
+function ablageZeile(m) {
+  const a = m.ablage;
+  const auf = a?.aufgaben ? ` · ${a.aufgaben} ${a.aufgaben === 1 ? "Aufgabe" : "Aufgaben"} notiert` : "";
+  const text = a ? `${a.neu ? "Neu angelegt: " : "In "}<b>${esc(a.name)}</b>${a.neu ? "" : " abgelegt"}${auf}` : "";
+  return `<div class="ablage${a ? "" : " leer"}" data-ablage="${esc(m.id)}"><span>${text}</span><button class="ablage-ae" type="button" aria-label="${a ? `Ablage ändern, liegt in ${esc(a.name)}` : "Gespräch einsortieren"}">${a ? "ändern" : "einsortieren"}</button></div>`;
+}
+
+/** Auswahl, wohin eine Antwort gehört. Ein Tipp verschiebt Antwort und notierte Aufgaben. */
+async function ablageWaehlen(zeile) {
+  const id = zeile.dataset.ablage;
+  if (zeile.nextElementSibling?.classList.contains("ablage-wahl")) { zeile.nextElementSibling.remove(); return; }
+  let orte;
+  try { orte = await api("/api/ablage-orte"); } catch (e) { zeile.insertAdjacentHTML("afterend", `<div class="ablage-wahl err">${esc(e.message)}</div>`); return; }
+  const btn = (ziel, label, sub) => `<button type="button" data-ziel="${esc(ziel)}">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
+  zeile.insertAdjacentHTML("afterend", `<div class="ablage-wahl" role="group" aria-label="Wohin gehört das?">
+    ${orte.filter((o) => o.art === "vorhaben").map((o) => btn(`vorhaben:${o.id}`, o.name, "gemeinsam")).join("")}
+    ${orte.filter((o) => o.art === "bereich").map((o) => btn(`bereich:${o.id}`, o.name)).join("")}
+    ${btn("", "Nirgends")}</div>`);
+  zeile.nextElementSibling.querySelectorAll("[data-ziel]").forEach((b) => b.onclick = async () => {
+    try {
+      const r = await api(`/api/chat/${encodeURIComponent(id)}/ablage`, { method: "PATCH", body: { ziel: b.dataset.ziel || null } });
+      haptic();
+      zeile.nextElementSibling.remove();
+      zeile.outerHTML = ablageZeile({ id, ablage: r.ablage });
+    } catch (e) { b.closest(".ablage-wahl").insertAdjacentHTML("beforeend", `<p class="err small">${esc(e.message)}</p>`); }
+  });
+}
+function wireAblage(root) {
+  if (root.dataset.ablageWired) return;
+  root.dataset.ablageWired = "1";
+  root.addEventListener("click", (e) => { const b = e.target.closest(".ablage-ae"); if (b) ablageWaehlen(b.closest(".ablage")); });
 }
 
 async function gespraech() {
@@ -761,6 +796,7 @@ async function gespraech() {
   const down = () => window.scrollTo(0, document.body.scrollHeight);
   down();
   wireCommon();
+  wireAblage(chat);
   const send = async (text, { speak = false } = {}) => {
     if (!chat.querySelector(".msg")) chat.innerHTML = "";
     chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
@@ -1828,6 +1864,7 @@ async function vorhabenDetail(vid, state) {
       : r.meineHinweise.length ? `<p>Alles erledigt, was nur dich betrifft.</p>`
       : gefragt ? `<p class="muted">Gerade nichts, woran ich für dich denken müsste.</p>`
       : `<p>Soll ich schauen, was davon nur dich betrifft? Ich nehme dafür deine eigenen Verträge, ${v.typ === "umzug" ? "zum Beispiel Ummelden, Strom und Internet" : v.typ === "urlaub" ? "zum Beispiel ob dein Ausweis bis nach der Reise gilt" : "zum Beispiel Fristen"}. Die anderen sehen davon nichts.</p><button class="primary" id="vhmit">Ja, denk mit</button>`}
+      ${r.gespraeche ? `<details class="vhgespr" id="vhgespr"><summary>${r.gespraeche === 1 ? "Ein Gespräch" : `${r.gespraeche} Gespräche`} mit Pearl liegen hier</summary><div class="chat mini" id="vhchat"><p class="muted small">Lädt …</p></div></details>` : ""}
     </section>
     <h2 class="plain">Gemeinsame Schritte</h2>
     <section class="card list">${offen.map(schritt).join("") || `<p class="muted">Alles erledigt.</p>`}
@@ -1857,6 +1894,12 @@ async function vorhabenDetail(vid, state) {
   const err = (e) => { document.getElementById("vherr").textContent = e.message; };
   const run = async (fn) => { try { haptic(); vorhabenDetail(v.id, await fn()); } catch (e) { err(e); } };
   document.getElementById("back").onclick = () => go("vorhaben");
+  document.getElementById("vhgespr")?.addEventListener("toggle", async (e) => {
+    const box = document.getElementById("vhchat");
+    if (!e.currentTarget.open || box.dataset.da) return;
+    box.dataset.da = "1";
+    try { box.innerHTML = (await api(`/api/chat?vorhaben=${encodeURIComponent(v.id)}`)).map(renderMsg).join(""); wireAblage(box); } catch (x) { box.textContent = x.message; }
+  });
   document.getElementById("vhmit")?.addEventListener("click", () => { localStorage.setItem(`vh-hinweise-${v.id}`, "1"); chime("fertig"); run(() => api(`/api/vorhaben/${v.id}/hinweise`, { method: "POST", body: {} })); });
   document.getElementById("vhinvite")?.addEventListener("click", async () => {
     try {

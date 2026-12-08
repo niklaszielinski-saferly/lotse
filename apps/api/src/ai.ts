@@ -20,6 +20,8 @@ export interface ChatContext {
   areas?: string[];
   /** Geteiltes Gedächtnis: gemeinsame Vorhaben, die diese Person mit anderen plant */
   vorhaben?: { titel: string; art: string; zeitraum: string | null; leute: number; schritte: { titel: string; faellig: string | null; bei: "dir" | "jemand anderem" | "offen" }[] }[];
+  /** Wohin Pearl ein Gespräch einsortieren darf: Bereiche und Vorhaben dieser Person, mit Kürzeln statt ids */
+  ablageOrte?: AblageOrt[];
   history: { role: "user" | "assistant"; content: string }[];
   message: string;
 }
@@ -28,6 +30,25 @@ export interface ChatReply {
   text: string;
   sources: Source[];
   provider: "claude" | "platzhalter";
+  /** Wohin das Gespräch gehört. null = nirgends, z. B. Smalltalk oder unklar */
+  ablage?: AblageVorschlag | null;
+}
+
+/** Ein Ort, an dem ein Gespräch landen kann. code ist das Kürzel, das Pearl sieht (V1, B3). */
+export interface AblageOrt {
+  code: string;
+  art: "vorhaben" | "bereich";
+  id: string;
+  name: string;
+}
+
+export interface AblageVorschlag {
+  /** vorhaben/bereich = bestehender Ort, neu = Pearl schlägt einen neuen Bereich vor */
+  art: "vorhaben" | "bereich" | "neu";
+  id: string | null;
+  name: string;
+  /** Was die Person im Gespräch selbst vorhat, höchstens drei */
+  aufgaben: { titel: string; faellig: string | null }[];
 }
 
 export interface AiProvider {
@@ -247,10 +268,11 @@ export class ClaudeProvider implements AiProvider {
 
   async chat(ctx: ChatContext): Promise<ChatReply> {
     const { system, facts } = chatPrompt(ctx);
-    const r = await this.transport.create({ system, kontext: facts, maxTokens: 2000, messages: [...ctx.history, { role: "user", content: ctx.message }] });
-    if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude" };
-    const { text, sources } = parseSources(r.text, ctx);
-    return { text: pruefeAntwort(text).text, sources, provider: "claude" };
+    const r = await this.transport.create({ system, kontext: facts, maxTokens: 2500, schema: CHAT_SCHEMA as unknown as Record<string, unknown>,
+      messages: [...ctx.history, { role: "user", content: ctx.message }] });
+    if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null };
+    const { text, sources, ablage } = parseChat(r.text, ctx);
+    return { text: pruefeAntwort(text).text, sources, provider: "claude", ablage };
   }
 
   async ask(ctx: AskContext): Promise<AskTurn | null> {
@@ -532,7 +554,8 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     LEITPLANKEN,
     FACHSTELLEN,
     "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten. Wenn dort etwas fehlt, sag es.",
-    "Nenne am Ende jeder Antwort die genutzten Belege als eigene Zeile 'Belege: F:<id>, D:<id>' oder 'Belege: keine'. Diese Zeile sieht die Person nicht.",
+    "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer.",
+    ABLAGE,
     TON_BEISPIELE,
   ].join("\n\n");
   const facts = [
@@ -550,8 +573,80 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     ...(ctx.known ?? []).map((k) => `- [${k.topic}]${k.private ? " (privat)" : ""} ${k.answer}`),
     ctx.vorhaben?.length ? "Geteilt – gemeinsame Vorhaben (alle Beteiligten sehen das):" : "",
     ...(ctx.vorhaben ?? []).map((v) => `- ${v.titel} (${v.art}${v.zeitraum ? `, ${v.zeitraum}` : ""}, ${v.leute} ${v.leute === 1 ? "Person" : "Leute"})${v.schritte.length ? `: ${v.schritte.map((x) => `${x.titel}${x.faellig ? ` bis ${x.faellig}` : ""} [bei ${x.bei}]`).join("; ")}` : ""}`),
+    "Ablageorte (Kürzel | Art | Name):",
+    ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}`),
+    ctx.ablageOrte?.length ? "" : "(noch keine)",
   ].filter(Boolean).join("\n");
   return { system, facts };
+}
+
+/** Wie Pearl Gespräche einsortiert. Gleich für alle, liegt im zwischengespeicherten Teil. */
+export const ABLAGE = [
+  "Einsortieren: Du legst jedes Gespräch still dort ab, wo es hingehört, so wie ein guter Assistent Unterlagen in die richtige Mappe legt. Die Person führt ein einziges Gespräch mit dir und muss nichts selbst sortieren.",
+  "ablage.ziel: das Kürzel eines Ablageorts (z. B. V1 oder B3), wenn das Gespräch klar dazu gehört. Ein gemeinsames Vorhaben hat Vorrang vor einem Bereich, wenn es genau darum geht.",
+  "'neu', wenn ein neues Thema beginnt, das die Person länger begleiten wird (z. B. Umzug, Jobwechsel, Hochzeit), und kein Ort passt. Dann steht in ablage.neuer_bereich ein kurzer Name mit ein bis drei Wörtern, sonst bleibt es leer.",
+  "'keins' bei Smalltalk, allgemeinen Fragen, Dank, oder wenn du unsicher bist. Lieber keins als falsch.",
+  "ablage.aufgaben: nur Dinge, die die Person selbst erledigen will oder muss und die im Gespräch ausdrücklich vorkommen. Höchstens drei, kurz als Tätigkeit formuliert (z. B. 'Umzugskartons besorgen'). faellig als JJJJ-MM-TT, wenn ein Datum genannt wurde, sonst leer. Nichts erfinden, nichts doppeln, was schon bei den Fristen steht, keine Aufgaben für andere Menschen. Meistens ist die Liste leer.",
+  "Erwähne das Einsortieren in deiner Antwort nicht, die App zeigt es selbst an.",
+].join("\n");
+
+const CHAT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["antwort", "belege", "ablage"],
+  properties: {
+    antwort: { type: "string" },
+    belege: { type: "array", items: { type: "string" } },
+    ablage: {
+      type: "object",
+      additionalProperties: false,
+      required: ["ziel", "neuer_bereich", "aufgaben"],
+      properties: {
+        ziel: { type: "string" },
+        neuer_bereich: { type: "string" },
+        aufgaben: {
+          type: "array",
+          items: { type: "object", additionalProperties: false, required: ["titel", "faellig"], properties: { titel: { type: "string" }, faellig: { type: "string" } } },
+        },
+      },
+    },
+  },
+} as const;
+
+/**
+ * Liest Pearls JSON-Antwort. Behält nur Belege und Ablageorte, die es für diesen Nutzer wirklich gibt.
+ * Kommt kein JSON zurück, gilt der Text als Antwort im alten Format mit Belegzeile.
+ */
+export function parseChat(raw: string, ctx: Pick<ChatContext, "obligations" | "documents" | "ablageOrte">): { text: string; sources: Source[]; ablage: AblageVorschlag | null } {
+  let j: Record<string, unknown> | null = null;
+  try { const p = JSON.parse(raw); if (p && typeof p === "object" && typeof p.antwort === "string") j = p; } catch { /* altes Format */ }
+  if (!j) return { ...parseSources(raw, ctx), ablage: null };
+  const belege = Array.isArray(j.belege) ? j.belege.filter((b): b is string => typeof b === "string") : [];
+  const { sources } = parseSources(`x\nBelege: ${belege.join(", ")}`, ctx);
+  return { text: (j.antwort as string).trim(), sources, ablage: leseAblage(j.ablage, ctx.ablageOrte ?? []) };
+}
+
+const zeile = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
+
+function leseAblage(raw: unknown, orte: AblageOrt[]): AblageVorschlag | null {
+  if (!raw || typeof raw !== "object") return null;
+  const a = raw as Record<string, unknown>;
+  const ziel = zeile(a.ziel, 20).toUpperCase();
+  const aufgaben = (Array.isArray(a.aufgaben) ? a.aufgaben : []).slice(0, 3).flatMap((x) => {
+    const t = zeile((x as Record<string, unknown>)?.titel, 120);
+    const f = zeile((x as Record<string, unknown>)?.faellig, 10);
+    return t ? [{ titel: t, faellig: /^\d{4}-\d{2}-\d{2}$/.test(f) && !Number.isNaN(new Date(f).getTime()) ? f : null }] : [];
+  });
+  const ort = orte.find((o) => o.code.toUpperCase() === ziel);
+  if (ort) return { art: ort.art, id: ort.id, name: ort.name, aufgaben };
+  if (ziel === "NEU") {
+    const name = zeile(a.neuer_bereich, 40).replace(/^["„“']+|["„“'.]+$/g, "");
+    if (!name) return null;
+    // Gibt es den Bereich schon unter diesem Namen, landet es dort
+    const gleich = orte.find((o) => o.art === "bereich" && o.name.toLowerCase() === name.toLowerCase());
+    return gleich ? { art: "bereich", id: gleich.id, name: gleich.name, aufgaben } : { art: "neu", id: null, name, aufgaben };
+  }
+  return null;
 }
 
 /** Trennt die Belegzeile ab und behält nur Belege, die es für diesen Nutzer wirklich gibt. */
