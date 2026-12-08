@@ -233,6 +233,7 @@ nav .btn{min-height:38px;padding:0 16px;font-size:14px}
 .plan .verb{font-family:var(--serif);font-style:italic;font-size:22px;color:var(--soft);line-height:1}
 .plan h3{font-family:var(--serif);font-weight:400;font-size:42px;line-height:1}
 .price{display:flex;align-items:baseline;gap:6px}.price b{font-family:var(--serif);font-weight:400;font-size:60px;line-height:1}.price span{color:var(--soft);font-size:15px}
+.fprice{font-size:13.5px;color:var(--soft);margin:6px 0 2px}.fprice span{display:inline-block;font-weight:600;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--p-mint);color:#fff;margin-right:4px}
 .plan ul{margin:0;padding:0;list-style:none;display:grid;gap:10px;font-size:15px}
 .plan li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px}
 .plan li svg{width:18px;height:18px;margin-top:3px;color:var(--p-dot)}
@@ -546,7 +547,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
 
 <section class="band" id="preise">
   <div class="wrap">
-    <div class="head rv"><h2>Wähle, <em>wie viel</em> Pearl übernimmt.</h2><p class="lede">Vom klugen Helfer bis zum Rundum-Service.</p></div>
+    <div class="head rv"><h2>Wähle, <em>wie viel</em> Pearl übernimmt.</h2><p class="lede">Vom klugen Helfer bis zum Rundum-Service. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis.</p></div>
     <div class="plans" id="plans"></div>
     <p class="concierge rv">Lieber mit einem Menschen an deiner Seite? <b>Concierge</b> ab 349 € im Monat, mit festem persönlichen Ansprechpartner.<br><span class="note">Geplante Preise, Stand Konzept.</span></p>
   </div>
@@ -583,7 +584,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
   <div class="wrap">
     <div class="tile cta rv">
       <h2>Kopf <em>frei.</em></h2>
-      <p class="lede">Für alle, die ihren Kopf für Größeres brauchen. Sei bei den Ersten, die <span data-brand>Unnoise</span> erleben.</p>
+      <p class="lede">Für alle, die ihren Kopf für Größeres brauchen. Sei bei den Ersten, die <span data-brand>Unnoise</span> erleben, mit 12 Monaten Gründerpreis.</p>
       <form id="wl" novalidate><label for="mail">E-Mail-Adresse</label><input id="mail" type="email" autocomplete="email" placeholder="deine@mail.de" required><button class="btn" type="submit">Platz sichern</button><input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true"></form>
       <p class="consent">Wir schicken dir eine Mail zur Bestätigung. Abmelden geht jederzeit, mehr in der <a href="/datenschutz">Datenschutzerklärung</a>.</p>
       <p class="ok" id="ok" aria-live="polite"></p>
@@ -611,7 +612,7 @@ footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
       <details><summary>Kann ich mich mit anderen verbinden?</summary><p>Ja, mit beliebig vielen Menschen: Eltern, Kindern, Freunden. Verbunden wird per Einladungscode, und für jede Verbindung bestimmst du, was sichtbar ist. Mit „Ich kümmere mich“ zeigt ihr, wer übernimmt. Mit WG oder Partner teilt ihr euch zusätzlich einen Haushalt mit bis zu acht Personen. Freigaben lassen sich jederzeit zurücknehmen.</p></details>
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Frankfurt am Main, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
-      <details><summary>Was kostet es?</summary><p>Geplant sind Lite für 19 €, Standard für 49 € und Suite für 129 € im Monat, dazu Concierge ab 349 €. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
+      <details><summary>Was kostet es?</summary><p>Geplant sind Lite für 19 €, Standard für 49 € und Suite für 129 € im Monat, dazu Concierge ab 349 €. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
     </div>
   </div>
 </section>
@@ -749,10 +750,10 @@ mio.observe(document.getElementById('moneyPanel'));
 
 /* plans */
 const plans=[
- ['Lite','versteht','19','','var(--p-mint)',['Erklärt Briefe und Mails, die du teilst','Erkennt Fristen und erinnert dich','Schreibt Antwortentwürfe','Tägliches Briefing']],
- ['Standard','organisiert','49','hi','var(--p-blue)',['Alles aus Lite','Liest Postfach, Kalender und Konten selbst mit','Erkennt Verträge, Abos und Budget','Entwirft Mails, du verschickst']],
- ['Suite','managt','129','','var(--p-lav)',['Alles aus Standard','Digitale Postadresse, Scan über einen Postdienstleister','Kündigen mit einem Tipp, Pearl entwirft, du verschickst','Geld-Radar und „Könnte dir zustehen“','Täglicher Autopilot mit den größten Hebeln']]];
-document.getElementById('plans').innerHTML=plans.map(p=>'<div class="plan rv '+p[3]+'" style="--p-dot:'+p[4]+'">'+(p[3]?'<span class="badge">Empfohlen</span>':'')+'<p class="verb">'+p[1]+'</p><h3>'+p[0]+'</h3><div class="price"><b>'+p[2]+' €</b><span>im Monat</span></div><ul>'+p[5].map(x=>'<li><svg><use href="#tick"/></svg><span>'+x+'</span></li>').join('')+'</ul><a class="btn" href="#warteliste">Vormerken</a></div>').join('');
+ ['Lite','versteht','19','12','','var(--p-mint)',['Erklärt Briefe und Mails, die du teilst','Erkennt Fristen und erinnert dich','Schreibt Antwortentwürfe','Tägliches Briefing']],
+ ['Standard','organisiert','49','29','hi','var(--p-blue)',['Alles aus Lite','Liest Postfach, Kalender und Konten selbst mit','Erkennt Verträge, Abos und Budget','Entwirft Mails, du verschickst']],
+ ['Suite','managt','129','79','','var(--p-lav)',['Alles aus Standard','Digitale Postadresse, Scan über einen Postdienstleister','Kündigen mit einem Tipp, Pearl entwirft, du verschickst','Geld-Radar und „Könnte dir zustehen“','Täglicher Autopilot mit den größten Hebeln']]];
+document.getElementById('plans').innerHTML=plans.map(p=>'<div class="plan rv '+p[4]+'" style="--p-dot:'+p[5]+'">'+(p[4]?'<span class="badge">Empfohlen</span>':'')+'<p class="verb">'+p[1]+'</p><h3>'+p[0]+'</h3><div class="price"><b>'+p[3]+' €</b><span>im Monat</span></div><p class="fprice"><span>Gründerpreis</span> für 12 Monate, danach '+p[2]+' €</p><ul>'+p[6].map(x=>'<li><svg><use href="#tick"/></svg><span>'+x+'</span></li>').join('')+'</ul><a class="btn" href="#warteliste">Vormerken</a></div>').join('');
 document.querySelectorAll('#plans .rv').forEach((el,i)=>{el.style.transitionDelay=i*90+'ms';io.observe(el)});
 
 /* rotating word */
