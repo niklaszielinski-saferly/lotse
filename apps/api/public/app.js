@@ -435,11 +435,15 @@ const FREIHEIT = [
   ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
 ];
 async function duMore() {
-  const b = await api("/api/briefing");
+  const [b, vt] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null)]);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
-  host.innerHTML = `${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
+  const vf = vt?.naechsteFrist;
+  host.innerHTML = `<button class="card vteaser" data-go="vertraege"><span class="label">Verträge &amp; Fixkosten</span>
+      <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
+      <span class="muted small">${vt?.summe.anzahl ? `${vt.summe.anzahl} ${vt.summe.anzahl === 1 ? "Vertrag" : "Verträge"}${vf ? ` · nächste Frist ${esc(fristText(vf))}` : ""}` : "Trag deine Verträge ein, ich behalte die Fristen im Blick."}</span><span class="chev" aria-hidden="true">›</span></button>
+    ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Lotse sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
       <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
@@ -450,6 +454,7 @@ async function duMore() {
     me = await api("/api/me");
     duMore();
   });
+  host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
 }
 
 /** Fragebaum ohne KI (gleiches Verhalten wie bisher). */
@@ -477,7 +482,7 @@ async function treeLoop(chat, state, thema, onTurn) {
 
 // ---------- Tabs ----------
 let me = null;
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -529,7 +534,7 @@ async function jetzt() {
   const next = n ? `<section class="card task-card" data-swipe><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
       <h3>${esc(n.title)}</h3>${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
       ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
-      <div class="decide"><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button></div></section>`
+      <div class="decide">${n.kind === "kuendigung" ? `<button data-go="vertraege">Vertrag ansehen</button><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Behalten</button>` : `<button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>`}</div></section>`
     : !f ? `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Heute ist alles im Griff."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
   const done = b.erledigt.length ? `<h2 class="plain">Schon für dich erledigt</h2><div class="card list donelist">${b.erledigt.map((e) =>
       `<div class="item"><span class="dot" aria-hidden="true"></span><div class="grow">${esc(e.text)}</div><span class="muted">${esc(new Date(e.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>` : "";
@@ -1077,3 +1082,142 @@ async function protokoll() {
 }
 
 start();
+
+// ---------- Verträge & Fixkosten ----------
+const KAT_TONE = { mobilfunk: TONE.blau, internet: TONE.blau, software: TONE.blau, strom: TONE.mint, gas: TONE.mint, versicherung: TONE.lila, kredit: TONE.lila, miete: TONE.lila, streaming: TONE.rose, fitness: TONE.rose, zeitung: TONE.rose };
+const katColor = (k) => KAT_TONE[k] ?? ["var(--tile-soft)", "var(--quiet)"];
+const eur = (cents, opts = {}) => (cents / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0, ...opts });
+const datum = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
+const fristText = (f) => f.tage === 0 ? "heute" : f.tage === 1 ? "morgen" : `in ${f.tage} Tagen`;
+const BILLING = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
+
+async function vertraege() {
+  const r = await api("/api/vertraege");
+  const aktiv = r.vertraege.filter((v) => v.status === "aktiv");
+  const rest = r.vertraege.filter((v) => v.status !== "aktiv");
+  const nf = r.naechsteFrist;
+  const card = (v) => {
+    const [bg, fg] = katColor(v.category);
+    const f = v.frist;
+    const dringend = f && f.tage <= 14;
+    return `<article class="card vcard ${v.status !== "aktiv" ? "ended" : ""}" data-v="${esc(v.id)}" tabindex="0" role="button" aria-label="${esc(v.name)} bearbeiten">
+      <div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc((v.provider || v.name).charAt(0).toUpperCase())}</span>
+        <div class="grow"><div class="post-from">${esc(v.name)}</div><div class="muted small">${esc([v.provider, v.categoryLabel].filter(Boolean).join(" · "))}</div></div>
+        ${v.amountCents ? `<div class="vprice"><b>${esc(eur(v.amountCents))}</b><span>${esc(BILLING[v.billing])}</span></div>` : ""}</div>
+      ${v.status === "gekuendigt" ? `<div class="vline done">${PENCHECK}<span>Gekündigt${v.endsOn ? `, endet am ${esc(datum(v.endsOn))}` : ""}</span></div>`
+        : v.status === "beendet" ? `<div class="vline"><span class="muted">Beendet</span></div>`
+        : f ? `<div class="vline ${dringend ? "soon" : ""}"><span>Kündigen bis <b>${esc(datum(f.kuendigenBis))}</b> · ${esc(fristText(f))}</span>${f.annahme ? `<span class="muted small">geschätzt</span>` : ""}</div>
+            <div class="vbar" style="--p:${Math.max(0.04, Math.min(1, 1 - f.tage / 365))}"><i></i></div>`
+        : `<div class="vline"><span class="muted">Frist unbekannt. Tipp, um Laufzeit oder Ende einzutragen.</span></div>`}
+      ${v.status === "aktiv" ? `<div class="row small"><button class="srcchip" data-kuend="${esc(v.id)}">Kündigen</button>
+        <button class="srcchip bell ${v.reminder ? "on" : ""}" data-bell="${esc(v.id)}" aria-pressed="${v.reminder}"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>${v.reminder ? "Wecker an" : "Wecker"}</button></div>` : ""}
+    </article>`;
+  };
+  $app.innerHTML = `${top("Verträge")}
+    <section class="vhero">
+      <div class="label">Deine Fixkosten</div>
+      <div class="vsum"><b data-count="${Math.round(r.summe.monatlichCents / 100)}">${Math.round(r.summe.monatlichCents / 100)}</b><span>€ im Monat</span></div>
+      <p class="muted">${r.summe.anzahl ? `${aktiv.length} ${aktiv.length === 1 ? "Vertrag" : "Verträge"} · ${esc(eur(r.summe.jaehrlichCents))} im Jahr` : "Noch keine Verträge. Trag deinen ersten ein, den Rest rechne ich aus."}</p>
+      ${r.summe.gekuendigtMonatlichCents ? `<p class="saved">Du sparst schon ${scrib(eur(r.summe.gekuendigtMonatlichCents), "var(--p-mint)")} im Monat.</p>` : ""}
+    </section>
+    ${nf ? `<button class="card nextfrist ${nf.tage <= 14 ? "soon" : ""}" data-v="${esc(nf.id)}"><span class="label">Nächste Kündigungsfrist</span><b>${esc(nf.name)}</b>
+      <span>bis ${esc(datum(nf.kuendigenBis))}, ${esc(fristText(nf))}. Danach läuft er bis ${esc(datum(nf.laufzeitEnde))}.</span></button>` : ""}
+    <div class="row spread"><h2 class="plain">Laufende Verträge</h2><button class="srcchip" id="vneu">+ Hinzufügen</button></div>
+    ${aktiv.map(card).join("") || `<button class="snap" id="vneu2"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Ersten Vertrag eintragen</b><span class="muted small">Handy, Strom, Fitness, Streaming …</span></span></button>`}
+    ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
+    <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
+  $app.querySelectorAll("#vneu, #vneu2").forEach((b) => b.onclick = () => vertragForm(null, r.kategorien));
+  $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
+  $app.querySelectorAll("[data-kuend]").forEach((b) => b.onclick = () => kuendigen(r.vertraege.find((v) => v.id === b.dataset.kuend)));
+  $app.querySelectorAll("[data-bell]").forEach((b) => b.onclick = async () => {
+    const v = r.vertraege.find((x) => x.id === b.dataset.bell);
+    haptic();
+    await api(`/api/vertraege/${v.id}`, { method: "PATCH", body: { reminder: !v.reminder } });
+    if (!v.reminder) chime("fertig");
+    vertraege();
+  });
+  countUp();
+}
+
+function vertragForm(v, kategorien) {
+  const val = (x) => x === null || x === undefined ? "" : esc(String(x));
+  const sel = (name, opts, cur) => `<select name="${name}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${String(cur ?? "") === String(k) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button>${v ? `<button class="ghost" id="del">Löschen</button>` : ""}</div>
+    <h1>${v ? esc(v.name) : `Neuer ${scrib("Vertrag", "var(--p-blue)")}`}</h1>
+    <form id="vf" class="vform">
+      <div class="chips kat">${Object.entries(kategorien).map(([k, l]) => { const [bg, fg] = katColor(k); return `<button type="button" class="chip ${(v?.category ?? "sonstiges") === k ? "on" : ""}" data-kat="${k}" style="--a-bg:${bg};--a-fg:${fg}">${esc(l)}</button>`; }).join("")}</div>
+      <label>Was ist es?<input name="name" required maxlength="120" value="${val(v?.name)}" placeholder="z. B. Handyvertrag"></label>
+      <label>Anbieter<input name="provider" maxlength="120" value="${val(v?.provider)}" placeholder="z. B. Telekom"></label>
+      <div class="two"><label>Betrag in €<input name="amount" inputmode="decimal" value="${v?.amountCents ? val((v.amountCents / 100).toFixed(2).replace(".", ",")) : ""}" placeholder="39,99"></label>
+        <label>Abrechnung${sel("billing", [["monat", "monatlich"], ["quartal", "vierteljährlich"], ["halbjahr", "halbjährlich"], ["jahr", "jährlich"]], v?.billing ?? "monat")}</label></div>
+      <h2 class="plain">Laufzeit und Frist</h2>
+      <div class="two"><label>Beginn<input type="date" name="startDate" value="${val(v?.startDate)}"></label>
+        <label>Mindestlaufzeit${sel("minTermMonths", [["", "weiß nicht"], ["0", "keine"], ["1", "1 Monat"], ["3", "3 Monate"], ["6", "6 Monate"], ["12", "12 Monate"], ["24", "24 Monate"], ["36", "36 Monate"]], v?.minTermMonths)}</label></div>
+      <div class="two"><label>Verlängert sich um${sel("renewalMonths", [["", "weiß nicht"], ["1", "1 Monat"], ["3", "3 Monate"], ["6", "6 Monate"], ["12", "12 Monate"], ["24", "24 Monate"]], v?.renewalMonths)}</label>
+        <label>Kündigungsfrist<span class="pair"><input name="noticeValue" inputmode="numeric" value="${val(v?.noticeValue)}" placeholder="1">${sel("noticeUnit", [["monate", "Monate"], ["wochen", "Wochen"], ["tage", "Tage"]], v?.noticeUnit ?? "monate")}</span></label></div>
+      <label>Oder: Laufzeit endet am<input type="date" name="termEnd" value="${val(v?.termEnd)}"></label>
+      <div class="vpreview" id="vprev"></div>
+      <details ${v?.customerNumber || v?.contactEmail ? "open" : ""}><summary>Für die Kündigung</summary>
+        <label>Kunden- oder Vertragsnummer<input name="customerNumber" maxlength="60" value="${val(v?.customerNumber)}"></label>
+        <label>E-Mail des Anbieters<input name="contactEmail" type="email" maxlength="200" value="${val(v?.contactEmail)}" placeholder="kuendigung@anbieter.de"></label></details>
+      <label class="option toggle"><input type="checkbox" name="reminder" ${v ? (v.reminder ? "checked" : "") : "checked"}><span><b>Wecker vor der Frist</b><span class="muted small">Zwei Wochen vorher frage ich dich: kündigen oder behalten?</span></span></label>
+      <div class="err" id="verr"></div>
+      <div class="decide sticky"><button class="primary">${v ? "Speichern" : "Vertrag anlegen"}</button></div>
+    </form>`;
+  let kat = v?.category ?? "sonstiges";
+  document.getElementById("back").onclick = () => go("vertraege");
+  $app.querySelectorAll("[data-kat]").forEach((b) => b.onclick = () => { haptic(); kat = b.dataset.kat; $app.querySelectorAll("[data-kat]").forEach((x) => x.classList.toggle("on", x === b)); });
+  const form = document.getElementById("vf");
+  const body = () => {
+    const f = Object.fromEntries(new FormData(form));
+    const cents = f.amount ? Math.round(Number(String(f.amount).replace(/\./g, "").replace(",", ".")) * 100) : null;
+    const num = (x) => x === "" || x === undefined ? null : Number(x);
+    return { name: f.name, provider: f.provider || null, category: kat, amountCents: Number.isFinite(cents) ? cents : null, billing: f.billing,
+      startDate: f.startDate || null, minTermMonths: num(f.minTermMonths), renewalMonths: num(f.renewalMonths), noticeValue: num(f.noticeValue), noticeUnit: f.noticeUnit,
+      termEnd: f.termEnd || null, customerNumber: f.customerNumber || null, contactEmail: f.contactEmail || null, reminder: !!f.reminder };
+  };
+  const prev = () => {
+    const b = body(); const el = document.getElementById("vprev");
+    el.innerHTML = b.startDate || b.termEnd ? `<span class="label">So rechne ich</span>${b.termEnd ? `Laufzeit endet am ${esc(datum(b.termEnd))}.` : `Ab ${esc(datum(b.startDate))}${b.minTermMonths ? `, mindestens ${b.minTermMonths} Monate` : ""}.`} Gespeichert zeige ich dir den genauen Kündigungstag.` : "";
+  };
+  form.oninput = prev; prev();
+  if (v) document.getElementById("del").onclick = async () => {
+    if (!confirm(`„${v.name}“ wirklich löschen?`)) return;
+    await api(`/api/vertraege/${v.id}`, { method: "DELETE" }); haptic(); go("vertraege");
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector("button.primary"); btn.disabled = true;
+    try {
+      const saved = await api(v ? `/api/vertraege/${v.id}` : "/api/vertraege", { method: v ? "PATCH" : "POST", body: body() });
+      haptic(); chime("fertig");
+      if (!v && saved.frist) reward("Eingetragen.", `Kündigen bis ${datum(saved.frist.kuendigenBis)}${saved.reminder ? ". Ich wecke dich rechtzeitig." : "."}`, { after: () => go("vertraege") });
+      else go("vertraege");
+    } catch (err) { document.getElementById("verr").textContent = err.message; btn.disabled = false; }
+  };
+}
+
+async function kuendigen(v) {
+  const r = await api(`/api/vertraege/${v.id}/kuendigung`);
+  $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button><span class="needs">Kündigung</span></div>
+    <h1>${esc(v.name)} ${scrib("kündigen", "var(--p-rose)")}</h1>
+    ${r.frist ? `<p class="lead small-lead">Muss bis <b>${esc(datum(r.frist.kuendigenBis))}</b> beim Anbieter sein, ${esc(fristText(r.frist))}. Dann endet der Vertrag am ${esc(datum(r.frist.laufzeitEnde))}${v.proMonatCents ? ` und du sparst ${esc(eur(v.proMonatCents))} im Monat` : ""}.</p>` : `<p class="lead small-lead">Ich kündige zum nächstmöglichen Termin.</p>`}
+    <section class="card"><textarea id="ktext" class="letter" rows="12">${esc(r.text)}</textarea></section>
+    <section class="card hint"><div class="label">So kommt sie sicher an</div>
+      <p class="muted">Online abgeschlossen? Dann muss der Anbieter auf seiner Website einen Kündigungsbutton haben, das geht am schnellsten. Sonst per Mail oder Brief, und heb dir die Bestätigung auf.</p></section>
+    <div class="decide sticky"><button class="primary" id="kcopy">Text kopieren</button>
+      ${r.an ? `<a class="btnlike" id="kmail" href="#">Als Mail öffnen</a>` : ""}</div>
+    <button class="focusbtn" id="kdone">${PENCHECK.replace('class="pencheck"', 'class="pencheck mini"')}Ich habe gekündigt</button>`;
+  document.getElementById("back").onclick = () => go("vertraege");
+  const text = () => document.getElementById("ktext").value;
+  document.getElementById("kcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("ktext").select(); } };
+  const m = document.getElementById("kmail");
+  if (m) m.onclick = () => { m.href = `mailto:${encodeURIComponent(r.an)}?subject=${encodeURIComponent(r.betreff)}&body=${encodeURIComponent(text())}`; };
+  document.getElementById("kdone").onclick = async () => {
+    const g = await api(`/api/vertraege/${v.id}/gekuendigt`, { method: "POST" });
+    reward("Gekündigt.", g.endsOn ? `Endet am ${datum(g.endsOn)}.${v.proMonatCents ? ` Ab dann ${eur(v.proMonatCents)} mehr im Monat.` : ""}` : "Gut gemacht.", {
+      undo: async () => { await api(`/api/vertraege/${v.id}`, { method: "PATCH", body: { status: "aktiv" } }); },
+      after: () => go("vertraege"),
+    });
+  };
+}
