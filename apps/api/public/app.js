@@ -243,9 +243,9 @@ async function rueckblick() {
   };
   show();
 }
-const kiNote = (ki, haette) => ki === "platzhalter"
+const kiNote = (ki, haette) => (me?.testbetrieb ? `<div class="card note testbetrieb"><b>Testbetrieb.</b> Pearl läuft gerade über die Anthropic-API, also außerhalb der EU. Das siehst nur du als Betreiber. Alle anderen Konten bekommen keine KI, bis Bedrock in Frankfurt läuft.</div>` : "") + (ki === "platzhalter"
   ? `<div class="card note">Die KI ist gerade nicht verbunden. Ich lege ab und erinnere dich, deine Post lese ich, sobald sie wieder da ist.</div>`
-  : ki === "schlaeft" ? pearlHaette(haette) : probeNote();
+  : ki === "schlaeft" ? pearlHaette(haette) : probeNote());
 /** Free: Pearl schweigt, zeigt aber ruhig, was sie getan hätte. Ohne KI gezählt. */
 function pearlHaette(h) {
   const n = h?.briefe ?? 0;

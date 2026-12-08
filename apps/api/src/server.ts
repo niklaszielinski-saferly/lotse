@@ -1,3 +1,4 @@
+import "./env.js"; // zuerst: Compose-Platzhalter reparieren, bevor irgendwas die Umgebung liest
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPool } from "./db.js";

@@ -36,9 +36,10 @@ test("Nur Bedrock in der EU: ohne Zugang, außerhalb der EU oder mit Anthropic-S
   assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t", AWS_REGION: "us-east-1" }, still).name, "platzhalter");
   assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t", BEDROCK_MODEL: "global.anthropic.claude-sonnet-5-5" }, still).name, "platzhalter");
   assert.equal(euKonfig("eu-west-1", "eu.anthropic.claude-haiku-5-5"), true);
-  // Im Code gibt es keinen direkten Weg zu Anthropic
+  // Der direkte Weg zu Anthropic steckt nur in ai.ts, hinter der Staging-Sperre (eigener Test unten)
   for (const f of fs.readdirSync(path.join(here, "../src"))) {
     const src = fs.readFileSync(path.join(here, "../src", f), "utf8");
+    if (f === "ai.ts") { assert.ok(/env\.NODE_ENV !== "staging"/.test(src)); continue; }
     assert.ok(!/from "@anthropic-ai\/sdk"/.test(src), `${f} importiert die direkte Anthropic-API`);
     assert.ok(!/api\.anthropic\.com/.test(src), `${f} spricht api.anthropic.com an`);
   }
@@ -116,4 +117,42 @@ test("Brief lesen über den Mock: PDF geht mit, Frist und Betrag kommen heraus, 
 test("Richtigstellung nur bei echten Behauptungen", () => {
   for (const s of ["Ich habe deine Rechnung bezahlt.", "Habe ich gerade abgeschickt.", "Ich hab die Mail an die Vermieterin weitergeleitet."]) assert.ok(pruefeAntwort(s).korrigiert, s);
   for (const s of ["Ich habe gesehen, dass du bezahlt hast.", "Ich habe dir einen Entwurf geschrieben, den du dann verschicken kannst.", "Hast du die Kündigung schon verschickt?", "Ich habe die Frist notiert."]) assert.ok(!pruefeAntwort(s).korrigiert, s);
+});
+
+test("Nicht ersetzte Compose-Platzhalter: Standardwert übernehmen, leere entfernen, KI bleibt sauber aus", async () => {
+  const { bereinigeEnv } = await import("../src/env.js");
+  const env: NodeJS.ProcessEnv = { AWS_REGION: "${AWS_REGION:-eu-central-1}", BEDROCK_MODEL: "${BEDROCK_MODEL:-eu.anthropic.claude-sonnet-5-5}", AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}", FEATURES: "${FEATURES:-}", PREISTEST: "${PREISTEST}", INVITE_CODE: "echt-123" };
+  assert.deepEqual(bereinigeEnv(env).sort(), ["AWS_ACCESS_KEY_ID", "AWS_REGION", "BEDROCK_MODEL", "FEATURES", "PREISTEST"]);
+  assert.equal(env.AWS_REGION, "eu-central-1");
+  assert.equal(env.BEDROCK_MODEL, "eu.anthropic.claude-sonnet-5-5");
+  assert.ok(!("AWS_ACCESS_KEY_ID" in env) && !("FEATURES" in env) && !("PREISTEST" in env));
+  assert.equal(env.INVITE_CODE, "echt-123");
+  assert.equal(createAiProvider(env, () => {}).name, "platzhalter");
+  // Mit echtem Zugang dazu läuft Bedrock in Frankfurt
+  assert.equal(createAiProvider({ ...env, AWS_ACCESS_KEY_ID: "AKIA", AWS_SECRET_ACCESS_KEY: "x" }, () => {}).name, "claude");
+});
+
+test("Prototyp über die Anthropic-API: nur auf Staging, nur mit Schlüssel, sonst bleibt es bei Bedrock", () => {
+  const log: string[] = [];
+  const l = (m: string) => log.push(m);
+  // Nicht Staging: nie Anthropic, egal was gesetzt ist
+  for (const NODE_ENV of [undefined, "production", "beta", "dev"]) {
+    const p = createAiProvider({ NODE_ENV, KI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "sk-ant-x" }, l);
+    assert.equal(p.name, "platzhalter", String(NODE_ENV));
+    assert.ok(!p.testbetrieb);
+    const b = createAiProvider({ NODE_ENV, KI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "sk-ant-x", AWS_BEARER_TOKEN_BEDROCK: "t" }, l);
+    assert.equal((b as ClaudeProvider).transport.ort, "bedrock eu-central-1");
+  }
+  // Staging ohne Schlüssel: aus
+  assert.equal(createAiProvider({ NODE_ENV: "staging", KI_PROVIDER: "anthropic" }, l).name, "platzhalter");
+  // Staging mit Schlüssel: Testbetrieb
+  const t = createAiProvider({ NODE_ENV: "staging", KI_PROVIDER: "Anthropic", ANTHROPIC_API_KEY: " sk-ant-x " }, l);
+  assert.equal(t.name, "claude");
+  assert.equal(t.testbetrieb, true);
+  assert.match((t as ClaudeProvider).transport.ort, /außerhalb der EU/);
+  assert.equal((t as ClaudeProvider).transport.modell, "claude-sonnet-5-5");
+  // Standard bleibt Bedrock, ohne Testbetrieb
+  assert.ok(!createAiProvider({ NODE_ENV: "staging", AWS_BEARER_TOKEN_BEDROCK: "t" }, l).testbetrieb);
+  // Der Schlüssel steht in keinem Log
+  assert.ok(!log.join("\n").includes("sk-ant"));
 });

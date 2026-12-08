@@ -12,7 +12,7 @@ import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
 import { isBezahlPlan, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene } from "./plan.js";
+import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber } from "./plan.js";
 import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -194,7 +194,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.get("/health", async () => {
     await pool.query("SELECT 1");
-    return { ok: true, service: "lotse-api", env: process.env.NODE_ENV ?? "dev", ki: ai.name };
+    return { ok: true, service: "lotse-api", env: process.env.NODE_ENV ?? "dev", ki: ai.name, ...(ai.testbetrieb ? { testbetrieb: true } : {}) };
   });
 
   const vorhabenCodeHash = (c: string) => sha256(`vorhaben:${c.replace(/[^A-Za-z0-9]/g, "")}`);
@@ -287,6 +287,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   });
 
 
+  // Testbetrieb außerhalb der EU: Pearl nur für den Betreiber, nie für Beta-Tester
+  setNurBetreiber(ai.testbetrieb === true);
+
   /** Was Pearl für diese Person gerade kann: claude, platzhalter (kein Schlüssel) oder schlaeft (Free). */
   async function kiFuer(userId: string): Promise<string> {
     if (ai.name === "platzhalter") return ai.name;
@@ -373,7 +376,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const vorschau = !!u.is_admin && u.preferences?.vorschau === true;
       const plan = await planStand(pool, req.userId!);
       const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
-      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!),
+      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 

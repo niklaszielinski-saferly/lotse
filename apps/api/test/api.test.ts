@@ -1969,6 +1969,33 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
   } finally { kiAn(false); }
 });
 
+test("Testbetrieb außerhalb der EU: Pearl nur für den Betreiber, Hinweis nur für ihn", async () => {
+  const { setNurBetreiber } = await import("../src/plan.js");
+  kiAn(true);
+  (testAi as unknown as { testbetrieb: boolean }).testbetrieb = true;
+  setNurBetreiber(true);
+  try {
+    const tester = await register("tb-tester@test.de");
+    await pool.query("UPDATE users SET plan = 'suite' WHERE email = 'tb-tester@test.de'");
+    const admin = await register("tb-betreiber@test.de");
+    await pool.query("UPDATE users SET is_admin = true WHERE email = 'tb-betreiber@test.de'");
+    const meT = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: tester } })).json();
+    assert.equal(meT.ki, "schlaeft", "auch mit Suite keine KI im Testbetrieb");
+    assert.equal(meT.testbetrieb, false);
+    const meA = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: admin } })).json();
+    assert.equal(meA.ki, "claude");
+    assert.equal(meA.testbetrieb, true);
+    testAi.chats.length = 0;
+    const r = (await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: tester }, payload: { message: "Hallo" } })).json();
+    assert.equal(r.ki, "schlaeft");
+    assert.equal(testAi.chats.length, 0, "keine Daten des Testers gehen an die KI");
+  } finally {
+    setNurBetreiber(false);
+    (testAi as unknown as { testbetrieb: boolean }).testbetrieb = false;
+    kiAn(false);
+  }
+});
+
 // ---------- Bezahlen mit Stripe ----------
 const WH = "whsec_test_geheim";
 /** Stripe-Attrappe: echte Signaturprüfung, sonst nur mitschreiben */
