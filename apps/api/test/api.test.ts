@@ -1219,6 +1219,7 @@ test("Meine Daten: Export als ZIP ohne Geheimnisse, Löschen entfernt alles", as
   assert.ok(files.has("LIESMICH.txt"));
   const daten = JSON.parse(files.get("daten.json")!.toString());
   assert.equal(daten.konto.email, "export@test.de");
+  assert.ok(Array.isArray(daten.einwilligungen) && Array.isArray(daten.begleitung) && Array.isArray(daten.kuemmern));
   assert.equal(daten.contracts.length, 1);
   assert.equal(daten.documents.length, 1);
   const raw = files.get("daten.json")!.toString();
@@ -1552,4 +1553,41 @@ test("Kündigung als PDF: gültiges PDF mit Umlauten, Adresse wird gemerkt, Best
   await call("POST", `/api/vertraege/${v.id}/gekuendigt`);
   const offen = (await call("GET", "/api/obligations?status=offen")).json();
   assert.ok((offen.items ?? offen).some((o: { title: string; kind: string }) => o.title === "Kündigungsbestätigung von FitBox da?" && o.kind === "antwort"));
+});
+
+test("Einwilligung Gesundheit: ohne sie keine Gesundheitsfragen, Widerruf löscht die Antworten", async () => {
+  const c = await register("gesund@test.de");
+  const get = (q: string) => app.inject({ method: "GET", url: `/api/kennenlernen${q}`, headers: { cookie: c } });
+  const post = (id: string, body: object) => app.inject({ method: "POST", url: `/api/kennenlernen/${id}`, headers: { ...H, cookie: c }, payload: body });
+  const st = (await app.inject({ method: "GET", url: "/api/einwilligungen", headers: { cookie: c } })).json();
+  assert.equal(st.gesundheit.aktiv, false);
+  assert.match(st.gesundheit.text, /widerrufen/);
+  const g = (await get("?thema=Gesundheit")).json();
+  assert.equal(g.card, null);
+  assert.equal(g.einwilligung, "gesundheit");
+  assert.equal(g.progress.find((p: { topic: string }) => p.topic === "Gesundheit").gesperrt, true);
+  assert.equal((await post("hausarzt", { answer: "Praxis Dr. Huber" })).statusCode, 403);
+  // Zufallsfragen kommen nie aus dem gesperrten Thema
+  for (let i = 0; i < 15; i++) assert.notEqual((await get("")).json().card?.topic, "Gesundheit");
+  // Nur ausdrücklich
+  assert.equal((await app.inject({ method: "POST", url: "/api/einwilligungen/gesundheit", headers: { ...H, cookie: c }, payload: {} })).statusCode, 400);
+  assert.equal((await app.inject({ method: "POST", url: "/api/einwilligungen/gesundheit", headers: { ...H, cookie: c }, payload: { einwilligen: true } })).statusCode, 200);
+  assert.equal((await app.inject({ method: "GET", url: "/api/einwilligungen", headers: { cookie: c } })).json().gesundheit.aktiv, true);
+  const g2 = (await get("?thema=Gesundheit")).json();
+  assert.equal(g2.card.topic, "Gesundheit");
+  assert.equal((await post("hausarzt", { answer: "Praxis Dr. Huber" })).statusCode, 200);
+  assert.equal((await post("befinden", { answer: "Okay" })).statusCode, 200);
+  assert.equal((await post("wohnform", { answer: "Zur Miete" })).statusCode, 200);
+  // Widerruf: Gesundheitsantworten weg, der Rest bleibt, Historie bleibt nachweisbar
+  const w = (await app.inject({ method: "DELETE", url: "/api/einwilligungen/gesundheit", headers: { ...H, cookie: c } })).json();
+  assert.equal(w.geloescht, 2);
+  const rest = (await pool.query("SELECT question_id FROM profile_answers p JOIN users u ON u.id = p.user_id WHERE u.email = 'gesund@test.de'")).rows.map((r) => r.question_id);
+  assert.deepEqual(rest, ["wohnform"]);
+  const hist = (await pool.query("SELECT widerrufen_at FROM einwilligungen e JOIN users u ON u.id = e.user_id WHERE u.email = 'gesund@test.de'")).rows;
+  assert.equal(hist.length, 1);
+  assert.ok(hist[0].widerrufen_at);
+  assert.equal((await post("befinden", { answer: "Gut" })).statusCode, 403);
+  // Andere sehen die Einwilligung nicht
+  const other = await register("gesund2@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/einwilligungen", headers: { cookie: other } })).json().gesundheit.aktiv, false);
 });

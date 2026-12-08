@@ -17,7 +17,7 @@ import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
 import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
-import { CARDS, nextCard, progress, normalizeAnswer, type Card } from "./kennenlernen.js";
+import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
 import { briefPdf } from "./pdf.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
@@ -1607,15 +1607,57 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       }
     }
 
+    // ---------- Einwilligungen (Art. 9 DSGVO) ----------
+    async function einwilligungAktiv(c: pg.PoolClient, art: string): Promise<boolean> {
+      const r = await c.query("SELECT widerrufen_at FROM einwilligungen WHERE art = $1 ORDER BY erteilt_at DESC LIMIT 1", [art]);
+      return !!r.rows[0] && r.rows[0].widerrufen_at === null;
+    }
+    async function gesperrteThemen(c: pg.PoolClient): Promise<string[]> {
+      const out: string[] = [];
+      for (const [thema, art] of Object.entries(EINWILLIGUNG_THEMEN)) if (!(await einwilligungAktiv(c, art))) out.push(thema);
+      return out;
+    }
+
+    priv.get("/api/einwilligungen", async (req) => {
+      return asUser(pool, req.userId!, async (c) => {
+        const r = (await c.query("SELECT erteilt_at, widerrufen_at FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
+        return { gesundheit: { aktiv: !!r && r.widerrufen_at === null, seit: r && r.widerrufen_at === null ? r.erteilt_at : null, text: EINWILLIGUNG_GESUNDHEIT.text, fassung: EINWILLIGUNG_GESUNDHEIT.fassung } };
+      });
+    });
+
+    priv.post("/api/einwilligungen/gesundheit", async (req) => {
+      if ((req.body as { einwilligen?: unknown } | undefined)?.einwilligen !== true) throw new HttpError(400, "Die Einwilligung muss ausdrücklich erteilt werden.");
+      await asUser(pool, req.userId!, async (c) => {
+        if (await einwilligungAktiv(c, "gesundheit")) return;
+        await c.query("INSERT INTO einwilligungen (user_id, art, fassung, text) VALUES ($1, 'gesundheit', $2, $3)", [req.userId, EINWILLIGUNG_GESUNDHEIT.fassung, EINWILLIGUNG_GESUNDHEIT.text]);
+      });
+      await logAction(req.userId!, null, "einwilligung_erteilt", { art: "gesundheit", fassung: EINWILLIGUNG_GESUNDHEIT.fassung }, "ok");
+      return { ok: true };
+    });
+
+    priv.delete("/api/einwilligungen/gesundheit", async (req) => {
+      const geloescht = await asUser(pool, req.userId!, async (c) => {
+        await c.query("UPDATE einwilligungen SET widerrufen_at = now() WHERE art = 'gesundheit' AND widerrufen_at IS NULL");
+        // Mit dem Widerruf fallen die Gesundheitsantworten weg
+        return (await c.query("DELETE FROM profile_answers WHERE topic = ANY($1::text[])", [Object.keys(EINWILLIGUNG_THEMEN).filter((t) => EINWILLIGUNG_THEMEN[t] === "gesundheit")])).rowCount ?? 0;
+      });
+      await logAction(req.userId!, null, "einwilligung_widerrufen", { art: "gesundheit", antwortenGeloescht: geloescht }, "ok");
+      return { ok: true, geloescht };
+    });
+
     priv.get("/api/kennenlernen", async (req) => {
       const q = req.query as Record<string, string>;
       const modus = modusOf(q.modus);
       const thema = q.thema || null;
-      const answers = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT question_id, answer, topic FROM profile_answers")).rows);
+      const { answers, gesperrt } = await asUser(pool, req.userId!, async (c) => ({
+        answers: (await c.query("SELECT question_id, answer, topic FROM profile_answers")).rows,
+        gesperrt: await gesperrteThemen(c),
+      }));
+      if (thema && gesperrt.includes(thema)) return { ki: false, card: null, einwilligung: EINWILLIGUNG_THEMEN[thema], progress: progress(answers, gesperrt) };
       const turn = await askAi(req.userId!, modus, thema, 0, null);
-      if (turn?.next) return { ki: true, card: kiCard(req.userId!, turn.next), progress: progress(answers) };
-      if (modus === "intro") return { ki: false, card: null, progress: progress(answers) };
-      return { ki: false, card: publicCard(nextCard(answers, { topic: thema ?? undefined })), progress: progress(answers) };
+      if (turn?.next && !gesperrt.includes(turn.next.topic)) return { ki: true, card: kiCard(req.userId!, turn.next), progress: progress(answers, gesperrt) };
+      if (modus === "intro") return { ki: false, card: null, progress: progress(answers, gesperrt) };
+      return { ki: false, card: publicCard(nextCard(answers, { topic: thema ?? undefined, gesperrt })), progress: progress(answers, gesperrt) };
     });
 
     priv.post("/api/kennenlernen/:id", async (req) => {
@@ -1643,6 +1685,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         card = { id, topic: q.topic, text: q.text, type: q.type, options: q.options.length ? q.options : undefined };
       }
       if (!card) throw new HttpError(404, "Diese Frage gibt es nicht.");
+      const gesperrt = await asUser(pool, req.userId!, gesperrteThemen);
+      if (gesperrt.includes(card.topic)) throw new HttpError(403, "Für Fragen zu diesem Thema brauche ich erst deine Einwilligung.");
       const isKi = id.startsWith("ki-");
       const answer = skip ? null : normalizeAnswer(card, typeof b.answer === "string" ? b.answer : "");
       if (!skip && answer === null) throw new HttpError(400, "Die Antwort passt nicht zur Frage.");
@@ -1704,12 +1748,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return { effect, answers };
       });
 
-      const progressNow = progress(result.answers);
+      const progressNow = progress(result.answers, gesperrt);
       if (turn) {
-        return { ki: true, effect: result.effect, reaction: turn.reaction || null, card: turn.next ? kiCard(req.userId!, turn.next) : null, progress: progressNow };
+        const kiNext = turn.next && !gesperrt.includes(turn.next.topic) ? kiCard(req.userId!, turn.next) : null;
+        return { ki: true, effect: result.effect, reaction: turn.reaction || null, card: kiNext, progress: progressNow };
       }
       // Ohne KI: im Intro endet das Gespräch, im Du-Tab geht es mit dem Fragebaum weiter
-      const next = modus === "intro" ? null : nextCard(result.answers, { lastId: id, topic: thema ?? undefined });
+      const next = modus === "intro" ? null : nextCard(result.answers, { lastId: id, topic: thema ?? undefined, gesperrt });
       return { ki: false, effect: result.effect, reaction: null, card: publicCard(next), progress: progressNow };
     });
 

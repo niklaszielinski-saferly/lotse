@@ -408,7 +408,7 @@ async function du(thema = "") {
   let kiAn = !!me.ki && me.ki === "claude";
   const renderTopics = () => {
     document.getElementById("topics").innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
-      ...progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open || kiAn ? "" : "disabled"}>${esc(p.topic)}<i style="--p:${kiAn ? Math.min(1, p.done / 8) : p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
+      ...progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open || kiAn || p.gesperrt ? "" : "disabled"}>${esc(p.topic)}${p.gesperrt ? `<span class="schloss" aria-label="braucht deine Einwilligung">🔒</span>` : ""}<i style="--p:${kiAn ? Math.min(1, p.done / 8) : p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
     document.querySelectorAll("#topics [data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
   };
   const onTurn = async (r, a) => {
@@ -421,10 +421,54 @@ async function du(thema = "") {
   if (!ran) {
     const state = await api(`/api/kennenlernen${thema ? `?thema=${encodeURIComponent(thema)}` : ""}`);
     progress = state.progress; renderTopics();
+    if (state.einwilligung === "gesundheit") { await einwilligungFrage(chat, thema); return; }
     if (!state.card) { await chat.say(thema ? `Zu „${thema}“ habe ich gerade keine Fragen mehr.` : "Ich habe gerade keine Fragen mehr. Schau später wieder vorbei."); return; }
     await treeLoop(chat, state, thema, onTurn);
   }
   if (document.body.contains(chat.root)) await chat.say("Das war's fürs Erste. Danke dir!");
+}
+
+/** Gesundheitsfragen nur nach ausdrücklicher Einwilligung (Art. 9 DSGVO). */
+async function einwilligungFrage(chat, thema) {
+  const st = await api("/api/einwilligungen");
+  await chat.say("Gesundheit ist besonders privat. Bevor ich dazu etwas frage, brauche ich dein ausdrückliches Okay.");
+  const box = document.createElement("div");
+  box.className = "einwilligung";
+  box.innerHTML = `<p>${esc(st.gesundheit.text)}</p>
+    <label class="row"><input type="checkbox" id="ewok"> Ja, ich willige ein.</label>
+    <div class="row small"><button class="primary" id="ewgo" disabled>Weiter</button><button id="ewnein">Lieber nicht</button></div>`;
+  chat.root.appendChild(box);
+  const ok = box.querySelector("#ewok"), go_ = box.querySelector("#ewgo");
+  ok.onchange = () => { go_.disabled = !ok.checked; };
+  box.querySelector("#ewnein").onclick = async () => { haptic(); box.remove(); await chat.say("Alles klar, dann lassen wir Gesundheit weg. Du kannst das jederzeit unter Mehr ändern."); };
+  go_.onclick = async () => {
+    go_.disabled = true;
+    try { await api("/api/einwilligungen/gesundheit", { method: "POST", body: { einwilligen: true } }); haptic("leicht"); du(thema); }
+    catch (err) { go_.disabled = false; await chat.say(err.message); }
+  };
+}
+
+/** Mehr: Einwilligung zu Gesundheitsdaten ansehen, erteilen, widerrufen. */
+async function wireEinwilligung() {
+  const el = document.getElementById("ewcard"); if (!el) return;
+  const st = (await api("/api/einwilligungen")).gesundheit;
+  const seit = st.seit ? new Date(st.seit).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }) : "";
+  el.innerHTML = `<h3>Gesundheitsdaten</h3>
+    <p class="muted">${st.aktiv ? `Du hast am ${esc(seit)} eingewilligt, dass Lotse Angaben zu deiner Gesundheit speichert.` : "Lotse fragt nichts zu deiner Gesundheit, solange du nicht einwilligst."}</p>
+    <details><summary>Wortlaut der Einwilligung</summary><p class="muted">${esc(st.text)}</p></details>
+    <div class="row small">${st.aktiv ? `<button class="danger" id="ewweg">Widerrufen und Antworten löschen</button>` : `<button id="ewja">Im Kennenlernen einwilligen</button>`}</div>
+    <div class="err" id="ewerr"></div>`;
+  el.querySelector("#ewja")?.addEventListener("click", () => {
+    haptic(); location.hash = "du";
+    for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === "du");
+    du("Gesundheit").catch(() => {});
+  });
+  el.querySelector("#ewweg")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    if (b.dataset.sicher !== "1") { b.dataset.sicher = "1"; b.textContent = "Sicher? Nochmal tippen"; return; }
+    try { await api("/api/einwilligungen/gesundheit", { method: "DELETE" }); haptic(); wireEinwilligung(); }
+    catch (err) { document.getElementById("ewerr").textContent = err.message; }
+  });
 }
 
 /** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Lotse sein darf. */
@@ -954,6 +998,7 @@ async function mehr() {
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
     <div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>
+    <div class="card" id="ewcard"><h3>Gesundheitsdaten</h3><p class="muted">Lade …</p></div>
     <div class="card meinedaten"><h3>Meine Daten</h3>
       <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen oder endgültig löschen.</p>
       <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
@@ -967,6 +1012,7 @@ async function mehr() {
   wireCommon();
   wireDaten();
   wireBegleiten();
+  wireEinwilligung().catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   document.getElementById("mailform").onsubmit = async (e) => {
     e.preventDefault();

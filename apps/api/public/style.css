@@ -791,3 +791,13 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .kpdf[open] summary { margin-bottom: 12px; }
 .kpdf label { display: grid; gap: 4px; margin-bottom: 10px; color: var(--quiet); }
 .kpdf textarea { width: 100%; resize: vertical; }
+
+/* Einwilligung Gesundheit */
+.topic .schloss { font-size: 11px; margin-left: 4px; opacity: .7; }
+.einwilligung { margin: 10px 0 4px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; display: grid; gap: 10px; }
+.einwilligung p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--quiet); }
+.einwilligung label { gap: 8px; font-weight: 600; }
+#ewcard details { margin: 8px 0; }
+#ewcard summary { cursor: pointer; font-size: 14px; }
+
+.einwilligung button:disabled { opacity: .4; cursor: default; }

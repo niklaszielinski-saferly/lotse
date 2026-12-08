@@ -10,7 +10,7 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 
-export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage"] as const;
+export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage"] as const;
 const SECRET = /secret|hash|token|embedding|storage_key|_enc$|^keys$|^p256dh$|^auth$/;
 
 /** Minimaler ZIP-Schreiber (Deflate), reicht für einen Export. */
@@ -54,6 +54,12 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
     for (const t of EXPORT_TABLES) out[t] = (await c.query(`SELECT * FROM ${t}`)).rows.map(clean);
     return out;
   });
+  // Begleiten: eigene Verbindungen in beide Richtungen, ohne Daten der anderen Person
+  const begleitung = (await pool.query(
+    `SELECT CASE WHEN owner_id = $1 THEN 'begleitet_mich' ELSE 'ich_begleite' END AS richtung, scope, status, created_at, ended_at
+       FROM care_links WHERE owner_id = $1 OR helper_id = $1 ORDER BY created_at`, [userId])).rows;
+  const kuemmern = (await pool.query(
+    "SELECT obligation_id, note, created_at, CASE WHEN owner_id = $1 THEN 'fuer_mich' ELSE 'von_mir' END AS richtung FROM care_claims WHERE owner_id = $1 OR helper_id = $1 ORDER BY created_at", [userId])).rows;
   const docs = await asUser(pool, userId, async (c) => (await c.query("SELECT id, title, mime_type, storage_key, received_at FROM documents WHERE storage_key IS NOT NULL ORDER BY received_at")).rows);
   const files: { name: string; data: Buffer }[] = [];
   const used = new Set<string>();
@@ -67,7 +73,7 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
       files.push({ name: `${name}.${EXT[d.mime_type] ?? "bin"}`, data });
     } catch { /* Datei fehlt oder ist beschädigt: Metadaten stehen trotzdem in daten.json */ }
   }
-  const daten = { exportiertAm: now.toISOString(), konto: user, ...tables };
+  const daten = { exportiertAm: now.toISOString(), konto: user, ...tables, begleitung, kuemmern };
   const liesmich = [
     "Dein Lotse-Export",
     "",
