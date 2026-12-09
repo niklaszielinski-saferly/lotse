@@ -1,0 +1,34 @@
+/* ---------- Sprache und Lesen ---------- */
+/* Großer Text: alles etwas größer, ohne dass Abstände kippen */
+html.gross #app, html.gross .voice, html.gross .reward { zoom: 1.2; }
+html.gross #tabs span { font-size: 13px; }
+/* Weniger Bewegung: nichts bewegt sich, der Farbschleier steht */
+html.ruhig *, html.ruhig *::before, html.ruhig *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+
+.zugangcard h3 { margin-bottom: 6px; }
+.zrow { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.zrow:first-of-type { border-top: 0; }
+.zrow > span { display: grid; gap: 2px; flex: 1; }
+.zrow input[type=checkbox] { width: 22px; height: 22px; flex: none; accent-color: var(--ink); }
+.zsprache select { max-width: 52%; min-height: 40px; font-size: 15px; }
+.zugangcard .srcchip { margin-top: 6px; }
+.zugangcard .srcchip .herz { width: 14px; height: 14px; }
+
+.sprachwahl .filter { font-weight: 500; }
+.erklaert .erktext { font-size: 18px; line-height: 1.6; }
+.erklaert .erktext p { margin: 0 0 12px; }
+.erklaert .erktext p:first-line { font-weight: 600; }
+.erklaert [dir=rtl] { text-align: right; font-size: 19px; }
+.erkaktion { gap: 8px; margin-top: 4px; }
+.erkaktion .srcchip svg, .vorlesbtn svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.qa { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 14px; }
+.qaitem { display: flex; flex-direction: column; gap: 8px; }
+.msg[dir=rtl] { text-align: right; }
+.nachfrage { gap: 8px; margin-bottom: 10px; }
+.nachfrage input { flex: 1; min-width: 0; }
+.nachfrage .mic.hoert, .mic.hoert { box-shadow: 0 0 0 6px color-mix(in srgb, var(--p-blue, #7189BA) 35%, transparent); }
+.vorlesbtn { display: inline-flex; vertical-align: middle; align-items: center; justify-content: center; width: 30px; height: 30px; min-height: 30px; margin: -4px -6px -6px 6px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--quiet); }
+.vorlesbtn svg { width: 17px; height: 17px; }
+.vorlesbtn.spricht, .srcchip.spricht { color: var(--ink); background: var(--tile-soft, var(--bg)); }
+.briefcam { flex: none; width: 52px; height: 52px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.briefcam svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; }

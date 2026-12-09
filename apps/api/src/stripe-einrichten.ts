@@ -9,6 +9,7 @@
  */
 import { StripeZahlung, BEZAHLPLAENE, produktId, preisKey, gruenderCoupon, type BezahlPlan } from "./stripe.js";
 import { plaene, PREISGRUPPEN } from "./plan.js";
+import { PARTNER_COUPON, PARTNER_MONATE, PARTNER_RABATT, PARTNER_SUFFIX, gruenderPartnerRabattCent } from "./partner.js";
 
 const key = process.env.STRIPE_SECRET_KEY?.trim();
 if (!key) { console.error("STRIPE_SECRET_KEY fehlt."); process.exit(1); }
@@ -46,7 +47,21 @@ for (const g of PREISGRUPPEN) {
       await s.call("POST", "/v1/coupons", { id: cid, name: "Gründerpreis", amount_off: rabatt, currency: "eur", duration: "repeating", duration_in_months: p.gruenderMonate ?? 12, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: g } });
       console.log(`Coupon ${cid} angelegt`);
     }
+    // Gründerpreis mit Creator-Code: Gründerrabatt plus 10 % vom Gründerpreis, ebenfalls 12 Monate
+    const pid = cid + PARTNER_SUFFIX;
+    try { await s.call("GET", `/v1/coupons/${pid}`); console.log(`Coupon ${pid} da`); }
+    catch {
+      await s.call("POST", "/v1/coupons", { id: pid, name: "Gründerpreis mit Creator-Code", amount_off: gruenderPartnerRabattCent(p.preis, p.gruenderpreis ?? p.preis), currency: "eur", duration: "repeating", duration_in_months: p.gruenderMonate ?? 12, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: g, partner: "1" } });
+      console.log(`Coupon ${pid} angelegt`);
+    }
   }
+}
+
+// Creator-Code ohne Gründerpreis: 10 % auf alle Tarife, 12 Monate
+try { await s.call("GET", `/v1/coupons/${PARTNER_COUPON}`); console.log(`Coupon ${PARTNER_COUPON} da`); }
+catch {
+  await s.call("POST", "/v1/coupons", { id: PARTNER_COUPON, name: "Creator-Code", percent_off: PARTNER_RABATT, duration: "repeating", duration_in_months: PARTNER_MONATE, applies_to: { products: BEZAHLPLAENE.map(produktId) }, metadata: { app: "unnoise", partner: "1" } });
+  console.log(`Coupon ${PARTNER_COUPON} angelegt`);
 }
 
 const portale = (await s.call("GET", "/v1/billing_portal/configurations", { active: true, limit: 100 })).data ?? [];
@@ -66,4 +81,4 @@ for (const g of PREISGRUPPEN) {
   });
   console.log(`Portal ${g} angelegt`);
 }
-console.log("Fertig. Jetzt noch den Webhook auf <PUBLIC_BASE_URL>/api/stripe/webhook einrichten (siehe README).");
+console.log("Fertig. Jetzt noch den Webhook auf <PUBLIC_BASE_URL>/api/stripe/webhook einrichten, mit invoice.paid für Creator-Provisionen (siehe README).");

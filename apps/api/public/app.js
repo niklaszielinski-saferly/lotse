@@ -277,8 +277,52 @@ function planKarte() {
       <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
-    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.</p><p class="err" id="abomsg"></p>
+    ${creatorZeile()}
+    ${abo && !abo.kuendigt ? `<button id="kuendigen" class="kuendigen">Verträge hier kündigen</button>
+      <div id="kuendigbox" class="kuendigbox" hidden><h4>Abo kündigen</h4>
+        <p class="small">Vertrag: Unnoise ${esc(p.name)}<br>Konto: ${esc(me.email)}<br>Art: ordentliche Kündigung zum Ende der bezahlten Zeit${abo.bis ? `, also zum ${fmtDate(abo.bis)}` : ""}.</p>
+        <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
+        <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
+    <p id="kuendigok" class="small" hidden></p>
+    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
+}
+
+/** Creator-Code im Tarif: zeigen, eintragen, entfernen (nur vor der ersten Buchung) */
+function creatorZeile() {
+  const c = me?.partner;
+  if (c) return `<p class="small creatorcode">Creator-Code <b>${esc(c.code)}</b> von ${esc(c.name)}: ${c.rabatt} % weniger in den ersten ${c.monate} Monaten.${c.fest ? "" : ` <button type="button" class="quiet small" id="ccweg">Entfernen</button>`}</p>`;
+  if (me?.plan?.abo) return "";
+  return `<form id="ccform" class="row small"><input name="code" placeholder="Creator-Code" autocomplete="off" maxlength="20"><button>Eintragen</button></form>`;
+}
+function wireCreator() {
+  const msg = () => document.getElementById("abomsg");
+  document.getElementById("ccform")?.addEventListener("submit", async (e) => {
+    e.preventDefault(); const code = e.target.code.value.trim(); if (!code) return;
+    try { me.partner = (await api("/api/partner/code", { method: "PUT", body: { code } })).partner; haptic(); mehr(); } catch (err) { msg().textContent = err.message; }
+  });
+  const weg = document.getElementById("ccweg");
+  if (weg) weg.onclick = async () => { try { await api("/api/partner/code", { method: "DELETE" }); me.partner = null; mehr(); } catch (err) { msg().textContent = err.message; } };
+}
+
+/** Für Creator: Zahlen ohne Namen, ohne Anmeldung, über den persönlichen Link */
+async function partnerEinblick(token) {
+  $tabs.hidden = true;
+  let d;
+  try { d = await (await fetch(`/api/partner/einblick/${token}`)).json(); } catch { d = null; }
+  if (!d || d.error) { $app.innerHTML = `<div class="auth"><div class="card">${esc(d?.error ?? "Dieser Link gilt nicht.")}</div></div>`; return; }
+  const eur = (c) => (c / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  const monat = (m) => new Date(`${m}-01T12:00:00`).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><div class="date">Unnoise · Creator</div><h1>Hallo ${esc(d.name)}.</h1></div></div>
+    <div class="card"><p class="muted">Dein Code <b>${esc(d.code)}</b> gibt ${d.regeln.rabatt} % in den ersten ${d.regeln.monate} Monaten. Du bekommst ${d.regeln.provision} % von dem, was diese Menschen in ihren ersten ${d.regeln.monate} Monaten netto zahlen. Ausgezahlt wird 30 Tage nach jeder Zahlung.</p>
+      <div class="list"><div class="item"><div class="grow">Über deinen Code angemeldet</div><b>${d.anmeldungen}</b></div>
+        ${d.betaPlaetze ? `<div class="item"><div class="grow">Davon in der Beta<div class="muted small">${d.betaPlaetze} Plätze</div></div><b>${d.beta}</b></div>` : ""}
+        <div class="item"><div class="grow">Zahlen schon</div><b>${d.zahlend}</b></div>
+        <div class="item"><div class="grow">Provision, wartet noch 30 Tage</div><b>${eur(d.provision.wartetCent)}</b></div>
+        <div class="item"><div class="grow">Provision, fällig</div><b>${eur(d.provision.faelligCent)}</b></div>
+        <div class="item"><div class="grow">Schon ausgezahlt</div><b>${eur(d.provision.ausgezahltCent)}</b></div></div></div>
+    ${d.monate.length ? `<div class="card"><h3>Nach Monat</h3><div class="list">${d.monate.map((m) => `<div class="item"><div class="grow">${esc(monat(m.monat))}<div class="muted small">${m.zahlungen} ${m.zahlungen === 1 ? "Zahlung" : "Zahlungen"}</div></div><b>${eur(m.provisionCent)}</b></div>`).join("")}</div></div>` : ""}
+    <p class="muted small">Du siehst nur Summen, keine Namen. So bleibt es für alle fair.</p></div>`;
 }
 
 // ---------- Anmeldung ----------
@@ -289,8 +333,16 @@ function showAuth(mode, msg = "") {
   const vlink = location.hash.match(/^#v\/([A-Za-z0-9]{8,40})$/)?.[1] ?? null;
   // Beta-Einladung per Link: #beta/BETA-XXXX-XXXX füllt den Code vor
   const blink = location.hash.match(/^#beta\/(BETA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})$/)?.[1] ?? null;
-  mode = mode ?? (vlink || blink ? "register" : "login");
+  const ccode = gemerkterCode();
+  mode = mode ?? (vlink || blink || ccode ? "register" : "login");
   const reg = mode === "register";
+  if (reg && ccode && !vlink && authCreator?.code !== ccode) {
+    authCreator = { code: ccode, p: null };
+    fetch(`/api/partner/code/${encodeURIComponent(ccode)}`).then((r) => r.ok ? r.json() : null).then((p) => { authCreator.p = p; if (p && document.getElementById("f")) showAuth("register", document.getElementById("err")?.textContent ?? ""); }).catch(() => {});
+  }
+  const cp = reg && !vlink && authCreator?.code === ccode ? authCreator.p : null;
+  // Code mit freien Beta-Plätzen ersetzt den Einladungscode
+  const cbeta = !!cp?.beta && !blink;
   if (vlink && authVorhaben?.code !== vlink) {
     authVorhaben = { code: vlink, p: null };
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
@@ -303,26 +355,47 @@ function showAuth(mode, msg = "") {
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>` : ""}
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}"><label class="row small zustimmung" ${blink || cbeta ? "" : "hidden"}><input type="checkbox" name="zustimmung"> <span>Ich habe die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und die <a href="https://unnoise.app/datenschutz" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen und stimme zu.</span></label>`
+        : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>
+        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off"><label class="row small zustimmung" ${blink || cbeta ? "" : "hidden"}><input type="checkbox" name="zustimmung"> <span>Ich habe die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und die <a href="https://unnoise.app/datenschutz" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen und stimme zu.</span></label>` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : "Ich habe eine Einladung"}</button>
     </form></div>`;
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth(reg ? "login" : "register");
+  // Beta-Code: Zustimmung zu Bedingungen und Datenschutz einblenden und verlangen
+  const code = f.querySelector("input[name=inviteCode]"), zu = f.querySelector(".zustimmung");
+  if (code && zu) code.oninput = () => { const beta = /^beta/i.test(code.value.trim()); zu.hidden = !beta; zu.querySelector("input").required = beta; };
+  if (code && zu && !zu.hidden) zu.querySelector("input").required = true;
   f.onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(f));
     if (!body.totp) delete body.totp;
+    if (!body.partnerCode?.trim()) delete body.partnerCode;
+    body.zustimmung = body.zustimmung === "on";
     try {
       const res = await api(reg ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
       if (res?.vorhaben) history.replaceState(null, "", `#vorhaben/${res.vorhaben}`);
+      if (reg) vergissCode();
       start();
     } catch (err) {
       if (err.data?.needTotp) { f.totp.hidden = false; f.totp.focus(); }
       document.getElementById("err").textContent = err.message;
     }
   };
+}
+
+let authCreator = null;
+function gemerkterCode() { try { return localStorage.getItem("creatorCode"); } catch { return null; } }
+function vergissCode() { try { localStorage.removeItem("creatorCode"); } catch {} }
+/** Schon angemeldet und über einen Creator-Link gekommen: Code eintragen, solange noch nichts gebucht ist */
+async function creatorCodeUebernehmen() {
+  const c = gemerkterCode();
+  if (!c) return;
+  vergissCode();
+  if (me.partner?.fest || me.partner?.code === c) return;
+  try { const r = await api("/api/partner/code", { method: "PUT", body: { code: c } }); me.partner = r.partner; } catch {}
 }
 
 const vhAuthText = (p) => `<span class="label">${esc(p.typName)}</span><b>${esc(p.von)} lädt dich zu „${esc(p.titel)}“ ein.</b><span class="muted small">Leg dir kostenlos ein Konto an. Ihr teilt nur den Plan, alles andere bleibt privat.</span>`;
@@ -606,7 +679,7 @@ async function treeLoop(chat, state, thema, onTurn) {
 let me = null;
 /** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
 const an = (f) => !!me?.features?.includes(f);
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -633,8 +706,17 @@ matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((locatio
 $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); suche(); } });
 
 async function start() {
+  // Creator-Einblick ohne Anmeldung
+  const pe = location.hash.match(/^#partner\/([A-Za-z0-9_-]{16,40})$/);
+  if (pe) return partnerEinblick(pe[1]);
+  // Creator-Link #code/LENA: merken, bis jemand ein Konto hat oder bucht
+  const cl = location.hash.match(/^#code\/([A-Za-z0-9]{3,20})$/);
+  if (cl) { try { localStorage.setItem("creatorCode", cl[1].toUpperCase()); } catch {} history.replaceState(null, "", location.pathname + location.search); }
   try { me = await api("/api/me"); } catch { return; }
+  await creatorCodeUebernehmen();
   sound.on = me.preferences?.toene !== false;
+  zugang();
+  ladeSprachen();
   if (!me.preferences?.onboarded) return onboarding();
   $tabs.hidden = false;
   // Schnellaktionen vom App-Symbol
@@ -760,14 +842,16 @@ function wireCommon() {
 
 // ---------- Gespräch ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", "Erklär mir einen Brief", "Was habe ich vergessen?"];
+const BRIEF_ERKLAEREN = "Erklär mir einen Brief";
+const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Was habe ich vergessen?"];
 
 function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
     ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
     : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
   const abl = m.role === "assistant" && m.id ? ablageZeile(m) : "";
-  return `<div class="msg ${m.role}">${esc(m.content)}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
+  const lesen = m.role === "assistant" && "speechSynthesis" in window ? `<button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button>` : "";
+  return `<div class="msg ${m.role}"><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
 }
 
 /** Leise Zeile unter Pearls Antwort: wo das Gespräch liegt, und dass man es ändern kann. */
@@ -813,7 +897,7 @@ async function gespraech() {
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
     <div class="composer2">
       <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
-      <form class="row nowrap" id="send"><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
+      <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
     </div>`;
   const chat = document.getElementById("chat");
@@ -841,7 +925,10 @@ async function gespraech() {
     haptic();
     down();
     let r;
-    try { r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r); }
+    try {
+      r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r);
+      if (me?.preferences?.vorlesen && !speak) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
+    }
     catch (e) { document.getElementById("wait").textContent = e.message; }
     wireCommon();
     down();
@@ -849,7 +936,8 @@ async function gespraech() {
   };
   form.onsubmit = (e) => { e.preventDefault(); const t = form.m.value.trim(); if (t) { form.m.value = ""; send(t); } };
   form.m.addEventListener("keydown", (e) => { if (e.key === "Enter" && SpeechRec) { e.preventDefault(); form.requestSubmit(); } });
-  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => send(b.dataset.sugg));
+  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => (b.dataset.sugg === BRIEF_ERKLAEREN ? fotografierenUndFragen() : send(b.dataset.sugg)));
+  document.getElementById("briefcam").onclick = () => fotografierenUndFragen();
   const mic = document.getElementById("mic");
   if (mic) mic.onclick = () => (form.m.value.trim() ? form.requestSubmit() : sprachmodus(send));
   if (pendingQuestion) { const q = pendingQuestion; pendingQuestion = null; send(q); }
@@ -879,7 +967,7 @@ function sprachmodus(send) {
   const listen = () => {
     again.hidden = true; reply.textContent = ""; said.textContent = "Ich höre zu …"; el.classList.add("listening");
     rec = new SpeechRec();
-    rec.lang = "de-DE"; rec.interimResults = true; rec.continuous = false;
+    rec.lang = langVon(meineSprache()); rec.interimResults = true; rec.continuous = false;
     let text = "";
     rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); said.textContent = `„${text}“`; };
     rec.onerror = (e) => { el.classList.remove("listening"); said.textContent = e.error === "not-allowed" ? "Ich darf das Mikrofon nicht nutzen. Du kannst es in den Einstellungen erlauben." : "Ich habe dich nicht verstanden."; again.hidden = false; };
@@ -888,14 +976,13 @@ function sprachmodus(send) {
       if (closed) return;
       if (!text.trim()) { said.textContent = "Ich habe nichts gehört."; again.hidden = false; return; }
       el.classList.add("thinking");
-      const r = await send(text.trim());
+      const r = await send(text.trim(), { speak: true });
       el.classList.remove("thinking");
       if (closed) return;
       reply.textContent = r?.content ?? "";
       again.hidden = false;
       if (r?.content && "speechSynthesis" in window) {
-        const u = new SpeechSynthesisUtterance(r.content); u.lang = "de-DE"; u.rate = 1;
-        speechSynthesis.cancel(); speechSynthesis.speak(u);
+        vorlesen(r.content, langVon(meineSprache()));
       }
     };
     try { rec.start(); } catch { said.textContent = "Das Mikrofon ist gerade nicht verfügbar."; again.hidden = false; }
@@ -1010,6 +1097,7 @@ async function eingang(arg) {
       <p class="post-sum">${d.summary && !d.readError ? circleAmounts(esc(d.summary)) : esc(d.readError ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
       ${(d.zustand === "abgelegt" || d.zustand === "erledigt") && d.area ? `<div class="filed">${FILED_ARROW}<span>abgelegt unter <b style="color:${fg}">${esc(d.area)}</b></span></div>` : ""}
       <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
+        ${ki && d.category !== "newsletter" ? `<button class="srcchip erklaerchip" data-erklaer="${esc(d.id)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.6 5.3 3.6 8.5s-1 6.1-3.6 8.5c-2.6-2.4-3.6-5.3-3.6-8.5s1-6.1 3.6-8.5z"/></svg>Erklären</button>` : ""}
         ${ki && d.category !== "newsletter" && d.zustand !== "nicht_lesbar" && d.zustand !== "ungelesen" ? `<button class="srcchip" data-entwurf="${esc(d.id)}">Antwort entwerfen</button>` : ""}
         ${ki && d.category !== "newsletter" && (d.zustand === "nicht_lesbar" || d.summary) ? `<button class="srcchip" data-relese="${esc(d.id)}">${d.zustand === "nicht_lesbar" ? "Nochmal versuchen" : "Neu lesen"}</button>` : ""}
         ${d.category === "newsletter"
@@ -1043,6 +1131,7 @@ async function eingang(arg) {
     catch (err) { alert(err.message); el.disabled = false; }
   });
   $app.querySelectorAll("[data-entwurf]").forEach((el) => el.onclick = () => { haptic(); entwurf(docs.find((d) => d.id === el.dataset.entwurf)); });
+  $app.querySelectorAll("[data-erklaer]").forEach((el) => el.onclick = () => { haptic(); clearTimeout(eingang.poll); const x = docs.find((d) => d.id === el.dataset.erklaer); erklaeren({ id: x.id, title: x.title, from: x.from }); });
   $app.querySelectorAll("[data-relese]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
     try { await api(`/api/documents/${el.dataset.relese}/lesen`, { method: "POST" }); haptic(); eingang(); }
@@ -1100,17 +1189,209 @@ async function entwurf(d) {
   ask();
 }
 
+// ---------- Pearl in deiner Sprache: Briefe erklären, nachfragen, vorlesen ----------
+let sprachen = [];
+const ladeSprachen = async () => (sprachen.length ? sprachen : (sprachen = await api("/api/sprachen").catch(() => [])));
+/** Die Sprache, in der Pearl mit dir spricht. Für Briefe heißt Deutsch: einfach erklärt. */
+const meineSprache = () => me?.preferences?.sprache ?? "de";
+const langVon = (id) => sprachen.find((s) => s.id === id)?.lang ?? "de-DE";
+const LAUTSPRECHER = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>`;
+const MIKRO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>`;
+
+/** Großer Text und weniger Bewegung gelten sofort und überall. */
+function zugang() {
+  const p = me?.preferences ?? {};
+  document.documentElement.classList.toggle("gross", p.grossText === true);
+  document.documentElement.classList.toggle("ruhig", p.ruhig === true);
+}
+
+/** Liest einen Text vor, in der passenden Stimme. Nochmal tippen hält an. */
+function vorlesen(text, lang = langVon(meineSprache()), btn = null) {
+  if (!("speechSynthesis" in window) || !text) return false;
+  if (btn?.classList.contains("spricht")) { speechSynthesis.cancel(); return true; }
+  speechSynthesis.cancel();
+  document.querySelectorAll(".spricht").forEach((b) => b.classList.remove("spricht"));
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  const kurz = lang.split("-")[0];
+  const stimme = speechSynthesis.getVoices().find((v) => v.lang === lang) ?? speechSynthesis.getVoices().find((v) => v.lang.split(/[-_]/)[0] === kurz);
+  if (stimme) u.voice = stimme;
+  u.rate = me?.preferences?.sprache === "einfach" ? 0.9 : 1;
+  if (btn) { btn.classList.add("spricht"); u.onend = u.onerror = () => btn.classList.remove("spricht"); }
+  speechSynthesis.speak(u);
+  return true;
+}
+/** Gibt es auf diesem Gerät eine Stimme für die Sprache? (Manche Geräte laden Stimmen erst später.) */
+const hatStimme = (lang) => !("speechSynthesis" in window) ? false : !speechSynthesis.getVoices().length || speechSynthesis.getVoices().some((v) => v.lang.split(/[-_]/)[0] === lang.split("-")[0]);
+
+/** Hört einmal zu, in der gewählten Sprache. */
+function zuhoeren(lang, { onText, onEnde, onFehler }) {
+  if (!SpeechRec) return null;
+  const rec = new SpeechRec();
+  rec.lang = lang; rec.interimResults = true; rec.continuous = false;
+  let text = "";
+  rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); onText?.(text); };
+  rec.onerror = (e) => onFehler?.(e.error === "not-allowed" ? "Ich darf das Mikrofon nicht nutzen. Du kannst es in den Einstellungen erlauben." : "Ich habe dich nicht verstanden.");
+  rec.onend = () => onEnde?.(text.trim());
+  try { rec.start(); } catch { onFehler?.("Das Mikrofon ist gerade nicht verfügbar."); return null; }
+  return rec;
+}
+
+const absaetze = (t) => t.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+
+/**
+ * Brief erklären: einfache Sprache oder eine andere Sprache, mit Vorlesen und Rückfragen per Text oder Stimme.
+ * d = { id, title?, from? }. zurueck = wohin „Zurück“ führt.
+ */
+async function erklaeren(d, { zurueck = "eingang", sprache } = {}) {
+  await ladeSprachen();
+  let s = sprache ?? (meineSprache() === "de" ? "einfach" : meineSprache());
+  const wahl = sprachen.filter((x) => x.id !== "de");
+  const von = (d.from ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "");
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Erklärt</span></div>
+    <h1>Was will dieser Brief?</h1>
+    <p class="lead small-lead">${esc([von, d.title && d.title !== von ? d.title : ""].filter(Boolean).join(" · ") || "Ich erkläre ihn dir in Ruhe, in deiner Sprache.")}</p>
+    <div class="filters sprachwahl" role="radiogroup" aria-label="Sprache">${wahl.map((x) => `<button role="radio" aria-checked="${x.id === s}" class="filter ${x.id === s ? "on" : ""}" data-sp="${esc(x.id)}" lang="${esc(x.lang)}">${esc(x.name)}</button>`).join("")}</div>
+    <section class="card erklaert" id="erk" aria-live="polite"></section>
+    <div id="qa" class="qa"></div>
+    <form class="row nowrap nachfrage" id="nf"><label class="sr" for="nfq">Nachfragen</label><input id="nfq" name="q" maxlength="500" autocomplete="off">
+      ${SpeechRec ? `<button type="button" class="mic" id="nfmic" aria-label="Frage sprechen">${MIKRO}</button>` : ""}<button class="primary" id="nfgo">Fragen</button></form>
+    <p class="muted small center">Eine Hilfe zum Verstehen. Verbindlich ist immer der Brief auf Deutsch.</p>`;
+  document.getElementById("back").onclick = () => { speechSynthesis?.cancel(); go(zurueck); };
+  const erk = document.getElementById("erk"), qa = document.getElementById("qa"), form = document.getElementById("nf");
+  const attrs = () => { const x = sprachen.find((y) => y.id === s); return `lang="${esc(x?.lang ?? "de")}" dir="${x?.rtl ? "rtl" : "ltr"}"`; };
+  const PLATZHALTER = { einfach: "Frag nach, z. B. Was passiert, wenn ich nicht zahle?", tr: "Bir soru sor …", ar: "اطرح سؤالاً …", uk: "Запитай …", ru: "Задай вопрос …", pl: "Zapytaj …", en: "Ask a question …", ro: "Pune o întrebare …", fa: "سؤال بپرس …" };
+  const qaItem = (f) => `<div class="qaitem"><div class="msg user" ${attrs()}>${esc(f.frage)}</div><div class="msg assistant" ${attrs()}><span class="mtext">${esc(f.antwort)}</span><button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button></div></div>`;
+  const zeigen = (text) => {
+    const lang = langVon(s);
+    erk.innerHTML = `<div class="erktext" ${attrs()}>${absaetze(text)}</div>
+      <div class="row small erkaktion">${"speechSynthesis" in window ? `<button class="srcchip primarychip" id="lesen">${LAUTSPRECHER}Vorlesen</button>` : ""}
+        <button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Original ansehen</button></div>
+      ${"speechSynthesis" in window && !hatStimme(lang) ? `<p class="muted small">Für diese Sprache hat dein Gerät vielleicht keine Stimme. Du kannst sie in den Einstellungen des Geräts unter Bedienungshilfen laden.</p>` : ""}`;
+    const l = document.getElementById("lesen");
+    if (l) l.onclick = () => { haptic(); vorlesen(text, lang, l); };
+    wireCommon();
+    if (me?.preferences?.vorlesen) vorlesen(text, lang, l);
+  };
+  const laden = async () => {
+    speechSynthesis?.cancel();
+    form.q.placeholder = PLATZHALTER[s] ?? "…";
+    form.q.setAttribute("dir", sprachen.find((y) => y.id === s)?.rtl ? "rtl" : "auto");
+    erk.innerHTML = `<p class="muted">Ich lese den Brief und erkläre ihn dir …</p><div class="msg assistant typing"><span class="dots"><i></i><i></i><i></i></span></div>`;
+    qa.innerHTML = "";
+    try {
+      const g = await api(`/api/documents/${d.id}/erklaeren?sprache=${encodeURIComponent(s)}`);
+      qa.innerHTML = g.fragen.map(qaItem).join("");
+      const text = g.text ?? (await api(`/api/documents/${d.id}/erklaeren`, { method: "POST", body: { sprache: s } })).text;
+      chime("fertig");
+      zeigen(text);
+    } catch (err) {
+      erk.innerHTML = `<p>${esc(err.message)}</p><button class="srcchip" data-doc="${esc(d.id)}">Original ansehen</button>`;
+      wireCommon();
+    }
+  };
+  $app.querySelectorAll("[data-sp]").forEach((b) => b.onclick = () => {
+    if (b.dataset.sp === s) return;
+    haptic(); s = b.dataset.sp;
+    $app.querySelectorAll("[data-sp]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
+    // Beim nächsten Mal gleich in dieser Sprache
+    if (s !== "einfach" || meineSprache() !== "de") { me.preferences = { ...me.preferences, sprache: s }; api("/api/vorlieben", { method: "PATCH", body: { sprache: s } }).catch(() => {}); }
+    laden();
+  });
+  const fragen = async (frage) => {
+    const btn = document.getElementById("nfgo");
+    btn.disabled = true;
+    qa.insertAdjacentHTML("beforeend", `<div class="qaitem"><div class="msg user" ${attrs()}>${esc(frage)}</div><div class="msg assistant typing" id="qawait"><span class="dots"><i></i><i></i><i></i></span></div></div>`);
+    try {
+      const r = await api(`/api/documents/${d.id}/erklaeren`, { method: "POST", body: { sprache: s, frage } });
+      document.getElementById("qawait").closest(".qaitem").outerHTML = qaItem({ frage, antwort: r.text });
+      if (me?.preferences?.vorlesen) vorlesen(r.text, langVon(s), qa.lastElementChild.querySelector("[data-vorlesen]"));
+    } catch (err) { document.getElementById("qawait").textContent = err.message; document.getElementById("qawait").removeAttribute("id"); }
+    btn.disabled = false;
+    form.scrollIntoView({ block: "end", behavior: "smooth" });
+  };
+  form.onsubmit = (e) => { e.preventDefault(); const q = form.q.value.trim(); if (q) { form.q.value = ""; haptic(); fragen(q); } };
+  const mic = document.getElementById("nfmic");
+  if (mic) mic.onclick = () => {
+    haptic("stark"); speechSynthesis?.cancel();
+    mic.classList.add("hoert"); form.q.placeholder = "Ich höre zu …";
+    zuhoeren(langVon(s), {
+      onText: (t) => { form.q.value = t; },
+      onEnde: (t) => { mic.classList.remove("hoert"); form.q.placeholder = PLATZHALTER[s] ?? "…"; if (t) { form.q.value = ""; fragen(t); } },
+      onFehler: (m) => { mic.classList.remove("hoert"); form.q.placeholder = m; },
+    });
+  };
+  await laden();
+}
+
+/** Brief abfotografieren und gleich erklärt bekommen. */
+let pendingErklaeren = null;
+function fotografierenUndFragen(zurueck = "gespraech") { pendingErklaeren = zurueck; haptic(); $file.click(); }
+$file.addEventListener("cancel", () => { pendingErklaeren = null; });
+
+// Vorlesen-Knopf an Pearls Antworten, überall
+$app.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-vorlesen]");
+  if (!b) return;
+  const m = b.closest(".msg");
+  vorlesen(m?.querySelector(".mtext")?.textContent ?? "", m?.lang || langVon(meineSprache()), b);
+});
+
+/** Große Fotos vor dem Hochladen verkleinern: längste Seite 2400 px, JPEG 85 %. Das reicht für die Texterkennung und spart Platz. */
+async function verkleinern(f) {
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 1_500_000 || typeof createImageBitmap !== "function") return f;
+  try {
+    const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+    const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch { return f; }
+}
+
 $file.onchange = async () => {
-  const f = $file.files?.[0];
-  if (!f) return;
+  const f0 = $file.files?.[0];
+  const erkl = pendingErklaeren; pendingErklaeren = null;
+  if (!f0) return;
+  const f = await verkleinern(f0);
   const form = new FormData();
   form.append("file", f, f.name);
-  try { await api("/api/documents", { method: "POST", form }); go("eingang"); }
+  try { const r = await api("/api/documents", { method: "POST", form }); if (erkl) erklaeren({ id: r.id }, { zurueck: erkl }); else go("eingang"); }
   catch (e) { alert(e.message); }
   $file.value = "";
 };
 
 // ---------- Mehr ----------
+/** Sprache und Lesen: ganz oben in den Einstellungen, weil es für manche alles entscheidet. */
+function zugangKarte() {
+  const p = me?.preferences ?? {};
+  const box = (id, an, titel, text) => `<label class="zrow"><input type="checkbox" id="${id}" ${an ? "checked" : ""}><span><b>${titel}</b><span class="muted small">${text}</span></span></label>`;
+  return `<div class="card zugangcard" id="zugang"><h3>Sprache und Lesen</h3>
+    <label class="zrow zsprache"><span><b>Pearl spricht mit dir auf</b><span class="muted small">Gespräch, Vorlesen und Briefe erklären</span></span>
+      <select id="zsprache" aria-label="Sprache">${sprachen.map((x) => `<option value="${esc(x.id)}" lang="${esc(x.lang)}" ${x.id === (p.sprache ?? "de") ? "selected" : ""}>${esc(x.name)}${x.id !== "de" && x.id !== "einfach" ? ` (${esc(x.deutsch)})` : ""}</option>`).join("")}</select></label>
+    ${box("zgross", p.grossText, "Großer Text", "Alles etwas größer und leichter zu lesen.")}
+    ${"speechSynthesis" in window ? box("zvorlesen", p.vorlesen, "Antworten vorlesen", "Pearl liest ihre Antworten und Erklärungen von selbst vor.") : ""}
+    ${box("zruhig", p.ruhig, "Weniger Bewegung", "Keine Animationen, der Hintergrund steht still.")}
+    <p class="muted small">Im Eingang erklärt dir Pearl jeden Brief mit „Erklären“, auf Wunsch in deiner Sprache. Verbindlich ist immer das deutsche Original.</p>
+    ${an("begleiten") ? `<button class="srcchip" id="zbegleiten">${HERZ}Jemand soll dir helfen? Begleiten einrichten</button>` : ""}</div>`;
+}
+function wireZugang() {
+  const setze = async (patch) => {
+    me.preferences = { ...me.preferences, ...patch };
+    zugang(); haptic();
+    try { await api("/api/vorlieben", { method: "PATCH", body: patch }); } catch (err) { alert(err.message); }
+  };
+  const sel = document.getElementById("zsprache");
+  if (sel) sel.onchange = () => setze({ sprache: sel.value });
+  document.getElementById("zgross")?.addEventListener("change", (e) => setze({ grossText: e.target.checked }));
+  document.getElementById("zvorlesen")?.addEventListener("change", (e) => { setze({ vorlesen: e.target.checked }); if (e.target.checked && ["de", "einfach"].includes(sel?.value ?? "de")) vorlesen("Ab jetzt lese ich dir vor.", "de-DE"); });
+  document.getElementById("zruhig")?.addEventListener("change", (e) => setze({ ruhig: e.target.checked }));
+  document.getElementById("zbegleiten")?.addEventListener("click", () => document.getElementById("begleitcard")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
 /** Was gebaut ist, aber erst später sichtbar wird: ruhig gelistet, ohne Werbung. */
 function baldKarte() {
   const liste = me?.bald ?? [];
@@ -1124,6 +1405,7 @@ async function mehr() {
   me = await api("/api/me");
   const accounts = await api("/api/mail-accounts");
   const backup = me.isAdmin ? await api("/api/backup") : null;
+  const platzStand = me.isAdmin ? await api("/api/admin/platz").catch(() => null) : null;
   const cal = await api("/api/calendar");
   const push = await api("/api/push");
   const nutzung = await api("/api/ki-nutzung").catch(() => null);
@@ -1132,9 +1414,12 @@ async function mehr() {
     navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()),
     new Promise((ok) => setTimeout(() => ok(null), 3000)),
   ]).catch(() => null) : null;
+  await ladeSprachen();
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Einstellungen")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
+    ${zugangKarte()}
+    ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     <div class="card"><h3>Postfach</h3>
       ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Pearl liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
       <details ${accounts.length ? "" : "open"}><summary class="muted">${accounts.length ? "Weiteres Postfach verbinden" : "So geht's"}</summary>
@@ -1145,6 +1430,8 @@ async function mehr() {
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>Creator</h3><p class="muted">Creator-Codes anlegen, Provisionen sehen und als ausgezahlt markieren.</p><button id="partneradmin">Öffnen</button></div>` : ""}
+    ${platzStand ? `<div class="card${platzStand.warnung ? " warn" : ""}"><h3>Speicher</h3><p class="muted">${platzStand.prozent} % belegt, noch ${platzStand.freiGb} von ${platzStand.gesamtGb} GB frei.${platzStand.warnung ? " Zeit, die Platte zu vergrößern oder Briefe auszulagern." : " Ab 70 % bekommst du eine Mitteilung."}</p></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>KI in Frankfurt</h3><p class="muted" id="kistate">${nutzung?.ki === "platzhalter" ? "Noch kein AWS-Zugang für Bedrock eingetragen. Pearl läuft ohne KI." : "Claude über Amazon Bedrock, EU-Region. Prüf kurz, ob die KI antwortet."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><h3>Mitteilungen</h3>
@@ -1164,7 +1451,6 @@ async function mehr() {
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
-    ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     <div class="card" id="ewcard"><h3>Gesundheitsdaten</h3><p class="muted">Lade …</p></div>
     ${planKarte()}
     ${baldKarte()}
@@ -1180,12 +1466,27 @@ async function mehr() {
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
   wireDaten();
+  wireZugang();
   if (an("begleiten")) wireBegleiten();
+  wireCreator();
   $app.querySelectorAll("[data-buchen]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen } }); haptic(); location.href = r.url; }
     catch (err) { b.disabled = false; document.getElementById("abomsg").textContent = err.message; }
   });
+  const kBtn = document.getElementById("kuendigen");
+  if (kBtn) kBtn.onclick = () => { document.getElementById("kuendigbox").hidden = false; kBtn.hidden = true; };
+  const kGo = document.getElementById("kuendigengo");
+  if (kGo) kGo.onclick = async () => {
+    kGo.disabled = true;
+    try {
+      const r = await api("/api/abo/kuendigen", { method: "POST" }); haptic();
+      const ok = document.getElementById("kuendigok");
+      ok.textContent = `Deine Kündigung ist am ${new Date(r.eingang).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })} eingegangen. Dein Tarif läuft ${r.bis ? `bis ${fmtDate(r.bis)}` : "bis zum Ende der bezahlten Zeit"}, danach Free. ${r.mail ? `Die Bestätigung geht auch per Mail an ${r.email}.` : "Bitte speichere diese Bestätigung, zum Beispiel als Bildschirmfoto."}`;
+      ok.hidden = false; document.getElementById("kuendigbox").hidden = true;
+      me = await api("/api/me");
+    } catch (err) { kGo.disabled = false; document.getElementById("abomsg").textContent = err.message; }
+  };
   const portalBtn = document.getElementById("aboportal");
   if (portalBtn) portalBtn.onclick = async () => {
     portalBtn.disabled = true;
@@ -1234,6 +1535,7 @@ async function mehr() {
   if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const ba = document.getElementById("betaadmin"); if (ba) ba.onclick = () => go("beta");
+  const pa = document.getElementById("partneradmin"); if (pa) pa.onclick = () => go("creator");
   const kc = document.getElementById("kicheck");
   if (kc) kc.onclick = async () => {
     kc.disabled = true; kc.textContent = "Ich klopfe an …";
@@ -2071,7 +2373,7 @@ function tresorForm(t, arten, art = "personalausweis") {
       const saved = await api(t ? `/api/tresor/${t.id}` : "/api/tresor", { method: t ? "PATCH" : "POST", body });
       const file = form.querySelector('[name="datei"]').files[0];
       if (file) {
-        const fd = new FormData(); fd.append("file", file);
+        const fd = new FormData(); const klein = await verkleinern(file); fd.append("file", klein, klein.name);
         const res = await fetch(`/api/tresor/${saved.id}/datei`, { method: "POST", headers: { "x-lotse": "1" }, body: fd });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Die Datei hat nicht geklappt.");
       }
@@ -2083,11 +2385,12 @@ function tresorForm(t, arten, art = "personalausweis") {
 function radarTeaser(rd) {
   const n = rd.offen;
   return `<button class="card radarteaser ${n ? "hot" : ""}" data-go="radar">${RADAR_MINI}
-    <span class="grow"><span class="label">Geld-Radar</span><b>${n ? (rd.potenzialCents ? `${esc(eur(rd.potenzialCents))} für dich gefunden` : `${n} ${n === 1 ? "Fund" : "Funde"} für dich`) : rd.gespartCents ? `${esc(eur(rd.gespartCents))} schon geholt` : "Ich suche Geld für dich"}</b>
+    <span class="grow"><span class="label">Geld-Radar</span><b>${n ? (rd.potenzialCents ? `${esc(eur(rd.potenzialCents))} für dich gefunden` : `${n} ${n === 1 ? "Fund" : "Funde"} für dich`) : rd.gespartCents ? `${esc(eur(rd.gespartCents))} zurückgeholt` : "Ich suche Geld für dich"}</b>
       <span class="muted small">${n ? `${n} ${n === 1 ? "Sache" : "Sachen"} zum Anschauen` : "Lies einen Kontoauszug ein, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen und Gebühren."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 async function geldRadar() {
-  const r = await api("/api/radar");
+  const [r, ck] = await Promise.all([api("/api/radar"), api("/api/radar/check").catch(() => ({ fragen: [] }))]);
+  const checkOffen = ck.fragen.filter((q) => q.antwort === null);
   const offen = r.funde.filter((f) => f.status === "offen");
   const done = r.funde.filter((f) => f.status === "erledigt");
   const geld = offen.filter((f) => f.art !== "anspruch"), anspr = offen.filter((f) => f.art === "anspruch");
@@ -2101,7 +2404,7 @@ async function geldRadar() {
       <h3>${esc(f.titel)}</h3>
       <p>${esc(f.text)}</p>${f.weil ? `<p class="muted small fweil">Warum ich drauf komme: ${esc(f.weil)}</p>` : ""}
       ${f.status === "offen" && tage !== null ? `<div class="vline ${tage <= 14 ? "soon" : ""}"><span>Geht noch bis <b>${esc(datum(f.frist))}</b>${tage <= 14 ? ` · noch ${tage} ${tage === 1 ? "Tag" : "Tage"}` : ""}</span></div>` : ""}
-      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">Offiziell prüfen</a>` : ""}
+      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">${f.brief ? "Mehr dazu" : "Offiziell prüfen"}</a>` : ""}
         <button class="srcchip" data-geholt="${esc(f.id)}">Erledigt</button><button class="srcchip" data-passt="${esc(f.id)}">Passt so</button></div>` : ""}
     </article>`;
   };
@@ -2110,10 +2413,15 @@ async function geldRadar() {
       <div class="radar big ${offen.length ? "" : "calm"}" aria-hidden="true"><i class="ring r1"></i><i class="ring r2"></i><i class="ring r3"></i><i class="sweep"></i>${blips}</div>
       <div class="radarnum">${offen.length && r.potenzialCents ? `<b data-count="${Math.round(r.potenzialCents / 100)}">${Math.round(r.potenzialCents / 100)}</b><span>€ für dich gefunden</span>`
         : offen.length ? `<b>${offen.length}</b><span>${offen.length === 1 ? "Fund" : "Funde"} für dich</span>` : `<b class="quiet">Alles ruhig</b>`}</div>
-      ${r.gespartCents ? `<p class="saved">Schon geholt: ${scrib(eur(r.gespartCents), "var(--p-mint)")}</p>` : ""}
+      ${r.gespartCents ? `<div class="bilanz"><p class="saved">Unnoise hat dir ${scrib(eur(r.gespartCents), "var(--p-mint)")} zurückgeholt</p>
+        <button class="srcchip primarychip" id="bilanzteilen">Teilen</button></div>` : ""}
     </section>
+    ${checkOffen.length ? `<section class="card checkcard" id="geldcheck"><div class="label">Kurzer Check</div>
+      <b>${checkOffen.length === 1 ? "Noch eine Frage" : `${checkOffen.length} Fragen, eine Minute`}</b>
+      <p class="muted small">Flug verspätet, Kaution nicht zurück, Rundfunkbeitrag doppelt? Manches sehe ich nicht im Konto. Du antwortest nur mit Ja oder Nein.</p>
+      <div class="row small"><button class="srcchip primarychip" id="checkstart">Los geht's</button></div></section>` : ""}
     ${offen.length ? `${geld.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor, schicken tust du sie selbst, mit deinem Namen.</p>${geld.map(card).join("")}` : ""}
-      ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir beim Kennenlernen erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
+      ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
       : `<section class="card"><p class="muted">Gerade nichts gefunden. Lies einen aktuellen Kontoauszug ein oder gleich deine Bank ab, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen, Gebühren und Verträgen, bei denen Nachfragen lohnt.</p>
         <div class="row small"><button class="srcchip primarychip" data-go="vertraege">Zu Verträgen und Konto</button></div></section>`}
     ${done.length ? `<h2 class="plain">Schon geholt</h2>${done.map(card).join("")}` : ""}
@@ -2123,11 +2431,13 @@ async function geldRadar() {
   $app.querySelectorAll("[data-brief]").forEach((el) => el.onclick = () => { haptic(); radarBriefZeigen(r.funde.find((f) => f.id === el.dataset.brief)); });
   $app.querySelectorAll("[data-geholt]").forEach((el) => el.onclick = async () => {
     const f = r.funde.find((x) => x.id === el.dataset.geholt);
+    const cents = await betragFragen(f);
+    if (cents === undefined) return;
     el.disabled = true;
-    try { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { el.disabled = false; return alert(err.message); }
+    try { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "erledigt", gespartCents: cents } }); } catch (err) { el.disabled = false; return alert(err.message); }
     el.closest(".fund")?.classList.add("vanish");
     haptic("stark"); chime("fertig");
-    reward(f.betragCents ? `${eur(f.betragCents)} geholt.` : "Erledigt.", f.betragCents && f.proJahr ? "Jedes Jahr. Das bleibt bei dir." : "Gut gemacht.", {
+    reward(cents ? `${eur(cents)} geholt.` : "Erledigt.", cents && f.proJahr ? "Jedes Jahr. Das bleibt bei dir." : cents ? "Das bleibt bei dir." : "Gut gemacht.", {
       undo: async () => { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "offen" } }); },
       after: () => geldRadar(),
     });
@@ -2137,13 +2447,127 @@ async function geldRadar() {
     try { await api(`/api/radar/${el.dataset.passt}`, { method: "PATCH", body: { status: "verworfen" } }); haptic(); el.closest(".fund")?.classList.add("vanish"); setTimeout(() => geldRadar(), 320); }
     catch (err) { el.disabled = false; alert(err.message); }
   });
+  const bt = document.getElementById("bilanzteilen");
+  if (bt) bt.onclick = () => { haptic(); bilanzTeilen(r); };
+  const cs = document.getElementById("checkstart");
+  if (cs) cs.onclick = () => { haptic(); geldCheck(checkOffen); };
   countUp(); stagger();
 }
+
+/** Fragt beim Erledigen, wie viel wirklich zurückkam. undefined = abgebrochen, null = ohne Betrag. */
+function betragFragen(f) {
+  return new Promise((resolve) => {
+    const vor = f.betragCents ? (f.betragCents / 100).toLocaleString("de-DE", { minimumFractionDigits: f.betragCents % 100 ? 2 : 0 }) : "";
+    const el = document.createElement("div");
+    el.className = "reward betragsheet";
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "btitel");
+    el.innerHTML = `<form class="reward-in"><p class="reward-title" id="btitel">${f.proJahr ? "Wie viel sparst du im Jahr?" : "Wie viel ist zurückgekommen?"}</p>
+      <p class="reward-sub">Das zählt für deine Bilanz. Nur für dich, außer du teilst sie.</p>
+      <label class="betragfeld"><input id="bbetrag" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(vor)}" aria-label="Betrag in Euro"><span>€</span></label>
+      <p class="err" id="berr"></p>
+      <button class="primary" type="submit">Speichern</button><button class="ghost" type="button" data-ohne>Ohne Betrag erledigt</button><button class="ghost" type="button" data-weg>Abbrechen</button></form>`;
+    document.body.appendChild(el);
+    const inp = el.querySelector("#bbetrag"); inp.focus(); inp.select();
+    const done = (v) => { el.classList.add("out"); setTimeout(() => el.remove(), 200); resolve(v); };
+    el.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      const raw = inp.value.trim().replace(/\s|€/g, "");
+      if (!raw) return done(null);
+      const n = Number(raw.replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+      if (!Number.isFinite(n) || n < 0 || n > 1_000_000) { el.querySelector("#berr").textContent = "Das sieht nicht nach einem Betrag aus."; return; }
+      done(Math.round(n * 100));
+    };
+    el.querySelector("[data-ohne]").onclick = () => done(null);
+    el.querySelector("[data-weg]").onclick = () => done(undefined);
+    el.onkeydown = (e) => { if (e.key === "Escape") done(undefined); };
+  });
+}
+
+/** Kurzer Check: eine Frage nach der anderen, Ja oder Nein, am Ende ein Rutsch an die API. */
+function geldCheck(fragen) {
+  const antworten = {};
+  let i = 0;
+  const zeige = () => {
+    const q = fragen[i];
+    $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Kurzer Check · ${i + 1} von ${fragen.length}</span></div>
+      <div class="checkbar" aria-hidden="true"><i style="width:${Math.round((i / fragen.length) * 100)}%"></i></div>
+      <h1 class="checkfrage">${esc(q.frage)}</h1>
+      <div class="decide checkdecide"><button class="primary" data-a="ja">Ja</button><button data-a="nein">Nein</button></div>
+      <p class="muted small vnote">Ich prüfe deinen Fall nicht. Ich zeige dir nur, wo es sich lohnen kann nachzuhaken, und wie das offiziell geht.</p>`;
+    document.getElementById("back").onclick = () => { if (i > 0) { i--; zeige(); } else geldRadar(); };
+    $app.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
+      haptic(); antworten[q.id] = b.dataset.a; i++;
+      if (i < fragen.length) return zeige();
+      $app.querySelectorAll("[data-a]").forEach((x) => x.disabled = true);
+      try { await api("/api/radar/check", { method: "POST", body: { antworten } }); } catch (err) { return alert(err.message); }
+      const ja = Object.values(antworten).filter((v) => v === "ja").length;
+      if (ja) reward(ja === 1 ? "Ein Hinweis für dich." : `${ja} Hinweise für dich.`, "Steht jetzt im Geld-Radar, mit dem offiziellen Weg dazu.", { after: () => geldRadar() });
+      else geldRadar();
+    });
+  };
+  zeige();
+}
+
+const BILANZ_ART = { doppelt: "Doppelte Abbuchung", preiserhoehung: "Preiserhöhung", gebuehren: "Kontogebühren", mahngebuehr: "Mahngebühren", bestandskunde: "Besserer Tarif", anspruch: "Ansprüche" };
+/** Teilbares Bild: nur Summe und Arten, nie Anbieter, Daten oder Namen. */
+async function bilanzBild(r) {
+  await document.fonts?.ready;
+  const W = 1080, H = 1350, c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  const g = x.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, "#F4F1EC"); g.addColorStop(1, "#E6F4EE");
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // Ruhiges Radar als Marke, oben über dem Text
+  const cx = W / 2, cy = 330;
+  const glow = x.createRadialGradient(cx, cy, 0, cx, cy, 220);
+  glow.addColorStop(0, "rgba(63,179,151,.20)"); glow.addColorStop(1, "rgba(63,179,151,0)");
+  x.fillStyle = glow; x.beginPath(); x.arc(cx, cy, 220, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = "rgba(63,179,151,.45)"; x.lineWidth = 3; x.setLineDash([10, 12]);
+  for (const rad of [70, 135, 200]) { x.beginPath(); x.arc(cx, cy, rad, 0, Math.PI * 2); x.stroke(); }
+  x.setLineDash([]);
+  for (const [ang, d, col] of [[-50, 135, "#3FB397"], [200, 110, "#9B8BEA"], [20, 190, "#6E95E6"], [-130, 175, "#EA8DB1"]]) {
+    const bx = cx + Math.cos(ang * Math.PI / 180) * d, by = cy + Math.sin(ang * Math.PI / 180) * d;
+    x.fillStyle = col; x.globalAlpha = .2; x.beginPath(); x.arc(bx, by, 30, 0, Math.PI * 2); x.fill();
+    x.globalAlpha = .95; x.beginPath(); x.arc(bx, by, 14, 0, Math.PI * 2); x.fill();
+  }
+  x.globalAlpha = 1;
+  x.textAlign = "center"; x.fillStyle = "#1C1D20";
+  x.font = '500 46px Inter, -apple-system, sans-serif';
+  x.fillText("Unnoise hat mir", W / 2, 650);
+  const betrag = eur(r.gespartCents);
+  let size = 200; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`;
+  while (x.measureText(betrag).width > W - 140 && size > 90) { size -= 8; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`; }
+  const base = 650 + size * 0.92;
+  x.fillText(betrag, W / 2, base);
+  // Pinselstrich unter dem Betrag
+  const bw = x.measureText(betrag).width + 40, ly = base + 34;
+  x.strokeStyle = "#3FB397"; x.lineWidth = 10; x.lineCap = "round";
+  x.beginPath(); x.moveTo(W / 2 - bw / 2, ly + 6); x.bezierCurveTo(W / 2 - bw / 6, ly - 10, W / 2 + bw / 6, ly + 14, W / 2 + bw / 2, ly - 2); x.stroke();
+  x.font = '500 46px Inter, -apple-system, sans-serif';
+  x.fillText("zurückgeholt.", W / 2, ly + 92);
+  const arten = (r.geholt?.arten ?? []).map((a) => BILANZ_ART[a]).filter(Boolean);
+  x.fillStyle = "#6B6E75"; x.font = '400 34px Inter, -apple-system, sans-serif';
+  if (arten.length) x.fillText(arten.slice(0, 3).join(" · "), W / 2, 1130);
+  x.fillText("Geld, das sonst liegen geblieben wäre.", W / 2, arten.length ? 1182 : 1150);
+  x.fillStyle = "#1C1D20"; x.font = '600 34px Inter, -apple-system, sans-serif';
+  x.fillText(location.host || "Unnoise", W / 2, 1280);
+  return new Promise((res) => c.toBlob(res, "image/png"));
+}
+async function bilanzTeilen(r) {
+  const text = `Unnoise hat mir ${eur(r.gespartCents)} zurückgeholt.`;
+  const blob = await bilanzBild(r).catch(() => null);
+  const file = blob ? new File([blob], "unnoise-bilanz.png", { type: "image/png" }) : null;
+  if (file && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text }); } catch {} return; }
+  if (navigator.share) { try { await navigator.share({ text, url: location.origin }); } catch {} return; }
+  if (file) { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+}
+
 async function radarBriefZeigen(f) {
   if (!f) return geldRadar();
   const r = await api(`/api/radar/${f.id}/brief`);
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Brief</span></div>
-    <h1>An ${esc(f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
+    <h1>An ${esc(f.anbieter === "Vermieter" ? "deinen Vermieter" : f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
     <p class="lead small-lead">Ich habe ihn vorgeschrieben. Lies drüber, ändere, was du willst, und schick ihn selbst ab. Die Antwort lese ich mit, wenn sie in deinem Postfach landet.</p>
     <section class="card"><input id="rbetreff" value="${esc(r.betreff)}" aria-label="Betreff"><textarea id="rtext" class="letter" rows="13">${esc(r.text)}</textarea></section>
     ${f.art === "doppelt" && f.frist ? `<section class="card hint"><div class="label">Schneller geht's über die Bank</div><p class="muted">Eine Lastschrift kannst du bis ${esc(datum(f.frist))} in deiner Banking-App zurückgeben. Dann ist das Geld sofort wieder da, und der Brief erklärt dem Anbieter, warum.</p></section>` : ""}
@@ -2364,4 +2788,37 @@ async function betaAdmin(neu = null) {
     catch (err) { alert(err.message); }
   };
   $app.querySelectorAll("[data-sperren]").forEach((b) => b.onclick = async () => { await api(`/api/admin/beta/codes/${b.dataset.sperren}`, { method: "DELETE" }); betaAdmin(); });
+}
+
+/** Betreiber: Creator anlegen, Zahlen, Auszahlung markieren, pausieren. */
+async function partnerAdmin(neu = null) {
+  const { partner } = await api("/api/admin/partner");
+  const eur = (c) => (c / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Creator</span></div>
+    <h1>Creator</h1>
+    <p class="lead small-lead">Keine Gage. Follower sparen 10 % in den ersten 12 Monaten, Creator bekommen 10 % davon, was diese Menschen in ihren ersten 12 Monaten netto zahlen.</p>
+    ${neu ? `<div class="card note"><b>${esc(neu.code)} angelegt.</b> Einblick-Link für den Creator, nur jetzt sichtbar:<br><code>${esc(neu.einblick)}</code><br>Link für Follower: <code>${esc(location.origin)}/#code/${esc(neu.code)}</code></div>` : ""}
+    <div class="card"><h3>Creator anlegen</h3><form id="paform" style="display:grid;gap:10px">
+      <input name="name" placeholder="Name, wie er in der App steht" required maxlength="80">
+      <input name="code" placeholder="Code, z. B. LENA" required maxlength="20">
+      <input name="kontakt" placeholder="Kontakt (E-Mail oder Handle)">
+      <label>Beta-Plätze über diesen Code <input name="betaPlaetze" type="number" min="0" max="1000" value="0"></label>
+      <button class="primary">Anlegen</button></form></div>
+    <div class="card"><h3>Alle Creator</h3>${partner.length ? `<div class="list">${partner.map((p) => `<div class="item"><div class="grow"><b>${esc(p.name)}</b> · ${esc(p.code)}${p.pausiert ? " · pausiert" : ""}
+        <div class="muted small">${p.anmeldungen} angemeldet${p.betaPlaetze ? `, ${p.beta} von ${p.betaPlaetze} Beta-Plätzen` : ""}, ${p.zahlend} zahlen · wartet ${eur(p.provision.wartetCent)} · fällig ${eur(p.provision.faelligCent)} · ausgezahlt ${eur(p.provision.ausgezahltCent)}${p.vertragAm ? ` · Vertrag ${esc(p.vertragAm)}` : " · ohne Vertrag"}</div></div>
+        <div class="row small">${p.provision.faelligCent ? `<button data-auszahlen="${esc(p.id)}">Ausgezahlt</button>` : ""}${p.vertragAm ? "" : `<button class="quiet" data-vertrag="${esc(p.id)}">Vertrag heute</button>`}<button class="quiet" data-pause="${esc(p.id)}" data-an="${p.pausiert ? "0" : "1"}">${p.pausiert ? "Fortsetzen" : "Pausieren"}</button></div></div>`).join("")}</div>` : `<p class="muted">Noch keine.</p>`}</div>`;
+  document.getElementById("back").onclick = () => go("mehr");
+  const f = document.getElementById("paform");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try { partnerAdmin(await api("/api/admin/partner", { method: "POST", body: { name: f.name.value, code: f.code.value, kontakt: f.kontakt.value || undefined, betaPlaetze: Number(f.betaPlaetze.value || 0) } })); }
+    catch (err) { alert(err.message); }
+  };
+  $app.querySelectorAll("[data-auszahlen]").forEach((b) => b.onclick = async () => {
+    const referenz = prompt("Referenz der Überweisung oder Gutschrift-Nummer");
+    if (!referenz) return;
+    await api(`/api/admin/partner/${b.dataset.auszahlen}/auszahlung`, { method: "POST", body: { referenz } }); partnerAdmin();
+  });
+  $app.querySelectorAll("[data-vertrag]").forEach((b) => b.onclick = async () => { await api(`/api/admin/partner/${b.dataset.vertrag}`, { method: "PATCH", body: { vertragAm: new Date().toISOString().slice(0, 10) } }); partnerAdmin(); });
+  $app.querySelectorAll("[data-pause]").forEach((b) => b.onclick = async () => { await api(`/api/admin/partner/${b.dataset.pause}`, { method: "PATCH", body: { pausiert: b.dataset.an === "1" } }); partnerAdmin(); });
 }

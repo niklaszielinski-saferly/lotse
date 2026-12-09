@@ -1,6 +1,7 @@
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
+import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
 
 /** Ein Beleg, auf den sich eine Antwort stützt. */
 export interface Source {
@@ -25,6 +26,8 @@ export interface ChatContext {
   ablageOrte?: AblageOrt[];
   history: { role: "user" | "assistant"; content: string }[];
   message: string;
+  /** Gewählte Sprache (z. B. tr, ar, einfach). Leer = Deutsch */
+  sprache?: string | null;
 }
 
 export interface ChatReply {
@@ -63,6 +66,8 @@ export interface AiProvider {
   read(doc: ReadInput): Promise<DocReading | null>;
   /** Schreibt einen Antwortentwurf auf einen Brief oder eine Mail. null = keine KI. Verschickt wird nie etwas. */
   draft(input: DraftInput): Promise<Draft | null>;
+  /** Erklärt einen Brief in einfacher Sprache oder einer anderen Sprache, oder beantwortet eine Rückfrage. Fehlt = keine KI. */
+  erklaere?(input: ErklaerInput): Promise<string | null>;
   /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
   ping(): Promise<{ ok: boolean; detail: string; model?: string }>;
 }
@@ -329,6 +334,10 @@ export class ClaudeProvider implements AiProvider {
     return raw ? parseDraft(raw) : null;
   }
 
+  async erklaere(input: ErklaerInput): Promise<string | null> {
+    return erklaere(this.transport, input);
+  }
+
   async ping() {
     try {
       const r = await this.transport.create({ system: "Antworte knapp.", maxTokens: 16, messages: [{ role: "user", content: "Antworte nur mit: OK" }] });
@@ -591,6 +600,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
   const facts = [
     "Persönlich – was nur diese Person betrifft:",
     `Heute ist ${ctx.today}. Du sprichst mit ${ctx.displayName ?? "jemandem, dessen Namen du noch nicht kennst"}.`,
+    sprachAnweisung(ctx.sprache) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>

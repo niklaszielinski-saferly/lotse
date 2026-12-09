@@ -11,8 +11,10 @@ import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTo
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
-import { isBezahlPlan, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
+import { platz } from "./platz.js";
+import { kuendigungsBrief, type Versand } from "./versand.js";
+import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
+import { PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -26,8 +28,10 @@ import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWIL
 import { buildExport } from "./export.js";
 import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
 import { briefPdf } from "./pdf.js";
+import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
+import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
-import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
+import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
@@ -48,16 +52,19 @@ export interface AppOptions {
   features?: string[];
   /** Bezahlen (Stripe); null = Tarife setzt nur der Betreiber */
   zahlung?: Zahlung | null;
+  /** Mails an Nutzer (Resend); null = kein Versand */
+  versand?: Versand | null;
 }
 
 /** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
 export const BALD: { id: string; name: string; text: string; gebaut: boolean }[] = [
   { id: "postadresse", name: "Digitale Postadresse", text: "Deine Papierpost kommt gescannt bei Pearl an, ohne Umweg über den Briefkasten.", gebaut: false },
   { id: "radar", name: "Geld-Radar", text: "Abos aus dem Kontoauszug finden, doppelte Abbuchungen und Preiserhöhungen sehen, prüfen, was dir zustehen könnte.", gebaut: true },
-  { id: "begleiten", name: "Begleiten", text: "Jemandem, dem du vertraust, Einblick geben, oder deine Eltern beim Papierkram begleiten.", gebaut: true },
   { id: "haushalt", name: "Gemeinsamer Haushalt", text: "Fixkosten fair teilen und ein Putzplan, der reihum geht.", gebaut: true },
   { id: "tresor", name: "Dokumenten-Tresor", text: "Ausweis, Pass und Führerschein an einem Ort, mit Erinnerung vor dem Ablauf.", gebaut: true },
 ];
+/** Früher unter „Bald“, jetzt für alle da: Begleiten (Eltern, Betreuer, Vertraute) gehört zur Barrierefreiheit. */
+export const KERN = ["begleiten"];
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
@@ -192,6 +199,65 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
   });
 
+  // ---------- Kündigen (§ 312k BGB) ----------
+  /**
+   * Kündigt das Abo eines Kontos zum nächstmöglichen Termin oder zum Wunschdatum (falls später) und
+   * bestätigt per Mail. Auch ohne Treffer geht eine Mail raus, damit niemand im Unklaren bleibt.
+   */
+  async function kuendigeAbo(wer: { userId: string } | { email: string }, wunsch: Date | null, name: string | null, quelle: "app" | "seite") {
+    const eingang = new Date();
+    const u = (await pool.query(
+      "SELECT id, email, display_name, plan, abo_id, abo_status, abo_kuendigt, abo_bis FROM users WHERE " + ("userId" in wer ? "id = $1" : "lower(email) = lower($1)"),
+      ["userId" in wer ? wer.userId : wer.email.trim()],
+    )).rows[0];
+    const aktiv = !!u?.abo_id && u.abo_status !== "canceled";
+    let bis: Date | null = u?.abo_bis ? new Date(u.abo_bis) : null;
+    if (aktiv && !u.abo_kuendigt) {
+      const zum = wunsch && bis && wunsch.getTime() > bis.getTime() ? wunsch : null;
+      try { bis = (await opts.zahlung!.kuendigen(u.abo_id, zum)).bis ?? bis; }
+      catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns an hello@unnoise.app."); }
+      await pool.query("UPDATE users SET abo_kuendigt = true, abo_bis = coalesce($2, abo_bis) WHERE id = $1", [u.id, bis]);
+      await logAction(u.id, null, "abo_gekuendigt", { plan: u.plan, bis: bis?.toISOString() ?? null, eingang: eingang.toISOString(), quelle }, "ok");
+      if (opts.push) sendToUser(pool, u.id, { title: "Unnoise", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
+    }
+    // In der App ohne Abo: Fehler anzeigen statt Mail
+    if (!aktiv && quelle === "app") return { gefunden: false, eingang, bis, email: u?.email ?? null, mail: false };
+    const an = u?.email ?? ("email" in wer ? wer.email.trim() : null);
+    let mail = false;
+    if (an && opts.versand) {
+      const plan = aktiv ? PLAENE.find((x) => x.id === u.plan)?.name ?? null : null;
+      try { await opts.versand.senden(kuendigungsBrief({ an, name: name ?? u?.display_name ?? null, eingang, plan, bis, gefunden: aktiv, agb: rechtsLinks().agb })); mail = true; }
+      catch (e) { app.log.error(e); }
+    } else if (an) app.log.warn({ event: "kuendigung_ohne_mail" }, "Kündigungsbestätigung nicht gesendet: Mailversand ist nicht eingerichtet");
+    return { gefunden: aktiv, eingang, bis, email: an, mail };
+  }
+
+  // Öffentliche Kündigungsseite: ohne Anmeldung, mit Name, E-Mail und Zeitpunkt.
+  // Antwort ist immer gleich, damit niemand herausfinden kann, wer ein Konto hat.
+  app.post("/api/kuendigen", async (req) => {
+    throttle(`kuendigen|${req.ip}`);
+    const name = str(req.body, "name", { max: 200 })!.trim();
+    const email = str(req.body, "email", { max: 200 })!.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Bitte gib eine gültige E-Mail-Adresse an.");
+    throttle(`kuendigen|${email.toLowerCase()}`);
+    const zeitpunkt = str(req.body, "zeitpunkt", { optional: true, max: 20 }) ?? "naechstmoeglich";
+    let wunsch: Date | null = null;
+    if (zeitpunkt === "datum") {
+      const d = str(req.body, "datum", { max: 10 })!;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(new Date(`${d}T00:00:00Z`).getTime())) throw new HttpError(400, "Das Datum sieht nicht richtig aus.");
+      wunsch = new Date(`${d}T12:00:00Z`); // mittags: in Berlin eindeutig dieser Tag
+    }
+    if (!opts.zahlung) throw new HttpError(503, "Kündigen ist gerade nicht möglich. Bitte schreib uns an hello@unnoise.app.");
+    const r = await kuendigeAbo({ email }, wunsch, name || null, "seite");
+    return { ok: true, eingang: r.eingang.toISOString() };
+  });
+
+  // Die Seite dazu liegt unter /kuendigen (app.unnoise.app/kuendigen)
+  app.get("/kuendigen", async (_req, reply) => {
+    if (!opts.publicDir || !fs.existsSync(path.join(opts.publicDir, "kuendigen.html"))) return reply.status(404).send("Nicht gefunden");
+    return reply.type("text/html; charset=utf-8").header("cache-control", "no-cache").send(fs.readFileSync(path.join(opts.publicDir, "kuendigen.html")));
+  });
+
   app.get("/health", async () => {
     await pool.query("SELECT 1");
     return { ok: true, service: "lotse-api", env: process.env.NODE_ENV ?? "dev", ki: ai.name, ...(ai.testbetrieb ? { testbetrieb: true } : {}) };
@@ -211,6 +277,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { titel: r.titel, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null, von };
   });
 
+  // Creator-Code prüfen (ohne Anmeldung): nur Name, Rabatt und ob er in die Beta führt
+  app.get("/api/partner/code/:code", async (req) => {
+    throttle(`pcode|${req.ip}`);
+    const p = await partnerZuCode(pool, (req.params as { code: string }).code);
+    if (!p) throw new HttpError(404, "Diesen Creator-Code kennen wir nicht.");
+    return { code: p.code, name: p.name, rabatt: PARTNER_RABATT, monate: PARTNER_MONATE, beta: p.beta_plaetze > 0 && (await freieBetaPlaetze(pool, p.id)) > 0 };
+  });
+  // Einblick für den Creator: nur Summen, keine Namen, keine Adressen
+  app.get("/api/partner/einblick/:token", async (req) => {
+    throttle(`peinblick|${req.ip}`);
+    const p = (await pool.query("SELECT id, code, name, beta_plaetze FROM partner WHERE einblick_hash = $1", [einblickHash((req.params as { token: string }).token)])).rows[0];
+    if (!p) throw new HttpError(404, "Dieser Link gilt nicht.");
+    return { code: p.code, name: p.name, regeln: { rabatt: PARTNER_RABATT, provision: PARTNER_PROVISION, monate: PARTNER_MONATE }, betaPlaetze: p.beta_plaetze, ...(await partnerZahlen(pool, p.id)) };
+  });
+
   // ---------- Anmeldung ----------
   app.post("/api/auth/register", async (req, reply) => {
     const invite = str(req.body, "inviteCode")!;
@@ -223,8 +304,28 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       throttle(`register|${req.ip}`);
       beta = (await pool.query("SELECT id, welle, pearl_tage FROM beta_codes WHERE code_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()", [betaCodeHash(invite)])).rows[0];
       if (!beta) throw new HttpError(403, "Dieser Beta-Code gilt nicht mehr. Schreib uns kurz, dann bekommst du einen neuen.");
+      if ((req.body as { zustimmung?: unknown } | null)?.zustimmung !== true) throw new HttpError(400, "Bitte stimm den Beta-Bedingungen und der Datenschutzerklärung zu.");
     }
-    if (!instanzCode && !beta) {
+    // Creator-Code mit Beta-Plätzen: öffnet die Beta, solange Plätze frei sind
+    let partnerBeta: { id: string; beta_welle: number | null } | undefined;
+    if (!instanzCode && !beta && istPartnerCode(invite)) {
+      throttle(`register|${req.ip}`);
+      const p = await partnerZuCode(pool, invite);
+      if (p && p.beta_plaetze > 0) {
+        if ((await freieBetaPlaetze(pool, p.id)) <= 0) throw new HttpError(403, `Die Beta-Plätze über ${p.name} sind gerade alle vergeben. Trag dich gern auf unnoise.app ein, dann melden wir uns.`);
+        partnerBeta = p;
+      } else if (p) {
+        throw new HttpError(403, `Schön, dass du über ${p.name} kommst. Anmelden geht, sobald Unnoise startet. Dein Code gilt dann.`);
+      }
+    }
+    // Zusätzlich angegebener Creator-Code (z. B. mit Beta-Code oder Instanz-Code)
+    const partnerCodeRaw = str(req.body, "partnerCode", { optional: true, max: 40 })?.trim();
+    let partnerExtra: { id: string } | null = null;
+    if (partnerCodeRaw && !partnerBeta) {
+      partnerExtra = await partnerZuCode(pool, partnerCodeRaw);
+      if (!partnerExtra) throw new HttpError(400, "Diesen Creator-Code kennen wir nicht. Lass das Feld gern leer.");
+    }
+    if (!instanzCode && !beta && !partnerBeta) {
       throttle(`register|${req.ip}`);
       vorhabenLink = (await pool.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
       if (!vorhabenLink) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
@@ -246,7 +347,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (beta) {
         const used = await client.query("UPDATE beta_codes SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL RETURNING id", [beta.id, u.rows[0].id]);
         if (!used.rowCount) throw new HttpError(409, "Dieser Beta-Code wurde gerade schon benutzt.");
-        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), bedingungen_at = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
+      }
+      if (partnerBeta) {
+        // Plätze in der Transaktion noch einmal prüfen, damit zwei gleichzeitige Anmeldungen nicht über das Kontingent gehen
+        await client.query("SELECT id FROM partner WHERE id = $1 FOR UPDATE", [partnerBeta.id]);
+        if ((await freieBetaPlaetze(client, partnerBeta.id)) <= 0) throw new HttpError(403, "Die Beta-Plätze über diesen Code sind gerade alle vergeben.");
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + interval '30 days', partner_id = $3, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerBeta.beta_welle ?? 1, partnerBeta.id]);
+      } else if (partnerExtra) {
+        await client.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerExtra.id]);
       }
       if (vorhabenLink) await client.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [vorhabenLink.vorhaben_id, u.rows[0].id]);
       await client.query("COMMIT");
@@ -375,9 +484,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       // Kern immer; Bald-Module nur, wenn für die Instanz eingeschaltet oder als Vorschau für den Betreiber
       const vorschau = !!u.is_admin && u.preferences?.vorschau === true;
       const plan = await planStand(pool, req.userId!);
-      const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
-      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
-        plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+      const features = [...KERN, ...BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id)];
+      const partner = await partnerStand(req.userId!);
+      return { partner, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
+        plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -809,7 +919,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const mapFund = (r: Record<string, any>) => ({
       id: r.id, art: r.art, titel: r.titel, text: r.text, betragCents: r.betrag_cents === null ? null : Number(r.betrag_cents), proJahr: r.pro_jahr,
       frist: r.frist ? isoDay(r.frist) : null, anbieter: r.anbieter, vertragId: r.contract_id, status: r.status,
-      gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art),
+      gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art) || !!r.detail?.brief,
       link: r.detail?.link ?? null, linkText: r.detail?.linkText ?? null, weil: r.detail?.weil ?? null,
     });
 
@@ -827,12 +937,36 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       const funde = rows.map(mapFund);
       const offen = funde.filter((f) => f.status === "offen");
+      const geholt = funde.filter((f) => f.status === "erledigt" && (f.gespartCents ?? f.betragCents ?? 0) > 0);
       return {
         funde,
         potenzialCents: offen.reduce((s, f) => s + (f.betragCents ?? 0), 0),
         gespartCents: funde.filter((f) => f.status === "erledigt").reduce((s, f) => s + (f.gespartCents ?? f.betragCents ?? 0), 0),
         offen: offen.length,
+        // Für die teilbare Bilanz: nur Anzahl und Arten, nie Anbieter oder Daten
+        geholt: { anzahl: geholt.length, arten: [...new Set(geholt.map((f) => f.art))] },
       };
+    });
+
+    // Kurzer Check: ein paar Ja-Nein-Fragen zu Dingen, die weder Konto noch Kennenlernen zeigen
+    priv.get("/api/radar/check", async (req) => {
+      const antworten = await asUser(pool, req.userId!, async (c) =>
+        Object.fromEntries((await c.query("SELECT question_id, answer FROM profile_answers")).rows.map((r) => [r.question_id, r.answer])));
+      return { fragen: checkFragen(antworten).map((q) => ({ id: q.id, frage: q.frage, antwort: antworten[q.id] ?? null })) };
+    });
+    priv.post("/api/radar/check", async (req) => {
+      const b = ((req.body ?? {}) as { antworten?: Record<string, unknown> }).antworten ?? {};
+      const fragen = new Map(CHECK_FRAGEN.map((q) => [q.id, q]));
+      const eintraege = Object.entries(b).filter(([id]) => fragen.has(id));
+      if (!eintraege.length || eintraege.some(([, v]) => v !== "ja" && v !== "nein")) throw new HttpError(400, "Bitte mit ja oder nein antworten.");
+      await asUser(pool, req.userId!, async (c) => {
+        for (const [id, v] of eintraege) await c.query(
+          `INSERT INTO profile_answers (user_id, question_id, topic, question, answer) VALUES ($1, $2, 'Geld', $3, $4)
+           ON CONFLICT (user_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, question = EXCLUDED.question, created_at = now()`,
+          [req.userId, id, fragen.get(id)!.frage, v]);
+      });
+      await logAction(req.userId!, null, "geld_check", { fragen: eintraege.length, ja: eintraege.filter(([, v]) => v === "ja").length }, "ok");
+      return { ok: true };
     });
 
     priv.patch("/api/radar/:id", async (req) => {
@@ -1191,8 +1325,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Kleine Vorlieben (z. B. Töne an/aus)
     priv.patch("/api/vorlieben", async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const patch: Record<string, boolean> = {};
-      for (const k of ["toene", "haptik"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      const patch: Record<string, boolean | string> = {};
+      for (const k of ["toene", "haptik", "grossText", "vorlesen", "ruhig"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      if (b.sprache !== undefined) {
+        if (!findeSprache(b.sprache)) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
+        patch.sprache = b.sprache as string;
+      }
       if (typeof b.vorschau === "boolean") {
         const admin = (await pool.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
         if (!admin) throw new HttpError(403, "Die Vorschau gibt es nur für den Betreiber.");
@@ -1379,6 +1517,70 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!draft) throw new HttpError(502, "Der Entwurf hat gerade nicht geklappt. Versuch es bitte gleich nochmal.");
       await logAction(req.userId!, null, "entwurf_geschrieben", { id, title: d.title }, "ok");
       return { ...draft, an: d.sender_address ?? null };
+    });
+
+    // ---------- Pearl in deiner Sprache ----------
+    priv.get("/api/sprachen", async () => SPRACHEN);
+
+    /** Was Pearl zu diesem Brief schon erklärt hat: die Erklärung in der Sprache und alle Rückfragen. */
+    priv.get("/api/documents/:id/erklaeren", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const s = findeSprache((req.query as { sprache?: string }).sprache) ?? findeSprache("einfach")!;
+      const rows = await asUser(pool, req.userId!, async (c) => (await c.query(
+        "SELECT frage, antwort FROM erklaerungen WHERE document_id = $1 AND sprache = $2 ORDER BY frage IS NOT NULL, id", [id, s.id])).rows);
+      const erst = rows.find((r) => r.frage === null);
+      return { sprache: s, text: erst?.antwort ?? null, fragen: rows.filter((r) => r.frage !== null).map((r) => ({ frage: r.frage, antwort: r.antwort })) };
+    });
+
+    // Erklären: einfache Sprache oder eine andere Sprache. Rückfragen per Text oder Sprache. Verbindlich bleibt das Original.
+    priv.post("/api/documents/:id/erklaeren", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const s = findeSprache(b.sprache ?? "einfach");
+      if (!s) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
+      const frage = (str(req.body, "frage", { max: 500, optional: true }) ?? "").trim() || null;
+      const d = await asUser(pool, req.userId!, async (c) => {
+        const doc = (await c.query(
+          `SELECT d.title, d.summary, d.received_at, d.text_content, d.storage_key, d.mime_type, d.original_name, d.category, s.name AS from_name,
+                  u.display_name, u.preferences
+             FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0];
+        if (!doc) return null;
+        const bisher = (await c.query("SELECT frage, antwort FROM erklaerungen WHERE document_id = $1 AND sprache = $2 ORDER BY frage IS NOT NULL, id", [id, s.id])).rows;
+        return { ...doc, bisher };
+      });
+      if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
+      const erst = d.bisher.find((r: { frage: string | null }) => r.frage === null);
+      // Schon erklärt: sofort zurück, ohne zweiten KI-Aufruf
+      if (!frage && erst) return { sprache: s, text: erst.antwort, gespeichert: true };
+      if (ai.name === "platzhalter" || !ai.erklaere) throw new HttpError(503, "Erklären kann ich, sobald mein KI-Schlüssel da ist.");
+      if (!(await pearlWach(pool, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl ab Lite.");
+      if (!(await takeAi(pool, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute habe ich genug erklärt. Morgen gern wieder.");
+      const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
+      if (!file && !d.text_content) throw new HttpError(422, "Diesen Brief kann ich nicht öffnen. Fotografier ihn bitte nochmal.");
+      let text: string | null = null;
+      try {
+        text = await ai.erklaere({
+          today: new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin" }),
+          displayName: d.display_name,
+          sie: d.preferences?.anrede === "sie",
+          sprache: s,
+          doc: { title: d.title, summary: d.summary, from: d.from_name ?? d.original_name, receivedAt: new Date(d.received_at).toISOString().slice(0, 10), text: d.text_content },
+          file,
+          frage,
+          verlauf: d.bisher.filter((r: { frage: string | null }) => r.frage !== null).map((r: { frage: string; antwort: string }) => ({ frage: r.frage, antwort: r.antwort })),
+        });
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "Erklären fehlgeschlagen");
+      }
+      if (!text) throw new HttpError(502, "Das Erklären hat gerade nicht geklappt. Versuch es bitte gleich nochmal.");
+      await asUser(pool, req.userId!, (c) => c.query(
+        `INSERT INTO erklaerungen (user_id, document_id, sprache, frage, antwort) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (document_id, sprache) WHERE frage IS NULL DO UPDATE SET antwort = EXCLUDED.antwort, created_at = now()`,
+        [req.userId, id, s.id, frage, text]));
+      await logAction(req.userId!, null, frage ? "brief_nachgefragt" : "brief_erklaert", { id, title: d.title, sprache: s.id }, "ok");
+      return { sprache: s, text, gespeichert: false };
     });
 
     // Nochmal lesen: nach einem Fehler oder wenn die Erklärung nicht passt
@@ -1596,6 +1798,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ablageOrte: orte,
         history: ctx.history,
         message,
+        sprache: typeof ctx.me.preferences?.sprache === "string" ? ctx.me.preferences.sprache : null,
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(pool, req.userId!))) {
@@ -1654,6 +1857,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ...r, ki: ai.name, ms: Date.now() - started };
     });
 
+    // Plattenplatz für den Betreiber
+    priv.get("/api/admin/platz", async (req) => {
+      await requireAdmin(req.userId!);
+      return await platz(opts.filesDir);
+    });
+
     // Tarif setzen, solange es noch keine Bezahlung in der App gibt: nur der Betreiber
     priv.patch("/api/admin/plan", async (req) => {
       await requireAdmin(req.userId!);
@@ -1690,6 +1899,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const r = await opts.zahlung.checkout({
         userId: req.userId!, customerId: k.customerId, plan, gruppe: k.gruppe,
         gruender: process.env.GRUENDERPREIS !== "0",
+        partnerCode: (await partnerStand(req.userId!))?.code ?? null,
         trialEnd: k.probeBis,
         successUrl: `${base}/?abo=danke#mehr`, cancelUrl: `${base}/#mehr`,
       });
@@ -1703,6 +1913,101 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const u = (await pool.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
       if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
       return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
+    });
+
+    // ---------- Creator-Code ----------
+    // Wer über welchen Creator kam. Ändern geht nur, solange noch kein Abo gebucht wurde.
+    async function partnerStand(userId: string) {
+      const r = (await pool.query("SELECT p.code, p.name, u.abo_id FROM users u JOIN partner p ON p.id = u.partner_id WHERE u.id = $1", [userId])).rows[0];
+      return r ? { code: r.code as string, name: r.name as string, rabatt: PARTNER_RABATT, monate: PARTNER_MONATE, fest: !!r.abo_id } : null;
+    }
+    priv.put("/api/partner/code", async (req) => {
+      const code = str(req.body, "code", { max: 40 })!;
+      throttle(`partnercode|${req.userId}`);
+      const u = (await pool.query("SELECT abo_id FROM users WHERE id = $1", [req.userId])).rows[0];
+      if (u?.abo_id) throw new HttpError(409, "Einen Creator-Code kannst du nur vor der ersten Buchung eintragen.");
+      const p = await partnerZuCode(pool, code);
+      if (!p) throw new HttpError(404, "Diesen Creator-Code kennen wir nicht.");
+      await pool.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [req.userId, p.id]);
+      await logAction(req.userId!, null, "creator_code_eingetragen", { code: p.code }, "ok");
+      return { partner: await partnerStand(req.userId!) };
+    });
+    priv.delete("/api/partner/code", async (req) => {
+      const r = await pool.query("UPDATE users SET partner_id = NULL, partner_seit = NULL WHERE id = $1 AND abo_id IS NULL RETURNING id", [req.userId]);
+      if (!r.rowCount) throw new HttpError(409, "Nach der ersten Buchung bleibt der Creator-Code fest.");
+      return { partner: null };
+    });
+
+    // Betreiber: Partner anlegen, Zahlen sehen, auszahlen, pausieren
+    priv.post("/api/admin/partner", async (req) => {
+      await requireAdmin(req.userId!);
+      const code = normCode(str(req.body, "code", { max: 40 })!);
+      if (!istPartnerCode(code)) throw new HttpError(400, "Der Code braucht 3 bis 20 Buchstaben oder Ziffern und darf nicht mit BETA beginnen.");
+      const name = str(req.body, "name", { max: 80 })!.trim();
+      const kontakt = str(req.body, "kontakt", { optional: true, max: 200 })?.trim() || null;
+      const notiz = str(req.body, "notiz", { optional: true, max: 500 })?.trim() || null;
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const betaPlaetze = Number(b.betaPlaetze ?? 0), betaWelle = b.betaWelle === undefined || b.betaWelle === null || b.betaWelle === "" ? null : Number(b.betaWelle);
+      if (!Number.isInteger(betaPlaetze) || betaPlaetze < 0 || betaPlaetze > 1000) throw new HttpError(400, "Beta-Plätze zwischen 0 und 1000.");
+      if (betaWelle !== null && (!Number.isInteger(betaWelle) || betaWelle < 0 || betaWelle > 20)) throw new HttpError(400, "Welle muss zwischen 0 und 20 liegen.");
+      const token = neuerEinblick();
+      const r = await pool.query("INSERT INTO partner (code, name, kontakt, notiz, einblick_hash, beta_plaetze, beta_welle) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (code) DO NOTHING RETURNING id",
+        [code, name, kontakt, notiz, einblickHash(token), betaPlaetze, betaWelle]);
+      if (!r.rowCount) throw new HttpError(409, "Diesen Code gibt es schon.");
+      await logAction(req.userId!, null, "partner_angelegt", { code }, "ok");
+      // Den Einblick-Link gibt es nur in dieser Antwort
+      return { id: r.rows[0].id, code, einblick: `${appBase(req)}/#partner/${token}` };
+    });
+    priv.get("/api/admin/partner", async (req) => {
+      await requireAdmin(req.userId!);
+      const rows = (await pool.query("SELECT id, code, name, kontakt, notiz, beta_plaetze, beta_welle, vertrag_am, pausiert_at, created_at FROM partner ORDER BY created_at")).rows;
+      return { partner: await Promise.all(rows.map(async (p) => ({ id: p.id, code: p.code, name: p.name, kontakt: p.kontakt, notiz: p.notiz, betaPlaetze: p.beta_plaetze, betaWelle: p.beta_welle,
+        vertragAm: p.vertrag_am ? isoDay(p.vertrag_am) : null, pausiert: !!p.pausiert_at, ...(await partnerZahlen(pool, p.id)) }))) };
+    });
+    priv.patch("/api/admin/partner/:id", async (req) => {
+      await requireAdmin(req.userId!);
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (b.betaPlaetze !== undefined && (!Number.isInteger(b.betaPlaetze) || Number(b.betaPlaetze) < 0 || Number(b.betaPlaetze) > 1000)) throw new HttpError(400, "Beta-Plätze zwischen 0 und 1000.");
+      if (b.vertragAm !== undefined && b.vertragAm !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(b.vertragAm))) throw new HttpError(400, "Datum bitte als JJJJ-MM-TT.");
+      const r = await pool.query(
+        `UPDATE partner SET beta_plaetze = coalesce($2, beta_plaetze),
+           vertrag_am = CASE WHEN $3::boolean THEN $4::date ELSE vertrag_am END,
+           pausiert_at = CASE WHEN $5::boolean IS NULL THEN pausiert_at WHEN $5 THEN coalesce(pausiert_at, now()) ELSE NULL END
+         WHERE id = $1 RETURNING id`,
+        [id, b.betaPlaetze ?? null, b.vertragAm !== undefined, b.vertragAm ?? null, typeof b.pausiert === "boolean" ? b.pausiert : null]);
+      if (!r.rowCount) throw new HttpError(404, "Nicht gefunden");
+      return { ok: true };
+    });
+    // Alles Fällige als ausgezahlt markieren (Überweisung mit Gutschrift läuft außerhalb der App)
+    priv.post("/api/admin/partner/:id/auszahlung", async (req) => {
+      await requireAdmin(req.userId!);
+      const id = uuidParam((req.params as { id: string }).id);
+      const ref = str(req.body, "referenz", { max: 120 })!.trim();
+      const r = (await pool.query(
+        `UPDATE partner_provisionen SET ausgezahlt_at = now(), auszahlung_ref = $2
+          WHERE partner_id = $1 AND ausgezahlt_at IS NULL AND storniert_at IS NULL AND faellig_ab <= now()
+          RETURNING provision_cent`, [id, ref])).rows;
+      const summe = r.reduce((a, x) => a + Number(x.provision_cent), 0);
+      await logAction(req.userId!, null, "partner_ausgezahlt", { partner: id, cent: summe, referenz: ref }, "ok");
+      return { zahlungen: r.length, summeCent: summe };
+    });
+    // Rückerstattung: Provision einer Rechnung zurücknehmen, solange sie nicht ausgezahlt ist
+    priv.post("/api/admin/partner/storno", async (req) => {
+      await requireAdmin(req.userId!);
+      const inv = str(req.body, "rechnung", { max: 80 })!.trim();
+      const r = await pool.query("UPDATE partner_provisionen SET storniert_at = now() WHERE stripe_invoice = $1 AND storniert_at IS NULL AND ausgezahlt_at IS NULL RETURNING id", [inv]);
+      if (!r.rowCount) throw new HttpError(409, "Keine offene Provision zu dieser Rechnung.");
+      return { ok: true };
+    });
+
+    // Kündigungsbutton (§ 312k BGB): „Verträge hier kündigen“ → Bestätigungsseite → „Jetzt kündigen“.
+    // Gekündigt wird ordentlich zum Ende der bezahlten Zeit; danach Free, Daten bleiben.
+    priv.post("/api/abo/kuendigen", async (req) => {
+      if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
+      const r = await kuendigeAbo({ userId: req.userId! }, null, null, "app");
+      if (!r.gefunden) throw new HttpError(404, "Du hast kein laufendes Abo.");
+      return { ok: true, eingang: r.eingang.toISOString(), bis: r.bis?.toISOString() ?? null, email: r.email, mail: r.mail };
     });
 
     // ---------- Beta 1 ----------

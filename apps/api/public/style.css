@@ -741,10 +741,25 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .radarteaser.hot { background: linear-gradient(120deg, color-mix(in srgb, var(--mint) 70%, var(--card)), var(--card) 70%); }
 .radarteaser .chev { color: var(--quiet); font-size: 22px; }
 .fund h3 { margin: 12px 0 6px; font-size: 18px; font-family: inherit; font-weight: 650; letter-spacing: -.01em; }
-.fund .row.small { flex-wrap: nowrap; gap: 6px; }
+.fund .row.small { flex-wrap: wrap; gap: 6px; }
 .fund .row.small .srcchip { white-space: nowrap; }
 .fund p { margin: 0 0 10px; line-height: 1.5; }
 .fund.erledigt { opacity: .8; }
+/* Geld-Radar: Bilanz, kurzer Check, Betrag beim Erledigen */
+.bilanz { display: grid; justify-items: center; gap: 8px; margin-top: 8px; }
+.bilanz .saved { margin: 0; }
+.checkcard b { display: block; font-size: 18px; margin: 4px 0 2px; }
+.checkcard p { margin: 4px 0 10px; }
+.checkbar { height: 6px; border-radius: 6px; background: var(--tile-soft); overflow: hidden; margin: 4px 0 28px; }
+.checkbar i { display: block; height: 100%; background: var(--p-mint); border-radius: inherit; transition: width .3s ease; }
+.checkfrage { font-size: 30px; line-height: 1.2; margin: 0 0 28px; }
+.checkdecide { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.checkdecide button { min-height: 56px; font-size: 18px; }
+.betragfeld { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin: 8px 0 0; }
+.betragfeld input { width: 5.5ch; font-family: var(--serif); font-size: 52px; text-align: center; border: 0; border-bottom: 2px solid var(--line); background: transparent; color: var(--ink); padding: 0 4px; border-radius: 0; }
+.betragfeld input:focus { outline: none; border-bottom-color: var(--p-mint); }
+.betragfeld span { font-family: var(--serif); font-size: 40px; color: var(--quiet); }
+.betragsheet .ghost { min-width: 180px; }
 .fundtag { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
 .fundeur { margin-left: auto; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 #rbetreff { width: 100%; font-weight: 600; margin-bottom: 10px; }
@@ -926,6 +941,9 @@ nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var
 .plancard .item.aktiv b { color: var(--ink); }
 .plancard .preis { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .plancard .preis button { margin-top: 6px; }
+.plancard .kuendigen { margin-top: 8px; width: 100%; }
+.plancard .kuendigbox { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--tile-soft); }
+.plancard .kuendigbox .primary { width: 100%; margin-top: 6px; }
 .plancard #aboportal { margin-top: 8px; width: 100%; }
 .plancard .preis s { color: var(--quiet); font-size: .85em; }
 #planform { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -989,3 +1007,4 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .gpstufe.on { background: var(--accent-soft); }
 .gppreis { display: grid; justify-items: end; }
 .fehlerkarte { display: grid; gap: 8px; } .fehlerkarte p { margin: 0; }
+.card.warn { border-color: color-mix(in srgb, var(--gelb) 45%, var(--line)); background: color-mix(in srgb, var(--gelb-soft) 70%, var(--card)); }
