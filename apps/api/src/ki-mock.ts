@@ -3,6 +3,7 @@
  * Für Tests und lokale Vorschau. Merkt sich jede Anfrage, damit Tests prüfen können, was rausginge.
  */
 import type { KiAnfrage, KiRohantwort, KiTransport } from "./ai.js";
+import { verbuche } from "./ki-kosten.js";
 
 export type MockAntwort = string | Partial<KiRohantwort> | ((a: KiAnfrage) => string | Partial<KiRohantwort>);
 
@@ -20,7 +21,10 @@ export class MockTransport implements KiTransport {
     const v = this.warteschlange.shift() ?? standard;
     const r = typeof v === "function" ? v(a) : v;
     const o = typeof r === "string" ? { text: r } : r;
-    return { text: o.text ?? "", stop: o.stop ?? "end_turn", model: o.model ?? this.modell };
+    // Wie Bedrock: jede Antwort meldet ihre Tokens
+    const usage = o.usage ?? { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    await verbuche(usage, this.modell);
+    return { text: o.text ?? "", stop: o.stop ?? "end_turn", model: o.model ?? this.modell, usage };
   }
 }
 

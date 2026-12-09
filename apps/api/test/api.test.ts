@@ -9,9 +9,12 @@ import pg from "pg";
 import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
 import { APP_ROLE, SERVER_ROLE, als } from "../src/db.js";
-import { buildApp } from "../src/app.js";
+import { buildApp, RESET_TABELLEN } from "../src/app.js";
+import { ClaudeProvider } from "../src/ai.js";
+import { MockTransport } from "../src/ki-mock.js";
+import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
-import { takeAi, usageToday } from "../src/budget.js";
+import { takeAi, usageToday, ausgaben } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
 import { readPending } from "../src/lesen.js";
@@ -2885,4 +2888,121 @@ test("Datenbankschutz: App läuft ohne Superuser, Haushalt und Vorhaben nur für
   // Ida bleibt unberührt
   assert.equal((await I("GET", "/api/haushalt")).json().posten[0].betragCents, 6000);
   assert.equal((await I("GET", `/api/vorhaben/${vid}`)).json().kosten.length, 1);
+});
+
+test("Pearl zurücksetzen: Gelerntes und Gesammeltes weg, Konto, Abo und Zähler bleiben", async () => {
+  const c = await register("reset@test.de");
+  const other = await register("reset-andere@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'reset@test.de'")).rows[0].id;
+  const oid = (await pool.query("SELECT id FROM users WHERE email = 'reset-andere@test.de'")).rows[0].id;
+  const boundary = "----lotsereset";
+  const upload = (cookie: string) => app.inject({ method: "POST", url: "/api/documents", headers: { ...H, cookie, "content-type": `multipart/form-data; boundary=${boundary}` },
+    payload: Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="Brief.pdf"\r\nContent-Type: application/pdf\r\n\r\n`), Buffer.from("%PDF-1.4 x"), Buffer.from(`\r\n--${boundary}--\r\n`)]) });
+  for (const k of [c, other]) {
+    assert.equal((await upload(k)).statusCode, 201);
+    await app.inject({ method: "POST", url: "/api/vertraege", headers: { ...H, cookie: k }, payload: { name: "Handy", amountCents: 1000 } });
+    await app.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: k }, payload: { title: "Miete zahlen", kind: "zahlung" } });
+    await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: k }, payload: { message: "Hallo" } });
+  }
+  await pool.query("INSERT INTO profile_answers (user_id, question_id, topic, question, answer) VALUES ($1, 'wohnform', 'Wohnen', 'Wie wohnst du?', 'WG')", [uid]);
+  await pool.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, 'Wohnen', 'nutzer')", [uid]);
+  await pool.query("UPDATE users SET plan = 'lite', preferences = preferences || '{\"onboarded\": true, \"toene\": false, \"adresse\": \"Weg 1\"}'::jsonb WHERE id = $1", [uid]);
+  assert.ok(await takeAi(serverPool, uid, "lesen"));
+  const key = (await pool.query("SELECT storage_key FROM documents WHERE user_id = $1", [uid])).rows[0].storage_key;
+  assert.ok(fs.existsSync(path.join(filesDir, key)));
+
+  const reset = (payload: object) => app.inject({ method: "POST", url: "/api/me/zuruecksetzen", headers: { ...H, cookie: c }, payload });
+  assert.equal((await reset({ password: "sehr-geheimes-pw", bestaetigung: "ja" })).statusCode, 400);
+  assert.equal((await reset({ password: "falsch-falsch", bestaetigung: "ZURÜCKSETZEN" })).statusCode, 401);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM documents WHERE user_id = $1", [uid])).rows[0].n, 1, "nichts gelöscht ohne Passwort");
+  const r = await reset({ password: "sehr-geheimes-pw", bestaetigung: "ZURÜCKSETZEN" });
+  assert.equal(r.statusCode, 200, r.body);
+
+  for (const t of RESET_TABELLEN) assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${t} WHERE user_id = $1`, [uid])).rows[0].n, 0, t);
+  assert.ok(!fs.existsSync(path.join(filesDir, key)), "Datei gelöscht");
+  // Konto, Tarif, Login und Vorlieben bleiben; Onboarding startet neu
+  const me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
+  assert.equal(me.email, "reset@test.de");
+  assert.equal(me.plan.id, "lite");
+  assert.equal(me.preferences.onboarded, undefined);
+  assert.equal(me.preferences.adresse, undefined);
+  assert.equal(me.preferences.toene, false);
+  // KI-Zähler bleiben, sonst ließen sich Limits umgehen; das Protokoll hält das Zurücksetzen fest
+  assert.equal((await pool.query("SELECT coalesce(sum(calls), 0)::int AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n, 1);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM action_log WHERE user_id = $1 AND action_kind = 'pearl_zurueckgesetzt'", [uid])).rows[0].n, 1);
+  // Die andere Person ist unberührt
+  for (const t of ["documents", "contracts", "obligations", "chat_messages"]) assert.ok((await pool.query(`SELECT count(*)::int AS n FROM ${t} WHERE user_id = $1`, [oid])).rows[0].n > 0, t);
+});
+
+test("KI-Kosten: Preise je Modell, in Euro, mit EU-Aufschlag", () => {
+  const env = {} as NodeJS.ProcessEnv;
+  // Haiku 4.5 über das EU-Profil: 1 Mio. Tokens rein = 1 $ × 1,1 × 0,86
+  assert.equal(kostenMikroEur({ input_tokens: 1_000_000 }, "eu.anthropic.claude-haiku-4-5-20251001-v1:0", env), 946_000);
+  assert.equal(kostenMikroEur({ output_tokens: 1_000_000 }, "claude-haiku-4-5", env), 4_300_000);
+  assert.equal(kostenMikroEur({ cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000 }, "claude-haiku-4-5", env), Math.ceil(1.35 * 0.86 * 1e6));
+  // Sonnet 5.5, Unbekanntes lieber teuer, Preise per .env überschreibbar
+  assert.equal(preisliste("eu.anthropic.claude-sonnet-5-5", env).usd[0], 2);
+  assert.equal(preisliste("irgendwas", env).usd[1], 25);
+  assert.equal(preisliste("eu.anthropic.claude-haiku-4-5", { KI_PREIS_EIN: "0,8", KI_USD_EUR: "0.9", KI_AUFSCHLAG: "1" } as NodeJS.ProcessEnv).usd[0], 0.8);
+  assert.deepEqual(budgets(env), { tag: 10, monat: 150, free: 25 });
+});
+
+test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Betreiber sieht wer wie viel nutzt", async () => {
+  const mock = new MockTransport();
+  const app4 = await buildApp({ pool: appPool, server: serverPool, ai: new ClaudeProvider(mock), filesDir, inviteCode: "einladung-123" });
+  try {
+    const reg = async (email: string) => {
+      const r = await app4.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", displayName: "K", inviteCode: "einladung-123" } });
+      assert.equal(r.statusCode, 201, r.body);
+      return `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    };
+    const a = await reg("kosten-a@test.de"), b = await reg("kosten-b@test.de");
+    const id = async (e: string) => (await pool.query("SELECT id FROM users WHERE email = $1", [e])).rows[0].id as string;
+    const ida = await id("kosten-a@test.de"), idb = await id("kosten-b@test.de");
+    await pool.query("UPDATE users SET plan = 'lite' WHERE id = $1", [idb]);
+    await pool.query("UPDATE users SET is_admin = false WHERE id = $1", [ida]); // das erste Konto wird sonst Betreiber
+    const chat = (cookie: string) => app4.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie }, payload: { message: "Was steht an?" } });
+    mock.dann({ text: JSON.stringify({ antwort: "Nichts Dringendes.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] } }), usage: { input_tokens: 3000, output_tokens: 500, cache_read_input_tokens: 10000, cache_creation_input_tokens: 0 } });
+    assert.equal((await chat(a)).statusCode, 200);
+    assert.equal((await chat(b)).statusCode, 200);
+    const row = async (uid: string) => (await pool.query("SELECT calls, input_tokens, output_tokens, cache_read_tokens, kosten_mikroeur FROM ai_usage WHERE user_id = $1 AND kind = 'gespraech'", [uid])).rows[0];
+    const ra = await row(ida), rb = await row(idb);
+    assert.deepEqual([ra.calls, Number(ra.input_tokens), Number(ra.output_tokens), Number(ra.cache_read_tokens)], [1, 3000, 500, 10000]);
+    assert.equal(Number(ra.kosten_mikroeur), kostenMikroEur({ input_tokens: 3000, output_tokens: 500, cache_read_input_tokens: 10000 }, mock.modell));
+    assert.deepEqual([rb.calls, Number(rb.input_tokens), Number(rb.output_tokens)], [1, 1000, 200], "B bekommt nur die eigenen Tokens");
+
+    // Free und Probe haben ein eigenes Budget: ist es aufgebraucht, macht Pearl dort Pause, bezahlte Tarife laufen weiter
+    process.env.KI_BUDGET_FREE_MONAT_EUR = "0.000001";
+    try {
+      assert.match((await chat(a)).json().content, /Gesprächslimit/);
+      assert.doesNotMatch((await chat(b)).json().content, /Gesprächslimit/);
+    } finally { delete process.env.KI_BUDGET_FREE_MONAT_EUR; }
+    // Gesamtbudget für heute: dann für alle Pause
+    process.env.KI_BUDGET_TAG_EUR = "0.000001";
+    try {
+      assert.equal(await takeAi(serverPool, idb, "gespraech"), false);
+      assert.match((await chat(b)).json().content, /Gesprächslimit/);
+    } finally { delete process.env.KI_BUDGET_TAG_EUR; }
+    assert.equal(await takeAi(serverPool, idb, "gespraech"), true);
+
+    // Post lesen im Hintergrund: eigener Zählkontext, Tokens landen bei A unter „lesen“
+    await pool.query("INSERT INTO documents (user_id, source, title, text_content, status) VALUES ($1, 'mail', 'Mail', 'Bitte zahlen Sie 10 Euro bis 15.01.2027.', 'wartet_auf_ki')", [ida]);
+    await readPending(serverPool, new ClaudeProvider(mock), filesDir);
+    const lesen = (await pool.query("SELECT calls, input_tokens FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [ida])).rows[0];
+    assert.deepEqual([lesen.calls, Number(lesen.input_tokens)], [1, 1000]);
+
+    // Übersicht: nur für den Betreiber
+    assert.equal((await app4.inject({ method: "GET", url: "/api/admin/ki-kosten", headers: { cookie: a } })).statusCode, 403);
+    await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [idb]);
+    const k = (await app4.inject({ method: "GET", url: "/api/admin/ki-kosten", headers: { cookie: b } })).json();
+    assert.equal(k.modell, mock.modell);
+    assert.equal(k.budget.tag.limit, 10);
+    assert.ok(k.budget.monat.eur > 0 && k.budget.free.eur > 0);
+    const na = k.nutzer.find((n: { email: string }) => n.email === "kosten-a@test.de");
+    assert.equal(na.tarif, "probe");
+    assert.equal(na.tokensEin, 14000);
+    assert.equal(k.nutzer.find((n: { email: string }) => n.email === "kosten-b@test.de").tarif, "betreiber");
+    assert.ok(k.arten.some((x: { art: string }) => x.art === "gespraech"));
+    assert.ok(k.tage.length >= 1);
+  } finally { await app4.close(); }
 });

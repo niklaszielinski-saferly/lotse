@@ -39,6 +39,13 @@ services:
       AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
       AWS_REGION: ${AWS_REGION:-eu-central-1}
       BEDROCK_MODEL: ${BEDROCK_MODEL:-eu.anthropic.claude-sonnet-5-5}
+      # KI-Gesamtbudget in Euro über alle Personen. Ist eins aufgebraucht, macht Pearl Pause.
+      KI_BUDGET_TAG_EUR: ${KI_BUDGET_TAG_EUR:-10}
+      KI_BUDGET_MONAT_EUR: ${KI_BUDGET_MONAT_EUR:-150}
+      # Free und Probezeit zusammen, laut Finanzplan höchstens 5 % des Vormonatsumsatzes
+      KI_BUDGET_FREE_MONAT_EUR: ${KI_BUDGET_FREE_MONAT_EUR:-25}
+      # Kurs für die Umrechnung der Dollar-Preise
+      KI_USD_EUR: ${KI_USD_EUR:-0.86}
       FEATURES: ${FEATURES:-}
       PREISTEST: ${PREISTEST:-}
       FILES_KEY: ${FILES_KEY:?setzen}
