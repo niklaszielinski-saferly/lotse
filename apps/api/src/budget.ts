@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { asUser } from "./db.js";
-import { pearlWach } from "./plan.js";
+import { freieBriefe, pearlWach } from "./plan.js";
 
 export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf";
 
@@ -23,8 +23,12 @@ function berlinDay(now: Date): string {
 export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<boolean> {
   const limit = limitFor(kind);
   if (limit === 0) return false;
-  // Im Free-Tarif schweigt Pearl: kein KI-Aufruf, auch wenn eine Stelle vergisst zu prüfen
-  if (!(await pearlWach(pool, userId))) return false;
+  // Im Free-Tarif nur Briefe lesen, höchstens 5 im Monat. Sonst kein KI-Aufruf, auch wenn eine Stelle vergisst zu prüfen.
+  if (!(await pearlWach(pool, userId))) {
+    if (kind !== "lesen") return false;
+    const f = await freieBriefe(pool, userId, now);
+    if (!f || f.rest <= 0) return false;
+  }
   const r = await asUser(pool, userId, (c) =>
     c.query(
       `INSERT INTO ai_usage (user_id, day, kind, calls) VALUES ($1, $2::date, $3, 1)

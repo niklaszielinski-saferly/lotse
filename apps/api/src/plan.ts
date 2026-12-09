@@ -1,6 +1,6 @@
 /**
- * Free und Bezahlt. Im Free-Tarif schweigt Pearl: Es läuft kein einziger KI-Aufruf.
- * Ab Lite lebt Pearl. Neue Konten bekommen einmalig 14 Tage Pearl zum Testen.
+ * Free und Bezahlt. Im Free-Tarif erklärt Pearl bis zu 5 Briefe im Monat kurz und hält die Fristen daraus im Blick.
+ * Gespräch, Entwürfe und unbegrenztes Lesen gibt es ab Lite. Neue Konten bekommen einmalig 14 Tage Pearl zum Testen.
  * Namen und Preise kommen aus der Launch-Strategie und stehen nur hier.
  */
 import type pg from "pg";
@@ -19,7 +19,7 @@ const PREISE: Record<Preisgruppe, Record<PlanId, number>> = {
 const GRUENDERPREIS: Record<PlanId, number | null> = { free: null, lite: 12, standard: 29, suite: 79 };
 
 const PLAN_TEXTE: { id: PlanId; name: string; pearl: boolean; text: string }[] = [
-  { id: "free", name: "Free", pearl: false, text: "Kalender, Listen, Dokumente ablegen und gemeinsame Vorhaben. Pearl schweigt." },
+  { id: "free", name: "Free", pearl: false, text: "Dauerhaft ohne Abo: Briefe verstehen (5 im Monat, kurz erklärt), Fristen im Blick mit Erinnerung, Kalender-Abo, Listen, Dokumente und gemeinsame Vorhaben. Keine Werbung, kein Verkauf von Daten." },
   { id: "lite", name: "Lite", pearl: true, text: "Pearl lebt: liest deine Briefe, findet Fristen, merkt sich, was dir wichtig ist, schreibt Entwürfe und denkt mit dir mit." },
   { id: "standard", name: "Standard", pearl: true, text: "Alles aus Lite, dazu Bank, Geld-Radar und fertige Briefe, sobald sie da sind." },
   { id: "suite", name: "Suite", pearl: true, text: "Alles aus Standard, dazu der Post-Service, sobald er da ist." },
@@ -44,6 +44,26 @@ let nurBetreiber = false;
  */
 export function setNurBetreiber(an: boolean) { nurBetreiber = an; }
 export const pearlWachSql = () => (nurBetreiber ? "(is_admin)" : WACH_NORMAL);
+
+/** Free: so viele Briefe erklärt Pearl im Kalendermonat. */
+export const FREE_BRIEFE_MONAT = 5;
+/** SQL-Bedingung: darf im Free-Tarif Briefe lesen lassen (nie im Testbetrieb außerhalb der EU). */
+export const freiLesenSql = () => (nurBetreiber ? "false" : "(plan = 'free')");
+
+/**
+ * Wie viele Briefe Pearl diesen Monat im Free-Tarif schon erklärt hat. null = gilt nicht (Pearl wach, bezahlt oder Testbetrieb).
+ * Gezählt wird über ai_usage, Monat nach Berliner Zeit.
+ */
+export async function freieBriefe(pool: pg.Pool, userId: string, now = new Date()): Promise<{ genutzt: number; limit: number; rest: number } | null> {
+  const tag = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
+  const r = (await pool.query(
+    `SELECT ${freiLesenSql()} AND NOT ${pearlWachSql()} AS frei,
+            (SELECT coalesce(sum(calls), 0)::int FROM ai_usage a WHERE a.user_id = u.id AND a.kind = 'lesen' AND a.day >= date_trunc('month', $2::date)) AS genutzt
+       FROM users u WHERE u.id = $1`, [userId, tag])).rows[0];
+  if (!r?.frei) return null;
+  const genutzt = Math.min(r.genutzt, FREE_BRIEFE_MONAT);
+  return { genutzt, limit: FREE_BRIEFE_MONAT, rest: FREE_BRIEFE_MONAT - genutzt };
+}
 
 export interface AboStand { status: string; bis: string | null; kuendigt: boolean }
 export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; preisgruppe: Preisgruppe; abo: AboStand | null }
