@@ -7,8 +7,10 @@ import { buildApp } from "./app.js";
 import { EnableBanking } from "./bank.js";
 import { createAiProvider } from "./ai.js";
 import { StripeZahlung } from "./stripe.js";
+import { ResendVersand } from "./versand.js";
 import { ImapFetcher, syncAll } from "./mail.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
+import { platzRun } from "./platz.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pool = createPool();
@@ -18,6 +20,7 @@ await migrate(pool, migrationsDir, (m) => console.log(m));
 
 const mail = new ImapFetcher();
 const push = new WebPushSender();
+const filesDir = process.env.FILES_DIR ?? path.resolve(here, "../../../data/files");
 const app = await buildApp({
   pool,
   mail,
@@ -25,7 +28,8 @@ const app = await buildApp({
   ai: createAiProvider(),
   bank: EnableBanking.fromEnv(),
   zahlung: StripeZahlung.fromEnv(),
-  filesDir: process.env.FILES_DIR ?? path.resolve(here, "../../../data/files"),
+  versand: ResendVersand.fromEnv(),
+  filesDir,
   inviteCode: process.env.INVITE_CODE || undefined,
   features: (process.env.FEATURES ?? "").split(",").map((x) => x.trim()).filter(Boolean),
   secureCookies: process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test",
@@ -56,6 +60,11 @@ setTimeout(() => { void app.leser.kick(); }, 20_000).unref();
 
 // Morgen-Mitteilung: alle 5 Minuten prüfen, ob ab 8 Uhr (Berlin) jemand dran ist
 setInterval(() => { morningRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 5 * 60_000).unref();
+
+// Plattenplatz: stündlich prüfen, ab 70 % einmal am Tag den Betreiber warnen
+const platzCheck = () => { platzRun(pool, filesDir, push, new Date(), (m) => app.log.warn(m)).catch((e) => app.log.error(e)); };
+setInterval(platzCheck, 60 * 60_000).unref();
+setTimeout(platzCheck, 60_000).unref();
 
 // Erinnerung am Vortag einer Frist: ab 18 Uhr, jede Frist nur einmal
 setInterval(() => { reminderRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 10 * 60_000).unref();

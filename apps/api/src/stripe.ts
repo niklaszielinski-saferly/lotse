@@ -9,6 +9,7 @@
 import crypto from "node:crypto";
 import type pg from "pg";
 import { plaene, type PlanId, type Preisgruppe } from "./plan.js";
+import { PARTNER_COUPON, PARTNER_SUFFIX, gruenderPartnerRabattCent, provisionBuchen } from "./partner.js";
 
 export type BezahlPlan = Exclude<PlanId, "free">;
 export const BEZAHLPLAENE: BezahlPlan[] = ["lite", "standard", "suite"];
@@ -25,10 +26,30 @@ export interface CheckoutAuftrag {
   plan: BezahlPlan;
   gruppe: Preisgruppe;
   gruender: boolean;
+  /** Creator-Code, über den die Person kam: 10 % Rabatt in den ersten 12 Monaten */
+  partnerCode?: string | null;
   /** Restliche Testtage nicht doppelt bezahlen: erste Abbuchung erst, wenn die Probezeit endet */
   trialEnd: Date | null;
   successUrl: string;
   cancelUrl: string;
+}
+
+/** Rechtstexte auf der Website. Anpassbar, falls sie woanders liegen. */
+export const rechtsLinks = (env = process.env) => ({
+  agb: /^https:\/\//.test(env.AGB_URL?.trim() ?? "") ? env.AGB_URL!.trim() : "https://unnoise.app/agb",
+  widerruf: /^https:\/\//.test(env.WIDERRUF_URL?.trim() ?? "") ? env.WIDERRUF_URL!.trim() : "https://unnoise.app/widerruf",
+});
+
+/**
+ * Texte im Checkout. Stripes Kauf-Button heißt bei Abos fest „Abonnieren“; der Hinweis darunter macht klar,
+ * dass zahlungspflichtig gebucht wird. Das Häkchen deckt AGB und den sofortigen Start ab (Widerruf bei Dienstleistungen).
+ */
+export function checkoutTexte(links = rechtsLinks()) {
+  return {
+    haekchen: `Ich akzeptiere die [AGB](${links.agb}) und möchte, dass Unnoise sofort startet. Mir ist bekannt, dass ich bei einem Widerruf innerhalb von 14 Tagen für die Zeit bis dahin anteilig zahle und mein [Widerrufsrecht](${links.widerruf}) erlischt, sobald der Vertrag vollständig erfüllt ist.`,
+    button: "Mit Klick auf „Abonnieren“ buchst du zahlungspflichtig. Monatlich kündbar, jederzeit in der App unter Mehr → „Verträge hier kündigen“.",
+    fusszeile: `AGB: ${links.agb} · Widerrufsbelehrung: ${links.widerruf} · Kündigen jederzeit in der App unter Mehr → Verträge hier kündigen.`,
+  };
 }
 
 export interface Zahlung {
@@ -41,6 +62,8 @@ export interface Zahlung {
    * kommt der passende für den neuen Tarif drauf, nur für die restlichen Monate der ursprünglichen 12.
    */
   gruenderMitnehmen(aboId: string, plan: BezahlPlan, gruppe: Preisgruppe): Promise<string | null>;
+  /** Kündigen zum Ende der bezahlten Zeit (Kündigungsbutton). Gibt das Ende zurück. */
+  kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }>;
   /** Sofort beenden, z. B. wenn jemand sein Konto löscht */
   beenden(aboId: string): Promise<void>;
   /** Prüft die Signatur und gibt das Ereignis zurück, sonst Fehler */
@@ -136,11 +159,13 @@ export class StripeZahlung implements Zahlung {
   }
 
   async kunde(o: { userId: string; email: string; name?: string | null }): Promise<string> {
-    const r = await this.call("POST", "/v1/customers", { email: o.email, name: o.name || undefined, preferred_locales: ["de"], metadata: { user_id: o.userId } }, `kunde-${o.userId}`);
+    // Fußzeile erscheint auf jeder Rechnung und in den Rechnungsmails: AGB, Widerrufsbelehrung, Kündigen
+    const r = await this.call("POST", "/v1/customers", { email: o.email, name: o.name || undefined, preferred_locales: ["de"], invoice_settings: { footer: checkoutTexte().fusszeile }, metadata: { user_id: o.userId } }, `kunde-${o.userId}`);
     return r.id;
   }
 
   async checkout(o: CheckoutAuftrag): Promise<{ url: string }> {
+    const texte = checkoutTexte();
     const trialEnd = o.trialEnd && o.trialEnd.getTime() > Date.now() + 49 * 3600_000 ? Math.floor(o.trialEnd.getTime() / 1000) : undefined;
     const r = await this.call("POST", "/v1/checkout/sessions", {
       mode: "subscription",
@@ -148,14 +173,18 @@ export class StripeZahlung implements Zahlung {
       client_reference_id: o.userId,
       locale: "de",
       line_items: [{ price: await this.preisId(o.plan, o.gruppe), quantity: 1 }],
-      discounts: o.gruender ? [{ coupon: gruenderCoupon(o.plan, o.gruppe) }] : undefined,
-      subscription_data: { metadata: { user_id: o.userId, plan: o.plan, preisgruppe: o.gruppe }, trial_end: trialEnd },
+      // Checkout nimmt nur einen Rabatt: mit Creator-Code die Gründer-Variante, die die 10 % schon enthält
+      discounts: o.gruender ? [{ coupon: gruenderCoupon(o.plan, o.gruppe) + (o.partnerCode ? PARTNER_SUFFIX : "") }] : o.partnerCode ? [{ coupon: PARTNER_COUPON }] : undefined,
+      subscription_data: { metadata: { user_id: o.userId, plan: o.plan, preisgruppe: o.gruppe, partner: o.partnerCode ?? undefined }, trial_end: trialEnd },
       metadata: { user_id: o.userId, plan: o.plan },
       // Rechnungen mit deutscher Umsatzsteuer: Stripe Tax rechnet aus der Rechnungsadresse
       automatic_tax: this.o.steuer ? { enabled: true } : undefined,
       billing_address_collection: "required",
       customer_update: { address: "auto", name: "auto" },
       tax_id_collection: { enabled: true },
+      // Pflicht-Häkchen: AGB und sofortiger Start (die AGB-Adresse muss in Stripe unter Öffentliche Details stehen)
+      consent_collection: { terms_of_service: "required" },
+      custom_text: { terms_of_service_acceptance: { message: texte.haekchen }, submit: { message: texte.button } },
       success_url: o.successUrl,
       cancel_url: o.cancelUrl,
     });
@@ -177,16 +206,28 @@ export class StripeZahlung implements Zahlung {
     if (alt.startsWith(`unnoise_gruender_${plan}_`)) return null;
     const monate = restMonate(d.end ?? null);
     if (monate <= 0) return null;
-    const id = gruenderCouponFuer(plan, gruppe, monate);
+    // Mit Creator-Code: die 10 % wandern mit
+    const partner = alt.endsWith(PARTNER_SUFFIX);
+    const id = gruenderCouponFuer(plan, gruppe, monate) + (partner ? PARTNER_SUFFIX : "");
     const p = plaene(gruppe).find((x) => x.id === plan)!;
+    const rabatt = partner ? gruenderPartnerRabattCent(p.preis, p.gruenderpreis ?? p.preis) : (p.preis - (p.gruenderpreis ?? p.preis)) * 100;
     try { await this.call("GET", `/v1/coupons/${id}`); }
     catch {
-      await this.call("POST", "/v1/coupons", { id, name: "Gründerpreis", amount_off: (p.preis - (p.gruenderpreis ?? p.preis)) * 100, currency: "eur", duration: "repeating", duration_in_months: monate, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: gruppe } }, `coupon-${id}`);
+      await this.call("POST", "/v1/coupons", { id, name: partner ? "Gründerpreis mit Creator-Code" : "Gründerpreis", amount_off: rabatt, currency: "eur", duration: "repeating", duration_in_months: monate, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: gruppe } }, `coupon-${id}`);
     }
     // Andere Rabatte bleiben, nur der Gründer-Coupon wird getauscht
     const rest = alle.filter((x) => x !== d).map((x) => ({ discount: x.id }));
     await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { discounts: [...rest, { coupon: id }] }, `gruender-${aboId}-${id}`);
     return id;
+  }
+
+  async kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }> {
+    // Wunschtermin nach dem Periodenende: genau dann enden, ohne anteilige Gutschrift; sonst zum Periodenende
+    const params = zum ? { cancel_at: Math.floor(zum.getTime() / 1000), proration_behavior: "none" } : { cancel_at_period_end: true };
+    const r = await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, params, `kuendigen-${aboId}-${zum ? zum.getTime() : "ende"}`);
+    if (zum) return { bis: zum };
+    const sek = r.items?.data?.[0]?.current_period_end ?? r.current_period_end ?? r.cancel_at ?? null;
+    return { bis: sek ? new Date(sek * 1000) : null };
   }
 
   async beenden(aboId: string): Promise<void> {
@@ -235,6 +276,17 @@ export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (user
     if (!userId || !o.customer) return { verarbeitet: false, grund: "ohne Nutzer" };
     await pool.query("UPDATE users SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1", [userId, o.customer]);
     return { verarbeitet: true, userId };
+  }
+
+  // Bezahlte Rechnung: Provision für den Creator, falls die Person über einen Code kam
+  if (ev.type === "invoice.paid") {
+    try {
+      const r = await provisionBuchen(pool, o);
+      return { verarbeitet: r.gebucht, grund: r.grund };
+    } catch (e) {
+      await pool.query("DELETE FROM stripe_events WHERE id = $1", [ev.id]);
+      throw e;
+    }
   }
 
   if (!ev.type.startsWith("customer.subscription.")) return { verarbeitet: false, grund: "nicht relevant" };
