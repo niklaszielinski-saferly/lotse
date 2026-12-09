@@ -45,6 +45,7 @@ const app = await buildApp({
   versand: ResendVersand.fromEnv(),
   filesDir,
   inviteCode: process.env.INVITE_CODE || undefined,
+  offen: process.env.REGISTRIERUNG_OFFEN?.trim() === "1",
   features: (process.env.FEATURES ?? "").split(",").map((x) => x.trim()).filter(Boolean),
   secureCookies: process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test",
   publicDir: process.env.PUBLIC_DIR ?? path.resolve(here, "../public"),

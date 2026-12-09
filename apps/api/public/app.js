@@ -330,14 +330,27 @@ async function partnerEinblick(token) {
 
 // ---------- Anmeldung ----------
 let authVorhaben = null;
+let authStart = null;
 function showAuth(mode, msg = "") {
   $tabs.hidden = true;
+  // Einmal fragen: ist die Registrierung offen, gibt es Mailversand, wo liegen AGB und Datenschutz
+  if (!authStart) {
+    authStart = { offen: false, mail: false, recht: { agb: "https://unnoise.app/agb", datenschutz: "https://unnoise.app/datenschutz" } };
+    // Erst rendern, wenn klar ist, ob offen; ohne Antwort gilt der vorsichtige Standard
+    fetch("/api/auth/start").then((r) => r.ok ? r.json() : null).then((d) => { if (d) authStart = { ...authStart, ...d }; }).catch(() => {}).finally(() => showAuth(mode, msg));
+    return;
+  }
+  // Link aus der Mail „Passwort vergessen“
+  const rlink = location.hash.match(/^#reset\/([A-Za-z0-9_-]{20,})$/)?.[1] ?? null;
+  if (rlink) return showReset(rlink);
+  if (mode === "vergessen") return showVergessen(msg);
+  const offen = !!authStart.offen;
   // Einladung zu einem gemeinsamen Vorhaben: direkt kostenlos registrieren
   const vlink = location.hash.match(/^#v\/([A-Za-z0-9]{8,40})$/)?.[1] ?? null;
   // Beta-Einladung per Link: #beta/BETA-XXXX-XXXX füllt den Code vor
   const blink = location.hash.match(/^#beta\/(BETA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})$/)?.[1] ?? null;
   const ccode = gemerkterCode();
-  mode = mode ?? (vlink || blink || ccode ? "register" : "login");
+  mode = mode ?? (vlink || blink || ccode || (offen && location.hash === "#start") ? "register" : "login");
   const reg = mode === "register";
   if (reg && ccode && !vlink && authCreator?.code !== ccode) {
     authCreator = { code: ccode, p: null };
@@ -358,19 +371,20 @@ function showAuth(mode, msg = "") {
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}"><label class="row small zustimmung" ${blink || cbeta ? "" : "hidden"}><input type="checkbox" name="zustimmung"> <span>Ich habe die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und die <a href="https://unnoise.app/datenschutz" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen und stimme zu.</span></label>`
-        : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>
-        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off"><label class="row small zustimmung" ${blink || cbeta ? "" : "hidden"}><input type="checkbox" name="zustimmung"> <span>Ich habe die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und die <a href="https://unnoise.app/datenschutz" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen und stimme zu.</span></label>` : ""}
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}">${zustimmungHtml(blink || cbeta)}`
+        : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="${offen ? "Einladungs- oder Beta-Code (optional)" : "Einladungscode"}" value="${esc(blink ?? "")}" ${offen ? "" : "required"} autocomplete="off">
+        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off">${zustimmungHtml(blink || cbeta)}` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
-      <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : "Ich habe eine Einladung"}</button>
+      <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : offen ? "Neu hier? Kostenlos starten" : "Ich habe eine Einladung"}</button>
+      ${reg ? "" : `<button type="button" class="link small" id="vergessen">Passwort vergessen?</button>`}
     </form></div>`;
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth(reg ? "login" : "register");
-  // Beta-Code: Zustimmung zu Bedingungen und Datenschutz einblenden und verlangen
+  document.getElementById("vergessen")?.addEventListener("click", () => showAuth("vergessen"));
+  // Beta-Code: zusätzlich die Beta-Bedingungen nennen
   const code = f.querySelector("input[name=inviteCode]"), zu = f.querySelector(".zustimmung");
-  if (code && zu) code.oninput = () => { const beta = /^beta/i.test(code.value.trim()); zu.hidden = !beta; zu.querySelector("input").required = beta; };
-  if (code && zu && !zu.hidden) zu.querySelector("input").required = true;
+  if (code && zu && code.type !== "hidden") code.oninput = () => { zu.outerHTML = zustimmungHtml(/^beta/i.test(code.value.trim())); };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(f));
@@ -385,6 +399,58 @@ function showAuth(mode, msg = "") {
     } catch (err) {
       if (err.data?.needTotp) { f.totp.hidden = false; f.totp.focus(); }
       document.getElementById("err").textContent = err.message;
+    }
+  };
+}
+
+/** Pflicht-Häkchen bei jeder Registrierung: AGB und Datenschutz, bei Beta zusätzlich die Beta-Bedingungen */
+function zustimmungHtml(beta) {
+  const r = authStart?.recht ?? {};
+  const agb = `<a href="${esc(r.agb ?? "https://unnoise.app/agb")}" target="_blank" rel="noopener">AGB</a>`;
+  const ds = `<a href="${esc(r.datenschutz ?? "https://unnoise.app/datenschutz")}" target="_blank" rel="noopener">Datenschutzerklärung</a>`;
+  return `<label class="row small zustimmung"><input type="checkbox" name="zustimmung" required> <span>${beta ? `Ich akzeptiere die ${agb} und die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und habe die ${ds} gelesen.` : `Ich akzeptiere die ${agb} und habe die ${ds} gelesen.`}</span></label>`;
+}
+
+function showVergessen(msg = "") {
+  $app.innerHTML = `<div class="auth">
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <form id="f">
+      <p class="muted">${authStart?.mail === false ? "Der Versand ist gerade noch nicht eingerichtet. Schreib uns kurz an hallo@unnoise.app, dann helfen wir dir." : "Gib deine E-Mail-Adresse ein. Wenn es dazu ein Konto gibt, schicken wir dir einen Link, mit dem du ein neues Passwort festlegst."}</p>
+      <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
+      <div class="err" id="err">${esc(msg)}</div>
+      <button class="primary">Link schicken</button>
+      <button type="button" id="switch">Zurück zur Anmeldung</button>
+    </form></div>`;
+  const f = document.getElementById("f");
+  document.getElementById("switch").onclick = () => showAuth("login");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/auth/passwort-vergessen", { method: "POST", body: { email: f.email.value } });
+      f.innerHTML = `<div class="card note">Wenn es zu dieser Adresse ein Konto gibt, ist der Link unterwegs. Er gilt eine Stunde. Schau auch im Spam-Ordner nach.</div><button type="button" class="primary" id="switch">Zur Anmeldung</button>`;
+      document.getElementById("switch").onclick = () => showAuth("login");
+    } catch (err) { document.getElementById("err").textContent = err.message; }
+  };
+}
+
+function showReset(token) {
+  $app.innerHTML = `<div class="auth">
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <form id="f">
+      <input name="password" type="password" placeholder="Neues Passwort (mind. 10 Zeichen)" autocomplete="new-password" minlength="10" required>
+      <div class="err" id="err"></div>
+      <button class="primary">Passwort speichern</button>
+    </form></div>`;
+  const f = document.getElementById("f");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/auth/passwort-neu", { method: "POST", body: { token, password: f.password.value } });
+      history.replaceState(null, "", location.pathname);
+      start();
+    } catch (err) {
+      document.getElementById("err").innerHTML = `${esc(err.message)} <button type="button" class="link" id="neu">Neuen Link anfordern</button>`;
+      document.getElementById("neu").onclick = () => { history.replaceState(null, "", location.pathname); showAuth("vergessen"); };
     }
   };
 }
