@@ -13,7 +13,7 @@ async function api(path, { method = "GET", body, form } = {}) {
   const r = await fetch(path, opts);
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : null;
   if (r.status === 401 && !path.startsWith("/api/auth/")) { showAuth(); throw new Error("abgemeldet"); }
-  if (!r.ok) { const e = new Error(data?.error ?? "Da ist etwas schiefgelaufen."); e.data = data; throw e; }
+  if (!r.ok) { const e = new Error(data?.error ?? "Da ist etwas schiefgelaufen."); e.data = data; e.status = r.status; throw e; }
   return data;
 }
 
@@ -475,9 +475,11 @@ async function du(thema = "") {
   let progress = [];
   let kiAn = !!me.ki && me.ki === "claude";
   const renderTopics = () => {
-    document.getElementById("topics").innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
+    const el = document.getElementById("topics");
+    if (!el) return; // Ansicht schon verlassen
+    el.innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
       ...progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open || kiAn || p.gesperrt ? "" : "disabled"}>${esc(p.topic)}${p.gesperrt ? `<span class="schloss" aria-label="braucht deine Einwilligung">🔒</span>` : ""}<i style="--p:${kiAn ? Math.min(1, p.done / 8) : p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
-    document.querySelectorAll("#topics [data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
+    el.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
   };
   const onTurn = async (r, a) => {
     progress = r.progress; kiAn = r.ki; renderTopics();
@@ -612,8 +614,17 @@ function go(tab) {
   const view = gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
-  view().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
+  const nr = ++ansichtNr;
+  view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
+    // Eine Ansicht, die man schon verlassen hat, darf die neue nicht überschreiben
+    if (nr !== ansichtNr || e.message === "abgemeldet") return;
+    console.error(e);
+    $app.innerHTML = `<div class="card fehlerkarte"><b>Das hat gerade nicht geklappt.</b><p class="muted">${esc(e.status ? e.message : "Lade die Ansicht einfach nochmal.")}</p><button class="primary" id="nochmal">Nochmal laden</button></div>`;
+    document.getElementById("nochmal").onclick = () => go(tab);
+  });
 }
+/** Zählt Ansichtswechsel, damit ein spätes Ergebnis einer alten Ansicht nichts mehr anrichtet. */
+let ansichtNr = 0;
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
 $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); suche(); } });
