@@ -969,3 +969,4 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .gpstufe { display: flex; gap: 12px; align-items: center; cursor: pointer; }
 .gpstufe.on { background: var(--accent-soft); }
 .gppreis { display: grid; justify-items: end; }
+.fehlerkarte { display: grid; gap: 8px; } .fehlerkarte p { margin: 0; }
