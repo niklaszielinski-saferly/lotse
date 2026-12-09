@@ -1,7 +1,7 @@
 import "./env.js"; // zuerst: Compose-Platzhalter reparieren, bevor irgendwas die Umgebung liest
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPool } from "./db.js";
+import { createPool, createAppPool } from "./db.js";
 import { migrate } from "./migrate.js";
 import { buildApp } from "./app.js";
 import { EnableBanking } from "./bank.js";
@@ -21,10 +21,13 @@ if (pruefung.fehler.length) {
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const pool = createPool();
 const migrationsDir = process.env.MIGRATIONS_DIR ?? path.resolve(here, "../../../packages/db/migrations");
 
-await migrate(pool, migrationsDir, (m) => console.log(m));
+// Migrationen mit den Rechten des Datenbank-Eigentümers, danach läuft die App eingeschränkt (lotse_system)
+const owner = createPool();
+await migrate(owner, migrationsDir, (m) => console.log(m));
+await owner.end();
+const pool = createAppPool();
 
 const mail = new ImapFetcher();
 const push = new WebPushSender();

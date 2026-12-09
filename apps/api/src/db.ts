@@ -4,6 +4,18 @@ export function createPool(connectionString = process.env.DATABASE_URL): pg.Pool
   return new pg.Pool({ connectionString });
 }
 
+/** Rolle der laufenden App: liest und schreibt Zeilen, darf aber nichts am Schema ändern und ist kein Superuser. */
+export const APP_ROLE = "lotse_system";
+
+/**
+ * Pool für die laufende App. Jede Verbindung startet direkt als lotse_system, egal mit welchem Konto
+ * DATABASE_URL anmeldet. Fehlt die Rolle, kommt keine Verbindung zustande (nie still mit vollen Rechten).
+ * Migrationen und Wiederherstellung nutzen createPool mit den Rechten des Datenbank-Eigentümers.
+ */
+export function createAppPool(connectionString = process.env.DATABASE_URL): pg.Pool {
+  return new pg.Pool({ connectionString, options: `-c role=${APP_ROLE}` });
+}
+
 /**
  * Führt Arbeit im Namen genau eines Nutzers aus.
  * Row Level Security in Postgres sorgt dafür, dass nur dessen Zeilen sichtbar sind.
@@ -23,4 +35,15 @@ export async function asUser<T>(pool: pg.Pool, userId: string, work: (c: pg.Pool
   } finally {
     client.release();
   }
+}
+
+/**
+ * Abfragen im Namen einer Person, eine Abfrage = eine Transaktion. Für geteilte Daten (Haushalt, Vorhaben):
+ * Postgres prüft die Mitgliedschaft selbst, ein vergessenes WHERE zeigt trotzdem nichts Fremdes.
+ */
+export function als(pool: pg.Pool, userId: string) {
+  return {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    query: <R extends pg.QueryResultRow = any>(sql: string, params?: unknown[]) => asUser(pool, userId, (c) => c.query<R>(sql, params)),
+  };
 }

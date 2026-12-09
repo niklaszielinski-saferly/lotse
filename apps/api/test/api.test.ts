@@ -8,6 +8,7 @@ import zlib from "node:zlib";
 import pg from "pg";
 import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
+import { APP_ROLE, als } from "../src/db.js";
 import { buildApp } from "../src/app.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
 import { takeAi, usageToday } from "../src/budget.js";
@@ -64,6 +65,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ADMIN_URL = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://lotse@localhost:5499/postgres";
 const dbName = `lotse_test_${crypto.randomBytes(4).toString("hex")}`;
 let pool: pg.Pool;
+/** Wie im Betrieb: die App läuft als lotse_system, nicht als Superuser. pool bleibt für Testdaten. */
+let appPool: pg.Pool;
 let app: FastifyInstance;
 let filesDir: string;
 let sqlDirForTests: string;
@@ -121,11 +124,12 @@ const H = { "x-lotse": "1" };
 async function migrationsDir(admin: pg.Client): Promise<string> {
   const src = path.resolve(here, "../../../packages/db/migrations");
   const hasVector = (await admin.query("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).rowCount;
-  if (hasVector) return src;
-  // Test-Umgebung ohne pgvector: Vektorspalte als Text simulieren
+  // Immer in eine Kopie: die Tests passen die Dateien unten an, die echten Migrationen bleiben unverändert
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-mig-"));
   for (const f of fs.readdirSync(src)) {
-    const sql = fs.readFileSync(path.join(src, f), "utf8").replace(/CREATE EXTENSION IF NOT EXISTS vector;/, "").replace(/vector\(1024\)/g, "text");
+    let sql = fs.readFileSync(path.join(src, f), "utf8");
+    // Test-Umgebung ohne pgvector: Vektorspalte als Text simulieren
+    if (!hasVector) sql = sql.replace(/CREATE EXTENSION IF NOT EXISTS vector;/, "").replace(/vector\(1024\)/g, "text");
     fs.writeFileSync(path.join(dir, f), sql);
   }
   return dir;
@@ -150,11 +154,13 @@ before(async () => {
   assert.equal(applied.length, fs.readdirSync(sqlDir).length);
   filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-"));
   process.env.FILES_KEY = crypto.randomBytes(32).toString("hex");
-  app = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", mail: fakeMail, push: fakePush, bank: fakeBank });
+  appPool = new pg.Pool({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`), options: `-c role=${APP_ROLE}` });
+  app = await buildApp({ pool: appPool, ai: testAi, filesDir, inviteCode: "einladung-123", mail: fakeMail, push: fakePush, bank: fakeBank });
 });
 
 after(async () => {
   await app?.close();
+  await appPool?.end();
   await pool?.end();
   const admin = new pg.Client({ connectionString: ADMIN_URL });
   await admin.connect();
@@ -324,7 +330,7 @@ test("iCloud-Postfach: verbinden, Mails einmalig abholen, Passwort nur verschlü
 
   // Neue Mail kommt hinzu, alte werden nicht doppelt angelegt
   fakeMail.mails.push({ uid: 12, messageId: "<c@x>", from: "Vermieterin", subject: "Nebenkosten", date: new Date(), text: "..." });
-  await syncAll(pool, fakeMail);
+  await syncAll(appPool, fakeMail);
   const again = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json();
   assert.equal(again.length, 3);
 
@@ -453,7 +459,7 @@ test("Eingang: Newsletter aussortiert, umsortieren merkt sich den Absender, Mail
 
   // Nächste Mail vom selben Absender landet direkt im Eingang
   fakeMail.mails.push({ uid: 3, messageId: "<n2@x>", from: "Shop <NEWS@shop.de>", subject: "Cyber Monday", date: new Date(), text: "...", headers: { "list-unsubscribe": "<https://shop.de/abmelden>" } });
-  await syncAll(pool, fakeMail);
+  await syncAll(appPool, fakeMail);
   const titles = (await app.inject({ method: "GET", url: "/api/documents", headers: { cookie: c } })).json().map((d: { title: string }) => d.title);
   assert.ok(titles.includes("Cyber Monday"));
   assert.equal((await app.inject({ method: "GET", url: "/api/documents/newsletter-count", headers: { cookie: c } })).json().count, 0);
@@ -535,10 +541,10 @@ test("Push: Gerät anmelden, Test senden, abgelaufene Geräte entfernen, Morgen-
   fakePush.sent = [];
   const day = new Date();
   const early = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 5)); // 6 oder 7 Uhr in Berlin
-  assert.equal(await morningRun(pool, fakePush, early), 0);
+  assert.equal(await morningRun(appPool, fakePush, early), 0);
   const later = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 9));
-  await morningRun(pool, fakePush, later);
-  await morningRun(pool, fakePush, later);
+  await morningRun(appPool, fakePush, later);
+  await morningRun(appPool, fakePush, later);
   const mine = fakePush.sent.filter((s) => s.target.endpoint.includes("nora"));
   assert.equal(mine.length, 1);
   assert.match(mine[0].message.body, /Rundfunkbeitrag/);
@@ -860,7 +866,7 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   )).rows[0].id;
 
   // Ohne KI-Schlüssel bleibt alles liegen
-  assert.deepEqual(await readPending(pool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0 });
+  assert.deepEqual(await readPending(appPool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0 });
 
   const seen: ReadInput[] = [];
   const leser = new (class extends PlaceholderProvider {
@@ -876,7 +882,7 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
     }
   })();
   (leser as unknown as { name: string }).name = "claude";
-  const res = await readPending(pool, leser, filesDir);
+  const res = await readPending(appPool, leser, filesDir);
   assert.ok(res.gelesen >= 2);
   // Die KI bekommt die entschlüsselte Datei, nicht den verschlüsselten Blob
   const pdf = seen.find((d) => d.file);
@@ -901,7 +907,7 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
 
   // Nochmal lesen legt keine doppelten Aufgaben an
   assert.equal((await app.inject({ method: "POST", url: `/api/documents/${brief}/lesen`, headers: { ...H, cookie: c } })).statusCode, 200);
-  await readPending(pool, leser, filesDir);
+  await readPending(appPool, leser, filesDir);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1", [uid])).rows[0].n, 1);
   // Fremde Dokumente kann man nicht neu lesen lassen
   const other = await register("xena@test.de");
@@ -983,8 +989,8 @@ test("Gespräch kennt Wissen, Kontakte und Beträge, Entwürfe und Kostenbremse"
     const n = (await app.inject({ method: "GET", url: "/api/ki-nutzung", headers: { cookie: c } })).json();
     assert.deepEqual(n.heute.gespraech, { used: 2, limit: 2 });
     // Neuer Tag, neues Glück
-    assert.equal(await takeAi(pool, uid, "gespraech", new Date(Date.now() + 2 * 86400000)), true);
-    assert.equal((await usageToday(pool, other.length ? (await pool.query("SELECT id FROM users WHERE email = 'zora@test.de'")).rows[0].id : uid)).gespraech.used, 0);
+    assert.equal(await takeAi(appPool, uid, "gespraech", new Date(Date.now() + 2 * 86400000)), true);
+    assert.equal((await usageToday(appPool, other.length ? (await pool.query("SELECT id FROM users WHERE email = 'zora@test.de'")).rows[0].id : uid)).gespraech.used, 0);
   } finally {
     delete process.env.AI_LIMIT_GESPRAECH;
     delete process.env.AI_LIMIT_ENTWURF;
@@ -1030,23 +1036,23 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
   (leser as unknown as { name: string }).name = "claude";
   const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki')", [uid, t]);
   await add("anja-1");
-  await readPending(pool, leser, filesDir, { now: tag, push: fakePush });
+  await readPending(appPool, leser, filesDir, { now: tag, push: fakePush });
   assert.equal(mine().length, 1);
   assert.equal(mine()[0].title, "Wichtiger Brief");
   assert.equal(mine()[0].url, "/#eingang");
   await add("anja-2");
-  await readPending(pool, leser, filesDir, { now: nacht, push: fakePush });
+  await readPending(appPool, leser, filesDir, { now: nacht, push: fakePush });
   assert.equal(mine().length, 1, "nachts keine Mitteilung");
 
   // Vortag-Erinnerung: abends, einmal, nur für morgen
   await pool.query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, 'frist', 'Antrag abgeben', '2027-03-11T12:00:00+01:00'), ($1, 'frist', 'Später', '2027-03-20T12:00:00+01:00')", [uid]);
-  assert.equal(await reminderRun(pool, fakePush, tag), 0, "nachmittags noch nicht");
-  await reminderRun(pool, fakePush, abend);
+  assert.equal(await reminderRun(appPool, fakePush, tag), 0, "nachmittags noch nicht");
+  await reminderRun(appPool, fakePush, abend);
   const r = mine().filter((x) => x.tag === "vortag");
   assert.equal(r.length, 1);
   assert.match(r[0].body, /Antrag abgeben|Strom zahlen/);
   assert.doesNotMatch(r[0].body, /Später/);
-  await reminderRun(pool, fakePush, new Date(abend.getTime() + 30 * 60_000));
+  await reminderRun(appPool, fakePush, new Date(abend.getTime() + 30 * 60_000));
   assert.equal(mine().filter((x) => x.tag === "vortag").length, 1, "nur einmal");
 
   // KI-Check: nur für den Betreiber, ohne Schlüssel mit klarer Antwort
@@ -2084,8 +2090,8 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
     assert.deepEqual(b.pearlHaette, { briefe: 0, frei: { genutzt: 0, limit: 5, rest: 5 } });
     const nachher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
     assert.equal(nachher, vorher, "Gespräch im Free-Tarif ohne KI-Aufruf");
-    assert.equal(await takeAi(pool, uid, "gespraech"), false, "kein Gespräch im Free-Tarif");
-    assert.equal(await takeAi(pool, uid, "entwurf"), false, "keine Entwürfe im Free-Tarif");
+    assert.equal(await takeAi(appPool, uid, "gespraech"), false, "kein Gespräch im Free-Tarif");
+    assert.equal(await takeAi(appPool, uid, "entwurf"), false, "keine Entwürfe im Free-Tarif");
 
     // Free: Pearl erklärt bis zu 5 Briefe im Monat
     const hochladen = async (name: string) => {
@@ -2105,7 +2111,7 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
     const lesenSumme = async () => Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n);
     const ruhig = async () => { let a = -1, b = await lesenSumme(); while (a !== b) { await new Promise((r) => setTimeout(r, 60)); a = b; b = await lesenSumme(); } };
     await ruhig();
-    await readPending(pool, leser, filesDir);
+    await readPending(appPool, leser, filesDir);
     await ruhig();
     assert.ok(gelesen.includes("Brief Free"), "Free-Briefe gehen an die KI, solange Kontingent frei ist");
     // Jeder Leseaufruf zählt (auch der vom Hochladen angestoßene Lauf), damit die Kosten gedeckelt bleiben
@@ -2119,17 +2125,17 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
     const sechster = await hochladen("Brief Sechs");
     await ruhig();
     gelesen.length = 0;
-    await readPending(pool, leser, filesDir);
+    await readPending(appPool, leser, filesDir);
     assert.ok(!gelesen.includes("Brief Sechs"), "über 5 im Monat liest Pearl nicht");
     assert.deepEqual((await pool.query("SELECT status, read_attempts FROM documents WHERE id = $1", [sechster])).rows[0], { status: "wartet_auf_ki", read_attempts: 0 });
-    assert.equal(await takeAi(pool, uid, "lesen"), false);
+    assert.equal(await takeAi(appPool, uid, "lesen"), false);
     assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette, { briefe: 1, frei: { genutzt: 5, limit: 5, rest: 0 } });
     // Neuer Monat: wieder 5 frei
     const naechsterMonat = new Date(Date.now() + 32 * 86400000);
-    assert.equal((await freieBriefe(pool, uid, naechsterMonat))!.rest, 5);
+    assert.equal((await freieBriefe(appPool, uid, naechsterMonat))!.rest, 5);
     // Testbetrieb außerhalb der EU: Free liest gar nicht
     setNurBetreiber(true);
-    try { assert.equal(await freieBriefe(pool, uid), null); } finally { setNurBetreiber(false); }
+    try { assert.equal(await freieBriefe(appPool, uid), null); } finally { setNurBetreiber(false); }
 
     // Nur der Betreiber setzt Tarife
     assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: c }, payload: { email: "free@test.de", plan: "lite" } })).statusCode, 403);
@@ -2350,7 +2356,7 @@ test("Stripe: Checkout-Sitzung mit Preis per Lookup-Key, Gründer-Coupon, Steuer
 test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne Datenverlust", async () => {
   const z = new FakeZahlung();
   const post: Brief[] = [];
-  const app2 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } } });
+  const app2 = await buildApp({ pool: appPool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } } });
   try {
     const r = await app2.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zahlt@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" } });
     const c = `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
@@ -2602,7 +2608,7 @@ test("Creator-Codes: Beta-Plätze, 10 % Rabatt beim Buchen, 10 % Provision für 
   assert.equal(gruenderPartnerRabattCent(15, 12), 420, "Lite: 3 € Gründerrabatt plus 10 % von 12 €");
 
   const z = new FakeZahlung();
-  const app2 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z });
+  const app2 = await buildApp({ pool: appPool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z });
   // Eigene Adresse, damit die Bremse gegen Raten nicht mit anderen Tests geteilt wird
   const HC = { ...H, "x-forwarded-for": "10.0.0.7" };
   const inj = (method: string, url: string, cookie?: string, payload?: object) => app2.inject({ method: method as "GET", url, headers: cookie ? { ...HC, cookie } : HC, payload });
@@ -2733,7 +2739,7 @@ test("Stripe: Checkout mit Creator-Code nimmt die Gründer-Variante mit 10 % ode
 test("Öffentliche Kündigungsseite: ohne Anmeldung, gleiche Antwort für alle, Bestätigung per Mail", async () => {
   const z = new FakeZahlung();
   const post: Brief[] = [];
-  const app3 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } }, publicDir: path.resolve(here, "../public") });
+  const app3 = await buildApp({ pool: appPool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } }, publicDir: path.resolve(here, "../public") });
   try {
     await app3.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "Seite@Test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" } });
     const uid = (await pool.query("SELECT id FROM users WHERE lower(email) = 'seite@test.de'")).rows[0].id;
@@ -2783,12 +2789,12 @@ test("Speicher: Betreiber sieht die Belegung, ab 70 % kommt höchstens eine Warn
   const leer = async () => ({ prozent: 20, freiGb: 60, gesamtGb: 78, warnung: false });
   await pool.query("DELETE FROM app_settings WHERE key = 'platz_warnung'");
   const heute = new Date("2027-01-10T10:00:00Z");
-  assert.equal(await platzRun(pool, filesDir, fakePush, heute, () => {}, leer), false);
+  assert.equal(await platzRun(appPool, filesDir, fakePush, heute, () => {}, leer), false);
   const logs: string[] = [];
-  assert.equal(await platzRun(pool, filesDir, fakePush, heute, (m) => logs.push(m), voll), true);
+  assert.equal(await platzRun(appPool, filesDir, fakePush, heute, (m) => logs.push(m), voll), true);
   assert.match(logs[0], /82 %/);
-  assert.equal(await platzRun(pool, filesDir, fakePush, new Date("2027-01-10T18:00:00Z"), () => {}, voll), false, "nur einmal am Tag");
-  assert.equal(await platzRun(pool, filesDir, fakePush, new Date("2027-01-11T10:00:00Z"), () => {}, voll), true, "am nächsten Tag wieder");
+  assert.equal(await platzRun(appPool, filesDir, fakePush, new Date("2027-01-10T18:00:00Z"), () => {}, voll), false, "nur einmal am Tag");
+  assert.equal(await platzRun(appPool, filesDir, fakePush, new Date("2027-01-11T10:00:00Z"), () => {}, voll), true, "am nächsten Tag wieder");
 
   const c = await register("platz@test.de");
   assert.equal((await app.inject({ method: "GET", url: "/api/admin/platz", headers: { cookie: c } })).statusCode, 403);
@@ -2797,4 +2803,55 @@ test("Speicher: Betreiber sieht die Belegung, ab 70 % kommt höchstens eine Warn
   const r = (await app.inject({ method: "GET", url: "/api/admin/platz", headers: { cookie: admin } })).json();
   assert.equal(typeof r.prozent, "number");
   assert.equal(typeof r.warnung, "boolean");
+});
+
+test("Datenbankschutz: App läuft ohne Superuser, Haushalt und Vorhaben nur für Mitglieder, auch ohne WHERE", async () => {
+  // Die App-Verbindung ist eingeschränkt: kein Superuser, keine Schemaänderungen, keine Serverdateien
+  const rolle = (await appPool.query("SELECT current_user AS r, (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS su")).rows[0];
+  assert.deepEqual(rolle, { r: APP_ROLE, su: false });
+  await assert.rejects(appPool.query("CREATE TABLE boese (x int)"), /permission denied/);
+  await assert.rejects(appPool.query("DROP TABLE users"), /must be owner|permission denied/);
+  await assert.rejects(appPool.query("SELECT pg_read_file('/etc/passwd')"), /permission denied/);
+  await assert.rejects(appPool.query("UPDATE action_log SET result = 'x'"), /permission denied/);
+
+  const ida = await register("schutz-ida@test.de"), ole = await register("schutz-ole@test.de");
+  await register("schutz-max@test.de");
+  const as = (c: string) => (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  const I = as(ida), O = as(ole);
+  const hh = (await I("POST", "/api/haushalt", { name: "WG Ida" })).json();
+  const hid = hh.haushalt.id as string;
+  await I("POST", "/api/haushalt/posten", { titel: "Strom", betragCents: 6000 });
+  await I("POST", "/api/haushalt/aufgaben", { titel: "Müll" });
+  const vh = (await I("POST", "/api/vorhaben", { typ: "urlaub", titel: "Lissabon" })).json();
+  const vid = vh.vorhaben.id as string;
+  await I("POST", `/api/vorhaben/${vid}/kosten`, { titel: "Flug", betragCents: 20000 });
+  // Ole ist in einem eigenen Haushalt, Max nirgends
+  await O("POST", "/api/haushalt", { name: "Oles Bude" });
+  const uid = async (e: string) => (await pool.query("SELECT id FROM users WHERE email = $1", [e])).rows[0].id as string;
+  const [idaId, maxId] = [await uid("schutz-ida@test.de"), await uid("schutz-max@test.de")];
+
+  // Absichtlich ohne WHERE: als Max ist alles leer, als Ida nur das Eigene
+  const zaehle = async (wer: string, t: string) => Number((await als(appPool, wer).query(`SELECT count(*) FROM ${t}`)).rows[0].count);
+  for (const t of ["haushalte", "haushalt_mitglieder", "haushalt_posten", "haushalt_aufgaben", "haushalt_einladungen",
+                   "vorhaben", "vorhaben_teilnehmer", "vorhaben_schritte", "vorhaben_kosten", "vorhaben_einladungen", "vorhaben_hinweise"]) {
+    assert.equal(await zaehle(maxId, t), 0, `${t} für Fremde leer`);
+  }
+  assert.equal(await zaehle(idaId, "haushalte"), 1);
+  assert.equal(await zaehle(idaId, "haushalt_posten"), 1);
+  assert.equal(await zaehle(idaId, "vorhaben_kosten"), 1);
+  assert.ok(await zaehle(idaId, "vorhaben_schritte") > 0);
+  assert.equal((await als(appPool, maxId).query("SELECT * FROM lotse_haushalt_leute($1)", [hid])).rowCount, 0);
+  assert.equal((await als(appPool, maxId).query("SELECT * FROM lotse_vorhaben_leute($1)", [vid])).rowCount, 0);
+  assert.equal((await als(appPool, idaId).query("SELECT * FROM lotse_haushalt_leute($1)", [hid])).rowCount, 1);
+
+  // Schreiben in Fremdes: still nichts geändert oder abgelehnt
+  assert.equal((await als(appPool, maxId).query("UPDATE haushalt_posten SET betrag_cents = 1")).rowCount, 0);
+  assert.equal((await als(appPool, maxId).query("DELETE FROM vorhaben_kosten")).rowCount, 0);
+  await assert.rejects(als(appPool, maxId).query("INSERT INTO haushalt_posten (haushalt_id, titel, betrag_cents) VALUES ($1, 'x', 1)", [hid]), /row-level security/);
+  await assert.rejects(als(appPool, maxId).query("INSERT INTO haushalt_mitglieder (haushalt_id, user_id) VALUES ($1, $2)", [hid, maxId]), /permission denied/);
+  const maxFrist = (await als(appPool, maxId).query("INSERT INTO obligations (user_id, kind, title) VALUES ($1, 'frist', 'Eigene Frist') RETURNING id", [maxId])).rows[0].id;
+  await assert.rejects(als(appPool, maxId).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3)", [vid, maxId, maxFrist]), /row-level security/);
+  // Ida bleibt unberührt
+  assert.equal((await I("GET", "/api/haushalt")).json().posten[0].betragCents, 6000);
+  assert.equal((await I("GET", `/api/vorhaben/${vid}`)).json().kosten.length, 1);
 });

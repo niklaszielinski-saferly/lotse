@@ -6,7 +6,7 @@ import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import type pg from "pg";
-import { asUser } from "./db.js";
+import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
@@ -1688,14 +1688,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return null;
     }
     async function chatMitglied(userId: string, vid: string) {
-      const r = await pool.query("SELECT 1 FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId]);
+      const r = await als(pool, userId).query("SELECT 1 FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId]);
       if (!r.rowCount) throw new HttpError(404, "Dieses Vorhaben gibt es für dich nicht.");
     }
     /** Alle Orte, an denen Gespräche liegen können: eigene Bereiche und Vorhaben, bei denen die Person mitmacht. */
     async function ablageOrte(userId: string) {
       const bereiche = await asUser(pool, userId, async (c) =>
         (await c.query("SELECT id, name FROM life_areas WHERE state NOT IN ('ausgeblendet','abgeschlossen') ORDER BY name")).rows);
-      const vorhaben = (await pool.query(
+      const vorhaben = (await als(pool, userId).query(
         `SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
           WHERE v.archiviert_at IS NULL ORDER BY v.start_am NULLS LAST, v.created_at LIMIT 12`, [userId])).rows;
       return [
@@ -1736,10 +1736,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return { obl, name };
       });
       if (r.obl.length) {
-        await pool.query("DELETE FROM vorhaben_hinweise WHERE user_id = $1 AND obligation_id = ANY($2::uuid[])", [req.userId, r.obl]);
-        if (vid) for (const oid of r.obl) await pool.query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [vid, req.userId, oid]);
+        await als(pool, req.userId!).query("DELETE FROM vorhaben_hinweise WHERE user_id = $1 AND obligation_id = ANY($2::uuid[])", [req.userId, r.obl]);
+        if (vid) for (const oid of r.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [vid, req.userId, oid]);
       }
-      const vname = vid ? (await pool.query("SELECT titel FROM vorhaben WHERE id = $1", [vid])).rows[0]?.titel as string : null;
+      const vname = vid ? (await als(pool, req.userId!).query("SELECT titel FROM vorhaben WHERE id = $1", [vid])).rows[0]?.titel as string : null;
       return { ablage: vid ? { art: "vorhaben", id: vid, name: vname, aufgaben: r.obl.length } : bid ? { art: "bereich", id: bid, name: r.name, aufgaben: r.obl.length } : null };
     });
 
@@ -1841,7 +1841,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, aufgaben: obl.length } : null, obl, vid };
       });
       // Private Verknüpfung erst nach dem Commit. In geteilte Schritte schreibt Pearl nie.
-      if (saved.vid) for (const oid of saved.obl) await pool.query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
+      if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage };
     });
 
@@ -2303,15 +2303,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
 
     // ---------- Gemeinsamer Haushalt (WG, Paar) ----------
+    // Alles im Namen der Person (als): Postgres zeigt nur Haushalte, in denen sie Mitglied ist.
+    // Mit Server-Rechten (pool) laufen nur Gründen, Beitreten per Code, Auflösen leerer Haushalte und Mitteilungen.
     const haushaltCode = (c: string) => sha256(`haushalt:${c.toUpperCase().replace(/[^A-Z0-9]/g, "")}`);
     const vorname = (n: string) => n.split(/\s+/)[0] || n;
     /** Welcher Haushalt ist gemeint? Ausdrücklich per id (nur wenn Mitglied), sonst der erste. */
     async function hhVon(userId: string, wunsch?: unknown): Promise<string | null> {
       if (wunsch !== undefined && wunsch !== null && wunsch !== "") {
         const id = uuidParam(String(wunsch));
-        return (await pool.query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 AND haushalt_id = $2", [userId, id])).rows[0]?.haushalt_id ?? null;
+        return (await als(pool, userId).query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 AND haushalt_id = $2", [userId, id])).rows[0]?.haushalt_id ?? null;
       }
-      return (await pool.query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 ORDER BY joined_at LIMIT 1", [userId])).rows[0]?.haushalt_id ?? null;
+      return (await als(pool, userId).query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 ORDER BY joined_at LIMIT 1", [userId])).rows[0]?.haushalt_id ?? null;
     }
     const hhWunsch = (req: FastifyRequest) => ((req.body ?? {}) as Record<string, unknown>).haushalt ?? (req.query as Record<string, unknown>).haushalt;
     async function hhPflicht(userId: string, wunsch?: unknown): Promise<string> {
@@ -2321,14 +2323,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
     /** Für Posten und Aufgaben: der Haushalt der Zeile, aber nur wenn ich drin bin. */
     async function hhDerZeile(userId: string, table: "haushalt_posten" | "haushalt_aufgaben", id: string): Promise<string> {
-      const r = (await pool.query(`SELECT t.haushalt_id FROM ${table} t JOIN haushalt_mitglieder m ON m.haushalt_id = t.haushalt_id AND m.user_id = $2 WHERE t.id = $1`, [id, userId])).rows[0];
+      const r = (await als(pool, userId).query(`SELECT t.haushalt_id FROM ${table} t JOIN haushalt_mitglieder m ON m.haushalt_id = t.haushalt_id AND m.user_id = $2 WHERE t.id = $1`, [id, userId])).rows[0];
       if (!r) throw new HttpError(404, "Nicht gefunden");
       return r.haushalt_id;
     }
-    async function hhMitglieder(hid: string) {
-      return (await pool.query(
-        "SELECT m.user_id AS id, u.display_name, u.email FROM haushalt_mitglieder m JOIN users u ON u.id = m.user_id WHERE m.haushalt_id = $1 ORDER BY m.joined_at, m.user_id", [hid],
-      )).rows.map((r) => ({ id: r.id as string, name: vorname((r.display_name || r.email.split("@")[0]) as string) }));
+    async function hhMitglieder(userId: string, hid: string) {
+      return (await als(pool, userId).query("SELECT id, display_name, email FROM lotse_haushalt_leute($1)", [hid])).rows.map((r) => ({ id: r.id as string, name: vorname((r.display_name || r.email.split("@")[0]) as string) }));
     }
     const hhAufgabe = (r: Record<string, any>) => ({
       id: r.id, titel: r.titel, faellig: r.faellig ? isoDay(new Date(r.faellig)) : null, wiederholung: r.wiederholung,
@@ -2336,13 +2336,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
     async function hhLage(userId: string, wunsch?: unknown) {
       const hid = await hhVon(userId, wunsch);
-      const alle = (await pool.query("SELECT h.id, h.name, h.art FROM haushalt_mitglieder m JOIN haushalte h ON h.id = m.haushalt_id WHERE m.user_id = $1 ORDER BY m.joined_at", [userId])).rows;
+      const db = als(pool, userId);
+      const alle = (await db.query("SELECT h.id, h.name, h.art FROM haushalt_mitglieder m JOIN haushalte h ON h.id = m.haushalt_id WHERE m.user_id = $1 ORDER BY m.joined_at", [userId])).rows;
       if (!hid) return { haushalt: null, alle };
       const [h, mitglieder, posten, aufgaben] = await Promise.all([
-        pool.query("SELECT id, name, art FROM haushalte WHERE id = $1", [hid]),
-        hhMitglieder(hid),
-        pool.query("SELECT * FROM haushalt_posten WHERE haushalt_id = $1 ORDER BY created_at", [hid]),
-        pool.query("SELECT * FROM haushalt_aufgaben WHERE haushalt_id = $1 AND (erledigt_at IS NULL OR erledigt_at > now() - interval '14 days') ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, created_at", [hid]),
+        db.query("SELECT id, name, art FROM haushalte WHERE id = $1", [hid]),
+        hhMitglieder(userId, hid),
+        db.query("SELECT * FROM haushalt_posten WHERE haushalt_id = $1 ORDER BY created_at", [hid]),
+        db.query("SELECT * FROM haushalt_aufgaben WHERE haushalt_id = $1 AND (erledigt_at IS NULL OR erledigt_at > now() - interval '14 days') ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, created_at", [hid]),
       ]);
       const ids = mitglieder.map((m) => m.id);
       const p = posten.rows.map((r) => ({
@@ -2370,7 +2371,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const artIn = ((req.body ?? {}) as Record<string, unknown>).art;
       const art = artIn === undefined ? "wg" : String(artIn);
       if (!["wg", "paar", "familie"].includes(art)) throw new HttpError(400, "Unbekannte Art von Haushalt");
-      if (Number((await pool.query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
+      if (Number((await als(pool, req.userId!).query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
       const c = await pool.connect();
       let hid: string;
       try {
@@ -2387,17 +2388,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
       const name = str(req.body, "name", { max: 60 })!.trim();
       if (!name) throw new HttpError(400, "Wie soll der Haushalt heißen?");
-      await pool.query("UPDATE haushalte SET name = $2 WHERE id = $1", [hid, name]);
+      await als(pool, req.userId!).query("UPDATE haushalte SET name = $2 WHERE id = $1", [hid, name]);
       return hhLage(req.userId!, hid);
     });
 
     priv.post("/api/haushalt/einladung", async (req) => {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
-      const offen = Number((await pool.query("SELECT count(*) FROM haushalt_einladungen WHERE haushalt_id = $1 AND used_at IS NULL AND expires_at > now()", [hid])).rows[0].count);
+      const offen = Number((await als(pool, req.userId!).query("SELECT count(*) FROM haushalt_einladungen WHERE haushalt_id = $1 AND used_at IS NULL AND expires_at > now()", [hid])).rows[0].count);
       if (offen >= 5) throw new HttpError(429, "Es gibt schon mehrere offene Einladungen.");
-      if ((await hhMitglieder(hid)).length >= 8) throw new HttpError(400, "Ein Haushalt hat höchstens 8 Personen.");
+      if ((await hhMitglieder(req.userId!, hid)).length >= 8) throw new HttpError(400, "Ein Haushalt hat höchstens 8 Personen.");
       const code = neuerCode();
-      const r = (await pool.query("INSERT INTO haushalt_einladungen (haushalt_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '7 days') RETURNING expires_at", [hid, req.userId, haushaltCode(code)])).rows[0];
+      const r = (await als(pool, req.userId!).query("INSERT INTO haushalt_einladungen (haushalt_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '7 days') RETURNING expires_at", [hid, req.userId, haushaltCode(code)])).rows[0];
       await logAction(req.userId!, null, "haushalt_eingeladen", {}, "ok");
       return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt: r.expires_at };
     });
@@ -2405,7 +2406,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/haushalt/beitreten", async (req) => {
       throttle(`haushalt:${req.userId}`);
       const code = str(req.body, "code", { max: 20 })!;
-      if (Number((await pool.query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
+      if (Number((await als(pool, req.userId!).query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
       const c = await pool.connect();
       let hid: string;
       try {
@@ -2419,7 +2420,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await c.query("COMMIT");
       } catch (err) { await c.query("ROLLBACK").catch(() => {}); throw err; } finally { c.release(); }
       const ich = vorname(await userName(req.userId!));
-      for (const m of await hhMitglieder(hid)) {
+      for (const m of await hhMitglieder(req.userId!, hid)) {
         if (m.id === req.userId) continue;
         await logAction(m.id, null, "haushalt_beigetreten", { title: ich }, "ok");
         if (opts.push) sendToUser(pool, m.id, { title: "Pearl", body: `${ich} ist jetzt in eurem Haushalt.`, url: "/#haushalt", tag: "haushalt" }, opts.push).catch(() => {});
@@ -2429,9 +2430,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.post("/api/haushalt/verlassen", async (req) => {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
-      await pool.query("DELETE FROM haushalt_mitglieder WHERE haushalt_id = $1 AND user_id = $2", [hid, req.userId]);
-      // Offene Aufgaben dieser Person sind wieder frei; leerer Haushalt verschwindet ganz
-      await pool.query("UPDATE haushalt_aufgaben SET zustaendig = NULL WHERE haushalt_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [hid, req.userId]);
+      // Offene Aufgaben dieser Person sind wieder frei (solange sie noch Mitglied ist), dann austreten
+      await als(pool, req.userId!).query("UPDATE haushalt_aufgaben SET zustaendig = NULL WHERE haushalt_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [hid, req.userId]);
+      await als(pool, req.userId!).query("DELETE FROM haushalt_mitglieder WHERE haushalt_id = $1 AND user_id = $2", [hid, req.userId]);
+      // Leerer Haushalt verschwindet ganz (Server-Aufgabe: die Person sieht ihn jetzt nicht mehr)
       await pool.query("DELETE FROM haushalte h WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM haushalt_mitglieder m WHERE m.haushalt_id = h.id)", [hid]);
       await logAction(req.userId!, null, "haushalt_verlassen", {}, "ok");
       return hhLage(req.userId!);
@@ -2453,7 +2455,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/haushalt/posten", async (req, reply) => {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const ids = (await hhMitglieder(hid)).map((m) => m.id);
+      const ids = (await hhMitglieder(req.userId!, hid)).map((m) => m.id);
       let v: ReturnType<typeof hhPostenInput>, contractId: string | null = null;
       if (b.vertragId !== undefined) {
         // Eigenen Vertrag teilen: Name und Betrag werden übernommen, der Vertrag selbst bleibt privat
@@ -2467,7 +2469,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         if (v.bezahltVon === undefined) v.bezahltVon = req.userId!;
       }
       if (v.bezahltVon && !ids.includes(v.bezahltVon)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-      await pool.query(
+      await als(pool, req.userId!).query(
         "INSERT INTO haushalt_posten (haushalt_id, titel, anbieter, betrag_cents, takt, bezahlt_von, contract_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         [hid, v.titel, v.anbieter ?? null, v.betragCents, v.takt ?? "monat", v.bezahltVon, contractId, req.userId]);
       return reply.status(201).send(await hhLage(req.userId!, hid));
@@ -2476,11 +2478,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.patch("/api/haushalt/posten/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_posten", id);
-      const cur = (await pool.query("SELECT * FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
       if (!cur) throw new HttpError(404, "Nicht gefunden");
       const v = hhPostenInput((req.body ?? {}) as Record<string, unknown>, true);
-      if (v.bezahltVon && !(await hhMitglieder(hid)).some((m) => m.id === v.bezahltVon)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-      await pool.query("UPDATE haushalt_posten SET titel = $2, anbieter = $3, betrag_cents = $4, takt = $5, bezahlt_von = $6 WHERE id = $1",
+      if (v.bezahltVon && !(await hhMitglieder(req.userId!, hid)).some((m) => m.id === v.bezahltVon)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
+      await db.query("UPDATE haushalt_posten SET titel = $2, anbieter = $3, betrag_cents = $4, takt = $5, bezahlt_von = $6 WHERE id = $1",
         [id, v.titel ?? cur.titel, v.anbieter === undefined ? cur.anbieter : v.anbieter, v.betragCents ?? cur.betrag_cents, v.takt ?? cur.takt, v.bezahltVon === undefined ? cur.bezahlt_von : v.bezahltVon]);
       return hhLage(req.userId!, hid);
     });
@@ -2488,7 +2491,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/haushalt/posten/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_posten", id);
-      await pool.query("DELETE FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid]);
+      await als(pool, req.userId!).query("DELETE FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid]);
       return hhLage(req.userId!, hid);
     });
 
@@ -2507,10 +2510,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (faellig && !/^\d{4}-\d{2}-\d{2}$/.test(faellig)) throw new HttpError(400, "Das Datum passt nicht.");
       const w = b.wiederholung === undefined || b.wiederholung === null || b.wiederholung === "" ? null : String(b.wiederholung);
       if (w && !HH_WIEDERHOLUNGEN.includes(w as HhWiederholung)) throw new HttpError(400, "Die Wiederholung passt nicht.");
-      const ids = (await hhMitglieder(hid)).map((m) => m.id);
+      const ids = (await hhMitglieder(req.userId!, hid)).map((m) => m.id);
       const zustaendig = b.zustaendig === undefined ? (w ? req.userId! : null) : b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
       if (zustaendig && !ids.includes(zustaendig)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-      await pool.query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+      await als(pool, req.userId!).query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
         [hid, titel, faellig ?? (w ? heute() : null), w, zustaendig, req.userId]);
       await hhZuteilen(hid, req.userId!, zustaendig, titel);
       return reply.status(201).send(await hhLage(req.userId!, hid));
@@ -2520,27 +2523,28 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_aufgaben", id);
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const cur = (await pool.query("SELECT * FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
       if (!cur) throw new HttpError(404, "Nicht gefunden");
-      const ids = (await hhMitglieder(hid)).map((m) => m.id);
+      const ids = (await hhMitglieder(req.userId!, hid)).map((m) => m.id);
       if (b.zustaendig !== undefined) {
         const z = b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
         if (z && !ids.includes(z)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-        await pool.query("UPDATE haushalt_aufgaben SET zustaendig = $2 WHERE id = $1", [id, z]);
+        await db.query("UPDATE haushalt_aufgaben SET zustaendig = $2 WHERE id = $1", [id, z]);
         if (z !== cur.zustaendig) await hhZuteilen(hid, req.userId!, z, cur.titel);
       }
       if (b.erledigt === true && !cur.erledigt_at) {
-        await pool.query("UPDATE haushalt_aufgaben SET erledigt_at = now(), erledigt_von = $2 WHERE id = $1", [id, req.userId]);
+        await db.query("UPDATE haushalt_aufgaben SET erledigt_at = now(), erledigt_von = $2 WHERE id = $1", [id, req.userId]);
         if (cur.wiederholung) {
           // Reihum: die nächste Runde geht an die nächste Person
           const faellig = cur.faellig ? isoDay(new Date(cur.faellig)) : null;
           const dran = hhNaechsteDran(ids, cur.zustaendig ?? req.userId!);
-          await pool.query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+          await db.query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
             [hid, cur.titel, hhNaechsterTermin(faellig, cur.wiederholung, heute()), cur.wiederholung, dran, cur.created_by]);
           await hhZuteilen(hid, req.userId!, dran, cur.titel);
         }
       } else if (b.erledigt === false && cur.erledigt_at) {
-        await pool.query("UPDATE haushalt_aufgaben SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [id]);
+        await db.query("UPDATE haushalt_aufgaben SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [id]);
       }
       return hhLage(req.userId!, hid);
     });
@@ -2548,18 +2552,20 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/haushalt/aufgaben/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_aufgaben", id);
-      await pool.query("DELETE FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid]);
+      await als(pool, req.userId!).query("DELETE FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid]);
       return hhLage(req.userId!, hid);
     });
 
     // ---------- Gemeinsame Vorhaben ----------
+    // Wie beim Haushalt: alles im Namen der Person (als), Postgres prüft die Teilnahme.
+    // Server-Rechte (pool) nur für Anlegen, Beitreten per Link, Auflösen leerer Vorhaben und Mitteilungen.
     async function vMitglied(userId: string, vid: string) {
-      const r = (await pool.query("SELECT t.rolle FROM vorhaben_teilnehmer t JOIN vorhaben v ON v.id = t.vorhaben_id WHERE t.vorhaben_id = $1 AND t.user_id = $2", [vid, userId])).rows[0];
+      const r = (await als(pool, userId).query("SELECT t.rolle FROM vorhaben_teilnehmer t JOIN vorhaben v ON v.id = t.vorhaben_id WHERE t.vorhaben_id = $1 AND t.user_id = $2", [vid, userId])).rows[0];
       if (!r) throw new HttpError(404, "Dieses Vorhaben gibt es für dich nicht.");
       return r.rolle as "anleger" | "mitglied";
     }
     async function vDerZeile(userId: string, table: "vorhaben_schritte" | "vorhaben_kosten", id: string): Promise<string> {
-      const r = (await pool.query(`SELECT x.vorhaben_id FROM ${table} x JOIN vorhaben_teilnehmer t ON t.vorhaben_id = x.vorhaben_id AND t.user_id = $2 WHERE x.id = $1`, [id, userId])).rows[0];
+      const r = (await als(pool, userId).query(`SELECT x.vorhaben_id FROM ${table} x JOIN vorhaben_teilnehmer t ON t.vorhaben_id = x.vorhaben_id AND t.user_id = $2 WHERE x.id = $1`, [id, userId])).rows[0];
       if (!r) throw new HttpError(404, "Nicht gefunden");
       return r.vorhaben_id;
     }
@@ -2572,7 +2578,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     };
     /** Pearls private Hinweise für eine Person: aus ihren eigenen Verträgen und dem Tresor, nur in ihren eigenen Aufgaben. */
     async function vHinweiseAnlegen(userId: string, vid: string) {
-      const v = (await pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
+      const v = (await als(pool, userId).query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
       if (!v) return 0;
       const start = v.start_am ? isoDay(new Date(v.start_am)) : null, ende = v.ende_am ? isoDay(new Date(v.ende_am)) : null;
       const neu = await asUser(pool, userId, async (c) => {
@@ -2590,23 +2596,24 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return ids;
       });
       // Erst nach dem Commit verknüpfen: die Fristen gehören sonst noch nicht sichtbar zur Datenbank
-      for (const oid of neu) await pool.query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3)", [vid, userId, oid]);
+      for (const oid of neu) await als(pool, userId).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3)", [vid, userId, oid]);
       return neu.length;
     }
     async function vLage(userId: string, vid: string) {
       await vMitglied(userId, vid);
+      const db = als(pool, userId);
       const [v, leute, schritte, kosten] = await Promise.all([
-        pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid]),
-        pool.query("SELECT t.user_id AS id, t.rolle, u.display_name, u.email FROM vorhaben_teilnehmer t JOIN users u ON u.id = t.user_id WHERE t.vorhaben_id = $1 ORDER BY t.joined_at, t.user_id", [vid]),
-        pool.query("SELECT * FROM vorhaben_schritte WHERE vorhaben_id = $1 ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, sort, created_at", [vid]),
-        pool.query("SELECT * FROM vorhaben_kosten WHERE vorhaben_id = $1 ORDER BY created_at", [vid]),
+        db.query("SELECT * FROM vorhaben WHERE id = $1", [vid]),
+        db.query("SELECT id, rolle, display_name, email FROM lotse_vorhaben_leute($1)", [vid]),
+        db.query("SELECT * FROM vorhaben_schritte WHERE vorhaben_id = $1 ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, sort, created_at", [vid]),
+        db.query("SELECT * FROM vorhaben_kosten WHERE vorhaben_id = $1 ORDER BY created_at", [vid]),
       ]);
       const r = v.rows[0];
       const mitglieder = leute.rows.map((m) => ({ id: m.id as string, name: vorname((m.display_name || m.email.split("@")[0]) as string), rolle: m.rolle, ich: m.id === userId }));
       const k = kosten.rows.map((x) => ({ id: x.id, titel: x.titel, betragCents: Number(x.betrag_cents), bezahltVon: x.bezahlt_von }));
       const a = hhAnteile(mitglieder.map((m) => m.id), k.map((x) => ({ betragCents: x.betragCents, takt: "monat" as const, bezahltVon: x.bezahltVon })));
       // Meine privaten Hinweise zu diesem Vorhaben (nur ich sehe sie)
-      const hids = (await pool.query("SELECT obligation_id FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId])).rows.map((x) => x.obligation_id);
+      const hids = (await db.query("SELECT obligation_id FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId])).rows.map((x) => x.obligation_id);
       const meine = hids.length ? await asUser(pool, userId, async (c) => (await c.query(
         "SELECT id, title, due_at, status, source_excerpt FROM obligations WHERE id = ANY($1::uuid[]) ORDER BY status = 'offen' DESC, due_at", [hids])).rows) : [];
       // Wie viele meiner Gespräche mit Pearl hier einsortiert sind (nur ich sehe sie)
@@ -2627,7 +2634,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
 
     priv.get("/api/vorhaben", async (req) => {
-      const rows = (await pool.query(
+      const rows = (await als(pool, req.userId!).query(
         `SELECT v.*, t.rolle, (SELECT count(*)::int FROM vorhaben_teilnehmer x WHERE x.vorhaben_id = v.id) AS leute,
                 (SELECT count(*)::int FROM vorhaben_schritte s WHERE s.vorhaben_id = v.id AND s.erledigt_at IS NULL) AS offen,
                 (SELECT min(s.faellig) FROM vorhaben_schritte s WHERE s.vorhaben_id = v.id AND s.erledigt_at IS NULL AND (s.zustaendig IS NULL OR s.zustaendig = $1)) AS naechstes
@@ -2648,7 +2655,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const ort = str(b, "ort", { optional: true, max: 120 })?.trim() || null;
       const start = vDatum(b, "start") ?? null, ende = vDatum(b, "ende") ?? null;
       if (start && ende && ende < start) throw new HttpError(400, "Das Ende liegt vor dem Anfang.");
-      const aktiv = Number((await pool.query("SELECT count(*) FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id WHERE t.user_id = $1 AND v.archiviert_at IS NULL", [req.userId])).rows[0].count);
+      const aktiv = Number((await als(pool, req.userId!).query("SELECT count(*) FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id WHERE t.user_id = $1 AND v.archiviert_at IS NULL", [req.userId])).rows[0].count);
       if (aktiv >= 20) throw new HttpError(400, "Du hast schon viele offene Vorhaben. Schließ erst eins ab.");
       const c = await pool.connect();
       let vid: string;
@@ -2672,23 +2679,25 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const cur = (await pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
       const titel = b.titel === undefined ? cur.titel : (str(b, "titel", { max: 120 })!.trim() || cur.titel);
       const ort = b.ort === undefined ? cur.ort : (b.ort === null ? null : str(b, "ort", { optional: true, max: 120 })?.trim() || null);
       const s = vDatum(b, "start"), e = vDatum(b, "ende");
       const start = s === undefined ? cur.start_am : s, ende = e === undefined ? cur.ende_am : e;
       const arch = b.archiviert === true ? new Date() : b.archiviert === false ? null : cur.archiviert_at;
-      await pool.query("UPDATE vorhaben SET titel = $2, ort = $3, start_am = $4, ende_am = $5, archiviert_at = $6 WHERE id = $1", [vid, titel, ort, start, ende, arch]);
+      await db.query("UPDATE vorhaben SET titel = $2, ort = $3, start_am = $4, ende_am = $5, archiviert_at = $6 WHERE id = $1", [vid, titel, ort, start, ende, arch]);
       return vLage(req.userId!, vid);
     });
 
     priv.post("/api/vorhaben/:id/einladung", async (req) => {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
-      if (Number((await pool.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Ein Vorhaben hat höchstens 12 Leute.");
+      const db = als(pool, req.userId!);
+      if (Number((await db.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Ein Vorhaben hat höchstens 12 Leute.");
       const code = vorhabenLinkCode(crypto.randomBytes(16));
-      await pool.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
-      const r = (await pool.query("INSERT INTO vorhaben_einladungen (vorhaben_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '14 days') RETURNING expires_at", [vid, req.userId, vorhabenCodeHash(code)])).rows[0];
+      await db.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
+      const r = (await db.query("INSERT INTO vorhaben_einladungen (vorhaben_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '14 days') RETURNING expires_at", [vid, req.userId, vorhabenCodeHash(code)])).rows[0];
       const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
       await logAction(req.userId!, null, "vorhaben_eingeladen", {}, "ok");
       return { code, link: `${base}/#v/${code}`, expiresAt: r.expires_at };
@@ -2697,7 +2706,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/vorhaben/:id/einladung", async (req) => {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
-      await pool.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
+      await als(pool, req.userId!).query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
       return { ok: true };
     });
 
@@ -2731,10 +2740,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/vorhaben/:id/verlassen", async (req) => {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
-      await pool.query("DELETE FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, req.userId]);
-      await pool.query("UPDATE vorhaben_schritte SET zustaendig = NULL WHERE vorhaben_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [vid, req.userId]);
+      const db = als(pool, req.userId!);
+      // Erst aufräumen, solange ich noch dabei bin, dann austreten
+      await db.query("UPDATE vorhaben_schritte SET zustaendig = NULL WHERE vorhaben_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [vid, req.userId]);
       // Meine privaten Hinweise dazu verwerfen, sofern noch offen
-      const ids = (await pool.query("DELETE FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2 RETURNING obligation_id", [vid, req.userId])).rows.map((r) => r.obligation_id);
+      const ids = (await db.query("DELETE FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2 RETURNING obligation_id", [vid, req.userId])).rows.map((r) => r.obligation_id);
+      await db.query("DELETE FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, req.userId]);
       if (ids.length) await asUser(pool, req.userId!, (c) => c.query("UPDATE obligations SET status = 'verworfen' WHERE id = ANY($1::uuid[]) AND status = 'offen'", [ids]));
       await pool.query("DELETE FROM vorhaben v WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)", [vid]);
       return { ok: true };
@@ -2749,7 +2760,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const faellig = vDatum(b, "faellig") ?? null;
       const z = b.zustaendig === undefined || b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
       if (z) await vMitglied(z, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
-      await pool.query("INSERT INTO vorhaben_schritte (vorhaben_id, titel, faellig, zustaendig, sort, created_by) VALUES ($1, $2, $3, $4, 1000, $5)", [vid, titel, faellig, z, req.userId]);
+      await als(pool, req.userId!).query("INSERT INTO vorhaben_schritte (vorhaben_id, titel, faellig, zustaendig, sort, created_by) VALUES ($1, $2, $3, $4, 1000, $5)", [vid, titel, faellig, z, req.userId]);
       return reply.status(201).send(await vLage(req.userId!, vid));
     });
 
@@ -2757,28 +2768,29 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const sid = uuidParam((req.params as { sid: string }).sid);
       const vid = await vDerZeile(req.userId!, "vorhaben_schritte", sid);
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const cur = (await pool.query("SELECT * FROM vorhaben_schritte WHERE id = $1", [sid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM vorhaben_schritte WHERE id = $1", [sid])).rows[0];
       if (b.zustaendig !== undefined) {
         const z = b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
         if (z) await vMitglied(z, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
-        await pool.query("UPDATE vorhaben_schritte SET zustaendig = $2 WHERE id = $1", [sid, z]);
+        await db.query("UPDATE vorhaben_schritte SET zustaendig = $2 WHERE id = $1", [sid, z]);
         if (z && z !== req.userId && z !== cur.zustaendig && opts.push) {
           const wer = vorname(await userName(req.userId!));
           sendToUser(pool, z, { title: "Pearl", body: `${wer}: „${cur.titel}“ ist bei dir.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
         }
       }
       const f = vDatum(b, "faellig");
-      if (f !== undefined) await pool.query("UPDATE vorhaben_schritte SET faellig = $2 WHERE id = $1", [sid, f]);
-      if (b.titel !== undefined) { const t = str(b, "titel", { max: 160 })!.trim(); if (t) await pool.query("UPDATE vorhaben_schritte SET titel = $2 WHERE id = $1", [sid, t]); }
-      if (b.erledigt === true) await pool.query("UPDATE vorhaben_schritte SET erledigt_at = coalesce(erledigt_at, now()), erledigt_von = coalesce(erledigt_von, $2) WHERE id = $1", [sid, req.userId]);
-      if (b.erledigt === false) await pool.query("UPDATE vorhaben_schritte SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [sid]);
+      if (f !== undefined) await db.query("UPDATE vorhaben_schritte SET faellig = $2 WHERE id = $1", [sid, f]);
+      if (b.titel !== undefined) { const t = str(b, "titel", { max: 160 })!.trim(); if (t) await db.query("UPDATE vorhaben_schritte SET titel = $2 WHERE id = $1", [sid, t]); }
+      if (b.erledigt === true) await db.query("UPDATE vorhaben_schritte SET erledigt_at = coalesce(erledigt_at, now()), erledigt_von = coalesce(erledigt_von, $2) WHERE id = $1", [sid, req.userId]);
+      if (b.erledigt === false) await db.query("UPDATE vorhaben_schritte SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [sid]);
       return vLage(req.userId!, vid);
     });
 
     priv.delete("/api/vorhaben/schritte/:sid", async (req) => {
       const sid = uuidParam((req.params as { sid: string }).sid);
       const vid = await vDerZeile(req.userId!, "vorhaben_schritte", sid);
-      await pool.query("DELETE FROM vorhaben_schritte WHERE id = $1", [sid]);
+      await als(pool, req.userId!).query("DELETE FROM vorhaben_schritte WHERE id = $1", [sid]);
       return vLage(req.userId!, vid);
     });
 
@@ -2791,14 +2803,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!Number.isInteger(b.betragCents) || (b.betragCents as number) <= 0 || (b.betragCents as number) > 10_000_000) throw new HttpError(400, "Der Betrag passt nicht.");
       const von = b.bezahltVon === undefined || b.bezahltVon === null ? req.userId! : uuidParam(String(b.bezahltVon));
       await vMitglied(von, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
-      await pool.query("INSERT INTO vorhaben_kosten (vorhaben_id, titel, betrag_cents, bezahlt_von) VALUES ($1, $2, $3, $4)", [vid, titel, b.betragCents, von]);
+      await als(pool, req.userId!).query("INSERT INTO vorhaben_kosten (vorhaben_id, titel, betrag_cents, bezahlt_von) VALUES ($1, $2, $3, $4)", [vid, titel, b.betragCents, von]);
       return reply.status(201).send(await vLage(req.userId!, vid));
     });
 
     priv.delete("/api/vorhaben/kosten/:kid", async (req) => {
       const kid = uuidParam((req.params as { kid: string }).kid);
       const vid = await vDerZeile(req.userId!, "vorhaben_kosten", kid);
-      await pool.query("DELETE FROM vorhaben_kosten WHERE id = $1", [kid]);
+      await als(pool, req.userId!).query("DELETE FROM vorhaben_kosten WHERE id = $1", [kid]);
       return vLage(req.userId!, vid);
     });
 
