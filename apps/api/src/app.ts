@@ -241,6 +241,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       throttle(`register|${req.ip}`);
       beta = (await pool.query("SELECT id, welle, pearl_tage FROM beta_codes WHERE code_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()", [betaCodeHash(invite)])).rows[0];
       if (!beta) throw new HttpError(403, "Dieser Beta-Code gilt nicht mehr. Schreib uns kurz, dann bekommst du einen neuen.");
+      if ((req.body as { zustimmung?: unknown } | null)?.zustimmung !== true) throw new HttpError(400, "Bitte stimm den Beta-Bedingungen und der Datenschutzerklärung zu.");
     }
     // Creator-Code mit Beta-Plätzen: öffnet die Beta, solange Plätze frei sind
     let partnerBeta: { id: string; beta_welle: number | null } | undefined;
@@ -283,7 +284,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (beta) {
         const used = await client.query("UPDATE beta_codes SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL RETURNING id", [beta.id, u.rows[0].id]);
         if (!used.rowCount) throw new HttpError(409, "Dieser Beta-Code wurde gerade schon benutzt.");
-        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), bedingungen_at = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
       }
       if (partnerBeta) {
         // Plätze in der Transaktion noch einmal prüfen, damit zwei gleichzeitige Anmeldungen nicht über das Kontingent gehen

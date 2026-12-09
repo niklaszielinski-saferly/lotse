@@ -349,20 +349,25 @@ function showAuth(mode, msg = "") {
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}">`
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}"><label class="row small zustimmung" ${blink || cbeta ? "" : "hidden"}><input type="checkbox" name="zustimmung"> <span>Ich habe die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und die <a href="https://unnoise.app/datenschutz" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen und stimme zu.</span></label>`
         : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>
-        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off">` : ""}
+        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off"><label class="row small zustimmung" ${blink || cbeta ? "" : "hidden"}><input type="checkbox" name="zustimmung"> <span>Ich habe die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und die <a href="https://unnoise.app/datenschutz" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen und stimme zu.</span></label>` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : "Ich habe eine Einladung"}</button>
     </form></div>`;
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth(reg ? "login" : "register");
+  // Beta-Code: Zustimmung zu Bedingungen und Datenschutz einblenden und verlangen
+  const code = f.querySelector("input[name=inviteCode]"), zu = f.querySelector(".zustimmung");
+  if (code && zu) code.oninput = () => { const beta = /^beta/i.test(code.value.trim()); zu.hidden = !beta; zu.querySelector("input").required = beta; };
+  if (code && zu && !zu.hidden) zu.querySelector("input").required = true;
   f.onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(f));
     if (!body.totp) delete body.totp;
     if (!body.partnerCode?.trim()) delete body.partnerCode;
+    body.zustimmung = body.zustimmung === "on";
     try {
       const res = await api(reg ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
       if (res?.vorhaben) history.replaceState(null, "", `#vorhaben/${res.vorhaben}`);
