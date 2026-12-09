@@ -745,6 +745,21 @@ button.danger { color: var(--i-rose); border-color: color-mix(in srgb, var(--p-r
 .fund .row.small .srcchip { white-space: nowrap; }
 .fund p { margin: 0 0 10px; line-height: 1.5; }
 .fund.erledigt { opacity: .8; }
+/* Geld-Radar: Bilanz, kurzer Check, Betrag beim Erledigen */
+.bilanz { display: grid; justify-items: center; gap: 8px; margin-top: 8px; }
+.bilanz .saved { margin: 0; }
+.checkcard b { display: block; font-size: 18px; margin: 4px 0 2px; }
+.checkcard p { margin: 4px 0 10px; }
+.checkbar { height: 6px; border-radius: 6px; background: var(--tile-soft); overflow: hidden; margin: 4px 0 28px; }
+.checkbar i { display: block; height: 100%; background: var(--p-mint); border-radius: inherit; transition: width .3s ease; }
+.checkfrage { font-size: 30px; line-height: 1.2; margin: 0 0 28px; }
+.checkdecide { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.checkdecide button { min-height: 56px; font-size: 18px; }
+.betragfeld { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin: 8px 0 0; }
+.betragfeld input { width: 5.5ch; font-family: var(--serif); font-size: 52px; text-align: center; border: 0; border-bottom: 2px solid var(--line); background: transparent; color: var(--ink); padding: 0 4px; border-radius: 0; }
+.betragfeld input:focus { outline: none; border-bottom-color: var(--p-mint); }
+.betragfeld span { font-family: var(--serif); font-size: 40px; color: var(--quiet); }
+.betragsheet .ghost { min-width: 180px; }
 .fundtag { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
 .fundeur { margin-left: auto; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 #rbetreff { width: 100%; font-weight: 600; margin-bottom: 10px; }
@@ -969,19 +984,3 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .gpstufe { display: flex; gap: 12px; align-items: center; cursor: pointer; }
 .gpstufe.on { background: var(--accent-soft); }
 .gppreis { display: grid; justify-items: end; }
-
-/* Geld-Radar: Bilanz, kurzer Check, Betrag beim Erledigen */
-.bilanz { display: grid; justify-items: center; gap: 8px; margin-top: 8px; }
-.bilanz .saved { margin: 0; }
-.checkcard b { display: block; font-size: 18px; margin: 4px 0 2px; }
-.checkcard p { margin: 4px 0 10px; }
-.checkbar { height: 6px; border-radius: 6px; background: var(--tile-soft); overflow: hidden; margin: 4px 0 28px; }
-.checkbar i { display: block; height: 100%; background: var(--p-mint); border-radius: inherit; transition: width .3s ease; }
-.checkfrage { font-size: 30px; line-height: 1.2; margin: 0 0 28px; }
-.checkdecide { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.checkdecide button { min-height: 56px; font-size: 18px; }
-.betragfeld { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin: 8px 0 0; }
-.betragfeld input { width: 5.5ch; font-family: var(--serif); font-size: 52px; text-align: center; border: 0; border-bottom: 2px solid var(--line); background: transparent; color: var(--ink); padding: 0 4px; border-radius: 0; }
-.betragfeld input:focus { outline: none; border-bottom-color: var(--p-mint); }
-.betragfeld span { font-family: var(--serif); font-size: 40px; color: var(--quiet); }
-.betragsheet .ghost { min-width: 180px; }
