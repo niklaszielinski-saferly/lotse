@@ -1100,9 +1100,26 @@ async function entwurf(d) {
   ask();
 }
 
+/** Große Fotos vor dem Hochladen verkleinern: längste Seite 2400 px, JPEG 85 %. Das reicht für die Texterkennung und spart Platz. */
+async function verkleinern(f) {
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 1_500_000 || typeof createImageBitmap !== "function") return f;
+  try {
+    const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+    const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch { return f; }
+}
+
 $file.onchange = async () => {
-  const f = $file.files?.[0];
-  if (!f) return;
+  const f0 = $file.files?.[0];
+  if (!f0) return;
+  const f = await verkleinern(f0);
   const form = new FormData();
   form.append("file", f, f.name);
   try { await api("/api/documents", { method: "POST", form }); go("eingang"); }
@@ -1124,6 +1141,7 @@ async function mehr() {
   me = await api("/api/me");
   const accounts = await api("/api/mail-accounts");
   const backup = me.isAdmin ? await api("/api/backup") : null;
+  const platzStand = me.isAdmin ? await api("/api/admin/platz").catch(() => null) : null;
   const cal = await api("/api/calendar");
   const push = await api("/api/push");
   const nutzung = await api("/api/ki-nutzung").catch(() => null);
@@ -1145,6 +1163,7 @@ async function mehr() {
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
+    ${platzStand ? `<div class="card${platzStand.warnung ? " warn" : ""}"><h3>Speicher</h3><p class="muted">${platzStand.prozent} % belegt, noch ${platzStand.freiGb} von ${platzStand.gesamtGb} GB frei.${platzStand.warnung ? " Zeit, die Platte zu vergrößern oder Briefe auszulagern." : " Ab 70 % bekommst du eine Mitteilung."}</p></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>KI in Frankfurt</h3><p class="muted" id="kistate">${nutzung?.ki === "platzhalter" ? "Noch kein AWS-Zugang für Bedrock eingetragen. Pearl läuft ohne KI." : "Claude über Amazon Bedrock, EU-Region. Prüf kurz, ob die KI antwortet."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><h3>Mitteilungen</h3>
@@ -2071,7 +2090,7 @@ function tresorForm(t, arten, art = "personalausweis") {
       const saved = await api(t ? `/api/tresor/${t.id}` : "/api/tresor", { method: t ? "PATCH" : "POST", body });
       const file = form.querySelector('[name="datei"]').files[0];
       if (file) {
-        const fd = new FormData(); fd.append("file", file);
+        const fd = new FormData(); const klein = await verkleinern(file); fd.append("file", klein, klein.name);
         const res = await fetch(`/api/tresor/${saved.id}/datei`, { method: "POST", headers: { "x-lotse": "1" }, body: fd });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Die Datei hat nicht geklappt.");
       }

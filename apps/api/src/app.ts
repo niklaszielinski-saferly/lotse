@@ -11,6 +11,7 @@ import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTo
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
+import { platz } from "./platz.js";
 import { isBezahlPlan, webhookAnwenden, type Zahlung } from "./stripe.js";
 import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
@@ -1652,6 +1653,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const started = Date.now();
       const r = await ai.ping();
       return { ...r, ki: ai.name, ms: Date.now() - started };
+    });
+
+    // Plattenplatz für den Betreiber
+    priv.get("/api/admin/platz", async (req) => {
+      await requireAdmin(req.userId!);
+      return await platz(opts.filesDir);
     });
 
     // Tarif setzen, solange es noch keine Bezahlung in der App gibt: nur der Betreiber
