@@ -278,7 +278,13 @@ function planKarte() {
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
     ${creatorZeile()}
-    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.</p><p class="err" id="abomsg"></p>
+    ${abo && !abo.kuendigt ? `<button id="kuendigen" class="kuendigen">Verträge hier kündigen</button>
+      <div id="kuendigbox" class="kuendigbox" hidden><h4>Abo kündigen</h4>
+        <p class="small">Vertrag: Unnoise ${esc(p.name)}<br>Konto: ${esc(me.email)}<br>Art: ordentliche Kündigung zum Ende der bezahlten Zeit${abo.bis ? `, also zum ${fmtDate(abo.bis)}` : ""}.</p>
+        <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
+        <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
+    <p id="kuendigok" class="small" hidden></p>
+    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
 
@@ -1449,6 +1455,19 @@ async function mehr() {
     try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen } }); haptic(); location.href = r.url; }
     catch (err) { b.disabled = false; document.getElementById("abomsg").textContent = err.message; }
   });
+  const kBtn = document.getElementById("kuendigen");
+  if (kBtn) kBtn.onclick = () => { document.getElementById("kuendigbox").hidden = false; kBtn.hidden = true; };
+  const kGo = document.getElementById("kuendigengo");
+  if (kGo) kGo.onclick = async () => {
+    kGo.disabled = true;
+    try {
+      const r = await api("/api/abo/kuendigen", { method: "POST" }); haptic();
+      const ok = document.getElementById("kuendigok");
+      ok.textContent = `Deine Kündigung ist am ${new Date(r.eingang).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })} eingegangen. Dein Tarif läuft ${r.bis ? `bis ${fmtDate(r.bis)}` : "bis zum Ende der bezahlten Zeit"}, danach Free. ${r.mail ? `Die Bestätigung geht auch per Mail an ${r.email}.` : "Bitte speichere diese Bestätigung, zum Beispiel als Bildschirmfoto."}`;
+      ok.hidden = false; document.getElementById("kuendigbox").hidden = true;
+      me = await api("/api/me");
+    } catch (err) { kGo.disabled = false; document.getElementById("abomsg").textContent = err.message; }
+  };
   const portalBtn = document.getElementById("aboportal");
   if (portalBtn) portalBtn.onclick = async () => {
     portalBtn.disabled = true;
