@@ -511,11 +511,13 @@ async function onboarding() {
   }
 
   await chat.say("Wie viel darf ich für dich tun?");
+  const ab = (t) => { const h = stufeHinweis(t); return h ? ` ${h}` : ""; };
   body.tier = await chat.ask({ type: "cards", options: [
     { value: "versteht", label: "Verstehen", hint: "Ich lese mit, erkläre Post in einfachen Worten und erinnere an Fristen." },
-    { value: "organisiert", label: "Organisieren", hint: "Dazu lege ich ab, trage Termine ein und schlage Antworten vor." },
-    { value: "managt", label: "Erledigen", hint: "Dazu bereite ich Kündigungen, Widersprüche und Zahlungen fertig vor. Du gibst nur noch frei." },
+    { value: "organisiert", label: "Organisieren", hint: `Dazu lege ich ab, trage Termine ein und schlage Antworten vor.${ab("organisiert")}` },
+    { value: "managt", label: "Erledigen", hint: `Dazu bereite ich Kündigungen und Widersprüche fertig vor, du gibst nur noch frei. Geld bewegst immer du.${ab("managt")}` },
   ] });
+  if (stufeHinweis(body.tier)) await chat.say("Gute Wahl. Deine Stufe ist gespeichert und gilt voll, sobald dein Tarif das hergibt. Unter Mehr findest du die Tarife.");
   await chat.say("Und wie oft soll ich mich melden?");
   body.ruhe = await chat.ask({ type: "choice", options: [{ value: "wenig", label: "Nur wenn es zählt" }, { value: "normal", label: "Normal" }, { value: "viel", label: "Gern öfter" }] });
 
@@ -696,6 +698,21 @@ async function wireEinwilligung() {
   });
 }
 
+/**
+ * Freiheit und Tarif sind zwei Regler: die Stufe sagt, wie viel Pearl darf (Vertrauen, frei wählbar),
+ * der Tarif, was sie kann. Wirkt eine Stufe im aktuellen Tarif noch nicht voll, sagen wir das ehrlich dazu.
+ */
+const STUFE_AB = { versteht: null, organisiert: "lite", managt: "standard" };
+const TARIF_RANG = { free: 0, lite: 1, standard: 2, suite: 3 };
+function stufeHinweis(tier, plan = me?.plan) {
+  const ab = STUFE_AB[tier];
+  if (!ab || plan?.probe) return null;
+  const rang = TARIF_RANG[plan?.id] ?? 0;
+  if (rang >= TARIF_RANG[ab]) return null;
+  if (rang === 0) return ab === "lite" ? "Gilt, sobald Pearl wach ist (ab Lite)." : "Gilt, sobald Pearl wach ist (ab Lite). Fertig vorbereitete Briefe gibt es ab Standard.";
+  return "Fertig vorbereitete Briefe gibt es ab Standard. Bis dahin organisiert Pearl für dich.";
+}
+
 /** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Pearl sein darf. */
 const FREIHEIT = [
   ["Fristen und Ablage", { versteht: ["Erinnert dich", "info"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
@@ -722,6 +739,7 @@ async function duMore() {
     <h2 class="plain">Wie frei darf Pearl sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
       <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
+      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
       <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
   host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
     haptic();
