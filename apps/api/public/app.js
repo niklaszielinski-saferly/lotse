@@ -481,7 +481,7 @@ async function kiGespraech(chat, modus, { thema = "", onTurn, onStart } = {}) {
   while (state.card && document.body.contains(chat.root)) {
     const card = state.card;
     await chat.say(card.text);
-    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: modus === "intro" ? "Lieber nicht" : "Überspringen" });
+    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: modus === "intro" ? "Lieber nicht" : "Überspringen", free: true, lang: langVon(meineSprache()) });
     const frage = card.id.startsWith("ki-") ? { text: card.text, type: card.type, topic: card.topic, options: card.options ?? [], sig: card.sig } : undefined;
     let r;
     chat.thinking(true);
@@ -508,6 +508,11 @@ async function kiGespraech(chat, modus, { thema = "", onTurn, onStart } = {}) {
 
 // ---------- Du: Netz und Kennenlernen ----------
 let netz = null;
+/** Welches Kennenlern-Thema passt zu einem Lebensbereich im Netz? */
+const BEREICH_THEMA = { wohnen: "Wohnen", arbeit: "Arbeit", "arbeit & steuern": "Arbeit", steuern: "Arbeit", ausbildung: "Arbeit", karriere: "Arbeit", rente: "Arbeit", lernen: "Ziele",
+  finanzen: "Geld", geld: "Geld", sparen: "Geld", familie: "Menschen", pflege: "Menschen", menschen: "Menschen", gesundheit: "Gesundheit", sport: "Gesundheit",
+  mobilität: "Unterwegs", dokumente: "Unterwegs", unterwegs: "Unterwegs", freizeit: "Freizeit", haustier: "Freizeit", ziele: "Ziele", alltag: "Alltag" };
+const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? null;
 async function du(thema = "") {
   netz?.destroy();
   $app.innerHTML = `${top("Du")}
@@ -524,7 +529,12 @@ async function du(thema = "") {
     onGame: (e) => netzSpiel(e),
     onSelect: (n) => {
       info.hidden = !n;
-      if (n) info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>`;
+      if (!n) return;
+      // Erst breit, dann tief: Bereich antippen und Pearl fragt genau dort weiter
+      const t = n.type === "bereich" ? themaZuBereich(n.label) : null;
+      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>${t ? `<button class="small" data-tief="${esc(t)}">Mehr dazu erzählen</button>` : ""}`;
+      const tief = info.querySelector("[data-tief]");
+      if (tief) tief.onclick = () => { haptic(); du(tief.dataset.tief); };
     },
   });
   document.getElementById("netzcenter").onclick = () => { haptic(); netz.recenter(); };
@@ -662,7 +672,7 @@ async function treeLoop(chat, state, thema, onTurn) {
   while (state.card && document.body.contains(chat.root)) {
     const card = state.card;
     await chat.say(card.text);
-    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: "Überspringen" });
+    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: "Überspringen", free: true, lang: langVon(meineSprache()) });
     let r;
     try { r = await api(`/api/kennenlernen/${card.id}`, { method: "POST", body: a === null ? { skip: true, thema } : { answer: a, thema } }); }
     catch (err) { await chat.say(err.message); continue; }

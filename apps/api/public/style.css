@@ -114,6 +114,12 @@ button.ghost { background: none; border-color: transparent; color: var(--quiet);
 form.say { display: flex; gap: 8px; align-items: flex-end; }
 form.say textarea { resize: none; }
 button.send { width: 52px; height: 52px; padding: 0; flex: none; border-radius: 50%; font-size: 20px; }
+/* Freie Antwort neben den Knöpfen: leiser als die Knöpfe, Mikro als ruhiger Kreis */
+form.say input { flex: 1; min-width: 0; }
+.dock form.say .mic { background: var(--card); border: 1px solid var(--line); color: var(--ink); }
+.dock form.say .mic svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.dock form.say .mic.listening { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); animation: hoert 1.2s ease-in-out infinite; }
+@keyframes hoert { 50% { transform: scale(1.08); } }
 .ownrow { display: flex; gap: 8px; }
 .ownrow button { flex: none; width: 52px; padding: 0; font-size: 20px; }
 .multi { justify-content: flex-start; }

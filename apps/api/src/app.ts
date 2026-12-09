@@ -2293,6 +2293,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         known: (await c.query("SELECT topic, question, answer FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 40")).rows,
         areas: (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at LIMIT 30")).rows.map((r) => r.name),
         actors: (await c.query("SELECT name FROM actors ORDER BY created_at DESC LIMIT 30")).rows.map((r) => r.name),
+        abgedeckt: Object.fromEntries((await c.query("SELECT topic, count(*)::int AS n FROM profile_answers WHERE answer IS NOT NULL GROUP BY topic")).rows.map((r) => [r.topic, r.n])),
+        gesperrt: await gesperrteThemen(c),
       }));
       try {
         return await ai.ask({
@@ -2300,7 +2302,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           displayName: data.me?.display_name ?? null,
           anrede: data.me?.preferences?.anrede === "sie" ? "sie" : "du",
           today: new Date().toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", weekday: "long", day: "numeric", month: "long", year: "numeric" }),
-          known: data.known, areas: data.areas, actors: data.actors,
+          known: data.known, areas: data.areas, actors: data.actors, abgedeckt: data.abgedeckt, gesperrt: data.gesperrt,
         });
       } catch (err) {
         app.log.warn({ err: (err as Error).message }, "KI-Frage fehlgeschlagen, Fragebaum übernimmt");

@@ -23,6 +23,28 @@ export function haptic(strength = "leicht") {
   } catch { /* ohne Haptik geht es auch */ }
 }
 
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+const MIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>`;
+
+/** Mikrofon-Knopf an einem Eingabefeld: Gesprochenes landet im Feld und wird abgeschickt. */
+function micFor(form, field, lang) {
+  const btn = form.querySelector("[data-mic]");
+  if (!btn || !SpeechRec) return;
+  let rec = null;
+  btn.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    haptic();
+    rec = new SpeechRec();
+    rec.lang = lang; rec.interimResults = true; rec.continuous = false;
+    let text = "";
+    btn.classList.add("listening");
+    rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); field.value = text; };
+    rec.onerror = () => {};
+    rec.onend = () => { btn.classList.remove("listening"); rec = null; if (text.trim()) form.requestSubmit(); };
+    try { rec.start(); } catch { btn.classList.remove("listening"); rec = null; }
+  };
+}
+
 export class Chat {
   constructor(root, { compact = false } = {}) {
     this.root = root;
@@ -77,9 +99,10 @@ export class Chat {
   /**
    * Fragt und wartet auf die Antwort.
    * type: text | longtext | month | yesno | choice | multi | cards
+   * free: bei choice/yesno zusätzlich ein freies Feld; bei Text ein Mikrofon (wenn das Gerät Sprache kann)
    * Gibt einen String, ein Array (multi) oder null (übersprungen) zurück.
    */
-  ask({ type = "text", options = [], placeholder = "", skip = null, send = "Weiter", addOwn = false, value = "" } = {}) {
+  ask({ type = "text", options = [], placeholder = "", skip = null, send = "Weiter", addOwn = false, value = "", free = false, lang = "de-DE" } = {}) {
     return new Promise((resolve) => {
       let finished = false;
       const done = (val, shown) => {
@@ -94,12 +117,26 @@ export class Chat {
       if (type === "yesno") options = [{ value: "ja", label: "Ja" }, { value: "nein", label: "Nein" }];
       const opts = options.map((o) => (typeof o === "string" ? { value: o, label: o } : o));
 
+      const micBtn = SpeechRec ? `<button type="button" class="mic" data-mic aria-label="Antwort sprechen">${MIC}</button>` : "";
       if (type === "choice" || type === "yesno") {
-        this.dock.innerHTML = `<div class="choices">${opts.map((o, i) => `<button type="button" class="choice" style="--i:${i}" data-v="${esc(o.value)}">${esc(o.label)}</button>`).join("")}${skipBtn}</div>`;
+        // free: Knöpfe sind nur Vorschläge, darunter darf man immer selbst schreiben oder sprechen
+        this.dock.innerHTML = `<div class="choices">${opts.map((o, i) => `<button type="button" class="choice" style="--i:${i}" data-v="${esc(o.value)}">${esc(o.label)}</button>`).join("")}${skipBtn}</div>
+          ${free ? `<form class="say free"><input placeholder="Oder in eigenen Worten …" maxlength="300" enterkeyhint="send" aria-label="Eigene Antwort">${micBtn}<button class="primary send" aria-label="Senden">↑</button></form>` : ""}`;
         this.dock.querySelectorAll("[data-v]").forEach((b) => b.onclick = () => {
           b.classList.add("picked");
           done(b.dataset.v, opts.find((o) => o.value === b.dataset.v).label);
         });
+        const ff = this.dock.querySelector("form.free");
+        if (ff) {
+          const field = ff.querySelector("input");
+          micFor(ff, field, lang);
+          ff.onsubmit = (e) => {
+            e.preventDefault();
+            const v = field.value.trim();
+            if (!v) { field.classList.add("shake"); setTimeout(() => field.classList.remove("shake"), 300); return; }
+            done(v, v);
+          };
+        }
       } else if (type === "cards") {
         this.dock.innerHTML = `<div class="optcards">${opts.map((o, i) => `<button type="button" class="optcard" style="--i:${i}" data-v="${esc(o.value)}"><b>${esc(o.label)}</b><span>${esc(o.hint ?? "")}</span></button>`).join("")}</div>`;
         this.dock.querySelectorAll("[data-v]").forEach((b) => b.onclick = () => { b.classList.add("picked"); done(b.dataset.v, opts.find((o) => o.value === b.dataset.v).label); });
@@ -131,9 +168,10 @@ export class Chat {
         const input = type === "longtext"
           ? `<textarea rows="3" placeholder="${esc(placeholder)}">${esc(value)}</textarea>`
           : `<input ${type === "month" ? 'type="month"' : ""} placeholder="${esc(placeholder)}" value="${esc(value)}" maxlength="300" enterkeyhint="send">`;
-        this.dock.innerHTML = `<form class="say">${input}<button class="primary send" aria-label="Senden">${type === "month" ? "OK" : "↑"}</button></form>${skip ? `<div class="row">${skipBtn}</div>` : ""}`;
+        this.dock.innerHTML = `<form class="say">${input}${free && type !== "month" ? micBtn : ""}<button class="primary send" aria-label="Senden">${type === "month" ? "OK" : "↑"}</button></form>${skip ? `<div class="row">${skipBtn}</div>` : ""}`;
         const form = this.dock.querySelector("form");
         const field = form.querySelector("input, textarea");
+        micFor(form, field, lang);
         setTimeout(() => field.focus({ preventScroll: true }), calm() ? 0 : 250);
         if (field.tagName === "TEXTAREA") field.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } };
         form.onsubmit = (e) => {
