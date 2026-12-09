@@ -32,3 +32,11 @@ Das Gespräch bekommt alles, was Lotse über den Nutzer weiß: Fristen mit Betra
 `POST /api/documents/:id/entwurf` schreibt einen Antwortentwurf. Was dem Nutzer wichtig ist, gibt er als `wunsch` mit. Verschickt wird nie etwas: Die App bietet Kopieren und „Als Mail öffnen“ an.
 
 Kostenbremse (`src/budget.ts`, Tabelle `ai_usage`): Tageslimits pro Person und Bereich, anpassbar über `AI_LIMIT_GESPRAECH`, `AI_LIMIT_LESEN`, `AI_LIMIT_ENTWURF` und `AI_LIMIT_KENNENLERNEN`. Ist das Limit erreicht, antwortet das Gespräch freundlich ohne KI. Das Kennenlernen nimmt dann den Fragebaum, Post wartet bis morgen, und Entwürfe gibt es erst am nächsten Tag wieder.
+
+## Pearl handelt
+
+Pearl bereitet Kündigungen, Widersprüche, Anträge und Antworten fertig vor (`src/handeln.ts`, `src/handeln-routes.ts`). Jede Aktion ist eine Freigabe (`proposals`, Arten `kuendigung`, `widerspruch`, `antrag`, `antwort`), deren `payload` genau das enthält, was rausgeht. Quellen: ein Vertrag (feste Vorlage), ein Brief oder eine Mail (KI-Entwurf über `ai.draft`, ohne KI eine Vorlage mit [Lücken]) oder ein Fund aus dem Geld-Radar (Radar-Brief oder formloser Antrag aus dem Anspruchs-Check).
+
+Wege: `mail` aus dem eigenen Postfach per SMTP (iCloud: `smtp.mail.me.com:587` mit demselben App-Passwort, Kopie an den Nutzer), `brief` über einen Druck- und Versanddienst (Schnittstelle `BriefDienst`, noch ohne Anbieter) und `selbst` (PDF oder Text, der Nutzer schickt). Welche Wege erlaubt sind, hängt an der Form: Kündigung von Verbraucherverträgen in Textform, also auch per Mail; Widerspruch gegen einen Bescheid nur mit Unterschrift, also nie per einfacher Mail.
+
+Sicherungen: Senden aus dem Postfach ist eine eigene Erlaubnis (`mail_accounts.send_allowed`). Raus geht nur, was den Status `freigegeben` mit `approved_at` hat; ein atomarer Wechsel auf `sendet` verhindert doppelten Versand. Text mit offenen [Lücken] geht nicht raus. Höchstens 10 Sendungen pro Tag. Im Protokoll stehen Freigabe und Versand mit SHA-256-Prüfsumme des Textes. Danach: Vertrag auf gekündigt, Antwort-Aufgaben aus dem Brief erledigt, Nachhaken nach 14 bis 28 Tagen.

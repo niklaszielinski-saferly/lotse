@@ -8,6 +8,7 @@ import { EnableBanking } from "./bank.js";
 import { createAiProvider } from "./ai.js";
 import { StripeZahlung } from "./stripe.js";
 import { ImapFetcher, syncAll } from "./mail.js";
+import { SmtpSender } from "./versand.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +26,8 @@ const app = await buildApp({
   ai: createAiProvider(),
   bank: EnableBanking.fromEnv(),
   zahlung: StripeZahlung.fromEnv(),
+  sender: new SmtpSender(),
+  brief: null, // Briefversand per Post: Adapter folgt, sobald ein Zugang bei einem Versanddienst da ist
   filesDir: process.env.FILES_DIR ?? path.resolve(here, "../../../data/files"),
   inviteCode: process.env.INVITE_CODE || undefined,
   features: (process.env.FEATURES ?? "").split(",").map((x) => x.trim()).filter(Boolean),
