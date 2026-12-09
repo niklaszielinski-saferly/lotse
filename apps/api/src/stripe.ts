@@ -9,6 +9,7 @@
 import crypto from "node:crypto";
 import type pg from "pg";
 import { plaene, type PlanId, type Preisgruppe } from "./plan.js";
+import { PARTNER_COUPON, PARTNER_SUFFIX, gruenderPartnerRabattCent, provisionBuchen } from "./partner.js";
 
 export type BezahlPlan = Exclude<PlanId, "free">;
 export const BEZAHLPLAENE: BezahlPlan[] = ["lite", "standard", "suite"];
@@ -25,6 +26,8 @@ export interface CheckoutAuftrag {
   plan: BezahlPlan;
   gruppe: Preisgruppe;
   gruender: boolean;
+  /** Creator-Code, über den die Person kam: 10 % Rabatt in den ersten 12 Monaten */
+  partnerCode?: string | null;
   /** Restliche Testtage nicht doppelt bezahlen: erste Abbuchung erst, wenn die Probezeit endet */
   trialEnd: Date | null;
   successUrl: string;
@@ -148,8 +151,9 @@ export class StripeZahlung implements Zahlung {
       client_reference_id: o.userId,
       locale: "de",
       line_items: [{ price: await this.preisId(o.plan, o.gruppe), quantity: 1 }],
-      discounts: o.gruender ? [{ coupon: gruenderCoupon(o.plan, o.gruppe) }] : undefined,
-      subscription_data: { metadata: { user_id: o.userId, plan: o.plan, preisgruppe: o.gruppe }, trial_end: trialEnd },
+      // Checkout nimmt nur einen Rabatt: mit Creator-Code die Gründer-Variante, die die 10 % schon enthält
+      discounts: o.gruender ? [{ coupon: gruenderCoupon(o.plan, o.gruppe) + (o.partnerCode ? PARTNER_SUFFIX : "") }] : o.partnerCode ? [{ coupon: PARTNER_COUPON }] : undefined,
+      subscription_data: { metadata: { user_id: o.userId, plan: o.plan, preisgruppe: o.gruppe, partner: o.partnerCode ?? undefined }, trial_end: trialEnd },
       metadata: { user_id: o.userId, plan: o.plan },
       // Rechnungen mit deutscher Umsatzsteuer: Stripe Tax rechnet aus der Rechnungsadresse
       automatic_tax: this.o.steuer ? { enabled: true } : undefined,
@@ -177,11 +181,14 @@ export class StripeZahlung implements Zahlung {
     if (alt.startsWith(`unnoise_gruender_${plan}_`)) return null;
     const monate = restMonate(d.end ?? null);
     if (monate <= 0) return null;
-    const id = gruenderCouponFuer(plan, gruppe, monate);
+    // Mit Creator-Code: die 10 % wandern mit
+    const partner = alt.endsWith(PARTNER_SUFFIX);
+    const id = gruenderCouponFuer(plan, gruppe, monate) + (partner ? PARTNER_SUFFIX : "");
     const p = plaene(gruppe).find((x) => x.id === plan)!;
+    const rabatt = partner ? gruenderPartnerRabattCent(p.preis, p.gruenderpreis ?? p.preis) : (p.preis - (p.gruenderpreis ?? p.preis)) * 100;
     try { await this.call("GET", `/v1/coupons/${id}`); }
     catch {
-      await this.call("POST", "/v1/coupons", { id, name: "Gründerpreis", amount_off: (p.preis - (p.gruenderpreis ?? p.preis)) * 100, currency: "eur", duration: "repeating", duration_in_months: monate, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: gruppe } }, `coupon-${id}`);
+      await this.call("POST", "/v1/coupons", { id, name: partner ? "Gründerpreis mit Creator-Code" : "Gründerpreis", amount_off: rabatt, currency: "eur", duration: "repeating", duration_in_months: monate, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: gruppe } }, `coupon-${id}`);
     }
     // Andere Rabatte bleiben, nur der Gründer-Coupon wird getauscht
     const rest = alle.filter((x) => x !== d).map((x) => ({ discount: x.id }));
@@ -235,6 +242,17 @@ export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (user
     if (!userId || !o.customer) return { verarbeitet: false, grund: "ohne Nutzer" };
     await pool.query("UPDATE users SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1", [userId, o.customer]);
     return { verarbeitet: true, userId };
+  }
+
+  // Bezahlte Rechnung: Provision für den Creator, falls die Person über einen Code kam
+  if (ev.type === "invoice.paid") {
+    try {
+      const r = await provisionBuchen(pool, o);
+      return { verarbeitet: r.gebucht, grund: r.grund };
+    } catch (e) {
+      await pool.query("DELETE FROM stripe_events WHERE id = $1", [ev.id]);
+      throw e;
+    }
   }
 
   if (!ev.type.startsWith("customer.subscription.")) return { verarbeitet: false, grund: "nicht relevant" };

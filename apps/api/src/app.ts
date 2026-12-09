@@ -27,6 +27,7 @@ import { buildExport } from "./export.js";
 import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
 import { briefPdf } from "./pdf.js";
 import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
+import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
@@ -213,6 +214,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { titel: r.titel, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null, von };
   });
 
+  // Creator-Code prüfen (ohne Anmeldung): nur Name, Rabatt und ob er in die Beta führt
+  app.get("/api/partner/code/:code", async (req) => {
+    throttle(`pcode|${req.ip}`);
+    const p = await partnerZuCode(pool, (req.params as { code: string }).code);
+    if (!p) throw new HttpError(404, "Diesen Creator-Code kennen wir nicht.");
+    return { code: p.code, name: p.name, rabatt: PARTNER_RABATT, monate: PARTNER_MONATE, beta: p.beta_plaetze > 0 && (await freieBetaPlaetze(pool, p.id)) > 0 };
+  });
+  // Einblick für den Creator: nur Summen, keine Namen, keine Adressen
+  app.get("/api/partner/einblick/:token", async (req) => {
+    throttle(`peinblick|${req.ip}`);
+    const p = (await pool.query("SELECT id, code, name, beta_plaetze FROM partner WHERE einblick_hash = $1", [einblickHash((req.params as { token: string }).token)])).rows[0];
+    if (!p) throw new HttpError(404, "Dieser Link gilt nicht.");
+    return { code: p.code, name: p.name, regeln: { rabatt: PARTNER_RABATT, provision: PARTNER_PROVISION, monate: PARTNER_MONATE }, betaPlaetze: p.beta_plaetze, ...(await partnerZahlen(pool, p.id)) };
+  });
+
   // ---------- Anmeldung ----------
   app.post("/api/auth/register", async (req, reply) => {
     const invite = str(req.body, "inviteCode")!;
@@ -226,7 +242,26 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       beta = (await pool.query("SELECT id, welle, pearl_tage FROM beta_codes WHERE code_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()", [betaCodeHash(invite)])).rows[0];
       if (!beta) throw new HttpError(403, "Dieser Beta-Code gilt nicht mehr. Schreib uns kurz, dann bekommst du einen neuen.");
     }
-    if (!instanzCode && !beta) {
+    // Creator-Code mit Beta-Plätzen: öffnet die Beta, solange Plätze frei sind
+    let partnerBeta: { id: string; beta_welle: number | null } | undefined;
+    if (!instanzCode && !beta && istPartnerCode(invite)) {
+      throttle(`register|${req.ip}`);
+      const p = await partnerZuCode(pool, invite);
+      if (p && p.beta_plaetze > 0) {
+        if ((await freieBetaPlaetze(pool, p.id)) <= 0) throw new HttpError(403, `Die Beta-Plätze über ${p.name} sind gerade alle vergeben. Trag dich gern auf unnoise.app ein, dann melden wir uns.`);
+        partnerBeta = p;
+      } else if (p) {
+        throw new HttpError(403, `Schön, dass du über ${p.name} kommst. Anmelden geht, sobald Unnoise startet. Dein Code gilt dann.`);
+      }
+    }
+    // Zusätzlich angegebener Creator-Code (z. B. mit Beta-Code oder Instanz-Code)
+    const partnerCodeRaw = str(req.body, "partnerCode", { optional: true, max: 40 })?.trim();
+    let partnerExtra: { id: string } | null = null;
+    if (partnerCodeRaw && !partnerBeta) {
+      partnerExtra = await partnerZuCode(pool, partnerCodeRaw);
+      if (!partnerExtra) throw new HttpError(400, "Diesen Creator-Code kennen wir nicht. Lass das Feld gern leer.");
+    }
+    if (!instanzCode && !beta && !partnerBeta) {
       throttle(`register|${req.ip}`);
       vorhabenLink = (await pool.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
       if (!vorhabenLink) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
@@ -249,6 +284,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const used = await client.query("UPDATE beta_codes SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL RETURNING id", [beta.id, u.rows[0].id]);
         if (!used.rowCount) throw new HttpError(409, "Dieser Beta-Code wurde gerade schon benutzt.");
         await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
+      }
+      if (partnerBeta) {
+        // Plätze in der Transaktion noch einmal prüfen, damit zwei gleichzeitige Anmeldungen nicht über das Kontingent gehen
+        await client.query("SELECT id FROM partner WHERE id = $1 FOR UPDATE", [partnerBeta.id]);
+        if ((await freieBetaPlaetze(client, partnerBeta.id)) <= 0) throw new HttpError(403, "Die Beta-Plätze über diesen Code sind gerade alle vergeben.");
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + interval '30 days', partner_id = $3, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerBeta.beta_welle ?? 1, partnerBeta.id]);
+      } else if (partnerExtra) {
+        await client.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerExtra.id]);
       }
       if (vorhabenLink) await client.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [vorhabenLink.vorhaben_id, u.rows[0].id]);
       await client.query("COMMIT");
@@ -378,7 +421,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const vorschau = !!u.is_admin && u.preferences?.vorschau === true;
       const plan = await planStand(pool, req.userId!);
       const features = [...KERN, ...BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id)];
-      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
+      const partner = await partnerStand(req.userId!);
+      return { partner, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
@@ -1785,6 +1829,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const r = await opts.zahlung.checkout({
         userId: req.userId!, customerId: k.customerId, plan, gruppe: k.gruppe,
         gruender: process.env.GRUENDERPREIS !== "0",
+        partnerCode: (await partnerStand(req.userId!))?.code ?? null,
         trialEnd: k.probeBis,
         successUrl: `${base}/?abo=danke#mehr`, cancelUrl: `${base}/#mehr`,
       });
@@ -1798,6 +1843,92 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const u = (await pool.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
       if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
       return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
+    });
+
+    // ---------- Creator-Code ----------
+    // Wer über welchen Creator kam. Ändern geht nur, solange noch kein Abo gebucht wurde.
+    async function partnerStand(userId: string) {
+      const r = (await pool.query("SELECT p.code, p.name, u.abo_id FROM users u JOIN partner p ON p.id = u.partner_id WHERE u.id = $1", [userId])).rows[0];
+      return r ? { code: r.code as string, name: r.name as string, rabatt: PARTNER_RABATT, monate: PARTNER_MONATE, fest: !!r.abo_id } : null;
+    }
+    priv.put("/api/partner/code", async (req) => {
+      const code = str(req.body, "code", { max: 40 })!;
+      throttle(`partnercode|${req.userId}`);
+      const u = (await pool.query("SELECT abo_id FROM users WHERE id = $1", [req.userId])).rows[0];
+      if (u?.abo_id) throw new HttpError(409, "Einen Creator-Code kannst du nur vor der ersten Buchung eintragen.");
+      const p = await partnerZuCode(pool, code);
+      if (!p) throw new HttpError(404, "Diesen Creator-Code kennen wir nicht.");
+      await pool.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [req.userId, p.id]);
+      await logAction(req.userId!, null, "creator_code_eingetragen", { code: p.code }, "ok");
+      return { partner: await partnerStand(req.userId!) };
+    });
+    priv.delete("/api/partner/code", async (req) => {
+      const r = await pool.query("UPDATE users SET partner_id = NULL, partner_seit = NULL WHERE id = $1 AND abo_id IS NULL RETURNING id", [req.userId]);
+      if (!r.rowCount) throw new HttpError(409, "Nach der ersten Buchung bleibt der Creator-Code fest.");
+      return { partner: null };
+    });
+
+    // Betreiber: Partner anlegen, Zahlen sehen, auszahlen, pausieren
+    priv.post("/api/admin/partner", async (req) => {
+      await requireAdmin(req.userId!);
+      const code = normCode(str(req.body, "code", { max: 40 })!);
+      if (!istPartnerCode(code)) throw new HttpError(400, "Der Code braucht 3 bis 20 Buchstaben oder Ziffern und darf nicht mit BETA beginnen.");
+      const name = str(req.body, "name", { max: 80 })!.trim();
+      const kontakt = str(req.body, "kontakt", { optional: true, max: 200 })?.trim() || null;
+      const notiz = str(req.body, "notiz", { optional: true, max: 500 })?.trim() || null;
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const betaPlaetze = Number(b.betaPlaetze ?? 0), betaWelle = b.betaWelle === undefined || b.betaWelle === null || b.betaWelle === "" ? null : Number(b.betaWelle);
+      if (!Number.isInteger(betaPlaetze) || betaPlaetze < 0 || betaPlaetze > 1000) throw new HttpError(400, "Beta-Plätze zwischen 0 und 1000.");
+      if (betaWelle !== null && (!Number.isInteger(betaWelle) || betaWelle < 0 || betaWelle > 20)) throw new HttpError(400, "Welle muss zwischen 0 und 20 liegen.");
+      const token = neuerEinblick();
+      const r = await pool.query("INSERT INTO partner (code, name, kontakt, notiz, einblick_hash, beta_plaetze, beta_welle) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (code) DO NOTHING RETURNING id",
+        [code, name, kontakt, notiz, einblickHash(token), betaPlaetze, betaWelle]);
+      if (!r.rowCount) throw new HttpError(409, "Diesen Code gibt es schon.");
+      await logAction(req.userId!, null, "partner_angelegt", { code }, "ok");
+      // Den Einblick-Link gibt es nur in dieser Antwort
+      return { id: r.rows[0].id, code, einblick: `${appBase(req)}/#partner/${token}` };
+    });
+    priv.get("/api/admin/partner", async (req) => {
+      await requireAdmin(req.userId!);
+      const rows = (await pool.query("SELECT id, code, name, kontakt, notiz, beta_plaetze, beta_welle, vertrag_am, pausiert_at, created_at FROM partner ORDER BY created_at")).rows;
+      return { partner: await Promise.all(rows.map(async (p) => ({ id: p.id, code: p.code, name: p.name, kontakt: p.kontakt, notiz: p.notiz, betaPlaetze: p.beta_plaetze, betaWelle: p.beta_welle,
+        vertragAm: p.vertrag_am ? isoDay(p.vertrag_am) : null, pausiert: !!p.pausiert_at, ...(await partnerZahlen(pool, p.id)) }))) };
+    });
+    priv.patch("/api/admin/partner/:id", async (req) => {
+      await requireAdmin(req.userId!);
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (b.betaPlaetze !== undefined && (!Number.isInteger(b.betaPlaetze) || Number(b.betaPlaetze) < 0 || Number(b.betaPlaetze) > 1000)) throw new HttpError(400, "Beta-Plätze zwischen 0 und 1000.");
+      if (b.vertragAm !== undefined && b.vertragAm !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(b.vertragAm))) throw new HttpError(400, "Datum bitte als JJJJ-MM-TT.");
+      const r = await pool.query(
+        `UPDATE partner SET beta_plaetze = coalesce($2, beta_plaetze),
+           vertrag_am = CASE WHEN $3::boolean THEN $4::date ELSE vertrag_am END,
+           pausiert_at = CASE WHEN $5::boolean IS NULL THEN pausiert_at WHEN $5 THEN coalesce(pausiert_at, now()) ELSE NULL END
+         WHERE id = $1 RETURNING id`,
+        [id, b.betaPlaetze ?? null, b.vertragAm !== undefined, b.vertragAm ?? null, typeof b.pausiert === "boolean" ? b.pausiert : null]);
+      if (!r.rowCount) throw new HttpError(404, "Nicht gefunden");
+      return { ok: true };
+    });
+    // Alles Fällige als ausgezahlt markieren (Überweisung mit Gutschrift läuft außerhalb der App)
+    priv.post("/api/admin/partner/:id/auszahlung", async (req) => {
+      await requireAdmin(req.userId!);
+      const id = uuidParam((req.params as { id: string }).id);
+      const ref = str(req.body, "referenz", { max: 120 })!.trim();
+      const r = (await pool.query(
+        `UPDATE partner_provisionen SET ausgezahlt_at = now(), auszahlung_ref = $2
+          WHERE partner_id = $1 AND ausgezahlt_at IS NULL AND storniert_at IS NULL AND faellig_ab <= now()
+          RETURNING provision_cent`, [id, ref])).rows;
+      const summe = r.reduce((a, x) => a + Number(x.provision_cent), 0);
+      await logAction(req.userId!, null, "partner_ausgezahlt", { partner: id, cent: summe, referenz: ref }, "ok");
+      return { zahlungen: r.length, summeCent: summe };
+    });
+    // Rückerstattung: Provision einer Rechnung zurücknehmen, solange sie nicht ausgezahlt ist
+    priv.post("/api/admin/partner/storno", async (req) => {
+      await requireAdmin(req.userId!);
+      const inv = str(req.body, "rechnung", { max: 80 })!.trim();
+      const r = await pool.query("UPDATE partner_provisionen SET storniert_at = now() WHERE stripe_invoice = $1 AND storniert_at IS NULL AND ausgezahlt_at IS NULL RETURNING id", [inv]);
+      if (!r.rowCount) throw new HttpError(409, "Keine offene Provision zu dieser Rechnung.");
+      return { ok: true };
     });
 
     // ---------- Beta 1 ----------

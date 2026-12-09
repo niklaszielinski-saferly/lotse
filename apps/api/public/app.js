@@ -277,8 +277,46 @@ function planKarte() {
       <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
+    ${creatorZeile()}
     <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.</p><p class="err" id="abomsg"></p>
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
+}
+
+/** Creator-Code im Tarif: zeigen, eintragen, entfernen (nur vor der ersten Buchung) */
+function creatorZeile() {
+  const c = me?.partner;
+  if (c) return `<p class="small creatorcode">Creator-Code <b>${esc(c.code)}</b> von ${esc(c.name)}: ${c.rabatt} % weniger in den ersten ${c.monate} Monaten.${c.fest ? "" : ` <button type="button" class="quiet small" id="ccweg">Entfernen</button>`}</p>`;
+  if (me?.plan?.abo) return "";
+  return `<form id="ccform" class="row small"><input name="code" placeholder="Creator-Code" autocomplete="off" maxlength="20"><button>Eintragen</button></form>`;
+}
+function wireCreator() {
+  const msg = () => document.getElementById("abomsg");
+  document.getElementById("ccform")?.addEventListener("submit", async (e) => {
+    e.preventDefault(); const code = e.target.code.value.trim(); if (!code) return;
+    try { me.partner = (await api("/api/partner/code", { method: "PUT", body: { code } })).partner; haptic(); mehr(); } catch (err) { msg().textContent = err.message; }
+  });
+  const weg = document.getElementById("ccweg");
+  if (weg) weg.onclick = async () => { try { await api("/api/partner/code", { method: "DELETE" }); me.partner = null; mehr(); } catch (err) { msg().textContent = err.message; } };
+}
+
+/** Für Creator: Zahlen ohne Namen, ohne Anmeldung, über den persönlichen Link */
+async function partnerEinblick(token) {
+  $tabs.hidden = true;
+  let d;
+  try { d = await (await fetch(`/api/partner/einblick/${token}`)).json(); } catch { d = null; }
+  if (!d || d.error) { $app.innerHTML = `<div class="auth"><div class="card">${esc(d?.error ?? "Dieser Link gilt nicht.")}</div></div>`; return; }
+  const eur = (c) => (c / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  const monat = (m) => new Date(`${m}-01T12:00:00`).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><div class="date">Unnoise · Creator</div><h1>Hallo ${esc(d.name)}.</h1></div></div>
+    <div class="card"><p class="muted">Dein Code <b>${esc(d.code)}</b> gibt ${d.regeln.rabatt} % in den ersten ${d.regeln.monate} Monaten. Du bekommst ${d.regeln.provision} % von dem, was diese Menschen in ihren ersten ${d.regeln.monate} Monaten netto zahlen. Ausgezahlt wird 30 Tage nach jeder Zahlung.</p>
+      <div class="list"><div class="item"><div class="grow">Über deinen Code angemeldet</div><b>${d.anmeldungen}</b></div>
+        ${d.betaPlaetze ? `<div class="item"><div class="grow">Davon in der Beta<div class="muted small">${d.betaPlaetze} Plätze</div></div><b>${d.beta}</b></div>` : ""}
+        <div class="item"><div class="grow">Zahlen schon</div><b>${d.zahlend}</b></div>
+        <div class="item"><div class="grow">Provision, wartet noch 30 Tage</div><b>${eur(d.provision.wartetCent)}</b></div>
+        <div class="item"><div class="grow">Provision, fällig</div><b>${eur(d.provision.faelligCent)}</b></div>
+        <div class="item"><div class="grow">Schon ausgezahlt</div><b>${eur(d.provision.ausgezahltCent)}</b></div></div></div>
+    ${d.monate.length ? `<div class="card"><h3>Nach Monat</h3><div class="list">${d.monate.map((m) => `<div class="item"><div class="grow">${esc(monat(m.monat))}<div class="muted small">${m.zahlungen} ${m.zahlungen === 1 ? "Zahlung" : "Zahlungen"}</div></div><b>${eur(m.provisionCent)}</b></div>`).join("")}</div></div>` : ""}
+    <p class="muted small">Du siehst nur Summen, keine Namen. So bleibt es für alle fair.</p></div>`;
 }
 
 // ---------- Anmeldung ----------
@@ -289,8 +327,16 @@ function showAuth(mode, msg = "") {
   const vlink = location.hash.match(/^#v\/([A-Za-z0-9]{8,40})$/)?.[1] ?? null;
   // Beta-Einladung per Link: #beta/BETA-XXXX-XXXX füllt den Code vor
   const blink = location.hash.match(/^#beta\/(BETA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})$/)?.[1] ?? null;
-  mode = mode ?? (vlink || blink ? "register" : "login");
+  const ccode = gemerkterCode();
+  mode = mode ?? (vlink || blink || ccode ? "register" : "login");
   const reg = mode === "register";
+  if (reg && ccode && !vlink && authCreator?.code !== ccode) {
+    authCreator = { code: ccode, p: null };
+    fetch(`/api/partner/code/${encodeURIComponent(ccode)}`).then((r) => r.ok ? r.json() : null).then((p) => { authCreator.p = p; if (p && document.getElementById("f")) showAuth("register", document.getElementById("err")?.textContent ?? ""); }).catch(() => {});
+  }
+  const cp = reg && !vlink && authCreator?.code === ccode ? authCreator.p : null;
+  // Code mit freien Beta-Plätzen ersetzt den Einladungscode
+  const cbeta = !!cp?.beta && !blink;
   if (vlink && authVorhaben?.code !== vlink) {
     authVorhaben = { code: vlink, p: null };
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
@@ -303,7 +349,9 @@ function showAuth(mode, msg = "") {
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>` : ""}
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}">`
+        : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>
+        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off">` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : "Ich habe eine Einladung"}</button>
@@ -314,15 +362,29 @@ function showAuth(mode, msg = "") {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(f));
     if (!body.totp) delete body.totp;
+    if (!body.partnerCode?.trim()) delete body.partnerCode;
     try {
       const res = await api(reg ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
       if (res?.vorhaben) history.replaceState(null, "", `#vorhaben/${res.vorhaben}`);
+      if (reg) vergissCode();
       start();
     } catch (err) {
       if (err.data?.needTotp) { f.totp.hidden = false; f.totp.focus(); }
       document.getElementById("err").textContent = err.message;
     }
   };
+}
+
+let authCreator = null;
+function gemerkterCode() { try { return localStorage.getItem("creatorCode"); } catch { return null; } }
+function vergissCode() { try { localStorage.removeItem("creatorCode"); } catch {} }
+/** Schon angemeldet und über einen Creator-Link gekommen: Code eintragen, solange noch nichts gebucht ist */
+async function creatorCodeUebernehmen() {
+  const c = gemerkterCode();
+  if (!c) return;
+  vergissCode();
+  if (me.partner?.fest || me.partner?.code === c) return;
+  try { const r = await api("/api/partner/code", { method: "PUT", body: { code: c } }); me.partner = r.partner; } catch {}
 }
 
 const vhAuthText = (p) => `<span class="label">${esc(p.typName)}</span><b>${esc(p.von)} lädt dich zu „${esc(p.titel)}“ ein.</b><span class="muted small">Leg dir kostenlos ein Konto an. Ihr teilt nur den Plan, alles andere bleibt privat.</span>`;
@@ -606,7 +668,7 @@ async function treeLoop(chat, state, thema, onTurn) {
 let me = null;
 /** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
 const an = (f) => !!me?.features?.includes(f);
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin };
+const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -633,7 +695,14 @@ matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((locatio
 $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); suche(); } });
 
 async function start() {
+  // Creator-Einblick ohne Anmeldung
+  const pe = location.hash.match(/^#partner\/([A-Za-z0-9_-]{16,40})$/);
+  if (pe) return partnerEinblick(pe[1]);
+  // Creator-Link #code/LENA: merken, bis jemand ein Konto hat oder bucht
+  const cl = location.hash.match(/^#code\/([A-Za-z0-9]{3,20})$/);
+  if (cl) { try { localStorage.setItem("creatorCode", cl[1].toUpperCase()); } catch {} history.replaceState(null, "", location.pathname + location.search); }
   try { me = await api("/api/me"); } catch { return; }
+  await creatorCodeUebernehmen();
   sound.on = me.preferences?.toene !== false;
   zugang();
   ladeSprachen();
@@ -1332,6 +1401,7 @@ async function mehr() {
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>Creator</h3><p class="muted">Creator-Codes anlegen, Provisionen sehen und als ausgezahlt markieren.</p><button id="partneradmin">Öffnen</button></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>KI in Frankfurt</h3><p class="muted" id="kistate">${nutzung?.ki === "platzhalter" ? "Noch kein AWS-Zugang für Bedrock eingetragen. Pearl läuft ohne KI." : "Claude über Amazon Bedrock, EU-Region. Prüf kurz, ob die KI antwortet."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card"><h3>Mitteilungen</h3>
@@ -1368,6 +1438,7 @@ async function mehr() {
   wireDaten();
   wireZugang();
   if (an("begleiten")) wireBegleiten();
+  wireCreator();
   $app.querySelectorAll("[data-buchen]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen } }); haptic(); location.href = r.url; }
@@ -1421,6 +1492,7 @@ async function mehr() {
   if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const ba = document.getElementById("betaadmin"); if (ba) ba.onclick = () => go("beta");
+  const pa = document.getElementById("partneradmin"); if (pa) pa.onclick = () => go("creator");
   const kc = document.getElementById("kicheck");
   if (kc) kc.onclick = async () => {
     kc.disabled = true; kc.textContent = "Ich klopfe an …";
@@ -2673,4 +2745,37 @@ async function betaAdmin(neu = null) {
     catch (err) { alert(err.message); }
   };
   $app.querySelectorAll("[data-sperren]").forEach((b) => b.onclick = async () => { await api(`/api/admin/beta/codes/${b.dataset.sperren}`, { method: "DELETE" }); betaAdmin(); });
+}
+
+/** Betreiber: Creator anlegen, Zahlen, Auszahlung markieren, pausieren. */
+async function partnerAdmin(neu = null) {
+  const { partner } = await api("/api/admin/partner");
+  const eur = (c) => (c / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Creator</span></div>
+    <h1>Creator</h1>
+    <p class="lead small-lead">Keine Gage. Follower sparen 10 % in den ersten 12 Monaten, Creator bekommen 10 % davon, was diese Menschen in ihren ersten 12 Monaten netto zahlen.</p>
+    ${neu ? `<div class="card note"><b>${esc(neu.code)} angelegt.</b> Einblick-Link für den Creator, nur jetzt sichtbar:<br><code>${esc(neu.einblick)}</code><br>Link für Follower: <code>${esc(location.origin)}/#code/${esc(neu.code)}</code></div>` : ""}
+    <div class="card"><h3>Creator anlegen</h3><form id="paform" style="display:grid;gap:10px">
+      <input name="name" placeholder="Name, wie er in der App steht" required maxlength="80">
+      <input name="code" placeholder="Code, z. B. LENA" required maxlength="20">
+      <input name="kontakt" placeholder="Kontakt (E-Mail oder Handle)">
+      <label>Beta-Plätze über diesen Code <input name="betaPlaetze" type="number" min="0" max="1000" value="0"></label>
+      <button class="primary">Anlegen</button></form></div>
+    <div class="card"><h3>Alle Creator</h3>${partner.length ? `<div class="list">${partner.map((p) => `<div class="item"><div class="grow"><b>${esc(p.name)}</b> · ${esc(p.code)}${p.pausiert ? " · pausiert" : ""}
+        <div class="muted small">${p.anmeldungen} angemeldet${p.betaPlaetze ? `, ${p.beta} von ${p.betaPlaetze} Beta-Plätzen` : ""}, ${p.zahlend} zahlen · wartet ${eur(p.provision.wartetCent)} · fällig ${eur(p.provision.faelligCent)} · ausgezahlt ${eur(p.provision.ausgezahltCent)}${p.vertragAm ? ` · Vertrag ${esc(p.vertragAm)}` : " · ohne Vertrag"}</div></div>
+        <div class="row small">${p.provision.faelligCent ? `<button data-auszahlen="${esc(p.id)}">Ausgezahlt</button>` : ""}${p.vertragAm ? "" : `<button class="quiet" data-vertrag="${esc(p.id)}">Vertrag heute</button>`}<button class="quiet" data-pause="${esc(p.id)}" data-an="${p.pausiert ? "0" : "1"}">${p.pausiert ? "Fortsetzen" : "Pausieren"}</button></div></div>`).join("")}</div>` : `<p class="muted">Noch keine.</p>`}</div>`;
+  document.getElementById("back").onclick = () => go("mehr");
+  const f = document.getElementById("paform");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try { partnerAdmin(await api("/api/admin/partner", { method: "POST", body: { name: f.name.value, code: f.code.value, kontakt: f.kontakt.value || undefined, betaPlaetze: Number(f.betaPlaetze.value || 0) } })); }
+    catch (err) { alert(err.message); }
+  };
+  $app.querySelectorAll("[data-auszahlen]").forEach((b) => b.onclick = async () => {
+    const referenz = prompt("Referenz der Überweisung oder Gutschrift-Nummer");
+    if (!referenz) return;
+    await api(`/api/admin/partner/${b.dataset.auszahlen}/auszahlung`, { method: "POST", body: { referenz } }); partnerAdmin();
+  });
+  $app.querySelectorAll("[data-vertrag]").forEach((b) => b.onclick = async () => { await api(`/api/admin/partner/${b.dataset.vertrag}`, { method: "PATCH", body: { vertragAm: new Date().toISOString().slice(0, 10) } }); partnerAdmin(); });
+  $app.querySelectorAll("[data-pause]").forEach((b) => b.onclick = async () => { await api(`/api/admin/partner/${b.dataset.pause}`, { method: "PATCH", body: { pausiert: b.dataset.an === "1" } }); partnerAdmin(); });
 }

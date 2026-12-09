@@ -54,6 +54,7 @@ import { parseKonto, decodeCsv, findeWiederkehrende, guessCategory } from "../sr
 import { mapTransaction, enableBankingJwt, bankState, checkBankState, type BankProvider } from "../src/bank.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
+import { nettoCent, provisionCent, gruenderPartnerRabattCent, normCode, istPartnerCode } from "../src/partner.js";
 import { StripeZahlung, formular, pruefeSignatur, signiere, planAusAbo, restMonate, type Zahlung, type CheckoutAuftrag } from "../src/stripe.js";
 import type { FastifyInstance } from "fastify";
 
@@ -2548,4 +2549,144 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   assert.equal((await inj("DELETE", "/api/beta/reservierung", anna)).json().plan, null);
   // Andere sehen fremde Antworten nicht
   assert.equal((await pool.query("SELECT count(*) FROM beta_antworten WHERE user_id = $1", [u.id])).rows[0].count, "3");
+});
+
+test("Creator-Codes: Beta-Plätze, 10 % Rabatt beim Buchen, 10 % Provision für 12 Monate, Einblick ohne Namen", async () => {
+  // Reine Rechnungen
+  assert.equal(normCode(" lena_k "), "LENAK");
+  assert.equal(istPartnerCode("BETA1234"), false);
+  assert.equal(istPartnerCode("ab"), false);
+  assert.equal(nettoCent({ amount_paid: 1190, total: 1190, total_excluding_tax: 1000 }), 1000);
+  assert.equal(nettoCent({ amount_paid: 595, total: 1190, total_excluding_tax: 1000 }), 500, "Guthaben verrechnet: anteilig");
+  assert.equal(nettoCent({ amount_paid: 0, total: 1190, total_excluding_tax: 1000 }), 0);
+  assert.equal(provisionCent(1008), 100);
+  assert.equal(gruenderPartnerRabattCent(15, 12), 420, "Lite: 3 € Gründerrabatt plus 10 % von 12 €");
+
+  const z = new FakeZahlung();
+  const app2 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z });
+  // Eigene Adresse, damit die Bremse gegen Raten nicht mit anderen Tests geteilt wird
+  const HC = { ...H, "x-forwarded-for": "10.0.0.7" };
+  const inj = (method: string, url: string, cookie?: string, payload?: object) => app2.inject({ method: method as "GET", url, headers: cookie ? { ...HC, cookie } : HC, payload });
+  const keks = (r: { cookies: { name: string; value: string }[] }) => `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  try {
+    const adminC = await register("creator-admin@test.de");
+    await pool.query("UPDATE users SET is_admin = true WHERE email = 'creator-admin@test.de'");
+    const normalC = await register("creator-normal@test.de");
+
+    // Nur der Betreiber legt Creator an; Code wird normalisiert, doppelt geht nicht
+    assert.equal((await inj("POST", "/api/admin/partner", normalC, { name: "Lena", code: "LENA" })).statusCode, 403);
+    assert.equal((await inj("POST", "/api/admin/partner", adminC, { name: "Lena", code: "BETAXY" })).statusCode, 400);
+    const lena = (await inj("POST", "/api/admin/partner", adminC, { name: "Lena", code: "lena", betaPlaetze: 1, kontakt: "@lena" })).json();
+    assert.equal(lena.code, "LENA");
+    assert.equal((await inj("POST", "/api/admin/partner", adminC, { name: "Lena 2", code: "LENA" })).statusCode, 409);
+    const token = lena.einblick.split("#partner/")[1];
+    const ohneBeta = (await inj("POST", "/api/admin/partner", adminC, { name: "Mo", code: "MO123" })).json();
+
+    // Öffentlich prüfbar
+    const pc = (await inj("GET", "/api/partner/code/Lena")).json();
+    assert.deepEqual(pc, { code: "LENA", name: "Lena", rabatt: 10, monate: 12, beta: true });
+    assert.equal((await inj("GET", "/api/partner/code/NIEMAND")).statusCode, 404);
+
+    // Code mit Beta-Plätzen öffnet die Beta, bis die Plätze weg sind
+    const r1 = await inj("POST", "/api/auth/register", undefined, { email: "follower1@test.de", password: "sehr-geheimes-pw", inviteCode: "lena" });
+    assert.equal(r1.statusCode, 201, r1.body);
+    const f1 = keks(r1);
+    const u1 = (await pool.query("SELECT id, beta_welle, partner_id FROM users WHERE email = 'follower1@test.de'")).rows[0];
+    assert.equal(u1.beta_welle, 1);
+    assert.equal(u1.partner_id, lena.id);
+    const voll = await inj("POST", "/api/auth/register", undefined, { email: "follower2@test.de", password: "sehr-geheimes-pw", inviteCode: "LENA" });
+    assert.equal(voll.statusCode, 403);
+    assert.match(voll.json().error, /alle vergeben/);
+    // Ohne Beta-Plätze kein Zugang, aber freundlich
+    assert.match((await inj("POST", "/api/auth/register", undefined, { email: "follower3@test.de", password: "sehr-geheimes-pw", inviteCode: "MO123" })).json().error, /sobald Unnoise startet/);
+    // Mit Einladung plus Creator-Code
+    assert.equal((await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123", partnerCode: "gibtsnicht" })).statusCode, 400);
+    const r4 = await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123", partnerCode: "mo123" });
+    assert.equal(r4.statusCode, 201, r4.body);
+    const f4 = keks(r4);
+    assert.equal((await inj("GET", "/api/me", f4)).json().partner.code, "MO123");
+
+    // Später eintragen, wechseln, entfernen: nur vor der ersten Buchung
+    assert.equal((await inj("PUT", "/api/partner/code", normalC, { code: "nix" })).statusCode, 404);
+    assert.equal((await inj("PUT", "/api/partner/code", normalC, { code: "MO123" })).json().partner.name, "Mo");
+    assert.equal((await inj("DELETE", "/api/partner/code", normalC)).json().partner, null);
+    assert.equal((await inj("GET", "/api/me", f1)).json().partner.fest, false);
+
+    // Buchen gibt den Code an Stripe weiter (dort 10 % per Coupon)
+    const co = await inj("POST", "/api/abo/checkout", f1, { plan: "lite" });
+    assert.equal(co.statusCode, 200, co.body);
+    assert.equal(z.checkouts.at(-1)!.partnerCode, "LENA");
+    await inj("POST", "/api/abo/checkout", normalC, { plan: "lite" });
+    assert.equal(z.checkouts.at(-1)!.partnerCode, null);
+
+    const senden = (ev: object) => { const body = JSON.stringify(ev); return app2.inject({ method: "POST", url: "/api/stripe/webhook", headers: { "content-type": "application/json", "stripe-signature": signiere(body, WH) }, payload: body }); };
+    const cus = (await pool.query("SELECT stripe_customer_id FROM users WHERE id = $1", [u1.id])).rows[0].stripe_customer_id;
+    await senden({ id: "evt_p0", type: "customer.subscription.created", created: 100, data: { object: { id: "sub_p", customer: cus, status: "active", metadata: { user_id: u1.id }, items: { data: [{ current_period_end: 1800000000, price: { metadata: { plan: "lite" } } }] } } } });
+    // Nach der Buchung bleibt der Code fest
+    assert.equal((await inj("PUT", "/api/partner/code", f1, { code: "MO123" })).statusCode, 409);
+    assert.equal((await inj("GET", "/api/me", f1)).json().partner.fest, true);
+
+    // 13 bezahlte Rechnungen: nur die ersten 12 bringen Provision; doppelt geliefert zählt einmal
+    const rechnung = (i: number, paid = 1080) => ({ id: `evt_inv_${i}`, type: "invoice.paid", created: 200 + i, data: { object: { id: `in_${i}`, customer: cus, amount_paid: paid, total: 1080, total_excluding_tax: 908, status_transitions: { paid_at: Math.floor(Date.now() / 1000) - 40 * 86400 } } } });
+    assert.equal((await senden(rechnung(0, 0))).statusCode, 200, "0 € (Probezeit) bringt nichts");
+    for (let i = 1; i <= 13; i++) assert.equal((await senden(rechnung(i))).statusCode, 200);
+    await senden({ ...rechnung(1), id: "evt_inv_1b" });
+    const prov = (await pool.query("SELECT monat_nr, netto_cent, provision_cent FROM partner_provisionen WHERE partner_id = $1 ORDER BY monat_nr", [lena.id])).rows;
+    assert.equal(prov.length, 12);
+    assert.deepEqual(prov[0], { monat_nr: 1, netto_cent: 908, provision_cent: 90 });
+    // Ohne Creator: nichts
+    const cusN = (await pool.query("SELECT stripe_customer_id FROM users WHERE email = 'creator-normal@test.de'")).rows[0].stripe_customer_id;
+    await senden({ id: "evt_inv_n", type: "invoice.paid", created: 300, data: { object: { id: "in_n", customer: cusN, amount_paid: 1080, total: 1080, total_excluding_tax: 908 } } });
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM partner_provisionen WHERE stripe_invoice = 'in_n'")).rows[0].n, 0);
+
+    // Storno vor Auszahlung, dann auszahlen
+    assert.equal((await inj("POST", "/api/admin/partner/storno", adminC, { rechnung: "in_12" })).statusCode, 200);
+    const aus = (await inj("POST", `/api/admin/partner/${lena.id}/auszahlung`, adminC, { referenz: "GS-2027-001" })).json();
+    assert.deepEqual(aus, { zahlungen: 11, summeCent: 990 });
+    assert.equal((await inj("POST", "/api/admin/partner/storno", adminC, { rechnung: "in_1" })).statusCode, 409, "ausgezahlt bleibt ausgezahlt");
+
+    // Einblick für den Creator: Summen, keine personenbezogenen Daten
+    const e = await inj("GET", `/api/partner/einblick/${token}`);
+    assert.equal(e.statusCode, 200);
+    const ej = e.json();
+    assert.equal(ej.anmeldungen, 1);
+    assert.equal(ej.beta, 1);
+    assert.equal(ej.zahlend, 1);
+    assert.equal(ej.provision.ausgezahltCent, 990);
+    assert.ok(!JSON.stringify(ej).includes("follower1"), "keine E-Mail-Adressen");
+    assert.equal((await inj("GET", "/api/partner/einblick/falsch-falsch-falsch")).statusCode, 404);
+
+    // Pausieren: niemand Neues, Bestehende bleiben
+    assert.equal((await inj("PATCH", `/api/admin/partner/${ohneBeta.id}`, adminC, { pausiert: true, vertragAm: "2027-01-10" })).statusCode, 200);
+    assert.equal((await inj("GET", "/api/partner/code/MO123")).statusCode, 404);
+    const liste = (await inj("GET", "/api/admin/partner", adminC)).json().partner;
+    const mo = liste.find((p: { code: string }) => p.code === "MO123");
+    assert.equal(mo.pausiert, true);
+    assert.equal(mo.vertragAm, "2027-01-10");
+    assert.equal(mo.anmeldungen, 1);
+
+    // Konto löschen: Provisionen bleiben für die Buchhaltung, ohne Personenbezug
+    await pool.query("DELETE FROM users WHERE id = $1", [u1.id]);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM partner_provisionen WHERE partner_id = $1 AND user_id IS NULL", [lena.id])).rows[0].n, 12);
+  } finally { await app2.close(); }
+});
+
+test("Stripe: Checkout mit Creator-Code nimmt die Gründer-Variante mit 10 % oder den 10-%-Coupon", async () => {
+  const calls: string[] = [];
+  const fetcher = (async (url: string, init: { body?: string }) => {
+    calls.push(init.body ?? "");
+    const j = url.includes("/v1/prices") ? { data: [{ id: "price_lite_a" }] } : { id: "cs_1", url: "https://checkout.stripe.com/c/cs_1" };
+    return new Response(JSON.stringify(j), { status: 200 });
+  }) as unknown as typeof fetch;
+  const z = new StripeZahlung("sk_test_x", WH, { steuer: true }, "https://api.stripe.test", fetcher);
+  const basis = { userId: "u1", customerId: "cus_1", plan: "lite" as const, gruppe: "a" as const, trialEnd: null, successUrl: "s", cancelUrl: "c" };
+  await z.checkout({ ...basis, gruender: true, partnerCode: "LENA" });
+  let b = new URLSearchParams(calls.at(-1));
+  assert.equal(b.get("discounts[0][coupon]"), "unnoise_gruender_lite_a_p10");
+  assert.equal(b.get("subscription_data[metadata][partner]"), "LENA");
+  await z.checkout({ ...basis, gruender: false, partnerCode: "LENA" });
+  b = new URLSearchParams(calls.at(-1));
+  assert.equal(b.get("discounts[0][coupon]"), "unnoise_partner_10");
+  await z.checkout({ ...basis, gruender: false, partnerCode: null });
+  assert.equal(new URLSearchParams(calls.at(-1)).get("subscription_data[metadata][partner]"), null);
 });
