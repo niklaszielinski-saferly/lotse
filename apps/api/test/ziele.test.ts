@@ -8,6 +8,7 @@ import pg from "pg";
 import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
 import { buildApp } from "../src/app.js";
+import { APP_ROLE } from "../src/db.js";
 import { PlaceholderProvider, chatPrompt, type ChatContext, type ChatReply } from "../src/ai.js";
 import { stand, wochenStart, parsePlan, zielwertAus, fuerPearl, type PlanInput, type ZielPlan } from "../src/ziele.js";
 import type { FastifyInstance } from "fastify";
@@ -27,6 +28,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ADMIN_URL = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://lotse@localhost:5499/postgres";
 const dbName = `lotse_ziele_${crypto.randomBytes(4).toString("hex")}`;
 let pool: pg.Pool;
+let appPool: pg.Pool; // wie im Betrieb: die App läuft als lotse_system
 let app: FastifyInstance;
 const H = { "x-lotse": "1" };
 
@@ -47,11 +49,13 @@ before(async () => {
   pool = new pg.Pool({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`) });
   await migrate(pool, dir);
   process.env.FILES_KEY = crypto.randomBytes(32).toString("hex");
-  app = await buildApp({ pool, ai: ki, filesDir: fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-")), inviteCode: "einladung-123", features: ["ziele"] });
+  appPool = new pg.Pool({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`), options: `-c role=${APP_ROLE}` });
+  app = await buildApp({ pool: appPool, ai: ki, filesDir: fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-")), inviteCode: "einladung-123", features: ["ziele"] });
 });
 
 after(async () => {
   await app?.close();
+  await appPool?.end();
   await pool?.end();
   const admin = new pg.Client({ connectionString: ADMIN_URL });
   await admin.connect();

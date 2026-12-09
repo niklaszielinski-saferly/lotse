@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import type pg from "pg";
-import { asUser } from "./db.js";
+import { asUser, als } from "./db.js";
 import { decryptFile } from "./security.js";
 
 export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "tresor", "ziele", "ziel_schritte", "ziel_eintraege", "proposals", "goals", "chat_messages", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage", "beta_antworten", "beta_reservierungen"] as const;
@@ -61,12 +61,13 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
   const kuemmern = (await pool.query(
     "SELECT obligation_id, note, created_at, CASE WHEN owner_id = $1 THEN 'fuer_mich' ELSE 'von_mir' END AS richtung FROM care_claims WHERE owner_id = $1 OR helper_id = $1 ORDER BY created_at", [userId])).rows;
   // Gemeinsamer Haushalt: geteilte Posten und Aufgaben, ohne Kontodaten der anderen
-  const hhs = (await pool.query("SELECT h.id, h.name, h.art, m.joined_at FROM haushalt_mitglieder m JOIN haushalte h ON h.id = m.haushalt_id WHERE m.user_id = $1 ORDER BY m.joined_at", [userId])).rows;
+  // Haushalte im Namen der Person: Postgres zeigt nur die, in denen sie Mitglied ist
+  const hhs = (await als(pool, userId).query("SELECT h.id, h.name, h.art, m.joined_at FROM haushalt_mitglieder m JOIN haushalte h ON h.id = m.haushalt_id WHERE m.user_id = $1 ORDER BY m.joined_at", [userId])).rows;
   const haushalte = [];
   for (const hh of hhs) haushalte.push({
     name: hh.name, art: hh.art, beigetreten: hh.joined_at,
-    posten: (await pool.query("SELECT titel, anbieter, betrag_cents, takt, bezahlt_von = $2 AS ich_zahle, created_at FROM haushalt_posten WHERE haushalt_id = $1", [hh.id, userId])).rows,
-    aufgaben: (await pool.query("SELECT titel, faellig, wiederholung, zustaendig = $2 AS bei_mir, erledigt_at FROM haushalt_aufgaben WHERE haushalt_id = $1", [hh.id, userId])).rows,
+    posten: (await als(pool, userId).query("SELECT titel, anbieter, betrag_cents, takt, bezahlt_von = $2 AS ich_zahle, created_at FROM haushalt_posten WHERE haushalt_id = $1", [hh.id, userId])).rows,
+    aufgaben: (await als(pool, userId).query("SELECT titel, faellig, wiederholung, zustaendig = $2 AS bei_mir, erledigt_at FROM haushalt_aufgaben WHERE haushalt_id = $1", [hh.id, userId])).rows,
   });
   const docs = await asUser(pool, userId, async (c) => (await c.query("SELECT id, title, mime_type, storage_key, received_at FROM documents WHERE storage_key IS NOT NULL ORDER BY received_at")).rows);
   const files: { name: string; data: Buffer }[] = [];
