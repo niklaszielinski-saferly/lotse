@@ -1008,3 +1008,45 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .gppreis { display: grid; justify-items: end; }
 .fehlerkarte { display: grid; gap: 8px; } .fehlerkarte p { margin: 0; }
 .card.warn { border-color: color-mix(in srgb, var(--gelb) 45%, var(--line)); background: color-mix(in srgb, var(--gelb-soft) 70%, var(--card)); }
+
+/* ---------- Ziele und Wünsche ---------- */
+.zicon { color: var(--i-mint); }
+.zteaser .vbar.zmini { display: block; margin: 6px 0 2px; max-width: 220px; }
+.zkarte { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; margin-bottom: 12px; }
+.zkarte .grow { display: grid; gap: 6px; flex: 1; min-width: 0; }
+.zkarte .chev { color: var(--quiet); font-size: 22px; }
+.zkarte.erreicht { opacity: .75; }
+.ztyp { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--mint); color: var(--i-mint); font-weight: 700; font-size: 17px; }
+.zwunsch .ztyp { background: var(--lav); color: var(--i-lav); }
+.zwunsch { display: flex; align-items: center; gap: 12px; }
+.zwunsch .grow { flex: 1; min-width: 0; }
+.zneu { margin-top: 12px; }
+.zbereiche .chip.small, .chip.small { padding: 7px 12px; font-size: 14px; }
+.chip.on { background: var(--mint); border-color: var(--p-mint); }
+.zdirekt { margin-top: 14px; }
+.zdirekt summary, .zbearbeiten summary, .zfertig summary, .zverlauf summary { cursor: pointer; font-weight: 600; }
+.zdirekt[open] summary, .zbearbeiten[open] summary { margin-bottom: 12px; }
+.zfertig, .zverlauf { margin: 14px 0; }
+.zstand { display: flex; align-items: baseline; gap: 8px; }
+.zstand b { font-size: 22px; }
+.zhaupt { display: grid; gap: 12px; }
+.zhaupt .zstand b { font-size: 30px; }
+.zhaupt.erreicht { background: linear-gradient(120deg, color-mix(in srgb, var(--mint) 70%, var(--card)), var(--card) 70%); }
+.zplus input { flex: 1; min-width: 0; }
+.zwochen { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; align-items: end; height: 72px; }
+.zwochen span { display: grid; grid-template-rows: 1fr auto; height: 100%; text-align: center; gap: 4px; }
+.zwochen i { align-self: end; display: block; height: calc(max(var(--h), .06) * 100%); border-radius: 6px; background: color-mix(in srgb, var(--p-mint) 45%, var(--tile-soft)); }
+.zwochen span.jetzt i { background: var(--p-mint); }
+.zwochen b { font-size: 12px; color: var(--quiet); font-weight: 600; }
+.zpearl { display: flex; gap: 12px; align-items: flex-start; }
+.zpearl p { margin: 0; }
+.zplan h3 { margin: 4px 0; }
+.zfakten { font-weight: 600; color: var(--i-mint); margin: 0 0 6px; }
+.zschritte label.item { cursor: pointer; }
+.zschritte input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: var(--p-mint); }
+.zradar .row { margin-top: 6px; gap: 10px; }
+.zjetzt h3 { margin: 6px 0 10px; }
+.zew { margin: 4px 0; display: grid; gap: 8px; padding: 14px 16px; border-radius: 18px; background: var(--lav); }
+.zew p { margin: 0; }
+.zwlabel { margin: 4px 0 0; }
+.zkarte .zwlabel { display: none; }

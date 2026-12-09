@@ -34,6 +34,7 @@ import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
+import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 export interface AppOptions {
@@ -61,6 +62,7 @@ export const BALD: { id: string; name: string; text: string; gebaut: boolean }[]
   { id: "postadresse", name: "Digitale Postadresse", text: "Deine Papierpost kommt gescannt bei Pearl an, ohne Umweg über den Briefkasten.", gebaut: false },
   { id: "radar", name: "Geld-Radar", text: "Abos aus dem Kontoauszug finden, doppelte Abbuchungen und Preiserhöhungen sehen, prüfen, was dir zustehen könnte.", gebaut: true },
   { id: "haushalt", name: "Gemeinsamer Haushalt", text: "Fixkosten fair teilen und ein Putzplan, der reihum geht.", gebaut: true },
+  { id: "ziele", name: "Ziele und Wünsche", text: "Sparen, Sport, Karriere oder ein großer Wunsch: aufschreiben, dranbleiben, und Pearl schlägt einen Weg dorthin vor.", gebaut: true },
   { id: "tresor", name: "Dokumenten-Tresor", text: "Ausweis, Pass und Führerschein an einem Ort, mit Erinnerung vor dem Ablauf.", gebaut: true },
 ];
 /** Früher unter „Bald“, jetzt für alle da: Begleiten (Eltern, Betreuer, Vertraute) gehört zur Barrierefreiheit. */
@@ -1211,7 +1213,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
             ORDER BY created_at DESC LIMIT 6`,
         )).rows,
         auto: (await c.query(
-          `SELECT title, created_at FROM obligations WHERE source_excerpt IS NOT NULL AND created_at >= now() - interval '24 hours' ORDER BY created_at DESC LIMIT 3`,
+          `SELECT title, created_at FROM obligations WHERE source_excerpt IS NOT NULL AND created_at >= now() - interval '24 hours'
+              AND id NOT IN (SELECT obligation_id FROM ziel_schritte WHERE obligation_id IS NOT NULL) ORDER BY created_at DESC LIMIT 3`,
         )).rows,
         areas: (await c.query(
           `SELECT a.name,
@@ -1795,6 +1798,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         actors: ctx.actors.map((a) => ({ name: a.name, kind: a.kind, area: a.area })),
         areas: ctx.areas,
         vorhaben: chatVorhaben,
+        ziele: await zieleFuerPearl(pool, req.userId!).catch(() => []),
         ablageOrte: orte,
         history: ctx.history,
         message,
@@ -1844,6 +1848,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage };
     });
+
+    zieleRoutes(priv, { pool, ai, log: logAction, warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
 
     priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(pool, req.userId!) }));
 
@@ -2947,15 +2953,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.get("/api/einwilligungen", async (req) => {
       return asUser(pool, req.userId!, async (c) => {
-        const r = (await c.query("SELECT erteilt_at, widerrufen_at FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
-        return { gesundheit: { aktiv: !!r && r.widerrufen_at === null, seit: r && r.widerrufen_at === null ? r.erteilt_at : null, text: EINWILLIGUNG_GESUNDHEIT.text, fassung: EINWILLIGUNG_GESUNDHEIT.fassung } };
+        const r = (await c.query("SELECT erteilt_at, widerrufen_at, fassung FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
+        return { gesundheit: { aktiv: !!r && r.widerrufen_at === null, seit: r && r.widerrufen_at === null ? r.erteilt_at : null, text: EINWILLIGUNG_GESUNDHEIT.text, fassung: EINWILLIGUNG_GESUNDHEIT.fassung,
+          aktuell: !!r && r.widerrufen_at === null && r.fassung === EINWILLIGUNG_GESUNDHEIT.fassung } };
       });
     });
 
     priv.post("/api/einwilligungen/gesundheit", async (req) => {
       if ((req.body as { einwilligen?: unknown } | undefined)?.einwilligen !== true) throw new HttpError(400, "Die Einwilligung muss ausdrücklich erteilt werden.");
       await asUser(pool, req.userId!, async (c) => {
-        if (await einwilligungAktiv(c, "gesundheit")) return;
+        // Schon erteilt, und zwar zum aktuellen Wortlaut? Dann nichts tun. Sonst gilt ab jetzt der neue Wortlaut.
+        const r = (await c.query("SELECT widerrufen_at, fassung FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
+        if (r && r.widerrufen_at === null && r.fassung === EINWILLIGUNG_GESUNDHEIT.fassung) return;
         await c.query("INSERT INTO einwilligungen (user_id, art, fassung, text) VALUES ($1, 'gesundheit', $2, $3)", [req.userId, EINWILLIGUNG_GESUNDHEIT.fassung, EINWILLIGUNG_GESUNDHEIT.text]);
       });
       await logAction(req.userId!, null, "einwilligung_erteilt", { art: "gesundheit", fassung: EINWILLIGUNG_GESUNDHEIT.fassung }, "ok");
@@ -2965,7 +2974,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/einwilligungen/gesundheit", async (req) => {
       const geloescht = await asUser(pool, req.userId!, async (c) => {
         await c.query("UPDATE einwilligungen SET widerrufen_at = now() WHERE art = 'gesundheit' AND widerrufen_at IS NULL");
-        // Mit dem Widerruf fallen die Gesundheitsantworten weg
+        // Mit dem Widerruf fallen die Gesundheitsantworten weg, und mit ihnen die Ziele zu Fitness, Ernährung und Gesundheit
+        await zieleKoerperLoeschen(c);
         return (await c.query("DELETE FROM profile_answers WHERE topic = ANY($1::text[])", [Object.keys(EINWILLIGUNG_THEMEN).filter((t) => EINWILLIGUNG_THEMEN[t] === "gesundheit")])).rowCount ?? 0;
       });
       await logAction(req.userId!, null, "einwilligung_widerrufen", { art: "gesundheit", antwortenGeloescht: geloescht }, "ok");
