@@ -30,6 +30,8 @@ Konzept und Bauplan: siehe Konzeptpapier „Jarvis als Produkt“ im Projekt.
 - Aktionsprotokoll: alles, was passiert, nur ergänzbar
 - Postfach: iCloud per IMAP mit App-Passwort, nur lesend, alle 10 Minuten
 - Geld-Radar: doppelte Abbuchungen, Preiserhöhungen, Gebühren, Ansprüche aus dem Kennenlernen und ein kurzer Ja-Nein-Check (Flug, Bahn, Kaution, Nebenkosten, Sparzulage, Rundfunkbeitrag). Beim Erledigen zählt, was wirklich zurückkam; die Bilanz „Unnoise hat mir X € zurückgeholt“ lässt sich als Bild teilen, ohne Anbieter oder Daten
+- Pearl zurücksetzen (unter „Mehr“ → Meine Daten): löscht Gespräche, Kennenlernen, Netz, Briefe, Fristen, Verträge, Tresor und Ziele nach Passwort und getipptem ZURÜCKSETZEN. Konto, Tarif, Verbindungen, Geteiltes und die KI-Zähler bleiben
+- KI-Kosten: Tokens und Euro je Aufruf in `ai_usage`, Gesamtbudget pro Tag, Monat und für Free/Probezeit (`KI_BUDGET_*`), Übersicht für den Betreiber unter „Mehr“ → KI-Kosten
 - Backup: verschlüsselte Gesamtsicherung inkl. FILES_KEY, nächtlich per iOS-Kurzbefehl in iCloud Drive, Wiederherstellung per Skript (siehe [docs/backup.md](docs/backup.md))
 
 ## Bezahlen (Stripe)

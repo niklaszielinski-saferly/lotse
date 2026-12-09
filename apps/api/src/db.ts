@@ -4,8 +4,13 @@ export function createPool(connectionString = process.env.DATABASE_URL): pg.Pool
   return new pg.Pool({ connectionString });
 }
 
-/** Rolle der laufenden App: liest und schreibt Zeilen, darf aber nichts am Schema ändern und ist kein Superuser. */
+/**
+ * Rolle der laufenden App: liest und schreibt Zeilen, darf aber nichts am Schema ändern, ist kein Superuser
+ * und umgeht RLS nicht. Ohne Person dahinter (asUser/als) sieht sie in geschützten Tabellen nichts.
+ */
 export const APP_ROLE = "lotse_system";
+/** Rolle für Aufgaben über Personen hinweg: Hintergrundläufe, Anmeldung, Stripe, Betreiber. Umgeht RLS. */
+export const SERVER_ROLE = "lotse_server";
 
 /**
  * Pool für die laufende App. Jede Verbindung startet direkt als lotse_system, egal mit welchem Konto
@@ -14,6 +19,11 @@ export const APP_ROLE = "lotse_system";
  */
 export function createAppPool(connectionString = process.env.DATABASE_URL): pg.Pool {
   return new pg.Pool({ connectionString, options: `-c role=${APP_ROLE}` });
+}
+
+/** Pool für Aufgaben über Personen hinweg (lotse_server). Nur dort verwenden, wo es wirklich nötig ist. */
+export function createServerPool(connectionString = process.env.DATABASE_URL): pg.Pool {
+  return new pg.Pool({ connectionString, options: `-c role=${SERVER_ROLE}`, max: 5 });
 }
 
 /**

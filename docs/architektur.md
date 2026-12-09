@@ -35,12 +35,13 @@ Kostenbremse (`src/budget.ts`, Tabelle `ai_usage`): Tageslimits pro Person und B
 
 ## Datenbankrechte
 
-Drei Rollen, von stark nach schwach:
+Vier Rollen, von stark nach schwach:
 
 | Rolle | Wer | Darf |
 | --- | --- | --- |
 | Eigentümer (`POSTGRES_USER`) | Migrationen beim Start, `restore.js` | alles, auch Schema ändern |
-| `lotse_system` | die laufende App (`createAppPool`, startet per `-c role=lotse_system`) | Zeilen lesen und schreiben über Personen hinweg (Anmeldung, Stripe, Hintergrundläufe). Kein Superuser, keine Schemaänderungen, keine Serverdateien, `action_log` nur ergänzen |
-| `lotse_app` | jede Abfrage im Namen einer Person (`asUser`, `als`) | nur eigene Zeilen (RLS); bei Haushalt und Vorhaben alles, wo die Person Mitglied ist |
+| `lotse_server` | `createServerPool`, im Code `sys`: Hintergrundläufe (Mailabruf, Lesen, Mitteilungen, Speicher), Anmeldung und Sitzungen, Stripe, Betreiber-Ansichten, Beitreten per Code, Begleiten | Zeilen über Personen hinweg lesen und schreiben (umgeht RLS). Kein Superuser, keine Schemaänderungen, `action_log` nur ergänzen |
+| `lotse_system` | `createAppPool`, im Code `pool` | umgeht RLS **nicht**. Ohne Person dahinter liefert sie aus geschützten Tabellen nichts oder bricht ab |
+| `lotse_app` | jede Abfrage im Namen einer Person (`asUser(pool, …)`, `als(pool, …)`) | nur eigene Zeilen; bei Haushalt und Vorhaben alles, wo die Person Mitglied ist |
 
-Regel für neuen Code: Was eine Person sieht oder ändert, läuft über `asUser`/`als`. Direkt über `pool` nur, was wirklich mehrere Personen betrifft oder vor der Mitgliedschaft passiert (Beitreten per Code, Gründen, Aufräumen leerer Haushalte, Mitteilungen an andere). Neue Tabellen mit `user_id` bekommen in ihrer Migration RLS und eine Policy; geteilte Tabellen eine Policy über `lotse_im_haushalt`/`lotse_im_vorhaben`. Begleiten liest bewusst über Personen hinweg und bleibt auf Server-Rechten; die Tabellen sind für `lotse_app` gar nicht freigegeben.
+Regel für neuen Code: Was eine Person sieht oder ändert, läuft über `asUser(pool, …)` oder `als(pool, …)`. `sys` nur, wenn es wirklich mehrere Personen betrifft, vor der Anmeldung oder Mitgliedschaft passiert, oder ein Hintergrundlauf ist. Neue Tabellen mit `user_id` bekommen in ihrer Migration RLS und eine Policy; geteilte Tabellen eine Policy über `lotse_im_haushalt`/`lotse_im_vorhaben`.

@@ -10,3 +10,6 @@ ALTER TABLE ai_usage
   ADD COLUMN kosten_mikroeur    bigint NOT NULL DEFAULT 0;
 
 CREATE INDEX ai_usage_tag ON ai_usage (day);
+
+-- „Pearl zurücksetzen“ löscht die eigenen Gespräche im Namen der Person (Row Level Security: nur eigene Zeilen)
+GRANT DELETE ON chat_messages TO lotse_app;
