@@ -413,6 +413,10 @@ h2{font-size:clamp(38px,5vw,68px)}
 @media(max-width:760px){.fair{grid-template-columns:minmax(0,1fr)}}
 .fair .tw{display:grid;gap:12px;align-content:start;padding:clamp(24px,3vw,34px)}
 .fair .kick{margin:0;color:var(--soft)}
+.livep{display:inline-flex;align-items:center;gap:8px;margin:0 0 22px;padding:7px 14px 7px 12px;border-radius:999px;background:var(--card,#fff);box-shadow:0 8px 24px -14px rgba(30,40,90,.35),inset 0 0 0 1px var(--line);font:500 13px/1 Inter,sans-serif;color:var(--ink);text-decoration:none}
+.livep i{width:8px;height:8px;border-radius:50%;background:#3FB397;box-shadow:0 0 0 0 rgba(63,179,151,.5);animation:lp 2s infinite}
+@keyframes lp{70%{box-shadow:0 0 0 8px rgba(63,179,151,0)}100%{box-shadow:0 0 0 0 rgba(63,179,151,0)}}
+@media(prefers-reduced-motion:reduce){.livep i{animation:none}}
 .inst-h{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:end;margin-bottom:28px}
 .inst-h .lede{margin:0}.inst-h .kick{margin:0 0 12px}
 @media(max-width:760px){.inst-h{grid-template-columns:minmax(0,1fr)}}
@@ -500,16 +504,17 @@ nav{background:var(--bg)!important}
 
 <nav aria-label="Hauptnavigation">
   <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span data-brand>Unnoise</span></a>
-  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#sofunktionierts">So geht's</a><a href="#fuerwen">Momente</a><a href="#kann">Funktionen</a><a href="#abnehmen">Beispiel</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a><a href="https://app.unnoise.app">Mit Code starten</a></div>
-  <a class="btn" href="#warteliste">Warteliste</a>
+  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#sofunktionierts">So geht's</a><a href="#fuerwen">Momente</a><a href="#kann">Funktionen</a><a href="#abnehmen">Beispiel</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
+  <a class="btn" href="https://app.unnoise.app">Jetzt starten</a>
 </nav>
 
 <section class="hero" id="top">
   <div class="pin"><div class="mover" id="mover">
     <div class="txt" id="heroTxt">
+      <a class="livep" href="https://app.unnoise.app"><i></i>Jetzt online. Kostenlos starten</a>
       <h1>Dein Kopf fürs Große.<br><em>Pearl für den Rest.</em></h1>
       <p class="lede">Du entscheidest. Pearl erledigt den Alltagsnoise, merkt sich alles und plant mit deinen Leuten. Unnoise your life.</p>
-      <div class="ctas"><a class="btn" href="#warteliste">Platz sichern</a><a class="link" href="https://app.unnoise.app">Beta-Code? Mit Code starten ›</a></div>
+      <div class="ctas"><a class="btn" href="https://app.unnoise.app">Kostenlos starten</a><a class="link" href="#tag">Einen Tag erleben ›</a></div>
     </div>
     <div class="stage" id="stage" role="img" aria-label="Illustration: Briefe, Mails und Fotos fliegen beim Scrollen in ein Handy und werden dort abgelegt">
       <div class="glowbg"></div>
@@ -664,7 +669,7 @@ nav{background:var(--bg)!important}
                         <div class="f rv" style="background:var(--lav)"><div class="mini"><div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="stype"></span><span class="caret"></span></div><div class="ln"><b>Mietvertrag</b><small>Wohnen · 2023</small></div><div class="ln"><b>Kaution</b><small>Mail · März</small></div></div><div><h3>Suche über alles</h3><p>Jeder Brief, jede Mail, jeder Vertrag in Sekunden gefunden.</p></div></div>
             <div class="f rv" style="background:var(--blue)"><div class="mini"><div class="ln"><b>Mitteilungen</b><small>gezielt</small></div><p class="sv">„Morgen um 9 passt gut für die Kfz-Versicherung?“</p><div class="ln"><small>Ruhezeiten</small><b>20 bis 8 Uhr</b></div></div><div><h3>Mitteilungen, die passen</h3><p>Nur was zählt, zur richtigen Zeit. Mit Ruhezeiten.</p></div></div>
       <div class="f w2 rv" style="background:linear-gradient(150deg,var(--lav),var(--rose))"><div class="mini"><div class="ln"><span class="pill" style="--c:#DCD5FA">Türkçe</span><span class="pill" style="--c:#CFDDFA">Українська</span><span class="pill" style="--c:#C3EBDF">English</span><span class="pill" style="--c:#FAD6E4">العربية</span></div><p class="sv">„Elektrik ön ödemen Şubat'tan itibaren 12 € artıyor.“</p></div><div><h3>In deiner Sprache, im Gespräch</h3><p>Pearl erklärt Briefe in deiner Sprache und lernt dich im Gespräch kennen, ohne Formulare.</p></div></div>
-      <div class="f rv soonf" style="background:var(--card)"><div class="mini"><div class="ln"><b>Als Nächstes</b><span class="pill" style="--c:#C3EBDF">bald</span></div><ul class="soonlist"><li>Geld-Radar mit Konto-Import</li><li>Was dir zustehen könnte</li><li>Begleiten für Eltern</li><li>Gemeinsamer Haushalt</li><li>Dokumenten-Tresor</li><li>Digitale Postadresse</li></ul></div><div><h3>Kommt nach und nach</h3><p>Erst wenn es so gut läuft wie der Kern. Wer auf der Warteliste steht, bekommt es zuerst.</p></div></div>
+      <div class="f rv soonf" style="background:var(--card)"><div class="mini"><div class="ln"><b>Als Nächstes</b><span class="pill" style="--c:#C3EBDF">bald</span></div><ul class="soonlist"><li>Geld-Radar mit Konto-Import</li><li>Was dir zustehen könnte</li><li>Begleiten für Eltern</li><li>Gemeinsamer Haushalt</li><li>Dokumenten-Tresor</li><li>Digitale Postadresse</li></ul></div><div><h3>Kommt nach und nach</h3><p>Erst wenn es so gut läuft wie der Kern. Was neu ist, siehst du direkt in der App.</p></div></div>
 
     </div>
   </div>
@@ -758,7 +763,7 @@ nav{background:var(--bg)!important}
 
 <section class="band" id="preise">
   <div class="wrap">
-    <div class="head rv"><h2>Free hält dein Leben zusammen. <em>Pearl macht es lebendig.</em></h2><p class="lede">Briefe verstehen, Fristen, Kalender, Listen und gemeinsame Pläne sind kostenlos. Mit Lite erwacht Pearl: liest mit, erinnert, schreibt Entwürfe und sparrt mit dir. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis.</p></div>
+    <div class="head rv"><h2>Free hält dein Leben zusammen. <em>Pearl macht es lebendig.</em></h2><p class="lede">Briefe verstehen, Fristen, Kalender, Listen und gemeinsame Pläne sind kostenlos. Mit Lite erwacht Pearl: liest mit, erinnert, schreibt Entwürfe und sparrt mit dir. Wer jetzt startet, bekommt 12 Monate den Gründerpreis.</p></div>
     <div class="plans" id="plans"></div>
     <div class="fair" id="fair">
       <div class="tw rv studi" style="background:var(--mint)">
@@ -767,8 +772,8 @@ nav{background:var(--bg)!important}
         <h3>Rabatt, solange du lernst.</h3>
         <p>Studierende, Schülerinnen und Schüler zahlen für Lite und Standard die Hälfte.</p>
         <div class="sp"><div><span>Lite</span><s>15 €</s><b>7,50 €</b></div><div><span>Standard</span><s>39 €</s><b>19,50 €</b></div><small>im Monat</small></div>
-        <p>Den Nachweis prüft künftig ein Dienst wie UNiDAYS. Wir selbst sammeln keine Ausweise. Bis es so weit ist, trag dich in die Warteliste ein, wir sagen dir Bescheid.</p>
-        <a class="more" href="#warteliste">Vormerken</a>
+        <p>Den Nachweis prüft künftig ein Dienst wie UNiDAYS. Wir selbst sammeln keine Ausweise. Bis es so weit ist, starte mit Free, wir sagen dir in der App Bescheid.</p>
+        <a class="more" href="https://app.unnoise.app">Mit Free starten</a>
       </div>
       <div class="tw rv" style="background:var(--lav)">
         <p class="kick">Freie Plätze</p>
@@ -778,7 +783,7 @@ nav{background:var(--bg)!important}
         <p>Für Organisationen: Schreib uns an <a class="more" href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>, wir melden uns persönlich.</p>
       </div>
     </div>
-    <p class="concierge rv"><span class="note">Geplante Preise, Stand Konzept. Studienrabatt und Gründerpreis lassen sich nicht kombinieren, es gilt der günstigere.</span></p>
+    <p class="concierge rv"><span class="note">Alle Preise im Monat, inklusive Umsatzsteuer. Studienrabatt und Gründerpreis lassen sich nicht kombinieren, es gilt der günstigere.</span></p>
   </div>
 </section>
 
@@ -813,16 +818,17 @@ nav{background:var(--bg)!important}
   <div class="wrap">
     <div class="tile cta rv">
       <h2>Kopf <em>frei.</em></h2>
-      <p class="lede">Für alle, die ihren Kopf für Größeres brauchen. Sei bei den Ersten, die <span data-brand>Unnoise</span> erleben, mit 12 Monaten Gründerpreis.</p>
-      <form id="wl" novalidate><label for="mail">E-Mail-Adresse</label><input id="mail" type="email" autocomplete="email" placeholder="deine@mail.de" required><button class="btn" type="submit">Platz sichern</button><input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true"></form>
+      <p class="lede">Für alle, die ihren Kopf für Größeres brauchen. <span data-brand>Unnoise</span> ist jetzt online. Free kostet nichts, und wer jetzt startet, bekommt 12 Monate den Gründerpreis.</p>
+      <div class="ctas" style="justify-content:center;margin:6px 0 26px"><a class="btn" href="https://app.unnoise.app">Jetzt kostenlos starten</a><a class="link" href="#app">So kommt es aufs Handy ›</a></div>
+      <p class="consent" style="margin:0 0 10px">Lieber erst Neuigkeiten? Trag dich ein, wir melden uns selten und nur, wenn es sich lohnt.</p>
+      <form id="wl" novalidate><label for="mail">E-Mail-Adresse</label><input id="mail" type="email" autocomplete="email" placeholder="deine@mail.de" required><button class="btn" type="submit">Eintragen</button><input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true"></form>
       <p class="consent">Wir schicken dir eine Mail zur Bestätigung. Abmelden geht jederzeit, mehr in der <a href="/datenschutz">Datenschutzerklärung</a>.</p>
-      <p class="consent">Schon einen Beta-Code? <a href="https://app.unnoise.app">Mit Code starten ›</a></p>
       <p class="ok" id="ok" aria-live="polite"></p>
       <div class="share">
-        <p class="sh-t">Wer fällt dir ein? <span>Wer über dich kommt, rückt mit dir nach vorn.</span></p>
+        <p class="sh-t">Wer fällt dir ein? <span>Teile <span data-brand>Unnoise</span> mit Menschen, denen es den Kopf frei macht.</span></p>
         <div class="reflink" id="ref" hidden><code id="refurl"></code><button class="chip" type="button" id="refcopy">Kopieren</button></div>
         <div class="sh-b">
-          <button class="chip" type="button" data-share="Ich hab was entdeckt: eine App, die Post, Verträge und Fristen ganz von allein regelt. Komm mit auf die Warteliste.">Link teilen</button>
+          <button class="chip" type="button" data-share="Ich hab was entdeckt: eine App, die Post, Verträge und Fristen ganz von allein regelt. Kostenlos, probier es aus: unnoise.app">Link teilen</button>
           <button class="chip" type="button" data-share="Für dich, Mama und Papa: eine App, die eure Post erklärt und an Fristen denkt. Und ich kann euch dabei begleiten.">An Eltern schicken</button>
           <button class="chip" type="button" data-share="Für die WG: eine App, die Verträge, Abos und Rundfunkbeitrag im Blick behält und sagt, was uns zustehen könnte.">An die WG</button>
         </div>
@@ -860,7 +866,7 @@ nav{background:var(--bg)!important}
         <p class="note2">Am Computer geht es genauso: In Chrome oder Edge oben in der Adressleiste auf das Installieren-Symbol klicken.</p>
       </div>
     </div>
-    <p class="inst-f rv">Noch kein Zugang? Die Beta läuft gerade mit Code. <a href="#warteliste">Auf die Warteliste ›</a></p>
+    <p class="inst-f rv">Noch kein Konto? <a href="https://app.unnoise.app">Kostenlos starten ›</a></p>
   </div>
 </section>
 
@@ -875,9 +881,9 @@ nav{background:var(--bg)!important}
       <details><summary>Warum nicht einfach einen Chatbot fragen?</summary><p>Ein Chatbot erklärt dir einen Brief und vergisst ihn wieder. Pearl merkt sich über Monate, was ansteht: Fristen, Laufzeiten, Verträge, Pläne. Es erinnert rechtzeitig, legt Entwürfe bereit, plant mit anderen und findet alles wieder. Deine Daten liegen in Frankfurt, die KI arbeitet in der EU.</p></details>
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Frankfurt am Main, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
-      <details><summary>Was kostet es?</summary><p>Free kostet nichts, für immer: Pearl erklärt dir bis zu 5 Briefe im Monat, behält Fristen im Blick und hält Kalender, Listen, Dokumente und gemeinsame Pläne zusammen. Ganz lebendig wird Pearl ab Lite: Lite 15 €, Standard 39 €, Suite 99 € im Monat. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
+      <details><summary>Was kostet es?</summary><p>Free kostet nichts, für immer: Pearl erklärt dir bis zu 5 Briefe im Monat, behält Fristen im Blick und hält Kalender, Listen, Dokumente und gemeinsame Pläne zusammen. Ganz lebendig wird Pearl ab Lite: Lite 15 €, Standard 39 €, Suite 99 € im Monat. Wer jetzt startet, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht.</p></details>
       <details><summary>Gibt es <span data-brand>Unnoise</span> im App Store oder bei Google Play?</summary><p>Nicht nötig. <span data-brand>Unnoise</span> ist eine Web-App: Du öffnest app.unnoise.app und legst sie auf den Home-Bildschirm. Wie das geht, steht oben unter <a href="#app">Aufs Handy</a>. Updates kommen automatisch, ohne Store.</p></details>
-      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler bekommen 50 % Rabatt auf Lite und Standard, also 7,50 € statt 15 € und 19,50 € statt 39 €. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin kannst du dich vormerken. Und auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Diese Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
+      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler bekommen 50 % Rabatt auf Lite und Standard, also 7,50 € statt 15 € und 19,50 € statt 39 €. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin startest du mit Free. Und auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Diese Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
     </div>
   </div>
 </section>
@@ -1071,7 +1077,8 @@ const plans=[
  ['Lite','wird lebendig','15','12','hi','var(--p-mint)',['Pearl liest und erklärt Briefe, PDFs und Mails','Findet jede Frist und erinnert rechtzeitig','Ein Gedächtnis über Monate','Schreibt Entwürfe, du verschickst','Sparringspartner für deine Entscheidungen'],'Pearl lebt.'],
  ['Standard','organisiert','39','29','','var(--p-blue)',['Alles aus Lite','Fertige Briefe als PDF, druckbereit','Bank und Geld-Radar (bald)'],'Pearl rechnet mit.'],
  ['Suite','managt','99','79','','var(--p-lav)',['Alles aus Standard','Post-Service: digitale Postadresse über einen Postdienstleister (kommt)'],'Pearl nimmt die Post an.']];
-document.getElementById('plans').innerHTML=plans.map(p=>'<div class="plan rv '+p[4]+'" style="--p-dot:'+p[5]+'">'+''+'<div class="pstate"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span>'+p[7]+'</span></div><p class="verb">'+p[1]+'</p><h3>'+p[0]+'</h3><div class="price"><b>'+(p[3]||p[2])+' €</b><span>'+(p[3]?'im Monat':'kostenlos')+'</span></div>'+(p[3]?'<p class="fprice"><span>Gründerpreis</span> für 12 Monate, danach '+p[2]+' €</p>':'<p class="fprice">Ohne Abo. Für immer.</p>')+'<ul>'+p[6].map(x=>'<li><svg><use href="#tick"/></svg><span>'+x+'</span></li>').join('')+'</ul><a class="btn" href="#warteliste">Vormerken</a></div>').join('');
+const APP_URL='https://app.unnoise.app';
+document.getElementById('plans').innerHTML=plans.map(p=>'<div class="plan rv '+p[4]+'" style="--p-dot:'+p[5]+'">'+''+'<div class="pstate"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span>'+p[7]+'</span></div><p class="verb">'+p[1]+'</p><h3>'+p[0]+'</h3><div class="price"><b>'+(p[3]||p[2])+' €</b><span>'+(p[3]?'im Monat':'kostenlos')+'</span></div>'+(p[3]?'<p class="fprice"><span>Gründerpreis</span> für 12 Monate, danach '+p[2]+' €</p>':'<p class="fprice">Ohne Abo. Für immer.</p>')+'<ul>'+p[6].map(x=>'<li><svg><use href="#tick"/></svg><span>'+x+'</span></li>').join('')+'</ul><a class="btn" href="'+APP_URL+'">'+(p[3]?'Mit Pearl starten':'Kostenlos starten')+'</a></div>').join('');
 document.querySelectorAll('#plans .rv').forEach((el,i)=>{el.style.transitionDelay=i*90+'ms';io.observe(el)});
 
 /* rotating word */
