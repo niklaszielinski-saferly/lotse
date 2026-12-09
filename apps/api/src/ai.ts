@@ -1,6 +1,7 @@
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
+import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
 
 /** Ein Beleg, auf den sich eine Antwort stützt. */
 export interface Source {
@@ -23,6 +24,8 @@ export interface ChatContext {
   vorhaben?: { titel: string; art: string; zeitraum: string | null; leute: number; schritte: { titel: string; faellig: string | null; bei: "dir" | "jemand anderem" | "offen" }[] }[];
   history: { role: "user" | "assistant"; content: string }[];
   message: string;
+  /** Gewählte Sprache (z. B. tr, ar, einfach). Leer = Deutsch */
+  sprache?: string | null;
 }
 
 export interface ChatReply {
@@ -42,6 +45,8 @@ export interface AiProvider {
   read(doc: ReadInput): Promise<DocReading | null>;
   /** Schreibt einen Antwortentwurf auf einen Brief oder eine Mail. null = keine KI. Verschickt wird nie etwas. */
   draft(input: DraftInput): Promise<Draft | null>;
+  /** Erklärt einen Brief in einfacher Sprache oder einer anderen Sprache, oder beantwortet eine Rückfrage. Fehlt = keine KI. */
+  erklaere?(input: ErklaerInput): Promise<string | null>;
   /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
   ping(): Promise<{ ok: boolean; detail: string; model?: string }>;
 }
@@ -298,6 +303,10 @@ export class ClaudeProvider implements AiProvider {
     const raw = await this.json({ system, maxTokens: 3000, schema: DRAFT_SCHEMA as unknown as Record<string, unknown>,
       messages: [{ role: "user", content: [...dateiBlock(input.file), { type: "text", text }] }] });
     return raw ? parseDraft(raw) : null;
+  }
+
+  async erklaere(input: ErklaerInput): Promise<string | null> {
+    return erklaere(this.transport, input);
   }
 
   async ping() {
@@ -561,6 +570,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
   const facts = [
     "Persönlich – was nur diese Person betrifft:",
     `Heute ist ${ctx.today}. Du sprichst mit ${ctx.displayName ?? "jemandem, dessen Namen du noch nicht kennst"}.`,
+    sprachAnweisung(ctx.sprache) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
