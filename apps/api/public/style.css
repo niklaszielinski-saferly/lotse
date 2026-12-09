@@ -1063,3 +1063,7 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 .auth .zustimmung { display: flex; flex-wrap: nowrap; gap: 10px; align-items: flex-start; text-align: left; }
 .auth .zustimmung span { flex: 1; min-width: 0; }
 .auth .zustimmung input[type="checkbox"] { width: 20px; height: 20px; flex: none; margin: 2px 0 0; accent-color: var(--p-mint); }
+
+/* Freiheit: Hinweis, wenn die Stufe im Tarif noch nicht voll wirkt */
+.stufehinweis { margin: 10px 0 0; padding: 10px 12px; border-radius: 14px; background: var(--lav); }
+.stufehinweis button.link { color: inherit; padding: 0; }
