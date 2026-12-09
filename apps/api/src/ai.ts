@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
 import { PLAN_REGELN, PLAN_SCHEMA, parsePlan, planText, type PlanInput, type ZielPlan } from "./ziele.js";
 import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
+import { verbuche, type KiVerbrauch } from "./ki-kosten.js";
 
 /** Ein Beleg, auf den sich eine Antwort stützt. */
 export interface Source {
@@ -221,7 +222,7 @@ export interface KiAnfrage {
   schema?: Record<string, unknown>;
   effort?: "low" | "medium" | "high";
 }
-export interface KiRohantwort { text: string; stop: string | null; model: string }
+export interface KiRohantwort { text: string; stop: string | null; model: string; usage?: KiVerbrauch | null }
 
 /** Wo Claude läuft: Bedrock in der EU, oder ein Mock für Tests. Einen direkten Weg zu Anthropic gibt es bewusst nicht. */
 export interface KiTransport {
@@ -268,7 +269,8 @@ export class BedrockTransport implements KiTransport {
   }
   async create(a: KiAnfrage): Promise<KiRohantwort> {
     const r = await this.client.messages.create(messagesBody(a, this.modell) as any);
-    return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model };
+    await verbuche(r.usage as KiVerbrauch, this.modell);
+    return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage: r.usage as KiVerbrauch };
   }
 }
 
@@ -287,7 +289,8 @@ export class AnthropicTransport implements KiTransport {
   }
   async create(a: KiAnfrage): Promise<KiRohantwort> {
     const r = await this.client.messages.create(messagesBody(a, this.modell) as any);
-    return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model };
+    await verbuche(r.usage as KiVerbrauch, this.modell);
+    return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage: r.usage as KiVerbrauch };
   }
 }
 

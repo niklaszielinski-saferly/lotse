@@ -10,7 +10,7 @@ import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
-import { takeAi, usageToday } from "./budget.js";
+import { takeAi, usageToday, ausgaben } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
@@ -34,6 +34,7 @@ import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
+import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
@@ -67,6 +68,14 @@ export const BALD: { id: string; name: string; text: string; gebaut: boolean }[]
 ];
 /** Früher unter „Bald“, jetzt für alle da: Begleiten (Eltern, Betreuer, Vertraute) gehört zur Barrierefreiheit. */
 export const KERN = ["begleiten"];
+
+/**
+ * Was „Pearl zurücksetzen“ löscht: alles, was Pearl gelernt, gelesen und geordnet hat.
+ * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
+ * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
+ */
+export const RESET_TABELLEN = ["erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+  "proposals", "goals", "obligations", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
@@ -177,6 +186,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (r.rowCount === 0) throw new HttpError(401, "Bitte melde dich an.");
     req.userId = r.rows[0].user_id;
   }
+
+  // KI-Kosten: jede Anfrage bekommt einen eigenen Zählkontext, damit Tokens bei der richtigen Person landen
+  app.addHook("onRequest", kiKontextHook);
 
   // Schutz gegen Cross-Site-Anfragen: schreibende API-Aufrufe brauchen diesen Kopf, den nur unsere eigene Seite setzt
   app.addHook("onRequest", async (req) => {
@@ -549,6 +561,31 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       fs.rmSync(path.join(opts.filesDir, userId), { recursive: true, force: true });
       reply.clearCookie(SESSION_COOKIE, { path: "/" });
       app.log.info({ event: "konto_geloescht" }, "Ein Konto wurde auf Wunsch gelöscht");
+      return { ok: true };
+    });
+
+    // Pearl zurücksetzen: einmal aufräumen. Konto, Anmeldung, Abo und Verbindungen bleiben, alles Gelernte und Gesammelte geht.
+    priv.post("/api/me/zuruecksetzen", async (req) => {
+      if (str(req.body, "bestaetigung", { max: 20 }) !== "ZURÜCKSETZEN") throw new HttpError(400, "Bitte tippe ZURÜCKSETZEN zur Bestätigung.");
+      await confirmIdentity(req);
+      const userId = uuidParam(req.userId!);
+      const c = await pool.connect();
+      let dateien: string[] = [];
+      try {
+        await c.query("BEGIN");
+        dateien = (await c.query("SELECT storage_key FROM documents WHERE user_id = $1 AND storage_key IS NOT NULL UNION ALL SELECT storage_key FROM tresor WHERE user_id = $1 AND storage_key IS NOT NULL", [userId])).rows.map((r) => r.storage_key);
+        // Reihenfolge: erst was auf anderes zeigt. ai_usage bleibt, sonst ließen sich Limits und Free-Briefe durch Zurücksetzen umgehen.
+        for (const t of RESET_TABELLEN) await c.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
+        await c.query("UPDATE users SET preferences = preferences - 'onboarded' - 'lebenslagen' - 'antworten' - 'adresse' WHERE id = $1", [userId]);
+        await c.query("COMMIT");
+      } catch (err) {
+        await c.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally { c.release(); }
+      // Nur Dateien im Ordner dieser Person, egal was in storage_key steht
+      const dir = path.resolve(opts.filesDir, userId);
+      for (const k of dateien) { const f = path.resolve(opts.filesDir, k); if (f.startsWith(dir + path.sep)) fs.rmSync(f, { force: true }); }
+      await logAction(userId, null, "pearl_zurueckgesetzt", { dateien: dateien.length }, "ok");
       return { ok: true };
     });
 
@@ -1861,6 +1898,34 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const started = Date.now();
       const r = await ai.ping();
       return { ...r, ki: ai.name, ms: Date.now() - started };
+    });
+
+    // KI-Kosten für den Betreiber: Budget, Verlauf und wer wie viel nutzt (diesen Monat)
+    priv.get("/api/admin/ki-kosten", async (req) => {
+      await requireAdmin(req.userId!);
+      const now = new Date();
+      const tag = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
+      const b = budgets(), a = await ausgaben(pool, now);
+      const summe = `count(DISTINCT a.user_id)::int AS personen, coalesce(sum(a.calls), 0)::int AS aufrufe, coalesce(sum(a.input_tokens + a.cache_read_tokens + a.cache_write_tokens), 0)::bigint AS ein,
+        coalesce(sum(a.output_tokens), 0)::bigint AS aus, coalesce(sum(a.kosten_mikroeur), 0)::bigint AS kosten`;
+      const zeile = (r: any) => ({ aufrufe: r.aufrufe, tokensEin: Number(r.ein), tokensAus: Number(r.aus), eur: eurAusMikro(r.kosten) });
+      const arten = (await pool.query(`SELECT a.kind, ${summe} FROM ai_usage a WHERE a.day >= date_trunc('month', $1::date) GROUP BY a.kind ORDER BY kosten DESC`, [tag])).rows;
+      const tage = (await pool.query(`SELECT a.day::text AS tag, ${summe} FROM ai_usage a WHERE a.day > $1::date - 30 GROUP BY a.day ORDER BY a.day`, [tag])).rows;
+      const nutzer = (await pool.query(
+        `SELECT u.email, u.plan, u.is_admin, (u.plan = 'free' AND NOT u.is_admin AND u.probe_bis > now()) AS probe, ${summe}
+           FROM ai_usage a JOIN users u ON u.id = a.user_id WHERE a.day >= date_trunc('month', $1::date)
+          GROUP BY u.id ORDER BY kosten DESC, aufrufe DESC LIMIT 100`, [tag])).rows;
+      return {
+        modell: ai.name === "claude" ? preisliste((ai as { transport?: { modell: string } }).transport?.modell ?? "").modell : null,
+        budget: {
+          tag: { eur: eurAusMikro(a.tag), limit: b.tag },
+          monat: { eur: eurAusMikro(a.monat), limit: b.monat },
+          free: { eur: eurAusMikro(a.free), limit: b.free },
+        },
+        arten: arten.map((r) => ({ art: r.kind, ...zeile(r) })),
+        tage: tage.map((r) => ({ tag: r.tag, ...zeile(r) })),
+        nutzer: nutzer.map((r) => ({ email: r.email, tarif: r.is_admin ? "betreiber" : r.probe ? "probe" : r.plan, ...zeile(r) })),
+      };
     });
 
     // Plattenplatz für den Betreiber

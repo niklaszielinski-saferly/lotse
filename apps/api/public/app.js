@@ -695,7 +695,7 @@ let me = null;
 const an = (f) => !!me?.features?.includes(f);
 /** Helfer für Ziele (ziele.js). */
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go, eur, fmtDate });
-const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin };
+const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -1448,6 +1448,7 @@ async function mehr() {
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>KI-Kosten</h3><p class="muted">Budget für heute und diesen Monat, Tokens und wer wie viel nutzt.</p><button id="kikosten">Öffnen</button></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>Creator</h3><p class="muted">Creator-Codes anlegen, Provisionen sehen und als ausgezahlt markieren.</p><button id="partneradmin">Öffnen</button></div>` : ""}
     ${platzStand ? `<div class="card${platzStand.warnung ? " warn" : ""}"><h3>Speicher</h3><p class="muted">${platzStand.prozent} % belegt, noch ${platzStand.freiGb} von ${platzStand.gesamtGb} GB frei.${platzStand.warnung ? " Zeit, die Platte zu vergrößern oder Briefe auszulagern." : " Ab 70 % bekommst du eine Mitteilung."}</p></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>KI in Frankfurt</h3><p class="muted" id="kistate">${nutzung?.ki === "platzhalter" ? "Noch kein AWS-Zugang für Bedrock eingetragen. Pearl läuft ohne KI." : "Claude über Amazon Bedrock, EU-Region. Prüf kurz, ob die KI antwortet."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
@@ -1473,13 +1474,13 @@ async function mehr() {
     ${planKarte()}
     ${baldKarte()}
     <div class="card meinedaten"><h3>Meine Daten</h3>
-      <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen oder endgültig löschen.</p>
-      <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
+      <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen, mit Pearl neu anfangen oder endgültig löschen.</p>
+      <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="reset">Pearl zurücksetzen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
       <form id="datenform" hidden class="datenform">
         <p id="datenhint"></p>
         <input type="password" name="password" autocomplete="current-password" placeholder="Dein Passwort" required>
         ${me.totpEnabled ? `<input name="totp" inputmode="numeric" autocomplete="one-time-code" placeholder="Code aus der Authenticator-App">` : ""}
-        <input name="bestaetigung" placeholder="Zur Bestätigung LÖSCHEN tippen" autocomplete="off" hidden>
+        <input name="bestaetigung" placeholder="Zur Bestätigung LÖSCHEN tippen" autocomplete="off" autocapitalize="characters" hidden>
         <button class="primary" id="datengo"></button><div class="err" id="datenerr"></div></form></div>
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
@@ -1554,6 +1555,7 @@ async function mehr() {
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const ba = document.getElementById("betaadmin"); if (ba) ba.onclick = () => go("beta");
   const pa = document.getElementById("partneradmin"); if (pa) pa.onclick = () => go("creator");
+  const kk = document.getElementById("kikosten"); if (kk) kk.onclick = () => go("kikosten");
   const kc = document.getElementById("kicheck");
   if (kc) kc.onclick = async () => {
     kc.disabled = true; kc.textContent = "Ich klopfe an …";
@@ -1865,22 +1867,34 @@ function wireDaten() {
   const form = document.getElementById("datenform"); if (!form) return;
   let mode = "export";
   const hint = document.getElementById("datenhint"), go_ = document.getElementById("datengo"), conf = form.querySelector('[name="bestaetigung"]');
-  document.querySelectorAll("[data-daten]").forEach((b) => b.onclick = () => {
-    mode = b.dataset.daten; haptic();
-    form.hidden = false; form.classList.toggle("danger", mode === "loeschen");
-    conf.hidden = mode !== "loeschen"; conf.required = mode === "loeschen";
-    hint.innerHTML = mode === "export" ? "Du bekommst eine ZIP-Datei mit allen Daten (maschinenlesbar) und deinen Briefen. Passwörter und Zugangsdaten sind nicht dabei."
-      : "<b>Das lässt sich nicht rückgängig machen.</b> Briefe, Verträge, Aufgaben, Gespräche, Netz und Login werden sofort gelöscht. Lade dir vorher am besten alles herunter.";
-    go_.textContent = mode === "export" ? "Export erstellen" : "Endgültig löschen";
+  const WORT = { loeschen: "LÖSCHEN", reset: "ZURÜCKSETZEN" };
+  const HINWEIS = {
+    export: "Du bekommst eine ZIP-Datei mit allen Daten (maschinenlesbar) und deinen Briefen. Passwörter und Zugangsdaten sind nicht dabei.",
+    loeschen: "<b>Das lässt sich nicht rückgängig machen.</b> Briefe, Verträge, Aufgaben, Gespräche, Netz und Login werden sofort gelöscht. Lade dir vorher am besten alles herunter.",
+    reset: `<b>Alle deine Daten bei Pearl werden gelöscht. Das lässt sich nicht rückgängig machen.</b>
+      <span class="muted small" style="display:block;margin-top:6px">Weg sind: Gespräche, Kennenlernen und Netz, Briefe und Dokumente, Fristen und Aufgaben, Verträge, Geld-Radar, Tresor und Ziele. Danach fängt Pearl neu mit dir an.<br>
+      Bleiben: dein Konto, Login und Tarif, verbundene Postfächer und Banken, Mitteilungen, Kalender, gemeinsame Haushalte und Vorhaben.</span>
+      <button type="button" class="small" id="erstexport" style="margin-top:8px">Erst alles herunterladen</button>`,
+  };
+  const zeige = (m) => {
+    mode = m; haptic();
+    form.hidden = false; form.classList.toggle("danger", mode !== "export");
+    conf.hidden = !WORT[mode]; conf.required = !!WORT[mode];
+    conf.placeholder = WORT[mode] ? `Zur Bestätigung ${WORT[mode]} tippen` : "";
+    hint.innerHTML = HINWEIS[mode];
+    const ex = document.getElementById("erstexport"); if (ex) ex.onclick = () => zeige("export");
+    go_.textContent = mode === "export" ? "Export erstellen" : mode === "reset" ? "Pearl zurücksetzen" : "Endgültig löschen";
     document.getElementById("datenerr").textContent = "";
     form.querySelector('[name="password"]').focus();
-  });
+  };
+  document.querySelectorAll("[data-daten]").forEach((b) => b.onclick = () => zeige(b.dataset.daten));
   form.onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(form));
     go_.disabled = true;
     try {
-      const res = await fetch(mode === "export" ? "/api/me/export" : "/api/me/loeschen", { method: "POST", headers: { "content-type": "application/json", "x-lotse": "1" }, body: JSON.stringify(body) });
+      if (mode !== "export") body.bestaetigung = (body.bestaetigung ?? "").trim().toUpperCase();
+      const res = await fetch({ export: "/api/me/export", reset: "/api/me/zuruecksetzen", loeschen: "/api/me/loeschen" }[mode], { method: "POST", headers: { "content-type": "application/json", "x-lotse": "1" }, body: JSON.stringify(body) });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Das hat nicht geklappt.");
       if (mode === "export") {
         const blob = await res.blob();
@@ -1888,6 +1902,9 @@ function wireDaten() {
         a.download = (res.headers.get("content-disposition")?.match(/filename="([^"]+)"/) ?? [])[1] ?? "unnoise-export.zip";
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         form.reset(); form.hidden = true; haptic(); chime("fertig");
+      } else if (mode === "reset") {
+        $tabs.hidden = true;
+        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("aufgeräumt", "var(--p-mint)")}.</h1></div></div><p class="lead">Pearl hat alles vergessen. Lass uns neu anfangen.</p><button class="primary" onclick="location.href='/'">Los geht's</button></div>`;
       } else {
         $tabs.hidden = true;
         $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Unnoise ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
@@ -2806,6 +2823,27 @@ async function betaAdmin(neu = null) {
     catch (err) { alert(err.message); }
   };
   $app.querySelectorAll("[data-sperren]").forEach((b) => b.onclick = async () => { await api(`/api/admin/beta/codes/${b.dataset.sperren}`, { method: "DELETE" }); betaAdmin(); });
+}
+
+/** Betreiber: KI-Kosten, Budget und wer wie viel nutzt. */
+async function kiKosten() {
+  const k = await api("/api/admin/ki-kosten");
+  const eur = (v) => v.toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 4 : 2 });
+  const tok = (n) => n >= 1e6 ? `${(n / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} Mio.` : n >= 1e3 ? `${Math.round(n / 1e3).toLocaleString("de-DE")} Tsd.` : String(n);
+  const ART = { gespraech: "Gespräch", lesen: "Post lesen", entwurf: "Entwürfe", kennenlernen: "Kennenlernen" };
+  const TARIF = { betreiber: "Betreiber", probe: "Probezeit", free: "Free", lite: "Lite", standard: "Standard", suite: "Suite" };
+  const balken = (label, b) => { const p = b.limit ? Math.min(100, Math.round((b.eur / b.limit) * 100)) : 100;
+    return `<div class="item"><div class="grow">${esc(label)}<div class="muted small">${eur(b.eur)} von ${eur(b.limit)}</div>
+      <div style="height:6px;border-radius:3px;background:var(--line);margin-top:6px"><div style="height:6px;border-radius:3px;width:${p}%;background:${p >= 100 ? "var(--p-rose)" : p >= 80 ? "var(--p-lav)" : "var(--p-mint)"}"></div></div></div><b>${p} %</b></div>`; };
+  const zeile = (titel, z, extra = "") => `<div class="item"><div class="grow">${titel}<div class="muted small">${z.aufrufe} Aufrufe · ${tok(z.tokensEin)} rein · ${tok(z.tokensAus)} raus${extra}</div></div><b>${eur(z.eur)}</b></div>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">KI-Kosten</span></div>
+    <h1>KI-Kosten</h1>
+    <p class="lead small-lead">${k.modell ? `Modell ${esc(k.modell)}. ` : ""}Ist ein Budget aufgebraucht, macht Pearl Pause, bis Tag oder Monat vorbei sind. Grenzen in der .env: KI_BUDGET_TAG_EUR, KI_BUDGET_MONAT_EUR, KI_BUDGET_FREE_MONAT_EUR.</p>
+    <div class="card"><h3>Budget</h3><div class="list">${balken("Heute, alle", k.budget.tag)}${balken("Dieser Monat, alle", k.budget.monat)}${balken("Dieser Monat, Free und Probezeit", k.budget.free)}</div></div>
+    <div class="card"><h3>Wofür, diesen Monat</h3>${k.arten.length ? `<div class="list">${k.arten.map((a) => zeile(esc(ART[a.art] ?? a.art), a)).join("")}</div>` : `<p class="muted">Noch nichts.</p>`}</div>
+    <div class="card"><h3>Wer, diesen Monat</h3>${k.nutzer.length ? `<div class="list">${k.nutzer.map((n) => zeile(esc(n.email), n, ` · ${esc(TARIF[n.tarif] ?? n.tarif)}`)).join("")}</div>` : `<p class="muted">Noch niemand.</p>`}</div>
+    <div class="card"><h3>Letzte 30 Tage</h3>${k.tage.length ? `<div class="list">${k.tage.slice().reverse().map((t) => zeile(esc(new Date(t.tag).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" })), t)).join("")}</div>` : `<p class="muted">Noch nichts.</p>`}</div>`;
+  document.getElementById("back").onclick = () => go("mehr");
 }
 
 /** Betreiber: Creator anlegen, Zahlen, Auszahlung markieren, pausieren. */

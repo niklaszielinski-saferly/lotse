@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { asUser } from "./db.js";
 import { freieBriefe, pearlWach } from "./plan.js";
+import { budgets, kostenMikroEur, merkeBuchung } from "./ki-kosten.js";
 
 export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf";
 
@@ -29,15 +30,51 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
     const f = await freieBriefe(pool, userId, now);
     if (!f || f.rest <= 0) return false;
   }
+  // Gesamtbudget über alle Personen (Tag, Monat, Free und Probe zusammen)
+  if (!(await imBudget(pool, userId, now))) return false;
+  const day = berlinDay(now);
   const r = await asUser(pool, userId, (c) =>
     c.query(
       `INSERT INTO ai_usage (user_id, day, kind, calls) VALUES ($1, $2::date, $3, 1)
        ON CONFLICT (user_id, day, kind) DO UPDATE SET calls = ai_usage.calls + 1 WHERE ai_usage.calls < $4
        RETURNING calls`,
-      [userId, berlinDay(now), kind, limit],
+      [userId, day, kind, limit],
     ),
   );
-  return (r.rowCount ?? 0) > 0;
+  const ok = (r.rowCount ?? 0) > 0;
+  // Die Tokens dieses Aufrufs landen in derselben Zeile, sobald die KI geantwortet hat
+  if (ok) merkeBuchung({
+    verbuchen: async (v, modell) => {
+      await asUser(pool, userId, (c) => c.query(
+        `UPDATE ai_usage SET input_tokens = input_tokens + $4, output_tokens = output_tokens + $5,
+                cache_read_tokens = cache_read_tokens + $6, cache_write_tokens = cache_write_tokens + $7, kosten_mikroeur = kosten_mikroeur + $8
+          WHERE user_id = $1 AND day = $2::date AND kind = $3`,
+        [userId, day, kind, v.input_tokens ?? 0, v.output_tokens ?? 0, v.cache_read_input_tokens ?? 0, v.cache_creation_input_tokens ?? 0, kostenMikroEur(v, modell)],
+      ));
+    },
+  });
+  return ok;
+}
+
+/** Ausgaben über alle Personen in Mikro-Euro: heute, diesen Monat, diesen Monat für Free und Probe (Berliner Zeit). */
+export async function ausgaben(pool: pg.Pool, now = new Date()): Promise<{ tag: number; monat: number; free: number }> {
+  const r = (await pool.query(
+    `SELECT coalesce(sum(a.kosten_mikroeur) FILTER (WHERE a.day = $1::date), 0)::bigint AS tag,
+            coalesce(sum(a.kosten_mikroeur), 0)::bigint AS monat,
+            coalesce(sum(a.kosten_mikroeur) FILTER (WHERE u.plan = 'free' AND NOT u.is_admin), 0)::bigint AS free
+       FROM ai_usage a JOIN users u ON u.id = a.user_id
+      WHERE a.day >= date_trunc('month', $1::date)`, [berlinDay(now)])).rows[0];
+  return { tag: Number(r.tag), monat: Number(r.monat), free: Number(r.free) };
+}
+
+/** false = ein Gesamtbudget ist aufgebraucht. Free und Probe haben zusätzlich ein eigenes, kleineres Budget. */
+async function imBudget(pool: pg.Pool, userId: string, now: Date): Promise<boolean> {
+  const b = budgets();
+  const a = await ausgaben(pool, now);
+  if (a.tag >= b.tag * 1e6 || a.monat >= b.monat * 1e6) return false;
+  if (a.free < b.free * 1e6) return true;
+  const u = (await pool.query("SELECT plan, is_admin FROM users WHERE id = $1", [userId])).rows[0];
+  return !!u && (u.plan !== "free" || u.is_admin);
 }
 
 export async function usageToday(pool: pg.Pool, userId: string, now = new Date()): Promise<Record<AiKind, { used: number; limit: number }>> {

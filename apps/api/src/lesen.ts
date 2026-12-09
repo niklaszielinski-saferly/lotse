@@ -5,6 +5,7 @@ import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
 import { takeAi } from "./budget.js";
+import { mitKiKontext } from "./ki-kosten.js";
 import { freieBriefe, freiLesenSql, pearlWachSql } from "./plan.js";
 import { notifyLetter, type PushSender } from "./push.js";
 
@@ -50,7 +51,8 @@ export async function readPending(
       )).rows,
     );
     for (const d of docs) {
-      const ok = await readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push);
+      // Eigener Zählkontext je Brief: Tokens landen bei genau dieser Person, auch im Hintergrund
+      const ok = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push));
       if (ok) result.gelesen++; else result.fehler++;
     }
   }
