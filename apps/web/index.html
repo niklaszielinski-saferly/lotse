@@ -428,6 +428,37 @@ h2{font-size:clamp(38px,5vw,68px)}
 .fair .sp small{font-size:13px;color:var(--soft)}
 /* Header deckend (Safari: color-mix mit light-dark wird sonst durchsichtig) */
 nav{background:var(--bg)!important}
+
+/* PEARL-NETZ */
+.lnet{position:relative;width:100%;max-width:980px;height:600px;margin:0 auto;touch-action:manipulation}
+@media(max-width:600px){.lnet{height:740px}}
+.lnet-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.lnet-svg line{stroke-linecap:round;transition:opacity .5s,stroke .5s,stroke-width .3s}
+.lnet-core{position:absolute;left:0;top:0;width:118px;display:grid;justify-items:center;gap:2px;transform:translate(-50%,-50%);pointer-events:none;z-index:2}
+.lnet-core svg{width:118px;height:118px;filter:drop-shadow(0 18px 26px rgba(60,80,150,.28))}
+.lnet-core b{font:400 26px var(--serif);margin-top:-6px}
+@media(max-width:600px){.lnet-core{width:88px}.lnet-core svg{width:88px;height:88px}.lnet-core b{font-size:22px}}
+.lnn{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 14px 0 12px;border:0;border-radius:999px;background:var(--card);color:var(--ink);font:500 14px Inter,sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 10px 24px -16px rgba(30,40,90,.55),inset 0 0 0 1px var(--tileline);transition:opacity .5s,box-shadow .3s,background .3s;z-index:3;will-change:transform}
+.lnn i{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.lnn.src{min-height:32px;font-size:13px;color:var(--soft);background:color-mix(in srgb,var(--card) 70%,transparent)}
+.lnn.ppl{font-family:var(--serif);font-size:19px;font-weight:400;padding:0 16px 0 6px;gap:8px}
+.lnn.ppl em{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--c);color:#fff;font:600 13px Inter,sans-serif;font-style:normal}
+.lnn small{font:600 10px Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);background:var(--bg);border-radius:999px;padding:3px 6px}
+.lnn:hover,.lnn:focus-visible,.lnn.on{box-shadow:0 14px 30px -14px rgba(30,40,90,.6),inset 0 0 0 2px var(--c);outline:none}
+.lnn.off{opacity:0!important;pointer-events:none}.lnet.focus .lnn:not(.hl):not(.off){opacity:.3!important}
+.lnn.ppl.badge{padding:0;min-height:0;gap:0;font-size:0;background:none;box-shadow:none}.lnn.ppl.badge em{box-shadow:0 0 0 2px var(--card)}
+.lnn.shr{box-shadow:0 10px 24px -16px rgba(30,40,90,.55),inset 0 0 0 2px #3FB397}.lnet.focus .lnet-svg line{opacity:.12!important}.lnet.focus .lnet-svg line.hl{opacity:.95!important}
+@media(max-width:600px){.lnn{font-size:13px;min-height:34px;padding:0 11px 0 9px;gap:6px}.lnn.src{font-size:12px;min-height:28px}.lnn.ppl{font-size:16px}.lnn.ppl em{width:24px;height:24px;font-size:12px}}
+.lnet-card{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);width:min(380px,calc(100% - 16px));background:var(--card);border-radius:22px;padding:18px 20px 16px;box-shadow:0 30px 60px -30px rgba(30,40,90,.6);z-index:5;text-align:left;animation:lnin .35s cubic-bezier(.2,.8,.2,1)}
+@keyframes lnin{from{opacity:0;transform:translate(-50%,10px)}}
+.lnet-card h3{font:400 26px/1.1 var(--serif);margin:2px 0 8px}
+.lnet-card p{margin:0;font-size:15px;color:var(--soft);line-height:1.5}
+.lnet-card .lnk{font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
+.lnet-card .lnmeta{margin-top:10px;font-size:13px;color:var(--ink)}
+.lnet-card .lnmeta b{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--p-mint);color:#fff;margin-right:6px}
+.lnx{position:absolute;right:10px;top:8px;width:34px;height:34px;border:0;border-radius:50%;background:var(--bg);color:var(--soft);font-size:20px;cursor:pointer}
+.lnet-hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);margin:0;font-size:13px;color:var(--soft);transition:opacity .5s;pointer-events:none}
+.zfoot{max-width:980px}
 </style>
 </head>
 <body>
@@ -533,18 +564,16 @@ nav{background:var(--bg)!important}
   <div class="wrap">
     <div class="head rv"><p class="kick">Das Herz von Unnoise</p><h2>Jeder sein eigenes Pearl. <em>Zusammen geplant.</em></h2><p class="lede">Sag einfach „Ich fahr im August mit Jonas nach Lissabon“. Pearl baut daraus einen gemeinsamen Plan. Gäste sind per Link dabei, gratis.</p></div>
     <div class="tile zus rv">
-      <div class="seg" role="group" aria-label="Ansicht"><button type="button" data-z="0" aria-pressed="true">Dein Pearl</button><button type="button" data-z="1" aria-pressed="false">Du und Jonas</button></div>
-      <svg class="zmap" id="zmap" viewBox="0 0 800 440" role="img" aria-label="Zwei Pearls, jedes mit eigenen, privaten Apps. Dazwischen nur die geteilten Vorhaben Lissabon und Umzug.">
-        <g class="zl" id="zlines" fill="none" stroke-linecap="round" filter="url(#pencil)">
-          <path class="la" d="M400 220 L400 220"/>
-        </g>
-        <g id="zsats"></g>
-        <g id="zshared"></g>
-        <g class="zorb" id="zA"><circle r="56" fill="url(#orbg)"/><ellipse cx="-16" cy="-20" rx="13" ry="8" fill="#fff" opacity=".55" transform="rotate(-25 -16 -20)"/><text y="88" text-anchor="middle">Du</text></g>
-        <g class="zorb" id="zB"><circle r="56" fill="url(#orbg)"/><ellipse cx="-16" cy="-20" rx="13" ry="8" fill="#fff" opacity=".55" transform="rotate(-25 -16 -20)"/><text y="88" text-anchor="middle">Jonas</text></g>
-      </svg>
+      <div class="seg" role="group" aria-label="Ansicht"><button type="button" data-z="0" aria-pressed="true">Dein Pearl</button><button type="button" data-z="1" aria-pressed="false">Mit anderen</button></div>
+      <div class="lnet" id="lnet" aria-label="Pearl in der Mitte, verbunden mit Quellen und Lebensbereichen. Antippen zeigt ein Beispiel.">
+        <svg class="lnet-svg" id="lnSvg" aria-hidden="true"><g id="lnEdges"></g><g id="lnPulses"></g></svg>
+        <div id="lnNodes"></div>
+        <div class="lnet-core" id="lnCore"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><b>Du</b></div>
+        <div class="lnet-card" id="lnCard" role="dialog" aria-live="polite" hidden><button type="button" class="lnx" aria-label="Schließen">×</button><p class="lnk" id="lnKick"></p><h3 id="lnTitle"></h3><p id="lnText"></p><p class="lnmeta" id="lnMeta"></p></div>
+        <p class="lnet-hint" id="lnHint">Tipp auf einen Punkt</p>
+      </div>
       <div class="zfoot">
-        <p id="zcap">Dein Pearl merkt sich Mails, Fotos, PDFs, Verträge und Fristen. Termine landen per Abo in deinem Kalender. Alles bleibt bei dir.</p>
+        <p id="zcap">Dein Pearl verbindet, was zusammengehört: Post, Termine, Verträge, Ziele. Alles bleibt bei dir.</p>
         <span class="zlegend"><i class="lp"></i>privat <i class="ls"></i>geteilt</span>
       </div>
     </div>
@@ -591,8 +620,8 @@ nav{background:var(--bg)!important}
 
 <section class="band" id="fuerwen">
   <div class="wrap">
-    <div class="head rv"><h2>Für alles, <em>was gerade ansteht.</em></h2><p class="lede">Egal, wer du bist und wie du lebst. Pearl richtet sich nach dem, was in deinem Leben gerade los ist.</p></div>
-    <div class="pgrid"><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Ein Umzug.</h3><p>Ummelden, Strom, Internet, Kaution. Pearl hält die Liste, erinnert an jeden Schritt und entwirft die Mails.</p></div><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Ein Urlaub.</h3><p>Flüge vergleichen, Termine abgleichen, Kosten teilen. Pearl plant mit, auch mit denen, die mitkommen.</p></div><div class="pw rv" style="background:var(--lav)"><span class="dot" style="background:var(--p-lav)"></span><h3>Ein Brief, der Fragen aufwirft.</h3><p>Pearl sagt dir in einem Satz, worum es geht, merkt sich die Frist und legt die Antwort als Entwurf bereit.</p></div><div class="pw rv" style="background:var(--rose)"><span class="dot" style="background:var(--p-rose)"></span><h3>Eltern, die Unterstützung brauchen.</h3><p>Ein Foto von Mamas Brief, und Pearl erklärt ihn in einem Satz. Gemeinsamer Zugang, bei dem sie die Kontrolle behält, kommt bald.</p></div><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Ein Haushalt mit anderen.</h3><p>WG oder Partner: Pläne und To-dos teilt ihr schon heute. Geteilte Verträge und Fixkosten an einem Ort kommen bald.</p></div><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Ein neues Kapitel.</h3><p>Erste Wohnung, neuer Job, eigenes Projekt, neues Land. Pearl sortiert, was dazukommt, und erklärt es in deiner Sprache.</p></div></div>
+    <div class="head rv"><h2>Für alles, <em>was gerade ansteht.</em></h2><p class="lede">Pearl richtet sich nach dem, was in deinem Leben gerade los ist.</p></div>
+    <div class="pgrid"><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Ein Umzug.</h3><p>Ummelden, Strom, Internet, Kaution. Pearl hält die Liste, erinnert an jeden Schritt und entwirft die Mails.</p></div><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Ein Urlaub.</h3><p>Flüge vergleichen, Termine abgleichen, Kosten teilen. Pearl plant mit, auch mit denen, die mitkommen.</p></div><div class="pw rv" style="background:var(--lav)"><span class="dot" style="background:var(--p-lav)"></span><h3>Ein Brief, der Fragen aufwirft.</h3><p>Pearl sagt dir in einem Satz, worum es geht, merkt sich die Frist und legt die Antwort als Entwurf bereit.</p></div><div class="pw rv" style="background:var(--rose)"><span class="dot" style="background:var(--p-rose)"></span><h3>Eltern, bei denen du mit draufschaust.</h3><p>Ein Foto von Mamas Brief, und Pearl erklärt ihn in einem Satz. Gemeinsamer Zugang, bei dem sie die Kontrolle behält, kommt bald.</p></div><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Ein Haushalt mit anderen.</h3><p>WG oder Partner: Pläne und To-dos teilt ihr schon heute. Geteilte Verträge und Fixkosten an einem Ort kommen bald.</p></div><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Ein großes Ziel.</h3><p>Fitter werden, besser essen, die Vorsorge nicht mehr schieben, ein eigenes Projekt. Pearl legt Trainings und Termine in deinen Kalender und erinnert dich rechtzeitig. Ziele mit Etappen kommen bald.</p></div></div>
   </div>
 </section>
 
@@ -690,7 +719,7 @@ nav{background:var(--bg)!important}
 
 <section class="band" id="fairness">
   <div class="wrap">
-    <div class="head rv"><h2>Papierkram sucht sich keiner aus. <em>Hilfe dabei sollte jeder haben.</em></h2><p class="lede">Briefe, Fristen und Formulare kommen ungefragt, bei allen. Deshalb ist Unnoise für alle gedacht, nicht nur für die, die es sich leisten können. Das versprechen wir, und <a href="/transparenz">legen es offen</a>.</p></div>
+    <div class="head rv"><h2>Papierkram sucht sich keiner aus. <em>Den Überblick sollte jeder haben.</em></h2><p class="lede">Briefe, Fristen und Formulare kommen ungefragt. Darum bleibt das Wichtigste kostenlos. Das versprechen wir, und <a href="/transparenz">legen es offen</a>.</p></div>
     <div class="fair three">
       <div class="tw rv" style="background:var(--mint)">
         <p class="big">0 €</p>
@@ -700,7 +729,7 @@ nav{background:var(--bg)!important}
       <div class="tw rv" style="background:var(--lav)">
         <p class="big">1 von 10</p>
         <h3>Jeder zehnte Platz ist frei.</h3>
-        <p>Auf je 10 zahlende Mitglieder geben wir einen Platz mit Pearl frei, für Menschen, die es gerade schwer haben. Vergeben über Organisationen, die sie kennen.</p>
+        <p>Auf je 10 zahlende Mitglieder geben wir einen Platz mit Pearl frei. Vergeben über Partnerorganisationen.</p>
       </div>
       <div class="tw rv" style="background:var(--blue)">
         <p class="big">Frankfurt</p>
@@ -728,8 +757,8 @@ nav{background:var(--bg)!important}
       <div class="tw rv" style="background:var(--lav)">
         <p class="kick">Freie Plätze</p>
         <h3>Ein freier Platz auf je 10 zahlende Mitglieder.</h3>
-        <p>Für Menschen mit kleinem Einkommen, mit Behinderung oder in rechtlicher Betreuung. Sie bekommen Lite mit Pearl, ohne Kosten, solange der Bedarf besteht.</p>
-        <p>Die Plätze vergeben Organisationen, die die Menschen kennen: Betreuungsvereine, die Lebenshilfe, Sozialberatungen. Sie bestätigen den Bedarf, wir fragen nichts nach.</p>
+        <p>Wenn das Geld gerade knapp ist, soll das nicht über deinen Überblick entscheiden. Ein freier Platz ist Lite mit Pearl, ohne Kosten.</p>
+        <p>Vergeben werden die Plätze über Partnerorganisationen wie Beratungsstellen und Vereine. Sie bestätigen den Anspruch, wir fragen nichts nach.</p>
         <p>Für Organisationen: Schreib uns an <a class="more" href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>, wir melden uns persönlich.</p>
       </div>
     </div>
@@ -798,7 +827,7 @@ nav{background:var(--bg)!important}
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Frankfurt am Main, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
       <details><summary>Was kostet es?</summary><p>Free kostet nichts, für immer: Pearl erklärt dir bis zu 5 Briefe im Monat, behält Fristen im Blick und hält Kalender, Listen, Dokumente und gemeinsame Pläne zusammen. Ganz lebendig wird Pearl ab Lite: Lite 15 €, Standard 39 €, Suite 99 € im Monat. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
-      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler bekommen 50 % Rabatt auf Lite und Standard, also 7,50 € statt 15 € und 19,50 € statt 39 €. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin kannst du dich vormerken. Und auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, für Menschen mit kleinem Einkommen, mit Behinderung oder in rechtlicher Betreuung. Diese Plätze vergeben Partnerorganisationen wie Betreuungsvereine, die Lebenshilfe oder Sozialberatungen. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
+      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler bekommen 50 % Rabatt auf Lite und Standard, also 7,50 € statt 15 € und 19,50 € statt 39 €. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin kannst du dich vormerken. Und auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Diese Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
     </div>
   </div>
 </section>
@@ -889,35 +918,86 @@ famSeg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)ret
   fcard.style.opacity=0;setTimeout(()=>{document.getElementById('fA').textContent=f[0];document.getElementById('fB').textContent=f[1];document.getElementById('fMeta').textContent=f[2];document.getElementById('fTxt').textContent=f[3];fcard.style.opacity=1},reduce?0:250)});
 
 /* zusammen */
-(()=>{const svg=document.getElementById('zmap');if(!svg)return;const NS='http://www.w3.org/2000/svg';
-const A=[{t:'Kalender',a:-150},{t:'Mail',a:-90},{t:'Fotos',a:-30},{t:'PDFs',a:30},{t:'Fristen',a:90},{t:'Verträge',a:150}];
-const B=[{t:'Kalender',a:-60},{t:'Mail',a:0},{t:'Verträge',a:60}];
-const SH=[{t:'Lissabon · August',y:150},{t:'Umzug · März',y:290}];
-const mk=(cls,txt,w)=>{const g=document.createElementNS(NS,'g');g.setAttribute('class',cls);const r=document.createElementNS(NS,'rect');r.setAttribute('x',-w/2);r.setAttribute('y',-17);r.setAttribute('width',w);r.setAttribute('height',34);r.setAttribute('rx',17);const t=document.createElementNS(NS,'text');t.setAttribute('text-anchor','middle');t.setAttribute('y',5);t.textContent=txt;g.append(r,t);return g};
-const sats=document.getElementById('zsats'),shared=document.getElementById('zshared'),lines=document.getElementById('zlines');lines.innerHTML='';
-const aS=A.map(o=>{const g=mk('zsat','',96);g.querySelector('text').textContent=o.t;sats.append(g);const l=document.createElementNS(NS,'path');l.setAttribute('stroke','#9B8BEA');lines.append(l);return{o,g,l}});
-const bS=B.map(o=>{const g=mk('zsat priv',o.t,96);sats.append(g);const l=document.createElementNS(NS,'path');l.setAttribute('stroke','#9B8BEA');lines.append(l);return{o,g,l}});
-const sS=SH.map(o=>{const g=mk('zsh',o.t,170);shared.append(g);const la=document.createElementNS(NS,'path'),lb=document.createElementNS(NS,'path');[la,lb].forEach(x=>{x.setAttribute('stroke','#3FB397');lines.append(x)});return{o,g,la,lb}});
-const mq=matchMedia('(max-width:600px)');let v=mq.matches;const T=(x,y)=>v?[y,x]:[x,y];
-const pos=(el,x0,y0,op=1,sc=1)=>{const[x,y]=T(x0,y0);el.style.transform=`translate(${x}px,${y}px) scale(${sc})`;el.style.opacity=op};
-const ln=(el,a1,b1,a2,b2,op)=>{const[x1,y1]=T(a1,b1),[x2,y2]=T(a2,b2);const mx=(x1+x2)/2,my=(y1+y2)/2-12;el.setAttribute('d',`M${x1} ${y1} Q${mx} ${my} ${x2} ${y2}`);el.style.opacity=op};
-const zA=document.getElementById('zA'),zB=document.getElementById('zB'),cap=document.getElementById('zcap');
-function set(k){svg.setAttribute('viewBox',v?'0 0 440 800':'0 0 800 440');
- if(k===0){pos(zA,400,220);pos(zB,820,220,0,.6);
-  aS.forEach(({o,g,l})=>{const r=170,x=400+r*Math.cos(o.a*Math.PI/180),y=220+r*.95*Math.sin(o.a*Math.PI/180);g.classList.remove('priv');pos(g,x,y);ln(l,400,220,x,y,.55)});
-  bS.forEach(({g,l})=>{pos(g,820,220,0,.6);ln(l,820,220,820,220,0)});
-  sS.forEach(({g,la,lb})=>{pos(g,400,220,0,.6);ln(la,400,220,400,220,0);ln(lb,400,220,400,220,0)});
-  cap.textContent='Dein Pearl merkt sich Mails, Fotos, PDFs, Verträge und Fristen. Termine landen per Abo in deinem Kalender. Alles bleibt bei dir.'}
- else{pos(zA,190,220,1,.85);pos(zB,610,220,1,.85);
-  aS.forEach(({o,g,l})=>{const r=118,ang=(o.a*0.55+180)*Math.PI/180,x=190+r*Math.cos(ang)-6,y=220+r*1.3*Math.sin(ang);g.classList.add('priv');pos(g,x,y,.9,.82);ln(l,190,220,x,y,.25)});
-  bS.forEach(({o,g,l})=>{const r=118,ang=(o.a*0.9)*Math.PI/180,x=610+r*Math.cos(ang)+6,y=220+r*1.3*Math.sin(ang);pos(g,x,y,.9,.82);ln(l,610,220,x,y,.25)});
-  sS.forEach(({o,g,la,lb},i)=>{if(v){const c=i?320:120;pos(g,400,c);ln(la,190,220,383,c,.9);ln(lb,610,220,417,c,.9)}else{pos(g,400,o.y);ln(la,190,220,320,o.y,.9);ln(lb,610,220,480,o.y,.9)}});
-  cap.textContent='Zwei Pearls, jedes für sich. Dazwischen nur, was ihr teilt: der Lissabon-Plan, der Umzug. Alles andere bleibt privat.'}}
-const seg=document.querySelector('#zusammen .seg');let cur=0,auto=true;
-seg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;auto=false;cur=+b.dataset.z;seg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));set(cur)});
-set(0);mq.addEventListener('change',e=>{v=e.matches;set(cur)});
-const tile=document.querySelector('#zusammen .zus');
-new IntersectionObserver((en,ob)=>{en.forEach(x=>{if(x.isIntersecting&&auto){ob.disconnect();setTimeout(()=>{if(!auto)return;cur=1;seg.querySelectorAll('button').forEach((x,i)=>x.setAttribute('aria-pressed',i===1));set(1)},reduce?0:1800)}})},{threshold:.5}).observe(tile);
+(()=>{const box=document.getElementById('lnet');if(!box)return;const NS='http://www.w3.org/2000/svg';
+const C={b:'#6E95E6',l:'#9B8BEA',m:'#3FB397',r:'#EA8DB1',s:'#A7ABB8'};
+/* Bereiche: id, Name, Farbe, Ring(0 Quelle,1 Bereich), Winkel, Beispiel, Status */
+const N=[
+['mail','Mail',C.s,0,-60,'Quelle','Rechnungen und Bestätigungen aus deinem Postfach landen bei Pearl, sortiert und mit Frist.'],
+['kal','Kalender',C.s,0,30,'Quelle','Termine kommen per Abo in deinen Kalender, ob iPhone, Google oder Outlook.'],
+['foto','Fotos',C.s,0,120,'Quelle','Ein Foto vom Brief reicht. Pearl liest ihn und sagt dir in einem Satz, worum es geht.'],
+['pdf','PDFs',C.s,0,210,'Quelle','Bescheide, Verträge, Belege: Pearl merkt sich, was drinsteht.'],
+['brief','Briefe',C.b,1,-90,'Beispiel','Ein Brief vom Finanzamt. Pearl erklärt ihn in einem Satz, merkt sich die Frist und legt die Antwort als Entwurf bereit.'],
+['frist','Fristen',C.l,1,-54,'Beispiel','Die Kfz-Steuer ist am 15. fällig. Pearl erinnert dich drei Tage vorher, ruhig und nur einmal.'],
+['vertrag','Verträge',C.l,1,-18,'Beispiel','Dein Handyvertrag verlängert sich im März. Pearl sagt rechtzeitig Bescheid und entwirft die Kündigung, du verschickst.'],
+['geld','Geld',C.m,1,18,'Beispiel','Pearl zeigt deine Fixkosten aus allen Verträgen auf einen Blick. Abos aus dem Kontoauszug kommen bald.','bald'],
+['ziel','Ziele',C.r,1,54,'Beispiel','Halbmarathon im Oktober. Pearl legt die Etappen in deinen Kalender und fragt, wie es läuft.','bald'],
+['fit','Fitness',C.r,1,90,'Beispiel','Montag, Mittwoch, Freitag um 7. Pearl hält die Trainings im Kalender frei und erinnert dich am Abend davor.'],
+['essen','Ernährung',C.m,1,126,'Beispiel','Wochenplan und Einkaufsliste an einem Ort. Pearl merkt sich, was du dir vorgenommen hast.'],
+['gesund','Gesundheit',C.r,1,162,'Beispiel','Die Zahnarzt-Kontrolle ist wieder dran. Pearl erinnert, und die Rechnung liegt gleich bei den Belegen.'],
+['reise','Reisen',C.b,1,198,'Beispiel','Lissabon im August. Pearl baut aus einem Satz einen Plan mit Flügen, Unterkunft und To-dos.'],
+['wohnen','Wohnen',C.b,1,234,'Beispiel','Umzug im März: ummelden, Strom, Internet, Kaution. Pearl hält die Liste und entwirft die Mails.']];
+const X=[['fit','vertrag'],['ziel','fit'],['gesund','frist'],['essen','gesund'],['reise','geld'],['wohnen','vertrag'],['brief','frist'],['geld','vertrag'],['reise','kal'],['fit','kal'],['brief','foto'],['brief','mail'],['vertrag','pdf']];
+const P=[['jonas','Jonas','J',C.m,'reise','Ihr plant Lissabon zusammen. Jonas ist per Link dabei, kostenlos, und sieht nur diesen Plan.'],
+['lea','Lea','L',C.b,'wohnen','Lea zieht mit dir um. Ihr teilt die Umzugsliste und wisst, wer was übernimmt.'],
+['mama','Mama','M',C.r,'brief','Ein Foto von Mamas Brief, und Pearl erklärt ihn. Gemeinsamer Zugang, bei dem sie die Kontrolle behält, kommt bald.']];
+const nodes={},el=document.getElementById('lnNodes'),eg=document.getElementById('lnEdges'),pg=document.getElementById('lnPulses'),core=document.getElementById('lnCore');
+const mkLine=()=>{const l=document.createElementNS(NS,'line');eg.append(l);return l};
+N.forEach(([id,t,c,ring,ang,kick,txt,st])=>{const b=document.createElement('button');b.type='button';b.className='lnn'+(ring?'':' src');b.style.setProperty('--c',c);b.innerHTML='<i></i>'+t+(st?'<small>'+st+'</small>':'');el.append(b);nodes[id]={id,t,c,ring,ang,kick,txt,st,b,ph:Math.random()*6.28,l:mkLine(),x:0,y:0}});
+const PA={jonas:192,lea:232,mama:-62};P.forEach(([id,t,ini,c,to,txt])=>{const b=document.createElement('button');b.type='button';b.className='lnn ppl';b.style.setProperty('--c',c);b.innerHTML='<em>'+ini+'</em>'+t;el.append(b);nodes[id]={id,t,c,ring:2,pa:PA[id],to,txt,b,ph:Math.random()*6.28,l:mkLine(),x:0,y:0,kick:'Geteilt'}});
+const xl=X.map(([a,b])=>({a,b,l:mkLine()}));
+let mode=0,W=0,H=0,cx=0,cy=0,mob=false,sel=null;
+function layout(){W=box.clientWidth;H=box.clientHeight;mob=W<600;const NH=H-(mob?190:120);cx=W/2;cy=NH/2+(mob?6:10);
+ const k=mode&&!mob?0.8:1;
+ const R1x=mob?W*0.25:Math.min(W*0.2,190),R1y=mob?NH*0.17:NH*0.24;
+ const R2x=(mob?W*0.37:Math.min(W*0.4,390))*k,R2y=(mob?NH*0.42:NH*0.42)*k;
+ Object.values(nodes).forEach(n=>{let rx,ry,a;
+  if(n.ring===0){rx=R1x;ry=R1y;a=n.ang}else if(n.ring===1){rx=R2x;ry=R2y;a=n.ang}
+  else{a=n.pa;rx=(mob?W*0.42:Math.min(W*0.47,455));ry=NH*0.48}
+  const r=a*Math.PI/180;n.bx=cx+rx*Math.cos(r);n.by=cy+ry*Math.sin(r);n.w=n.b.offsetWidth;n.h=n.b.offsetHeight;
+  if(n.ring===2&&mob){const t=nodes[n.to];n.bx=t.bx+t.w/2-6;n.by=t.by-t.h/2-4}
+  else if(n.ring===2){n.bx=Math.max(n.w/2+4,Math.min(W-n.w/2-4,n.bx));n.by=Math.max(n.h/2+4,Math.min(NH-n.h/2,n.by))}});
+ style()}
+function style(){Object.values(nodes).forEach(n=>{const show=(n.ring===1)||(n.ring===0&&!mob)||(n.ring===2&&mode===1);n.b.classList.toggle('off',!show);if(n.ring===2)n.b.classList.toggle('badge',mob);if(n.ring===1)n.b.classList.toggle('shr',mode===1&&P.some(p=>p[4]===n.id));n.b.style.opacity=show?1:0;n.b.style.pointerEvents=show?'auto':'none';n.b.tabIndex=show?0:-1;
+  const sh=mode===1&&n.ring===2&&!mob;
+  n.l.setAttribute('stroke',sh?C.m:'#9B8BEA');n.l.setAttribute('stroke-width',sh?2.4:(n.ring?1.6:1.2));n.l.style.opacity=(!show||(n.ring===2&&mob))?0:sh?.9:(mode?.3:(n.ring?.5:.35))});
+ xl.forEach(x=>{x.l.setAttribute('stroke','#9B8BEA');x.l.setAttribute('stroke-width',1);x.l.setAttribute('stroke-dasharray','2 6');x.l.style.opacity=mode?.12:.3})}
+/* Pulse: Punkte, die langsam ueber die Linien wandern */
+const pulses=[];function addPulse(from,to,c){const d=document.createElementNS(NS,'circle');d.setAttribute('r',3);d.setAttribute('fill',c);pg.append(d);pulses.push({from,to,t:Math.random(),v:.0018+Math.random()*.0016,d})}
+['mail','foto','pdf','kal'].forEach(id=>addPulse(id,'core','#9B8BEA'));['frist','vertrag','ziel','fit','brief','reise'].forEach(id=>addPulse('core',id,'#9B8BEA'));P.forEach(p=>addPulse(p[0],p[4],C.m));
+const pos=id=>id==='core'?{x:cx,y:cy}:nodes[id];
+let T0=performance.now(),run=false;
+function frame(now){const t=(now-T0)/1000;
+ Object.values(nodes).forEach(n=>{const amp=reduce?0:(mob?3:5);n.x=n.bx+Math.sin(t*.6+n.ph)*amp;n.y=n.by+Math.cos(t*.5+n.ph*1.3)*amp;n.b.style.transform=`translate(${n.x-n.w/2}px,${n.y-n.h/2}px)`;
+  const to=n.ring===2?nodes[n.to]:{x:cx,y:cy};n.l.setAttribute('x1',to.x);n.l.setAttribute('y1',to.y);n.l.setAttribute('x2',n.x);n.l.setAttribute('y2',n.y)});
+ xl.forEach(x=>{const a=nodes[x.a],b=nodes[x.b];x.l.setAttribute('x1',a.x);x.l.setAttribute('y1',a.y);x.l.setAttribute('x2',b.x);x.l.setAttribute('y2',b.y)});
+ core.style.transform=`translate(${cx-core.offsetWidth/2}px,${cy-59*(mob?.75:1)}px)`;
+ pulses.forEach(p=>{const shared=nodes[p.from]&&nodes[p.from].ring===2;const src=(nodes[p.from]&&nodes[p.from].ring===0)||(nodes[p.to]&&nodes[p.to].ring===0);const vis=!reduce&&(shared?mode===1&&!mob:true)&&!(src&&mob);if(!vis){p.d.style.opacity=0;return}
+  p.t+=p.v*(mode&&!shared?.5:1);if(p.t>1)p.t=0;const a=pos(p.from),b=pos(p.to);p.d.setAttribute('cx',a.x+(b.x-a.x)*p.t);p.d.setAttribute('cy',a.y+(b.y-a.y)*p.t);p.d.style.opacity=(Math.sin(p.t*Math.PI)*(shared?1:.7)).toFixed(2)});
+ if(run)requestAnimationFrame(frame)}
+/* Auswahl */
+const lnc=document.getElementById('lnCard'),hint=document.getElementById('lnHint');
+function pick(n){sel=n;box.classList.toggle('focus',!!n);Object.values(nodes).forEach(m=>{m.b.classList.remove('on','hl')});
+ if(!n){Object.values(nodes).forEach(m=>m.l.classList.remove('hl'));xl.forEach(x=>x.l.classList.remove('hl'));lnc.hidden=true;hint.style.opacity=1;return}
+ const rel=new Set([n.id]);X.forEach(([a,b])=>{if(a===n.id)rel.add(b);if(b===n.id)rel.add(a)});P.forEach(p=>{if(p[0]===n.id)rel.add(p[4]);if(p[4]===n.id&&mode)rel.add(p[0])});
+ rel.forEach(id=>nodes[id]&&nodes[id].b.classList.add('hl'));Object.values(nodes).forEach(m=>m.l.classList.toggle('hl',m===n||(m.ring===2&&m.to===n.id&&mode===1)||(n.ring===2&&m.id===n.to)));xl.forEach(x=>x.l.classList.toggle('hl',rel.has(x.a)&&rel.has(x.b)&&(x.a===n.id||x.b===n.id)));n.b.classList.add('on');
+ document.getElementById('lnKick').textContent=n.kick;document.getElementById('lnKick').style.color=n.c;document.getElementById('lnTitle').textContent=n.t;document.getElementById('lnText').textContent=n.txt;
+ const pp=P.find(p=>p[4]===n.id);const shared=mode===1&&(n.ring===2||!!pp);const who=n.ring===2?n.t:(pp||[])[1];
+ document.getElementById('lnMeta').innerHTML=(n.st?'<b>'+n.st+'</b>':'')+(n.ring===0?'Quelle, bleibt privat.':shared?(n.ring===2?(n.id==='mama'?'Ihre Briefe, ihre Entscheidung. Deine bleiben privat.':'Geteilt wird nur dieser eine Plan. Alles andere bleibt privat.'):(n.id==='brief'?'Mamas Briefe erklärt Pearl mit. Deine bleiben privat.':'Ein Plan daraus ist mit '+who+' geteilt. Der Rest bleibt privat.')):'Privat. Nur du und dein Pearl.');
+ lnc.hidden=false;hint.style.opacity=0}
+Object.values(nodes).forEach(n=>n.b.addEventListener('click',e=>{e.stopPropagation();stopDemo();pick(sel===n?null:n)}));
+lnc.querySelector('.lnx').addEventListener('click',e=>{e.stopPropagation();pick(null)});
+box.addEventListener('click',()=>{stopDemo();pick(null)});document.addEventListener('keydown',e=>{if(e.key==='Escape')pick(null)});
+/* Umschalter */
+const seg=document.querySelector('#zusammen .seg'),cap=document.getElementById('zcap');
+const CAP=['Dein Pearl verbindet, was zusammengehört: Post, Termine, Verträge, Ziele. Alles bleibt bei dir.','Geteilt wird nur, was du teilst: mit Jonas der Lissabon-Plan, mit Lea die Umzugsliste. Alles andere bleibt bei dir.'];
+function setMode(m){mode=m;seg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.z===m));cap.textContent=CAP[m];pick(null);layout()}
+let auto=true;seg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;auto=false;stopDemo();setMode(+b.dataset.z)});
+/* kleine Vorfuehrung, bis jemand selbst tippt */
+let demo=null;function stopDemo(){auto=false;if(demo){clearInterval(demo);demo=null}}
+function startDemo(){if(reduce||demo)return;const seq=['brief','fit','vertrag','ziel'];let i=0;demo=setInterval(()=>{if(!auto)return stopDemo();if(i<seq.length){pick(nodes[seq[i++]])}else if(i===seq.length){i++;pick(null);setMode(1)}else{pick(nodes.jonas);stopDemo()}},2600)}
+layout();addEventListener('resize',layout);document.fonts&&document.fonts.ready.then(layout);
+new IntersectionObserver(en=>{en.forEach(x=>{if(x.isIntersecting){if(!run){run=true;T0=performance.now()-0;requestAnimationFrame(frame)}if(auto)setTimeout(()=>auto&&startDemo(),1200)}else run=false})},{threshold:.35}).observe(box);
+frame(performance.now());
 const msg='Ich fahr im August mit Jonas nach Lissabon.',ty=document.getElementById('ztype'),card=document.getElementById('zcard');
 new IntersectionObserver((en,ob)=>{en.forEach(x=>{if(!x.isIntersecting)return;ob.disconnect();if(reduce){ty.textContent=msg;card.classList.add('on');return}let i=0;const t=setInterval(()=>{ty.textContent=msg.slice(0,++i);if(i>=msg.length){clearInterval(t);setTimeout(()=>card.classList.add('on'),400)}},45)})},{threshold:.6}).observe(document.querySelector('#zusammen .zplan'));
 })();
