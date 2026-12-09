@@ -2099,10 +2099,15 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
       async read(doc: ReadInput): Promise<DocReading | null> { gelesen.push(doc.title ?? ""); return null; }
     })();
     (leser as unknown as { name: string }).name = "claude";
+    // Das Hochladen stößt nebenbei einen eigenen Leselauf an. Warten, bis er fertig ist, damit nichts dazwischenzählt.
+    const lesenSumme = async () => Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n);
+    const ruhig = async () => { let a = -1, b = await lesenSumme(); while (a !== b) { await new Promise((r) => setTimeout(r, 60)); a = b; b = await lesenSumme(); } };
+    await ruhig();
     await readPending(pool, leser, filesDir);
+    await ruhig();
     assert.ok(gelesen.includes("Brief Free"), "Free-Briefe gehen an die KI, solange Kontingent frei ist");
     // Jeder Leseaufruf zählt (auch der vom Hochladen angestoßene Lauf), damit die Kosten gedeckelt bleiben
-    const lesenCalls = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n);
+    const lesenCalls = await lesenSumme();
     assert.ok(lesenCalls >= 1 && lesenCalls < 5);
     assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette.frei, { genutzt: lesenCalls, limit: 5, rest: 5 - lesenCalls });
 
@@ -2110,7 +2115,7 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
     await pool.query("UPDATE ai_usage SET calls = 5 WHERE user_id = $1 AND kind = 'lesen'", [uid]);
     await pool.query("UPDATE documents SET status = 'verarbeitet' WHERE user_id = $1", [uid]);
     const sechster = await hochladen("Brief Sechs");
-    await new Promise((r) => setTimeout(r, 50));
+    await ruhig();
     gelesen.length = 0;
     await readPending(pool, leser, filesDir);
     assert.ok(!gelesen.includes("Brief Sechs"), "über 5 im Monat liest Pearl nicht");
