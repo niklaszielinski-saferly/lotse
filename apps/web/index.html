@@ -414,6 +414,16 @@ h2{font-size:clamp(38px,5vw,68px)}
 .fair .fp b{font-family:var(--serif);font-weight:400;font-size:30px;letter-spacing:-.02em}
 .fair .soon{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--btn);color:var(--btnInk);justify-self:start}
 .fair a.more{color:var(--ink);font-weight:500;text-underline-offset:3px}
+.fair .stop{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.fair .tw .minus{font-family:var(--serif);font-weight:400;font-size:clamp(64px,8vw,96px);line-height:.9;letter-spacing:-.04em;color:var(--ink);margin:4px 0 0}
+.fair .sp{display:grid;gap:6px;padding:14px 0;border-block:1px solid color-mix(in srgb,var(--ink) 12%,transparent)}
+.fair .sp div{display:flex;align-items:baseline;gap:10px;font-size:15px}
+.fair .sp span{min-width:5.5em;color:var(--soft)}
+.fair .sp s{min-width:3.2em;color:var(--soft);text-decoration-color:color-mix(in srgb,var(--soft) 70%,transparent)}
+.fair .sp b{font-family:var(--serif);font-weight:400;font-size:28px;letter-spacing:-.02em}
+.fair .sp small{font-size:13px;color:var(--soft)}
+/* Header deckend (Safari: color-mix mit light-dark wird sonst durchsichtig) */
+nav{background:var(--bg)!important}
 </style>
 </head>
 <body>
@@ -679,12 +689,12 @@ h2{font-size:clamp(38px,5vw,68px)}
     <div class="head rv"><h2>Free hält dein Leben zusammen. <em>Pearl macht es lebendig.</em></h2><p class="lede">Kalender, Listen, Dokumente und gemeinsame Pläne sind kostenlos. Mit Lite erwacht Pearl: liest mit, erinnert, schreibt Entwürfe und sparrt mit dir. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis.</p></div>
     <div class="plans" id="plans"></div>
     <div class="fair" id="fair">
-      <div class="tw rv" style="background:var(--mint)">
-        <span class="soon">Bald</span>
-        <p class="kick">Studium und Schule</p>
-        <h3>Die Hälfte, solange du lernst.</h3>
-        <p>Studierende, Schülerinnen und Schüler zahlen für Lite und Standard den halben Preis.</p>
-        <p class="fp"><span>Lite</span><b>7,50 €</b><span>· Standard</span><b>19,50 €</b><span>im Monat</span></p>
+      <div class="tw rv studi" style="background:var(--mint)">
+        <div class="stop"><p class="kick">Studium und Schule</p><span class="soon">Bald</span></div>
+        <p class="minus" aria-label="50 Prozent Rabatt">−50&nbsp;%</p>
+        <h3>Rabatt, solange du lernst.</h3>
+        <p>Studierende, Schülerinnen und Schüler zahlen für Lite und Standard die Hälfte.</p>
+        <div class="sp"><div><span>Lite</span><s>15 €</s><b>7,50 €</b></div><div><span>Standard</span><s>39 €</s><b>19,50 €</b></div><small>im Monat</small></div>
         <p>Den Nachweis prüft künftig ein Dienst wie UNiDAYS. Wir selbst sammeln keine Ausweise. Bis es so weit ist, trag dich in die Warteliste ein, wir sagen dir Bescheid.</p>
         <a class="more" href="#warteliste">Vormerken</a>
       </div>
@@ -761,7 +771,7 @@ h2{font-size:clamp(38px,5vw,68px)}
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Frankfurt am Main, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
       <details><summary>Was kostet es?</summary><p>Free kostet nichts und hält Kalender, Listen, Dokumente und gemeinsame Pläne zusammen, ganz ohne KI. Pearl wird ab Lite lebendig: Lite 15 €, Standard 39 €, Suite 99 € im Monat. Wer auf der Warteliste steht, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht. Die Preise sind noch nicht final. Wer auf der Warteliste steht, erfährt es zuerst.</p></details>
-      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler zahlen für Lite und Standard die Hälfte. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin kannst du dich vormerken. Und auf je 20 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, für Menschen mit kleinem Einkommen, mit Behinderung oder in rechtlicher Betreuung. Diese Plätze vergeben Partnerorganisationen wie Betreuungsvereine, die Lebenshilfe oder Sozialberatungen. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
+      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler bekommen 50 % Rabatt auf Lite und Standard, also 7,50 € statt 15 € und 19,50 € statt 39 €. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin kannst du dich vormerken. Und auf je 20 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, für Menschen mit kleinem Einkommen, mit Behinderung oder in rechtlicher Betreuung. Diese Plätze vergeben Partnerorganisationen wie Betreuungsvereine, die Lebenshilfe oder Sozialberatungen. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
     </div>
   </div>
 </section>
