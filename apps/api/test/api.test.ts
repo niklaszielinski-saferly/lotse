@@ -2232,11 +2232,15 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   assert.equal((await pool.query("SELECT count(*) FROM beta_codes WHERE code_hash = $1", [neu[0].code])).rows[0].count, "0");
 
   // Einlösen: Groß/klein und Bindestriche egal; Welle und 30 Tage Pearl
-  const reg = (email: string, code: string) => app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", inviteCode: code } });
+  const reg = (email: string, code: string) => app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", inviteCode: code, zustimmung: true } });
+  // Ohne Zustimmung zu Bedingungen und Datenschutz kein Konto
+  const ohne = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "beta-anna@test.de", password: "sehr-geheimes-pw", inviteCode: neu[0].code } });
+  assert.equal(ohne.statusCode, 400);
   const r1 = await reg("beta-anna@test.de", neu[0].code.toLowerCase().replace(/-/g, ""));
   assert.equal(r1.statusCode, 201, r1.body);
   const anna = `lotse_session=${r1.cookies.find((x) => x.name === "lotse_session")!.value}`;
-  const u = (await pool.query("SELECT id, beta_welle, probe_bis > now() + interval '29 days' AS lang FROM users WHERE email = 'beta-anna@test.de'")).rows[0];
+  const u = (await pool.query("SELECT id, beta_welle, probe_bis > now() + interval '29 days' AS lang, bedingungen_at IS NOT NULL AS zugestimmt FROM users WHERE email = 'beta-anna@test.de'")).rows[0];
+  assert.equal(u.zugestimmt, true);
   assert.equal(u.beta_welle, 1);
   assert.equal(u.lang, true);
   // Zweimal geht nicht, ein gesperrter Code auch nicht
