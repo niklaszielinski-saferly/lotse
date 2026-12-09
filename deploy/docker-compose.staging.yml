@@ -50,6 +50,8 @@ services:
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_TAX: ${STRIPE_TAX:-}
       GRUENDERPREIS: ${GRUENDERPREIS:-}
+      AGB_URL: ${AGB_URL:-}
+      WIDERRUF_URL: ${WIDERRUF_URL:-}
     volumes:
       - lotse_files:/data/files
     ports:

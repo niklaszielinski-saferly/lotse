@@ -2143,6 +2143,8 @@ class FakeZahlung implements Zahlung {
   async checkout(o: CheckoutAuftrag) { this.checkouts.push(o); return { url: `https://checkout.stripe.test/${o.plan}` }; }
   async portal(o: { customerId: string; gruppe: string }) { this.portale.push(`${o.customerId}/${o.gruppe}`); return { url: "https://billing.stripe.test/p" }; }
   async beenden(id: string) { this.beendet.push(id); }
+  gekuendigt: string[] = [];
+  async kuendigen(id: string) { this.gekuendigt.push(id); return { bis: new Date(1800000000 * 1000) }; }
   gruender: string[] = []; gruenderFehler = false;
   async gruenderMitnehmen(id: string, plan: string, g: string) { if (this.gruenderFehler) throw new Error("Stripe weg"); this.gruender.push(`${id}/${plan}/${g}`); return `unnoise_gruender_${plan}_${g}`; }
   ereignis(raw: Buffer, sig: string | undefined) { return pruefeSignatur(raw, sig, WH); }
@@ -2186,6 +2188,10 @@ test("Stripe: Checkout-Sitzung mit Preis per Lookup-Key, Gründer-Coupon, Steuer
   assert.equal(b.get("subscription_data[metadata][user_id]"), "u1");
   assert.equal(b.get("subscription_data[trial_end]"), String(Math.floor(probe.getTime() / 1000)));
   assert.equal(b.get("locale"), "de");
+  // Rechtliches: Pflicht-Häkchen mit AGB und sofortigem Start, Hinweis „zahlungspflichtig“ am Button
+  assert.equal(b.get("consent_collection[terms_of_service]"), "required");
+  assert.match(b.get("custom_text[terms_of_service_acceptance][message]")!, /\[AGB\]\(https:\/\/unnoise\.app\/agb\).*sofort startet.*Widerrufsrecht/);
+  assert.match(b.get("custom_text[submit][message]")!, /zahlungspflichtig/);
   assert.equal(calls[1].headers.authorization, "Bearer sk_test_x");
   // Probezeit fast vorbei: sofort abbuchen (Stripe verlangt mindestens 48 Stunden)
   await z.checkout({ userId: "u1", customerId: "cus_1", plan: "lite", gruppe: "a", gruender: false, trialEnd: new Date(Date.now() + 86400000), successUrl: "s", cancelUrl: "c" });
@@ -2210,6 +2216,8 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     assert.equal((await app.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "lite" } })).statusCode, 503);
     assert.equal((await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "free" } })).statusCode, 400);
     assert.equal((await app2.inject({ method: "POST", url: "/api/abo/portal", headers: { ...H, cookie: c } })).statusCode, 404);
+    assert.equal((await app2.inject({ method: "POST", url: "/api/abo/kuendigen", headers: { ...H, cookie: c } })).statusCode, 404);
+    assert.equal(me.recht.agb, "https://unnoise.app/agb");
 
     const co = await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "lite" } });
     assert.equal(co.statusCode, 200, co.body);
@@ -2262,6 +2270,17 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     // Zahlung hakt: Pearl bleibt wach, solange Stripe es noch versucht
     await senden({ id: "evt_3", type: "customer.subscription.updated", created: 300, data: { object: abo("past_due", "standard") } });
     assert.equal((await pool.query("SELECT plan FROM users WHERE id = $1", [uid])).rows[0].plan, "standard");
+
+    // Kündigungsbutton: kündigt zum Periodenende, sofort sichtbar, zweimal ist harmlos
+    const k = await app2.inject({ method: "POST", url: "/api/abo/kuendigen", headers: { ...H, cookie: c } });
+    assert.equal(k.statusCode, 200, k.body);
+    assert.equal(k.json().bis, new Date(1800000000 * 1000).toISOString());
+    assert.ok(k.json().eingang);
+    assert.deepEqual(z.gekuendigt, ["sub_1"]);
+    assert.equal((await app2.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().plan.abo.kuendigt, true);
+    await app2.inject({ method: "POST", url: "/api/abo/kuendigen", headers: { ...H, cookie: c } });
+    assert.deepEqual(z.gekuendigt, ["sub_1"], "nicht doppelt kündigen");
+    assert.equal((await app2.inject({ method: "POST", url: "/api/abo/kuendigen", headers: { cookie: c } })).statusCode, 403, "Schutzkopf nötig");
 
     // Gekündigt zum Periodenende: noch Standard, App zeigt das Ende
     await senden({ id: "evt_4", type: "customer.subscription.updated", created: 400, data: { object: abo("active", "standard", { cancel_at_period_end: true }) } });

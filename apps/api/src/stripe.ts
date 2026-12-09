@@ -31,6 +31,24 @@ export interface CheckoutAuftrag {
   cancelUrl: string;
 }
 
+/** Rechtstexte auf der Website. Anpassbar, falls sie woanders liegen. */
+export const rechtsLinks = (env = process.env) => ({
+  agb: /^https:\/\//.test(env.AGB_URL?.trim() ?? "") ? env.AGB_URL!.trim() : "https://unnoise.app/agb",
+  widerruf: /^https:\/\//.test(env.WIDERRUF_URL?.trim() ?? "") ? env.WIDERRUF_URL!.trim() : "https://unnoise.app/widerruf",
+});
+
+/**
+ * Texte im Checkout. Stripes Kauf-Button heißt bei Abos fest „Abonnieren“; der Hinweis darunter macht klar,
+ * dass zahlungspflichtig gebucht wird. Das Häkchen deckt AGB und den sofortigen Start ab (Widerruf bei Dienstleistungen).
+ */
+export function checkoutTexte(links = rechtsLinks()) {
+  return {
+    haekchen: `Ich akzeptiere die [AGB](${links.agb}) und möchte, dass Unnoise sofort startet. Mir ist bekannt, dass ich bei einem Widerruf innerhalb von 14 Tagen für die Zeit bis dahin anteilig zahle und mein [Widerrufsrecht](${links.widerruf}) erlischt, sobald der Vertrag vollständig erfüllt ist.`,
+    button: "Mit Klick auf „Abonnieren“ buchst du zahlungspflichtig. Monatlich kündbar, jederzeit in der App unter Mehr → „Verträge hier kündigen“.",
+    fusszeile: `AGB: ${links.agb} · Widerrufsbelehrung: ${links.widerruf} · Kündigen jederzeit in der App unter Mehr → Verträge hier kündigen.`,
+  };
+}
+
 export interface Zahlung {
   readonly name: string;
   kunde(o: { userId: string; email: string; name?: string | null }): Promise<string>;
@@ -41,6 +59,8 @@ export interface Zahlung {
    * kommt der passende für den neuen Tarif drauf, nur für die restlichen Monate der ursprünglichen 12.
    */
   gruenderMitnehmen(aboId: string, plan: BezahlPlan, gruppe: Preisgruppe): Promise<string | null>;
+  /** Kündigen zum Ende der bezahlten Zeit (Kündigungsbutton). Gibt das Ende zurück. */
+  kuendigen(aboId: string): Promise<{ bis: Date | null }>;
   /** Sofort beenden, z. B. wenn jemand sein Konto löscht */
   beenden(aboId: string): Promise<void>;
   /** Prüft die Signatur und gibt das Ereignis zurück, sonst Fehler */
@@ -136,11 +156,13 @@ export class StripeZahlung implements Zahlung {
   }
 
   async kunde(o: { userId: string; email: string; name?: string | null }): Promise<string> {
-    const r = await this.call("POST", "/v1/customers", { email: o.email, name: o.name || undefined, preferred_locales: ["de"], metadata: { user_id: o.userId } }, `kunde-${o.userId}`);
+    // Fußzeile erscheint auf jeder Rechnung und in den Rechnungsmails: AGB, Widerrufsbelehrung, Kündigen
+    const r = await this.call("POST", "/v1/customers", { email: o.email, name: o.name || undefined, preferred_locales: ["de"], invoice_settings: { footer: checkoutTexte().fusszeile }, metadata: { user_id: o.userId } }, `kunde-${o.userId}`);
     return r.id;
   }
 
   async checkout(o: CheckoutAuftrag): Promise<{ url: string }> {
+    const texte = checkoutTexte();
     const trialEnd = o.trialEnd && o.trialEnd.getTime() > Date.now() + 49 * 3600_000 ? Math.floor(o.trialEnd.getTime() / 1000) : undefined;
     const r = await this.call("POST", "/v1/checkout/sessions", {
       mode: "subscription",
@@ -156,6 +178,9 @@ export class StripeZahlung implements Zahlung {
       billing_address_collection: "required",
       customer_update: { address: "auto", name: "auto" },
       tax_id_collection: { enabled: true },
+      // Pflicht-Häkchen: AGB und sofortiger Start (die AGB-Adresse muss in Stripe unter Öffentliche Details stehen)
+      consent_collection: { terms_of_service: "required" },
+      custom_text: { terms_of_service_acceptance: { message: texte.haekchen }, submit: { message: texte.button } },
       success_url: o.successUrl,
       cancel_url: o.cancelUrl,
     });
@@ -187,6 +212,12 @@ export class StripeZahlung implements Zahlung {
     const rest = alle.filter((x) => x !== d).map((x) => ({ discount: x.id }));
     await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { discounts: [...rest, { coupon: id }] }, `gruender-${aboId}-${id}`);
     return id;
+  }
+
+  async kuendigen(aboId: string): Promise<{ bis: Date | null }> {
+    const r = await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { cancel_at_period_end: true }, `kuendigen-${aboId}`);
+    const sek = r.items?.data?.[0]?.current_period_end ?? r.current_period_end ?? r.cancel_at ?? null;
+    return { bis: sek ? new Date(sek * 1000) : null };
   }
 
   async beenden(aboId: string): Promise<void> {

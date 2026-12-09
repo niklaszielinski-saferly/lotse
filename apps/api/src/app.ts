@@ -11,7 +11,7 @@ import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTo
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
-import { isBezahlPlan, webhookAnwenden, type Zahlung } from "./stripe.js";
+import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
 import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
@@ -377,7 +377,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const plan = await planStand(pool, req.userId!);
       const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
       return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
-        plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+        plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -1703,6 +1703,24 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const u = (await pool.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
       if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
       return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
+    });
+
+    // Kündigungsbutton (§ 312k BGB): „Verträge hier kündigen“ → Bestätigungsseite → „Jetzt kündigen“.
+    // Gekündigt wird ordentlich zum Ende der bezahlten Zeit; danach Free, Daten bleiben.
+    priv.post("/api/abo/kuendigen", async (req) => {
+      if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
+      const u = (await pool.query("SELECT email, plan, abo_id, abo_status, abo_kuendigt, abo_bis FROM users WHERE id = $1", [req.userId])).rows[0];
+      if (!u?.abo_id || u.abo_status === "canceled") throw new HttpError(404, "Du hast kein laufendes Abo.");
+      const eingang = new Date();
+      let bis: Date | null = u.abo_bis;
+      if (!u.abo_kuendigt) {
+        try { bis = (await opts.zahlung.kuendigen(u.abo_id)).bis ?? bis; }
+        catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns."); }
+        await pool.query("UPDATE users SET abo_kuendigt = true, abo_bis = coalesce($2, abo_bis) WHERE id = $1", [req.userId, bis]);
+        await logAction(req.userId!, null, "abo_gekuendigt", { plan: u.plan, bis: bis?.toISOString() ?? null, eingang: eingang.toISOString() }, "ok");
+        if (opts.push) sendToUser(pool, req.userId!, { title: "Unnoise", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
+      }
+      return { ok: true, eingang: eingang.toISOString(), bis: bis ? new Date(bis).toISOString() : null, email: u.email };
     });
 
     // ---------- Beta 1 ----------

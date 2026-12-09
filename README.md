@@ -38,6 +38,7 @@ Konzept und Bauplan: siehe Konzeptpapier „Jarvis als Produkt“ im Projekt.
 - Preise inklusive MwSt., Rechnungen mit deutscher Umsatzsteuer über Stripe Tax. Gründerpreis per Coupon für 12 Monate, Preistest-Gruppe b hat eigene Preise und ein eigenes Portal.
 - Wer noch in der Probezeit bucht, zahlt erst ab deren Ende. Wer sein Konto löscht, dessen Abo endet sofort.
 - Einrichten: `STRIPE_SECRET_KEY=sk_test_... npm run stripe:einrichten -w @lotse/api`, dann in Stripe einen Webhook auf `<PUBLIC_BASE_URL>/api/stripe/webhook` mit den Ereignissen `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` anlegen und dessen `whsec_...` als `STRIPE_WEBHOOK_SECRET` setzen.
+- Rechtliches beim Buchen: Pflicht-Häkchen im Checkout (AGB und sofortiger Start, Hinweis zum Widerruf), Hinweis „zahlungspflichtig“ am Kauf-Button, Fußzeile mit AGB, Widerrufsbelehrung und Kündigungsweg auf jeder Rechnung. Kündigungsbutton nach § 312k BGB unter „Mehr“: „Verträge hier kündigen“ → Bestätigung → „Jetzt kündigen“ (zum Ende der bezahlten Zeit). Für das Häkchen muss die AGB-Adresse in Stripe unter Einstellungen → Öffentliche Details stehen.
 - Testkarte: 4242 4242 4242 4242, beliebiges Datum in der Zukunft, beliebige Prüfziffer.
 
 ## Entwickeln
