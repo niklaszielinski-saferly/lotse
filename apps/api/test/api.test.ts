@@ -12,6 +12,7 @@ import { buildApp } from "../src/app.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
 import { takeAi, usageToday } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
+import { platz, platzRun } from "../src/platz.js";
 import { readPending } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen } from "../src/radar.js";
@@ -2773,4 +2774,27 @@ test("Kündigungsbrief: Textform mit Eingang, Ende und ohne HTML-Einschleusung",
   assert.match(b.text, /9\. Dezember 2026 um 14:00 Uhr/);
   assert.match(b.text, /Vertragsende: 9\. Januar 2027/);
   assert.ok(!b.html!.includes("<b>Max</b>"));
+});
+
+test("Speicher: Betreiber sieht die Belegung, ab 70 % kommt höchstens eine Warnung am Tag", async () => {
+  const p = await platz(filesDir);
+  assert.ok(p.prozent >= 0 && p.prozent <= 100 && p.gesamtGb > 0);
+  const voll = async () => ({ prozent: 82, freiGb: 12.5, gesamtGb: 78, warnung: true });
+  const leer = async () => ({ prozent: 20, freiGb: 60, gesamtGb: 78, warnung: false });
+  await pool.query("DELETE FROM app_settings WHERE key = 'platz_warnung'");
+  const heute = new Date("2027-01-10T10:00:00Z");
+  assert.equal(await platzRun(pool, filesDir, fakePush, heute, () => {}, leer), false);
+  const logs: string[] = [];
+  assert.equal(await platzRun(pool, filesDir, fakePush, heute, (m) => logs.push(m), voll), true);
+  assert.match(logs[0], /82 %/);
+  assert.equal(await platzRun(pool, filesDir, fakePush, new Date("2027-01-10T18:00:00Z"), () => {}, voll), false, "nur einmal am Tag");
+  assert.equal(await platzRun(pool, filesDir, fakePush, new Date("2027-01-11T10:00:00Z"), () => {}, voll), true, "am nächsten Tag wieder");
+
+  const c = await register("platz@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/admin/platz", headers: { cookie: c } })).statusCode, 403);
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+  const admin = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
+  const r = (await app.inject({ method: "GET", url: "/api/admin/platz", headers: { cookie: admin } })).json();
+  assert.equal(typeof r.prozent, "number");
+  assert.equal(typeof r.warnung, "boolean");
 });

@@ -1007,3 +1007,4 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .gpstufe.on { background: var(--accent-soft); }
 .gppreis { display: grid; justify-items: end; }
 .fehlerkarte { display: grid; gap: 8px; } .fehlerkarte p { margin: 0; }
+.card.warn { border-color: color-mix(in srgb, var(--gelb) 45%, var(--line)); background: color-mix(in srgb, var(--gelb-soft) 70%, var(--card)); }
