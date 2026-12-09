@@ -12,7 +12,7 @@ export class ResendVersand implements Versand {
     const key = env.RESEND_API_KEY?.trim();
     if (!key || key.startsWith("${")) return null;
     const von = env.MAIL_FROM?.trim();
-    return new ResendVersand(key, von && !von.startsWith("${") ? von : "Unnoise <hallo@unnoise.app>");
+    return new ResendVersand(key, von && !von.startsWith("${") ? von : "Unnoise <hello@unnoise.app>");
   }
   async senden(b: Brief): Promise<void> {
     const r = await this.fetcher("https://api.resend.com/emails", {

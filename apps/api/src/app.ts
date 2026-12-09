@@ -211,7 +211,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (aktiv && !u.abo_kuendigt) {
       const zum = wunsch && bis && wunsch.getTime() > bis.getTime() ? wunsch : null;
       try { bis = (await opts.zahlung!.kuendigen(u.abo_id, zum)).bis ?? bis; }
-      catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns an hallo@unnoise.app."); }
+      catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns an hello@unnoise.app."); }
       await pool.query("UPDATE users SET abo_kuendigt = true, abo_bis = coalesce($2, abo_bis) WHERE id = $1", [u.id, bis]);
       await logAction(u.id, null, "abo_gekuendigt", { plan: u.plan, bis: bis?.toISOString() ?? null, eingang: eingang.toISOString(), quelle }, "ok");
       if (opts.push) sendToUser(pool, u.id, { title: "Unnoise", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
@@ -243,7 +243,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(new Date(`${d}T00:00:00Z`).getTime())) throw new HttpError(400, "Das Datum sieht nicht richtig aus.");
       wunsch = new Date(`${d}T12:00:00Z`); // mittags: in Berlin eindeutig dieser Tag
     }
-    if (!opts.zahlung) throw new HttpError(503, "Kündigen ist gerade nicht möglich. Bitte schreib uns an hallo@unnoise.app.");
+    if (!opts.zahlung) throw new HttpError(503, "Kündigen ist gerade nicht möglich. Bitte schreib uns an hello@unnoise.app.");
     const r = await kuendigeAbo({ email }, wunsch, name || null, "seite");
     return { ok: true, eingang: r.eingang.toISOString() };
   });
