@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transparenz · Unnoise</title>
+<meta name="description" content="Freie Plätze, KI-Kosten, Datenstandort: was Unnoise verspricht, offen gelegt.">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="icon" type="image/png" href="/favicon.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#FBFBFD,#0F1016);--ink:light-dark(#16181F,#F1F2F6);--soft:light-dark(#5A5E6B,#A7ABB8);--line:light-dark(#E4E6EE,#262833);
+--blue:light-dark(#E4ECFC,#172038);--lav:light-dark(#ECE8FC,#1F1B38);--mint:light-dark(#DDF3EC,#11292A);--rose:light-dark(#FCE8F0,#2C1A2A);--card:light-dark(#fff,#1D1F28);
+--btn:light-dark(#16181F,#F1F2F6);--btnInk:light-dark(#FBFBFD,#0F1016);--serif:"Newsreader","Instrument Serif",Georgia,serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1120px;margin:0 auto;padding:40px clamp(20px,4vw,40px) 96px}
+a{color:inherit;text-underline-offset:3px}
+.back{display:inline-block;font-size:14px;color:var(--soft);text-decoration:none;margin-bottom:clamp(40px,7vw,88px)}
+header{max-width:760px}
+h1{font-family:var(--serif);font-weight:380;font-size:clamp(48px,7vw,88px);line-height:1;letter-spacing:-.022em;margin:0 0 20px}
+h1 em,h2 em{font-style:italic}
+.lede{font-size:clamp(17px,1.6vw,19px);color:var(--soft);margin:0 0 10px;max-width:620px}
+.stand{font-size:14px;color:var(--soft);margin:0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:clamp(40px,6vw,72px) 0}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}}
+.t{border-radius:24px;padding:clamp(22px,2.6vw,30px);display:grid;gap:10px;align-content:start}
+.t .k{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--soft);margin:0}
+.t .v{font-family:var(--serif);font-weight:380;font-size:clamp(40px,4.4vw,60px);line-height:1;letter-spacing:-.03em;margin:4px 0 2px}
+.t p.v{color:var(--ink)}.t p.v.wait{color:var(--soft);font-style:italic}
+.t p{margin:0;color:var(--soft);font-size:15px;line-height:1.55}
+.t .rule{color:var(--ink);font-weight:500}
+h2{font-family:var(--serif);font-weight:380;font-size:clamp(32px,3.6vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px}
+section{margin-top:clamp(48px,7vw,96px)}
+.sub{color:var(--soft);max-width:620px;margin:0 0 24px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:24px;overflow:hidden;box-shadow:0 20px 40px -32px rgba(30,40,90,.5)}
+th,td{text-align:left;padding:16px 20px;border-bottom:1px solid var(--line);vertical-align:top;font-size:15px}
+th{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:500}
+td{color:var(--soft)}td:first-child{color:var(--ink)}
+@media(max-width:600px){th:nth-child(2),td:nth-child(2){display:none}}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--btnInk);font:500 15px/1 Inter,sans-serif;text-decoration:none}
+footer{margin-top:clamp(56px,8vw,104px);padding-top:24px;border-top:1px solid var(--line);font-size:14px;color:var(--soft);display:flex;flex-wrap:wrap;gap:8px 20px}
+footer a{text-decoration:none}
+</style>
+</head>
+<body><main>
+<a class="back" href="/">‹ Zur Startseite</a>
+<header>
+  <h1>Offen gelegt. <em>Was wir versprechen, zeigen wir.</em></h1>
+  <p class="lede">Hier steht, wie viele Plätze frei sind, was uns die KI pro Mitglied kostet und wo deine Daten liegen. Zahlen, die es vor dem Start noch nicht gibt, zeigen wir ab Launch, statt sie zu schätzen.</p>
+  <p class="stand">Stand: 9. Dezember 2026 · Ab Launch monatlich aktualisiert</p>
+</header>
+
+<div class="grid">
+  <div class="t" style="background:var(--lav)">
+    <p class="k">Freie Plätze</p>
+    <p class="v wait">ab Launch</p>
+    <p class="rule">1 freier Platz auf je 10 zahlende Mitglieder.</p>
+    <p>Hier stehen dann vergebene und verfügbare Plätze und die Organisationen, die sie vergeben.</p>
+  </div>
+  <div class="t" style="background:var(--blue)">
+    <p class="k">KI-Kosten pro Mitglied</p>
+    <p class="v wait">ab Launch</p>
+    <p class="rule">Im Schnitt pro Mitglied und Monat.</p>
+    <p>So siehst du, wofür dein Beitrag gebraucht wird, und warum Free bezahlbar bleibt.</p>
+  </div>
+  <div class="t" style="background:var(--mint)">
+    <p class="k">Datenstandort</p>
+    <p class="v">Frankfurt</p>
+    <p class="rule">Datenbank in Frankfurt am Main. Die KI läuft in der EU.</p>
+    <p>Wer im Hintergrund mitarbeitet, steht unten in der Liste.</p>
+  </div>
+  <div class="t" style="background:var(--card);box-shadow:inset 0 0 0 1px var(--line)">
+    <p class="k">Werbung</p>
+    <p class="v">0</p>
+    <p class="rule">Keine Werbung, keine Tracking-Cookies.</p>
+    <p>Auch keine Analyse- oder Werbedienste auf dieser Website.</p>
+  </div>
+  <div class="t" style="background:var(--card);box-shadow:inset 0 0 0 1px var(--line)">
+    <p class="k">Verkaufte Daten</p>
+    <p class="v">0</p>
+    <p class="rule">Bezahlt wird mit Geld, nicht mit Daten.</p>
+    <p>Weitergegeben wird nur an die Dienste unten, die im Auftrag für dich arbeiten.</p>
+  </div>
+  <div class="t" style="background:var(--rose)">
+    <p class="k">Free</p>
+    <p class="v">0 €</p>
+    <p class="rule">Für immer, ohne Abo.</p>
+    <p>Briefe verstehen, 5 im Monat, und Fristen im Blick gehören dauerhaft dazu.</p>
+  </div>
+</div>
+
+<section>
+  <h2>Wer im Hintergrund <em>mitarbeitet.</em></h2>
+  <p class="sub">Diese Dienste verarbeiten heute Daten für die Website und die Warteliste. Vor dem Start der App ergänzen wir die Liste.</p>
+  <table>
+    <thead><tr><th>Dienst</th><th>Wofür</th><th>Wo</th></tr></thead>
+    <tbody>
+      <tr><td>Supabase</td><td>Datenbank der Warteliste</td><td>Frankfurt am Main</td></tr>
+      <tr><td>Resend</td><td>Versand der Bestätigungsmail</td><td>Versandserver in Irland (EU)</td></tr>
+      <tr><td>Vercel</td><td>Auslieferung dieser Website</td><td>Weltweites Netz, Verarbeitung auch in den USA möglich</td></tr>
+      <tr><td>KI-Anbieter</td><td>Pearl, ab Start der App</td><td>EU, Anbieter nennen wir vor dem Start</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Fragen? <em>Frag uns.</em></h2>
+  <p class="sub">Wenn eine Zahl fehlt oder etwas unklar ist, schreib uns. Wir antworten persönlich.</p>
+  <a class="btn" href="mailto:hello@unnoise.app?subject=Transparenz">hello@unnoise.app</a>
+</section>
+
+<footer>
+  <span>Unnoise your life. · Ein Produkt der Saferly UG (haftungsbeschränkt) i. G.</span>
+  <a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutz</a>
+</footer>
+</main></body>
+</html>
