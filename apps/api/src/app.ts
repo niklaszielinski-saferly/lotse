@@ -26,6 +26,7 @@ import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWIL
 import { buildExport } from "./export.js";
 import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
 import { briefPdf } from "./pdf.js";
+import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
@@ -54,10 +55,11 @@ export interface AppOptions {
 export const BALD: { id: string; name: string; text: string; gebaut: boolean }[] = [
   { id: "postadresse", name: "Digitale Postadresse", text: "Deine Papierpost kommt gescannt bei Pearl an, ohne Umweg über den Briefkasten.", gebaut: false },
   { id: "radar", name: "Geld-Radar", text: "Abos aus dem Kontoauszug finden, doppelte Abbuchungen und Preiserhöhungen sehen, prüfen, was dir zustehen könnte.", gebaut: true },
-  { id: "begleiten", name: "Begleiten", text: "Jemandem, dem du vertraust, Einblick geben, oder deine Eltern beim Papierkram begleiten.", gebaut: true },
   { id: "haushalt", name: "Gemeinsamer Haushalt", text: "Fixkosten fair teilen und ein Putzplan, der reihum geht.", gebaut: true },
   { id: "tresor", name: "Dokumenten-Tresor", text: "Ausweis, Pass und Führerschein an einem Ort, mit Erinnerung vor dem Ablauf.", gebaut: true },
 ];
+/** Früher unter „Bald“, jetzt für alle da: Begleiten (Eltern, Betreuer, Vertraute) gehört zur Barrierefreiheit. */
+export const KERN = ["begleiten"];
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
@@ -375,7 +377,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       // Kern immer; Bald-Module nur, wenn für die Instanz eingeschaltet oder als Vorschau für den Betreiber
       const vorschau = !!u.is_admin && u.preferences?.vorschau === true;
       const plan = await planStand(pool, req.userId!);
-      const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
+      const features = [...KERN, ...BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id)];
       return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
@@ -1191,8 +1193,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Kleine Vorlieben (z. B. Töne an/aus)
     priv.patch("/api/vorlieben", async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const patch: Record<string, boolean> = {};
-      for (const k of ["toene", "haptik"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      const patch: Record<string, boolean | string> = {};
+      for (const k of ["toene", "haptik", "grossText", "vorlesen", "ruhig"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      if (b.sprache !== undefined) {
+        if (!findeSprache(b.sprache)) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
+        patch.sprache = b.sprache as string;
+      }
       if (typeof b.vorschau === "boolean") {
         const admin = (await pool.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
         if (!admin) throw new HttpError(403, "Die Vorschau gibt es nur für den Betreiber.");
@@ -1379,6 +1385,70 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!draft) throw new HttpError(502, "Der Entwurf hat gerade nicht geklappt. Versuch es bitte gleich nochmal.");
       await logAction(req.userId!, null, "entwurf_geschrieben", { id, title: d.title }, "ok");
       return { ...draft, an: d.sender_address ?? null };
+    });
+
+    // ---------- Pearl in deiner Sprache ----------
+    priv.get("/api/sprachen", async () => SPRACHEN);
+
+    /** Was Pearl zu diesem Brief schon erklärt hat: die Erklärung in der Sprache und alle Rückfragen. */
+    priv.get("/api/documents/:id/erklaeren", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const s = findeSprache((req.query as { sprache?: string }).sprache) ?? findeSprache("einfach")!;
+      const rows = await asUser(pool, req.userId!, async (c) => (await c.query(
+        "SELECT frage, antwort FROM erklaerungen WHERE document_id = $1 AND sprache = $2 ORDER BY frage IS NOT NULL, id", [id, s.id])).rows);
+      const erst = rows.find((r) => r.frage === null);
+      return { sprache: s, text: erst?.antwort ?? null, fragen: rows.filter((r) => r.frage !== null).map((r) => ({ frage: r.frage, antwort: r.antwort })) };
+    });
+
+    // Erklären: einfache Sprache oder eine andere Sprache. Rückfragen per Text oder Sprache. Verbindlich bleibt das Original.
+    priv.post("/api/documents/:id/erklaeren", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const s = findeSprache(b.sprache ?? "einfach");
+      if (!s) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
+      const frage = (str(req.body, "frage", { max: 500, optional: true }) ?? "").trim() || null;
+      const d = await asUser(pool, req.userId!, async (c) => {
+        const doc = (await c.query(
+          `SELECT d.title, d.summary, d.received_at, d.text_content, d.storage_key, d.mime_type, d.original_name, d.category, s.name AS from_name,
+                  u.display_name, u.preferences
+             FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0];
+        if (!doc) return null;
+        const bisher = (await c.query("SELECT frage, antwort FROM erklaerungen WHERE document_id = $1 AND sprache = $2 ORDER BY frage IS NOT NULL, id", [id, s.id])).rows;
+        return { ...doc, bisher };
+      });
+      if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
+      const erst = d.bisher.find((r: { frage: string | null }) => r.frage === null);
+      // Schon erklärt: sofort zurück, ohne zweiten KI-Aufruf
+      if (!frage && erst) return { sprache: s, text: erst.antwort, gespeichert: true };
+      if (ai.name === "platzhalter" || !ai.erklaere) throw new HttpError(503, "Erklären kann ich, sobald mein KI-Schlüssel da ist.");
+      if (!(await pearlWach(pool, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl ab Lite.");
+      if (!(await takeAi(pool, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute habe ich genug erklärt. Morgen gern wieder.");
+      const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
+      if (!file && !d.text_content) throw new HttpError(422, "Diesen Brief kann ich nicht öffnen. Fotografier ihn bitte nochmal.");
+      let text: string | null = null;
+      try {
+        text = await ai.erklaere({
+          today: new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin" }),
+          displayName: d.display_name,
+          sie: d.preferences?.anrede === "sie",
+          sprache: s,
+          doc: { title: d.title, summary: d.summary, from: d.from_name ?? d.original_name, receivedAt: new Date(d.received_at).toISOString().slice(0, 10), text: d.text_content },
+          file,
+          frage,
+          verlauf: d.bisher.filter((r: { frage: string | null }) => r.frage !== null).map((r: { frage: string; antwort: string }) => ({ frage: r.frage, antwort: r.antwort })),
+        });
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "Erklären fehlgeschlagen");
+      }
+      if (!text) throw new HttpError(502, "Das Erklären hat gerade nicht geklappt. Versuch es bitte gleich nochmal.");
+      await asUser(pool, req.userId!, (c) => c.query(
+        `INSERT INTO erklaerungen (user_id, document_id, sprache, frage, antwort) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (document_id, sprache) WHERE frage IS NULL DO UPDATE SET antwort = EXCLUDED.antwort, created_at = now()`,
+        [req.userId, id, s.id, frage, text]));
+      await logAction(req.userId!, null, frage ? "brief_nachgefragt" : "brief_erklaert", { id, title: d.title, sprache: s.id }, "ok");
+      return { sprache: s, text, gespeichert: false };
     });
 
     // Nochmal lesen: nach einem Fehler oder wenn die Erklärung nicht passt
@@ -1596,6 +1666,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ablageOrte: orte,
         history: ctx.history,
         message,
+        sprache: typeof ctx.me.preferences?.sprache === "string" ? ctx.me.preferences.sprache : null,
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(pool, req.userId!))) {

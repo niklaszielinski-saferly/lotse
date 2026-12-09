@@ -635,6 +635,8 @@ $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) {
 async function start() {
   try { me = await api("/api/me"); } catch { return; }
   sound.on = me.preferences?.toene !== false;
+  zugang();
+  ladeSprachen();
   if (!me.preferences?.onboarded) return onboarding();
   $tabs.hidden = false;
   // Schnellaktionen vom App-Symbol
@@ -760,14 +762,16 @@ function wireCommon() {
 
 // ---------- Gespräch ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", "Erklär mir einen Brief", "Was habe ich vergessen?"];
+const BRIEF_ERKLAEREN = "Erklär mir einen Brief";
+const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Was habe ich vergessen?"];
 
 function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
     ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
     : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
   const abl = m.role === "assistant" && m.id ? ablageZeile(m) : "";
-  return `<div class="msg ${m.role}">${esc(m.content)}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
+  const lesen = m.role === "assistant" && "speechSynthesis" in window ? `<button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button>` : "";
+  return `<div class="msg ${m.role}"><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
 }
 
 /** Leise Zeile unter Pearls Antwort: wo das Gespräch liegt, und dass man es ändern kann. */
@@ -813,7 +817,7 @@ async function gespraech() {
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
     <div class="composer2">
       <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
-      <form class="row nowrap" id="send"><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
+      <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
     </div>`;
   const chat = document.getElementById("chat");
@@ -841,7 +845,10 @@ async function gespraech() {
     haptic();
     down();
     let r;
-    try { r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r); }
+    try {
+      r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r);
+      if (me?.preferences?.vorlesen && !speak) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
+    }
     catch (e) { document.getElementById("wait").textContent = e.message; }
     wireCommon();
     down();
@@ -849,7 +856,8 @@ async function gespraech() {
   };
   form.onsubmit = (e) => { e.preventDefault(); const t = form.m.value.trim(); if (t) { form.m.value = ""; send(t); } };
   form.m.addEventListener("keydown", (e) => { if (e.key === "Enter" && SpeechRec) { e.preventDefault(); form.requestSubmit(); } });
-  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => send(b.dataset.sugg));
+  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => (b.dataset.sugg === BRIEF_ERKLAEREN ? fotografierenUndFragen() : send(b.dataset.sugg)));
+  document.getElementById("briefcam").onclick = () => fotografierenUndFragen();
   const mic = document.getElementById("mic");
   if (mic) mic.onclick = () => (form.m.value.trim() ? form.requestSubmit() : sprachmodus(send));
   if (pendingQuestion) { const q = pendingQuestion; pendingQuestion = null; send(q); }
@@ -879,7 +887,7 @@ function sprachmodus(send) {
   const listen = () => {
     again.hidden = true; reply.textContent = ""; said.textContent = "Ich höre zu …"; el.classList.add("listening");
     rec = new SpeechRec();
-    rec.lang = "de-DE"; rec.interimResults = true; rec.continuous = false;
+    rec.lang = langVon(meineSprache()); rec.interimResults = true; rec.continuous = false;
     let text = "";
     rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); said.textContent = `„${text}“`; };
     rec.onerror = (e) => { el.classList.remove("listening"); said.textContent = e.error === "not-allowed" ? "Ich darf das Mikrofon nicht nutzen. Du kannst es in den Einstellungen erlauben." : "Ich habe dich nicht verstanden."; again.hidden = false; };
@@ -888,14 +896,13 @@ function sprachmodus(send) {
       if (closed) return;
       if (!text.trim()) { said.textContent = "Ich habe nichts gehört."; again.hidden = false; return; }
       el.classList.add("thinking");
-      const r = await send(text.trim());
+      const r = await send(text.trim(), { speak: true });
       el.classList.remove("thinking");
       if (closed) return;
       reply.textContent = r?.content ?? "";
       again.hidden = false;
       if (r?.content && "speechSynthesis" in window) {
-        const u = new SpeechSynthesisUtterance(r.content); u.lang = "de-DE"; u.rate = 1;
-        speechSynthesis.cancel(); speechSynthesis.speak(u);
+        vorlesen(r.content, langVon(meineSprache()));
       }
     };
     try { rec.start(); } catch { said.textContent = "Das Mikrofon ist gerade nicht verfügbar."; again.hidden = false; }
@@ -1010,6 +1017,7 @@ async function eingang(arg) {
       <p class="post-sum">${d.summary && !d.readError ? circleAmounts(esc(d.summary)) : esc(d.readError ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
       ${(d.zustand === "abgelegt" || d.zustand === "erledigt") && d.area ? `<div class="filed">${FILED_ARROW}<span>abgelegt unter <b style="color:${fg}">${esc(d.area)}</b></span></div>` : ""}
       <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
+        ${ki && d.category !== "newsletter" ? `<button class="srcchip erklaerchip" data-erklaer="${esc(d.id)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.6 5.3 3.6 8.5s-1 6.1-3.6 8.5c-2.6-2.4-3.6-5.3-3.6-8.5s1-6.1 3.6-8.5z"/></svg>Erklären</button>` : ""}
         ${ki && d.category !== "newsletter" && d.zustand !== "nicht_lesbar" && d.zustand !== "ungelesen" ? `<button class="srcchip" data-entwurf="${esc(d.id)}">Antwort entwerfen</button>` : ""}
         ${ki && d.category !== "newsletter" && (d.zustand === "nicht_lesbar" || d.summary) ? `<button class="srcchip" data-relese="${esc(d.id)}">${d.zustand === "nicht_lesbar" ? "Nochmal versuchen" : "Neu lesen"}</button>` : ""}
         ${d.category === "newsletter"
@@ -1043,6 +1051,7 @@ async function eingang(arg) {
     catch (err) { alert(err.message); el.disabled = false; }
   });
   $app.querySelectorAll("[data-entwurf]").forEach((el) => el.onclick = () => { haptic(); entwurf(docs.find((d) => d.id === el.dataset.entwurf)); });
+  $app.querySelectorAll("[data-erklaer]").forEach((el) => el.onclick = () => { haptic(); clearTimeout(eingang.poll); const x = docs.find((d) => d.id === el.dataset.erklaer); erklaeren({ id: x.id, title: x.title, from: x.from }); });
   $app.querySelectorAll("[data-relese]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
     try { await api(`/api/documents/${el.dataset.relese}/lesen`, { method: "POST" }); haptic(); eingang(); }
@@ -1100,17 +1109,192 @@ async function entwurf(d) {
   ask();
 }
 
+// ---------- Pearl in deiner Sprache: Briefe erklären, nachfragen, vorlesen ----------
+let sprachen = [];
+const ladeSprachen = async () => (sprachen.length ? sprachen : (sprachen = await api("/api/sprachen").catch(() => [])));
+/** Die Sprache, in der Pearl mit dir spricht. Für Briefe heißt Deutsch: einfach erklärt. */
+const meineSprache = () => me?.preferences?.sprache ?? "de";
+const langVon = (id) => sprachen.find((s) => s.id === id)?.lang ?? "de-DE";
+const LAUTSPRECHER = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>`;
+const MIKRO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>`;
+
+/** Großer Text und weniger Bewegung gelten sofort und überall. */
+function zugang() {
+  const p = me?.preferences ?? {};
+  document.documentElement.classList.toggle("gross", p.grossText === true);
+  document.documentElement.classList.toggle("ruhig", p.ruhig === true);
+}
+
+/** Liest einen Text vor, in der passenden Stimme. Nochmal tippen hält an. */
+function vorlesen(text, lang = langVon(meineSprache()), btn = null) {
+  if (!("speechSynthesis" in window) || !text) return false;
+  if (btn?.classList.contains("spricht")) { speechSynthesis.cancel(); return true; }
+  speechSynthesis.cancel();
+  document.querySelectorAll(".spricht").forEach((b) => b.classList.remove("spricht"));
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  const kurz = lang.split("-")[0];
+  const stimme = speechSynthesis.getVoices().find((v) => v.lang === lang) ?? speechSynthesis.getVoices().find((v) => v.lang.split(/[-_]/)[0] === kurz);
+  if (stimme) u.voice = stimme;
+  u.rate = me?.preferences?.sprache === "einfach" ? 0.9 : 1;
+  if (btn) { btn.classList.add("spricht"); u.onend = u.onerror = () => btn.classList.remove("spricht"); }
+  speechSynthesis.speak(u);
+  return true;
+}
+/** Gibt es auf diesem Gerät eine Stimme für die Sprache? (Manche Geräte laden Stimmen erst später.) */
+const hatStimme = (lang) => !("speechSynthesis" in window) ? false : !speechSynthesis.getVoices().length || speechSynthesis.getVoices().some((v) => v.lang.split(/[-_]/)[0] === lang.split("-")[0]);
+
+/** Hört einmal zu, in der gewählten Sprache. */
+function zuhoeren(lang, { onText, onEnde, onFehler }) {
+  if (!SpeechRec) return null;
+  const rec = new SpeechRec();
+  rec.lang = lang; rec.interimResults = true; rec.continuous = false;
+  let text = "";
+  rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); onText?.(text); };
+  rec.onerror = (e) => onFehler?.(e.error === "not-allowed" ? "Ich darf das Mikrofon nicht nutzen. Du kannst es in den Einstellungen erlauben." : "Ich habe dich nicht verstanden.");
+  rec.onend = () => onEnde?.(text.trim());
+  try { rec.start(); } catch { onFehler?.("Das Mikrofon ist gerade nicht verfügbar."); return null; }
+  return rec;
+}
+
+const absaetze = (t) => t.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+
+/**
+ * Brief erklären: einfache Sprache oder eine andere Sprache, mit Vorlesen und Rückfragen per Text oder Stimme.
+ * d = { id, title?, from? }. zurueck = wohin „Zurück“ führt.
+ */
+async function erklaeren(d, { zurueck = "eingang", sprache } = {}) {
+  await ladeSprachen();
+  let s = sprache ?? (meineSprache() === "de" ? "einfach" : meineSprache());
+  const wahl = sprachen.filter((x) => x.id !== "de");
+  const von = (d.from ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "");
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Erklärt</span></div>
+    <h1>Was will dieser Brief?</h1>
+    <p class="lead small-lead">${esc([von, d.title && d.title !== von ? d.title : ""].filter(Boolean).join(" · ") || "Ich erkläre ihn dir in Ruhe, in deiner Sprache.")}</p>
+    <div class="filters sprachwahl" role="radiogroup" aria-label="Sprache">${wahl.map((x) => `<button role="radio" aria-checked="${x.id === s}" class="filter ${x.id === s ? "on" : ""}" data-sp="${esc(x.id)}" lang="${esc(x.lang)}">${esc(x.name)}</button>`).join("")}</div>
+    <section class="card erklaert" id="erk" aria-live="polite"></section>
+    <div id="qa" class="qa"></div>
+    <form class="row nowrap nachfrage" id="nf"><label class="sr" for="nfq">Nachfragen</label><input id="nfq" name="q" maxlength="500" autocomplete="off">
+      ${SpeechRec ? `<button type="button" class="mic" id="nfmic" aria-label="Frage sprechen">${MIKRO}</button>` : ""}<button class="primary" id="nfgo">Fragen</button></form>
+    <p class="muted small center">Eine Hilfe zum Verstehen. Verbindlich ist immer der Brief auf Deutsch.</p>`;
+  document.getElementById("back").onclick = () => { speechSynthesis?.cancel(); go(zurueck); };
+  const erk = document.getElementById("erk"), qa = document.getElementById("qa"), form = document.getElementById("nf");
+  const attrs = () => { const x = sprachen.find((y) => y.id === s); return `lang="${esc(x?.lang ?? "de")}" dir="${x?.rtl ? "rtl" : "ltr"}"`; };
+  const PLATZHALTER = { einfach: "Frag nach, z. B. Was passiert, wenn ich nicht zahle?", tr: "Bir soru sor …", ar: "اطرح سؤالاً …", uk: "Запитай …", ru: "Задай вопрос …", pl: "Zapytaj …", en: "Ask a question …", ro: "Pune o întrebare …", fa: "سؤال بپرس …" };
+  const qaItem = (f) => `<div class="qaitem"><div class="msg user" ${attrs()}>${esc(f.frage)}</div><div class="msg assistant" ${attrs()}><span class="mtext">${esc(f.antwort)}</span><button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button></div></div>`;
+  const zeigen = (text) => {
+    const lang = langVon(s);
+    erk.innerHTML = `<div class="erktext" ${attrs()}>${absaetze(text)}</div>
+      <div class="row small erkaktion">${"speechSynthesis" in window ? `<button class="srcchip primarychip" id="lesen">${LAUTSPRECHER}Vorlesen</button>` : ""}
+        <button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Original ansehen</button></div>
+      ${"speechSynthesis" in window && !hatStimme(lang) ? `<p class="muted small">Für diese Sprache hat dein Gerät vielleicht keine Stimme. Du kannst sie in den Einstellungen des Geräts unter Bedienungshilfen laden.</p>` : ""}`;
+    const l = document.getElementById("lesen");
+    if (l) l.onclick = () => { haptic(); vorlesen(text, lang, l); };
+    wireCommon();
+    if (me?.preferences?.vorlesen) vorlesen(text, lang, l);
+  };
+  const laden = async () => {
+    speechSynthesis?.cancel();
+    form.q.placeholder = PLATZHALTER[s] ?? "…";
+    form.q.setAttribute("dir", sprachen.find((y) => y.id === s)?.rtl ? "rtl" : "auto");
+    erk.innerHTML = `<p class="muted">Ich lese den Brief und erkläre ihn dir …</p><div class="msg assistant typing"><span class="dots"><i></i><i></i><i></i></span></div>`;
+    qa.innerHTML = "";
+    try {
+      const g = await api(`/api/documents/${d.id}/erklaeren?sprache=${encodeURIComponent(s)}`);
+      qa.innerHTML = g.fragen.map(qaItem).join("");
+      const text = g.text ?? (await api(`/api/documents/${d.id}/erklaeren`, { method: "POST", body: { sprache: s } })).text;
+      chime("fertig");
+      zeigen(text);
+    } catch (err) {
+      erk.innerHTML = `<p>${esc(err.message)}</p><button class="srcchip" data-doc="${esc(d.id)}">Original ansehen</button>`;
+      wireCommon();
+    }
+  };
+  $app.querySelectorAll("[data-sp]").forEach((b) => b.onclick = () => {
+    if (b.dataset.sp === s) return;
+    haptic(); s = b.dataset.sp;
+    $app.querySelectorAll("[data-sp]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
+    // Beim nächsten Mal gleich in dieser Sprache
+    if (s !== "einfach" || meineSprache() !== "de") { me.preferences = { ...me.preferences, sprache: s }; api("/api/vorlieben", { method: "PATCH", body: { sprache: s } }).catch(() => {}); }
+    laden();
+  });
+  const fragen = async (frage) => {
+    const btn = document.getElementById("nfgo");
+    btn.disabled = true;
+    qa.insertAdjacentHTML("beforeend", `<div class="qaitem"><div class="msg user" ${attrs()}>${esc(frage)}</div><div class="msg assistant typing" id="qawait"><span class="dots"><i></i><i></i><i></i></span></div></div>`);
+    try {
+      const r = await api(`/api/documents/${d.id}/erklaeren`, { method: "POST", body: { sprache: s, frage } });
+      document.getElementById("qawait").closest(".qaitem").outerHTML = qaItem({ frage, antwort: r.text });
+      if (me?.preferences?.vorlesen) vorlesen(r.text, langVon(s), qa.lastElementChild.querySelector("[data-vorlesen]"));
+    } catch (err) { document.getElementById("qawait").textContent = err.message; document.getElementById("qawait").removeAttribute("id"); }
+    btn.disabled = false;
+    form.scrollIntoView({ block: "end", behavior: "smooth" });
+  };
+  form.onsubmit = (e) => { e.preventDefault(); const q = form.q.value.trim(); if (q) { form.q.value = ""; haptic(); fragen(q); } };
+  const mic = document.getElementById("nfmic");
+  if (mic) mic.onclick = () => {
+    haptic("stark"); speechSynthesis?.cancel();
+    mic.classList.add("hoert"); form.q.placeholder = "Ich höre zu …";
+    zuhoeren(langVon(s), {
+      onText: (t) => { form.q.value = t; },
+      onEnde: (t) => { mic.classList.remove("hoert"); form.q.placeholder = PLATZHALTER[s] ?? "…"; if (t) { form.q.value = ""; fragen(t); } },
+      onFehler: (m) => { mic.classList.remove("hoert"); form.q.placeholder = m; },
+    });
+  };
+  await laden();
+}
+
+/** Brief abfotografieren und gleich erklärt bekommen. */
+let pendingErklaeren = null;
+function fotografierenUndFragen(zurueck = "gespraech") { pendingErklaeren = zurueck; haptic(); $file.click(); }
+$file.addEventListener("cancel", () => { pendingErklaeren = null; });
+
+// Vorlesen-Knopf an Pearls Antworten, überall
+$app.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-vorlesen]");
+  if (!b) return;
+  const m = b.closest(".msg");
+  vorlesen(m?.querySelector(".mtext")?.textContent ?? "", m?.lang || langVon(meineSprache()), b);
+});
+
 $file.onchange = async () => {
   const f = $file.files?.[0];
+  const erkl = pendingErklaeren; pendingErklaeren = null;
   if (!f) return;
   const form = new FormData();
   form.append("file", f, f.name);
-  try { await api("/api/documents", { method: "POST", form }); go("eingang"); }
+  try { const r = await api("/api/documents", { method: "POST", form }); if (erkl) erklaeren({ id: r.id }, { zurueck: erkl }); else go("eingang"); }
   catch (e) { alert(e.message); }
   $file.value = "";
 };
 
 // ---------- Mehr ----------
+/** Sprache und Lesen: ganz oben in den Einstellungen, weil es für manche alles entscheidet. */
+function zugangKarte() {
+  const p = me?.preferences ?? {};
+  const box = (id, an, titel, text) => `<label class="zrow"><input type="checkbox" id="${id}" ${an ? "checked" : ""}><span><b>${titel}</b><span class="muted small">${text}</span></span></label>`;
+  return `<div class="card zugangcard" id="zugang"><h3>Sprache und Lesen</h3>
+    <label class="zrow zsprache"><span><b>Pearl spricht mit dir auf</b><span class="muted small">Gespräch, Vorlesen und Briefe erklären</span></span>
+      <select id="zsprache" aria-label="Sprache">${sprachen.map((x) => `<option value="${esc(x.id)}" lang="${esc(x.lang)}" ${x.id === (p.sprache ?? "de") ? "selected" : ""}>${esc(x.name)}${x.id !== "de" && x.id !== "einfach" ? ` (${esc(x.deutsch)})` : ""}</option>`).join("")}</select></label>
+    ${box("zgross", p.grossText, "Großer Text", "Alles etwas größer und leichter zu lesen.")}
+    ${"speechSynthesis" in window ? box("zvorlesen", p.vorlesen, "Antworten vorlesen", "Pearl liest ihre Antworten und Erklärungen von selbst vor.") : ""}
+    ${box("zruhig", p.ruhig, "Weniger Bewegung", "Keine Animationen, der Hintergrund steht still.")}
+    <p class="muted small">Im Eingang erklärt dir Pearl jeden Brief mit „Erklären“, auf Wunsch in deiner Sprache. Verbindlich ist immer das deutsche Original.</p>
+    ${an("begleiten") ? `<button class="srcchip" id="zbegleiten">${HERZ}Jemand soll dir helfen? Begleiten einrichten</button>` : ""}</div>`;
+}
+function wireZugang() {
+  const setze = async (patch) => {
+    me.preferences = { ...me.preferences, ...patch };
+    zugang(); haptic();
+    try { await api("/api/vorlieben", { method: "PATCH", body: patch }); } catch (err) { alert(err.message); }
+  };
+  const sel = document.getElementById("zsprache");
+  if (sel) sel.onchange = () => setze({ sprache: sel.value });
+  document.getElementById("zgross")?.addEventListener("change", (e) => setze({ grossText: e.target.checked }));
+  document.getElementById("zvorlesen")?.addEventListener("change", (e) => { setze({ vorlesen: e.target.checked }); if (e.target.checked && ["de", "einfach"].includes(sel?.value ?? "de")) vorlesen("Ab jetzt lese ich dir vor.", "de-DE"); });
+  document.getElementById("zruhig")?.addEventListener("change", (e) => setze({ ruhig: e.target.checked }));
+  document.getElementById("zbegleiten")?.addEventListener("click", () => document.getElementById("begleitcard")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
 /** Was gebaut ist, aber erst später sichtbar wird: ruhig gelistet, ohne Werbung. */
 function baldKarte() {
   const liste = me?.bald ?? [];
@@ -1132,9 +1316,12 @@ async function mehr() {
     navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()),
     new Promise((ok) => setTimeout(() => ok(null), 3000)),
   ]).catch(() => null) : null;
+  await ladeSprachen();
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Einstellungen")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
+    ${zugangKarte()}
+    ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     <div class="card"><h3>Postfach</h3>
       ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Pearl liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
       <details ${accounts.length ? "" : "open"}><summary class="muted">${accounts.length ? "Weiteres Postfach verbinden" : "So geht's"}</summary>
@@ -1164,7 +1351,6 @@ async function mehr() {
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
-    ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     <div class="card" id="ewcard"><h3>Gesundheitsdaten</h3><p class="muted">Lade …</p></div>
     ${planKarte()}
     ${baldKarte()}
@@ -1180,6 +1366,7 @@ async function mehr() {
     <div class="card"><button id="logout">Abmelden</button></div>`;
   wireCommon();
   wireDaten();
+  wireZugang();
   if (an("begleiten")) wireBegleiten();
   $app.querySelectorAll("[data-buchen]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
