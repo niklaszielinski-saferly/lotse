@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Creator · Unnoise</title>
+<meta name="description" content="Empfiehl Unnoise ohne Gage: 10 % für deine Community, 10 % Provision für dich, ein Jahr lang.">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="icon" type="image/png" href="/favicon.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#FBFBFD,#0F1016);--ink:light-dark(#16181F,#F1F2F6);--soft:light-dark(#5A5E6B,#A7ABB8);--line:light-dark(#E4E6EE,#262833);
+--blue:light-dark(#E4ECFC,#172038);--lav:light-dark(#ECE8FC,#1F1B38);--mint:light-dark(#DDF3EC,#11292A);--rose:light-dark(#FCE8F0,#2C1A2A);--card:light-dark(#fff,#1D1F28);
+--btn:light-dark(#16181F,#F1F2F6);--btnInk:light-dark(#FBFBFD,#0F1016);--serif:"Newsreader","Instrument Serif",Georgia,serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1120px;margin:0 auto;padding:40px clamp(20px,4vw,40px) 96px}
+a{color:inherit;text-underline-offset:3px}
+.back{display:inline-block;font-size:14px;color:var(--soft);text-decoration:none;margin-bottom:clamp(40px,7vw,88px)}
+header{max-width:760px}
+h1{font-family:var(--serif);font-weight:380;font-size:clamp(48px,7vw,88px);line-height:1;letter-spacing:-.022em;margin:0 0 20px}
+h1 em,h2 em{font-style:italic}
+.lede{font-size:clamp(17px,1.6vw,19px);color:var(--soft);margin:0 0 10px;max-width:620px}
+.stand{font-size:14px;color:var(--soft);margin:0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:clamp(40px,6vw,72px) 0}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}}
+.t{border-radius:24px;padding:clamp(22px,2.6vw,30px);display:grid;gap:10px;align-content:start}
+.t .k{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--soft);margin:0}
+.t .v{font-family:var(--serif);font-weight:380;font-size:clamp(40px,4.4vw,60px);line-height:1;letter-spacing:-.03em;margin:4px 0 2px}
+.t p.v{color:var(--ink)}.t p.v.wait{color:var(--soft);font-style:italic}
+.t p{margin:0;color:var(--soft);font-size:15px;line-height:1.55}
+.t .rule{color:var(--ink);font-weight:500}
+h2{font-family:var(--serif);font-weight:380;font-size:clamp(32px,3.6vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px}
+section{margin-top:clamp(48px,7vw,96px)}
+.sub{color:var(--soft);max-width:620px;margin:0 0 24px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:24px;overflow:hidden;box-shadow:0 20px 40px -32px rgba(30,40,90,.5)}
+th,td{text-align:left;padding:16px 20px;border-bottom:1px solid var(--line);vertical-align:top;font-size:15px}
+th{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:500}
+td{color:var(--soft)}td:first-child{color:var(--ink)}
+@media(max-width:600px){th:nth-child(2),td:nth-child(2){display:none}}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--btnInk);font:500 15px/1 Inter,sans-serif;text-decoration:none}
+footer{margin-top:clamp(56px,8vw,104px);padding-top:24px;border-top:1px solid var(--line);font-size:14px;color:var(--soft);display:flex;flex-wrap:wrap;gap:8px 20px}
+footer a{text-decoration:none}
+.grid4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:900px){.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.grid4{grid-template-columns:minmax(0,1fr)}}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;counter-reset:s}
+@media(max-width:800px){.steps{grid-template-columns:minmax(0,1fr)}}
+.step{background:var(--card);border-radius:24px;padding:clamp(22px,2.6vw,30px);box-shadow:inset 0 0 0 1px var(--line)}
+.step:before{counter-increment:s;content:counter(s);display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--lav);font-weight:600;margin-bottom:12px}
+.step h3{margin:0 0 6px;font-size:17px;font-weight:600}.step p{margin:0;color:var(--soft);font-size:15px}
+.rules{display:grid;gap:10px;max-width:760px;padding:0;margin:0;list-style:none}
+.rules li{background:var(--card);border-radius:18px;padding:16px 20px;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft);font-size:15px}
+.rules li b{color:var(--ink);font-weight:500}
+.beta{background:var(--mint);border-radius:28px;padding:clamp(26px,4vw,48px);display:grid;gap:12px;max-width:880px}
+.beta h2{margin:0}.beta p{margin:0;color:var(--soft);max-width:640px}
+details{background:var(--card);border-radius:18px;padding:16px 20px;box-shadow:inset 0 0 0 1px var(--line);max-width:760px;margin-bottom:10px}
+summary{cursor:pointer;font-weight:500}details p{color:var(--soft);margin:10px 0 0;font-size:15px}
+.note{font-size:14px;color:var(--soft);margin-top:14px;max-width:760px}
+</style>
+</head>
+<body><main>
+<a class="back" href="/">‹ Zur Startseite</a>
+<header>
+  <h1>Empfiehl, was dir hilft. <em>Ohne Gage, dafür fair.</em></h1>
+  <p class="lede">Wir zahlen kein Geld für Posts. Dafür teilen wir, was über deinen Code reinkommt: Deine Community spart, du bekommst einen Anteil, ein Jahr lang für jede Person, die über dich kommt.</p>
+  <p class="stand">Für Creator, die über Alltag, Geld, Studium, die erste Wohnung, Pflege oder ein faires Leben sprechen.</p>
+</header>
+
+<div class="grid grid4">
+  <div class="t" style="background:var(--lav)">
+    <p class="k">Für deine Community</p>
+    <p class="v">10 %</p>
+    <p class="rule">weniger in den ersten 12 Monaten.</p>
+    <p>Gilt zusätzlich zum Gründerpreis.</p>
+  </div>
+  <div class="t" style="background:var(--mint)">
+    <p class="k">Für dich</p>
+    <p class="v">10 %</p>
+    <p class="rule">von dem, was sie in den ersten 12 Monaten zahlen.</p>
+    <p>Gerechnet ohne Mehrwertsteuer, für jede Person, die über deinen Code kommt.</p>
+  </div>
+  <div class="t" style="background:var(--blue)">
+    <p class="k">Laufzeit</p>
+    <p class="v">12</p>
+    <p class="rule">Monate je Person.</p>
+    <p>Auch wenn jemand erst Monate nach deinem Post bucht.</p>
+  </div>
+  <div class="t" style="background:var(--card);box-shadow:inset 0 0 0 1px var(--line)">
+    <p class="k">Bezahlte Posts</p>
+    <p class="v">0</p>
+    <p class="rule">Keine Gage, keine Pflicht-Posts.</p>
+    <p>Du postest, wann und ob du willst. Gekennzeichnet als Werbung, weil du am Code verdienst.</p>
+  </div>
+</div>
+
+<section>
+  <h2>So <em>läuft es.</em></h2>
+  <div class="steps">
+    <div class="step"><h3>Dein Code</h3><p>Du bekommst einen eigenen Code, zum Beispiel LENA, und einen Link dazu. Wer ihn nutzt, sieht direkt deinen Namen und die 10 %.</p></div>
+    <div class="step"><h3>Deine Zahlen</h3><p>Über einen persönlichen Link siehst du jederzeit, wie viele sich angemeldet haben, wie viele zahlen und was für dich zusammenkommt. Nur Summen, keine Namen.</p></div>
+    <div class="step"><h3>Deine Auszahlung</h3><p>Einmal im Monat per Überweisung, mit Gutschrift für deine Buchhaltung. Jede Provision wird 30 Tage nach der Zahlung fällig, damit Widerruf und Rückbuchungen geklärt sind.</p></div>
+  </div>
+  <p class="note">Ein Beispiel: Jemand bucht Standard zum Gründerpreis und zahlt mit deinem Code 26,10 € statt 29 € im Monat. Du bekommst davon 2,19 € im Monat, über das erste Jahr 26,28 €. Bei Lite sind es 0,90 € im Monat.</p>
+</section>
+
+<section>
+  <div class="beta">
+    <h2>Jetzt schon dabei: <em>Gründungspartner.</em></h2>
+    <p>Unnoise ist in der Beta. Als Gründungspartner bekommst du eine feste Zahl Beta-Plätze für deine Community. Wer über deinen Code kommt, ist direkt drin und hat Pearl 30 Tage zum Testen. Sobald Unnoise startet, gilt derselbe Code mit 10 %, und deine Provision beginnt mit der ersten echten Zahlung.</p>
+    <p>Du bekommst selbst vollen Zugang, damit du ehrlich sagen kannst, wie es ist.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Was uns <em>wichtig ist.</em></h2>
+  <ul class="rules">
+    <li><b>Immer als Werbung kennzeichnen.</b> Du verdienst am Code, deshalb steht „Werbung“ oder „Anzeige“ gut sichtbar am Anfang, auch in Stories und Videos.</li>
+    <li><b>Deine eigene Meinung.</b> Wir geben keine Texte vor und schauen nichts vorher ab. Sag auch, was dich stört.</li>
+    <li><b>Nichts versprechen, was Unnoise nicht hält.</b> Keine Rechtsberatung, keine Steuerberatung, keine garantierten Ersparnisse.</li>
+    <li><b>Kein Druck.</b> Keine künstliche Knappheit, keine Countdowns, keine Codes auf Gutschein-Portalen und keine Werbeanzeigen auf unseren Namen.</li>
+    <li><b>Offen für alle.</b> Wir sagen auf unserer <a href="/transparenz">Transparenz-Seite</a>, dass Creator eine Provision bekommen und wie hoch sie ist.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Fragen, <em>kurz beantwortet.</em></h2>
+  <details><summary>Wer passt zu Unnoise?</summary><p>Menschen, deren Community Alltag, Papierkram und Geld ernst nimmt: Studium und Ausbildung, erste Wohnung, Finanzen ohne Hype, Pflege von Angehörigen, Datenschutz, soziale Gerechtigkeit. Lieber 5.000 Menschen, die dir vertrauen, als 500.000, die durchscrollen.</p></details>
+  <details><summary>Brauche ich ein Gewerbe?</summary><p>Provisionen sind Einnahmen, die du selbst versteuerst. Wenn du schon Kooperationen machst, hast du das meist schon. Wir stellen dir für jede Auszahlung eine Gutschrift aus.</p></details>
+  <details><summary>Muss ich regelmäßig posten?</summary><p>Nein. Es gibt keine Mindestzahl. Dein Code gilt, solange der Partnervertrag läuft, und für alle, die bis dahin über dich gekommen sind, die vollen 12 Monate.</p></details>
+  <details><summary>Was passiert mit den Daten meiner Community?</summary><p>Du siehst nur Summen. Wir geben keine Namen, Adressen oder Nutzungsdaten weiter, auch nicht an dich.</p></details>
+  <details><summary>Kann ich Unnoise auch kritisieren?</summary><p>Ja. Gerade dann. Ehrliche Kritik hilft uns mehr als ein glatter Post.</p></details>
+</section>
+
+<section>
+  <h2>Lust? <em>Schreib uns.</em></h2>
+  <p class="sub">Erzähl kurz, wer du bist und wo deine Community ist. Wir melden uns persönlich, meistens innerhalb von zwei Tagen.</p>
+  <a class="btn" href="mailto:hello@unnoise.app?subject=Creator%20werden">hello@unnoise.app</a>
+</section>
+
+<footer>
+  <span>Unnoise your life. · Ein Produkt der Saferly UG (haftungsbeschränkt) i. G.</span>
+  <a href="/transparenz">Transparenz</a><a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutz</a>
+</footer>
+</main></body>
+</html>
