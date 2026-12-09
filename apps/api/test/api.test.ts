@@ -14,7 +14,7 @@ import { takeAi, usageToday } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { readPending } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
-import { radarKonto, radarVertraege, radarBrief, radarAnsprueche } from "../src/radar.js";
+import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen } from "../src/radar.js";
 import { briefPdf, umbrechen } from "../src/pdf.js";
 import { SPRACHEN, erklaerPrompt, sprachAnweisung, saeubere, type ErklaerInput } from "../src/sprache.js";
 
@@ -1538,6 +1538,49 @@ test("Anspruchs-Check: Hinweise passend zur Lage, nur offizielle Links, im Geld-
   assert.equal(r.potenzialCents, 0);
   const again = (await app.inject({ method: "GET", url: "/api/radar", headers: { ...H, cookie: c } })).json();
   assert.equal(again.funde.length, 2, "nicht doppelt");
+});
+
+test("Kurzer Geld-Check: Rückerstattungen und vergessene Ansprüche, Briefe an den Vermieter, teilbare Bilanz", async () => {
+  // Fragen passen zur Lage
+  const ids = (a: Record<string, string>) => checkFragen(a).map((q) => q.id);
+  assert.ok(!ids({ wohnform: "Im Eigentum" }).includes("geld_nebenkosten"));
+  assert.ok(!ids({ arbeit: "Rente" }).includes("geld_vl"));
+  assert.ok(ids({}).includes("geld_vl") && ids({}).includes("geld_flug"));
+  // Nur Ja erzeugt Hinweise, keine geschätzten Beträge, nur offizielle oder neutrale Quellen
+  const keys = (a: Record<string, string>) => radarAnsprueche(a, 2026).map((f) => f.schluessel.split(":")[1]).sort();
+  assert.deepEqual(keys({ geld_flug: "ja", geld_bahn: "nein", geld_kaution: "ja", geld_nebenkosten: "ja", geld_vl: "ja", geld_rundfunk: "ja" }), ["flug", "kaution", "nebenkosten", "rundfunk-doppelt", "vl"]);
+  assert.deepEqual(keys({ geld_flug: "nein" }), []);
+  for (const f of radarAnsprueche({ geld_flug: "ja", geld_bahn: "ja", geld_kaution: "ja", geld_nebenkosten: "ja", geld_vl: "ja", geld_rundfunk: "ja" }, 2026)) {
+    assert.equal(f.betragCents, null);
+    assert.match(f.detail!.link!, /^https:\/\/(soep-online\.de|www\.bahn\.de|finanztip\.de|www\.adac\.de|www\.elster\.de|www\.rundfunkbeitrag\.de)(\/|$)/);
+  }
+  const kb = radarBrief({ art: "anspruch", anbieter: "Vermieter", betragCents: null, detail: { brief: "kaution" } }, { absender: "Niklas", kundennummer: null })!;
+  assert.match(kb.text, /Mietkaution/); assert.match(kb.text, /Niklas$/);
+  assert.equal(radarBrief({ art: "anspruch", anbieter: null, betragCents: null, detail: {} }, { absender: null, kundennummer: null }), null);
+
+  const c = await register("geldcheck@test.de");
+  const fremd = await register("geldcheckfremd@test.de");
+  const call = (method: string, url: string, payload?: unknown, cookie = c) => app.inject({ method: method as "GET", url, payload: payload as object, headers: { ...H, cookie } });
+  const q = (await call("GET", "/api/radar/check")).json();
+  assert.ok(q.fragen.length >= 5 && q.fragen.every((x: { antwort: unknown }) => x.antwort === null));
+  assert.equal((await call("POST", "/api/radar/check", { antworten: { geld_flug: "vielleicht" } })).statusCode, 400);
+  assert.equal((await call("POST", "/api/radar/check", { antworten: { arbeit: "ja" } })).statusCode, 400, "nur Check-Fragen");
+  assert.equal((await call("POST", "/api/radar/check", { antworten: { geld_flug: "ja", geld_kaution: "ja", geld_bahn: "nein" } })).statusCode, 200);
+  assert.equal((await call("GET", "/api/radar/check")).json().fragen.find((x: { id: string }) => x.id === "geld_flug").antwort, "ja");
+  const r = (await call("GET", "/api/radar")).json();
+  const flug = r.funde.find((f: { titel: string }) => /Flug/.test(f.titel));
+  const kaution = r.funde.find((f: { titel: string }) => /kaution/i.test(f.titel));
+  assert.ok(flug && kaution);
+  assert.equal(flug.brief, false); assert.equal(kaution.brief, true);
+  assert.match((await call("GET", `/api/radar/${kaution.id}/brief`)).json().text, /Kaution/);
+  assert.equal((await call("GET", "/api/radar", undefined, fremd)).json().funde.length, 0, "Antworten bleiben beim Nutzer");
+
+  // Bilanz: was wirklich zurückkam, zählt; geteilt werden nur Summe und Arten
+  assert.equal((await call("PATCH", `/api/radar/${flug.id}`, { status: "erledigt", gespartCents: 40000 })).statusCode, 200);
+  assert.equal((await call("PATCH", `/api/radar/${kaution.id}`, { status: "erledigt", gespartCents: null })).statusCode, 200);
+  const b = (await call("GET", "/api/radar")).json();
+  assert.equal(b.gespartCents, 40000);
+  assert.deepEqual(b.geholt, { anzahl: 1, arten: ["anspruch"] });
 });
 
 test("Kündigung als PDF: gültiges PDF mit Umlauten, Adresse wird gemerkt, Bestätigung wird nachgehalten", async () => {

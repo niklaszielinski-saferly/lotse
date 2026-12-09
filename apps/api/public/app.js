@@ -2270,11 +2270,12 @@ function tresorForm(t, arten, art = "personalausweis") {
 function radarTeaser(rd) {
   const n = rd.offen;
   return `<button class="card radarteaser ${n ? "hot" : ""}" data-go="radar">${RADAR_MINI}
-    <span class="grow"><span class="label">Geld-Radar</span><b>${n ? (rd.potenzialCents ? `${esc(eur(rd.potenzialCents))} für dich gefunden` : `${n} ${n === 1 ? "Fund" : "Funde"} für dich`) : rd.gespartCents ? `${esc(eur(rd.gespartCents))} schon geholt` : "Ich suche Geld für dich"}</b>
+    <span class="grow"><span class="label">Geld-Radar</span><b>${n ? (rd.potenzialCents ? `${esc(eur(rd.potenzialCents))} für dich gefunden` : `${n} ${n === 1 ? "Fund" : "Funde"} für dich`) : rd.gespartCents ? `${esc(eur(rd.gespartCents))} zurückgeholt` : "Ich suche Geld für dich"}</b>
       <span class="muted small">${n ? `${n} ${n === 1 ? "Sache" : "Sachen"} zum Anschauen` : "Lies einen Kontoauszug ein, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen und Gebühren."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 async function geldRadar() {
-  const r = await api("/api/radar");
+  const [r, ck] = await Promise.all([api("/api/radar"), api("/api/radar/check").catch(() => ({ fragen: [] }))]);
+  const checkOffen = ck.fragen.filter((q) => q.antwort === null);
   const offen = r.funde.filter((f) => f.status === "offen");
   const done = r.funde.filter((f) => f.status === "erledigt");
   const geld = offen.filter((f) => f.art !== "anspruch"), anspr = offen.filter((f) => f.art === "anspruch");
@@ -2288,7 +2289,7 @@ async function geldRadar() {
       <h3>${esc(f.titel)}</h3>
       <p>${esc(f.text)}</p>${f.weil ? `<p class="muted small fweil">Warum ich drauf komme: ${esc(f.weil)}</p>` : ""}
       ${f.status === "offen" && tage !== null ? `<div class="vline ${tage <= 14 ? "soon" : ""}"><span>Geht noch bis <b>${esc(datum(f.frist))}</b>${tage <= 14 ? ` · noch ${tage} ${tage === 1 ? "Tag" : "Tage"}` : ""}</span></div>` : ""}
-      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">Offiziell prüfen</a>` : ""}
+      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">${f.brief ? "Mehr dazu" : "Offiziell prüfen"}</a>` : ""}
         <button class="srcchip" data-geholt="${esc(f.id)}">Erledigt</button><button class="srcchip" data-passt="${esc(f.id)}">Passt so</button></div>` : ""}
     </article>`;
   };
@@ -2297,10 +2298,15 @@ async function geldRadar() {
       <div class="radar big ${offen.length ? "" : "calm"}" aria-hidden="true"><i class="ring r1"></i><i class="ring r2"></i><i class="ring r3"></i><i class="sweep"></i>${blips}</div>
       <div class="radarnum">${offen.length && r.potenzialCents ? `<b data-count="${Math.round(r.potenzialCents / 100)}">${Math.round(r.potenzialCents / 100)}</b><span>€ für dich gefunden</span>`
         : offen.length ? `<b>${offen.length}</b><span>${offen.length === 1 ? "Fund" : "Funde"} für dich</span>` : `<b class="quiet">Alles ruhig</b>`}</div>
-      ${r.gespartCents ? `<p class="saved">Schon geholt: ${scrib(eur(r.gespartCents), "var(--p-mint)")}</p>` : ""}
+      ${r.gespartCents ? `<div class="bilanz"><p class="saved">Unnoise hat dir ${scrib(eur(r.gespartCents), "var(--p-mint)")} zurückgeholt</p>
+        <button class="srcchip primarychip" id="bilanzteilen">Teilen</button></div>` : ""}
     </section>
+    ${checkOffen.length ? `<section class="card checkcard" id="geldcheck"><div class="label">Kurzer Check</div>
+      <b>${checkOffen.length === 1 ? "Noch eine Frage" : `${checkOffen.length} Fragen, eine Minute`}</b>
+      <p class="muted small">Flug verspätet, Kaution nicht zurück, Rundfunkbeitrag doppelt? Manches sehe ich nicht im Konto. Du antwortest nur mit Ja oder Nein.</p>
+      <div class="row small"><button class="srcchip primarychip" id="checkstart">Los geht's</button></div></section>` : ""}
     ${offen.length ? `${geld.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor, schicken tust du sie selbst, mit deinem Namen.</p>${geld.map(card).join("")}` : ""}
-      ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir beim Kennenlernen erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
+      ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
       : `<section class="card"><p class="muted">Gerade nichts gefunden. Lies einen aktuellen Kontoauszug ein oder gleich deine Bank ab, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen, Gebühren und Verträgen, bei denen Nachfragen lohnt.</p>
         <div class="row small"><button class="srcchip primarychip" data-go="vertraege">Zu Verträgen und Konto</button></div></section>`}
     ${done.length ? `<h2 class="plain">Schon geholt</h2>${done.map(card).join("")}` : ""}
@@ -2310,11 +2316,13 @@ async function geldRadar() {
   $app.querySelectorAll("[data-brief]").forEach((el) => el.onclick = () => { haptic(); radarBriefZeigen(r.funde.find((f) => f.id === el.dataset.brief)); });
   $app.querySelectorAll("[data-geholt]").forEach((el) => el.onclick = async () => {
     const f = r.funde.find((x) => x.id === el.dataset.geholt);
+    const cents = await betragFragen(f);
+    if (cents === undefined) return;
     el.disabled = true;
-    try { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { el.disabled = false; return alert(err.message); }
+    try { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "erledigt", gespartCents: cents } }); } catch (err) { el.disabled = false; return alert(err.message); }
     el.closest(".fund")?.classList.add("vanish");
     haptic("stark"); chime("fertig");
-    reward(f.betragCents ? `${eur(f.betragCents)} geholt.` : "Erledigt.", f.betragCents && f.proJahr ? "Jedes Jahr. Das bleibt bei dir." : "Gut gemacht.", {
+    reward(cents ? `${eur(cents)} geholt.` : "Erledigt.", cents && f.proJahr ? "Jedes Jahr. Das bleibt bei dir." : cents ? "Das bleibt bei dir." : "Gut gemacht.", {
       undo: async () => { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "offen" } }); },
       after: () => geldRadar(),
     });
@@ -2324,13 +2332,127 @@ async function geldRadar() {
     try { await api(`/api/radar/${el.dataset.passt}`, { method: "PATCH", body: { status: "verworfen" } }); haptic(); el.closest(".fund")?.classList.add("vanish"); setTimeout(() => geldRadar(), 320); }
     catch (err) { el.disabled = false; alert(err.message); }
   });
+  const bt = document.getElementById("bilanzteilen");
+  if (bt) bt.onclick = () => { haptic(); bilanzTeilen(r); };
+  const cs = document.getElementById("checkstart");
+  if (cs) cs.onclick = () => { haptic(); geldCheck(checkOffen); };
   countUp(); stagger();
 }
+
+/** Fragt beim Erledigen, wie viel wirklich zurückkam. undefined = abgebrochen, null = ohne Betrag. */
+function betragFragen(f) {
+  return new Promise((resolve) => {
+    const vor = f.betragCents ? (f.betragCents / 100).toLocaleString("de-DE", { minimumFractionDigits: f.betragCents % 100 ? 2 : 0 }) : "";
+    const el = document.createElement("div");
+    el.className = "reward betragsheet";
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "btitel");
+    el.innerHTML = `<form class="reward-in"><p class="reward-title" id="btitel">${f.proJahr ? "Wie viel sparst du im Jahr?" : "Wie viel ist zurückgekommen?"}</p>
+      <p class="reward-sub">Das zählt für deine Bilanz. Nur für dich, außer du teilst sie.</p>
+      <label class="betragfeld"><input id="bbetrag" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(vor)}" aria-label="Betrag in Euro"><span>€</span></label>
+      <p class="err" id="berr"></p>
+      <button class="primary" type="submit">Speichern</button><button class="ghost" type="button" data-ohne>Ohne Betrag erledigt</button><button class="ghost" type="button" data-weg>Abbrechen</button></form>`;
+    document.body.appendChild(el);
+    const inp = el.querySelector("#bbetrag"); inp.focus(); inp.select();
+    const done = (v) => { el.classList.add("out"); setTimeout(() => el.remove(), 200); resolve(v); };
+    el.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      const raw = inp.value.trim().replace(/\s|€/g, "");
+      if (!raw) return done(null);
+      const n = Number(raw.replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+      if (!Number.isFinite(n) || n < 0 || n > 1_000_000) { el.querySelector("#berr").textContent = "Das sieht nicht nach einem Betrag aus."; return; }
+      done(Math.round(n * 100));
+    };
+    el.querySelector("[data-ohne]").onclick = () => done(null);
+    el.querySelector("[data-weg]").onclick = () => done(undefined);
+    el.onkeydown = (e) => { if (e.key === "Escape") done(undefined); };
+  });
+}
+
+/** Kurzer Check: eine Frage nach der anderen, Ja oder Nein, am Ende ein Rutsch an die API. */
+function geldCheck(fragen) {
+  const antworten = {};
+  let i = 0;
+  const zeige = () => {
+    const q = fragen[i];
+    $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Kurzer Check · ${i + 1} von ${fragen.length}</span></div>
+      <div class="checkbar" aria-hidden="true"><i style="width:${Math.round((i / fragen.length) * 100)}%"></i></div>
+      <h1 class="checkfrage">${esc(q.frage)}</h1>
+      <div class="decide checkdecide"><button class="primary" data-a="ja">Ja</button><button data-a="nein">Nein</button></div>
+      <p class="muted small vnote">Ich prüfe deinen Fall nicht. Ich zeige dir nur, wo es sich lohnen kann nachzuhaken, und wie das offiziell geht.</p>`;
+    document.getElementById("back").onclick = () => { if (i > 0) { i--; zeige(); } else geldRadar(); };
+    $app.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
+      haptic(); antworten[q.id] = b.dataset.a; i++;
+      if (i < fragen.length) return zeige();
+      $app.querySelectorAll("[data-a]").forEach((x) => x.disabled = true);
+      try { await api("/api/radar/check", { method: "POST", body: { antworten } }); } catch (err) { return alert(err.message); }
+      const ja = Object.values(antworten).filter((v) => v === "ja").length;
+      if (ja) reward(ja === 1 ? "Ein Hinweis für dich." : `${ja} Hinweise für dich.`, "Steht jetzt im Geld-Radar, mit dem offiziellen Weg dazu.", { after: () => geldRadar() });
+      else geldRadar();
+    });
+  };
+  zeige();
+}
+
+const BILANZ_ART = { doppelt: "Doppelte Abbuchung", preiserhoehung: "Preiserhöhung", gebuehren: "Kontogebühren", mahngebuehr: "Mahngebühren", bestandskunde: "Besserer Tarif", anspruch: "Ansprüche" };
+/** Teilbares Bild: nur Summe und Arten, nie Anbieter, Daten oder Namen. */
+async function bilanzBild(r) {
+  await document.fonts?.ready;
+  const W = 1080, H = 1350, c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  const g = x.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, "#F4F1EC"); g.addColorStop(1, "#E6F4EE");
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // Ruhiges Radar als Marke, oben über dem Text
+  const cx = W / 2, cy = 330;
+  const glow = x.createRadialGradient(cx, cy, 0, cx, cy, 220);
+  glow.addColorStop(0, "rgba(63,179,151,.20)"); glow.addColorStop(1, "rgba(63,179,151,0)");
+  x.fillStyle = glow; x.beginPath(); x.arc(cx, cy, 220, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = "rgba(63,179,151,.45)"; x.lineWidth = 3; x.setLineDash([10, 12]);
+  for (const rad of [70, 135, 200]) { x.beginPath(); x.arc(cx, cy, rad, 0, Math.PI * 2); x.stroke(); }
+  x.setLineDash([]);
+  for (const [ang, d, col] of [[-50, 135, "#3FB397"], [200, 110, "#9B8BEA"], [20, 190, "#6E95E6"], [-130, 175, "#EA8DB1"]]) {
+    const bx = cx + Math.cos(ang * Math.PI / 180) * d, by = cy + Math.sin(ang * Math.PI / 180) * d;
+    x.fillStyle = col; x.globalAlpha = .2; x.beginPath(); x.arc(bx, by, 30, 0, Math.PI * 2); x.fill();
+    x.globalAlpha = .95; x.beginPath(); x.arc(bx, by, 14, 0, Math.PI * 2); x.fill();
+  }
+  x.globalAlpha = 1;
+  x.textAlign = "center"; x.fillStyle = "#1C1D20";
+  x.font = '500 46px Inter, -apple-system, sans-serif';
+  x.fillText("Unnoise hat mir", W / 2, 650);
+  const betrag = eur(r.gespartCents);
+  let size = 200; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`;
+  while (x.measureText(betrag).width > W - 140 && size > 90) { size -= 8; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`; }
+  const base = 650 + size * 0.92;
+  x.fillText(betrag, W / 2, base);
+  // Pinselstrich unter dem Betrag
+  const bw = x.measureText(betrag).width + 40, ly = base + 34;
+  x.strokeStyle = "#3FB397"; x.lineWidth = 10; x.lineCap = "round";
+  x.beginPath(); x.moveTo(W / 2 - bw / 2, ly + 6); x.bezierCurveTo(W / 2 - bw / 6, ly - 10, W / 2 + bw / 6, ly + 14, W / 2 + bw / 2, ly - 2); x.stroke();
+  x.font = '500 46px Inter, -apple-system, sans-serif';
+  x.fillText("zurückgeholt.", W / 2, ly + 92);
+  const arten = (r.geholt?.arten ?? []).map((a) => BILANZ_ART[a]).filter(Boolean);
+  x.fillStyle = "#6B6E75"; x.font = '400 34px Inter, -apple-system, sans-serif';
+  if (arten.length) x.fillText(arten.slice(0, 3).join(" · "), W / 2, 1130);
+  x.fillText("Geld, das sonst liegen geblieben wäre.", W / 2, arten.length ? 1182 : 1150);
+  x.fillStyle = "#1C1D20"; x.font = '600 34px Inter, -apple-system, sans-serif';
+  x.fillText(location.host || "Unnoise", W / 2, 1280);
+  return new Promise((res) => c.toBlob(res, "image/png"));
+}
+async function bilanzTeilen(r) {
+  const text = `Unnoise hat mir ${eur(r.gespartCents)} zurückgeholt.`;
+  const blob = await bilanzBild(r).catch(() => null);
+  const file = blob ? new File([blob], "unnoise-bilanz.png", { type: "image/png" }) : null;
+  if (file && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text }); } catch {} return; }
+  if (navigator.share) { try { await navigator.share({ text, url: location.origin }); } catch {} return; }
+  if (file) { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+}
+
 async function radarBriefZeigen(f) {
   if (!f) return geldRadar();
   const r = await api(`/api/radar/${f.id}/brief`);
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Brief</span></div>
-    <h1>An ${esc(f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
+    <h1>An ${esc(f.anbieter === "Vermieter" ? "deinen Vermieter" : f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
     <p class="lead small-lead">Ich habe ihn vorgeschrieben. Lies drüber, ändere, was du willst, und schick ihn selbst ab. Die Antwort lese ich mit, wenn sie in deinem Postfach landet.</p>
     <section class="card"><input id="rbetreff" value="${esc(r.betreff)}" aria-label="Betreff"><textarea id="rtext" class="letter" rows="13">${esc(r.text)}</textarea></section>
     ${f.art === "doppelt" && f.frist ? `<section class="card hint"><div class="label">Schneller geht's über die Bank</div><p class="muted">Eine Lastschrift kannst du bis ${esc(datum(f.frist))} in deiner Banking-App zurückgeben. Dann ist das Geld sofort wieder da, und der Brief erklärt dem Anbieter, warum.</p></section>` : ""}

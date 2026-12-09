@@ -3,6 +3,7 @@
 import { payeeKey, guessCategory, findeWiederkehrende, type Buchung } from "./konto.js";
 import { BILLING_MONTHS, addMonths, datumDe, iso, toDate, type Billing, type Kategorie } from "./vertraege.js";
 
+export type AnspruchBrief = "kaution" | "nebenkosten";
 export type FundArt = "doppelt" | "preiserhoehung" | "gebuehren" | "mahngebuehr" | "bestandskunde" | "anspruch";
 export interface Fund {
   art: FundArt;
@@ -14,7 +15,7 @@ export interface Fund {
   frist: string | null;        // bis wann es geht (Lastschrift zurückgeben: 8 Wochen)
   anbieter: string | null;
   vertragId?: string | null;
-  detail?: { daten?: string[]; link?: string; linkText?: string; weil?: string };
+  detail?: { daten?: string[]; link?: string; linkText?: string; weil?: string; brief?: AnspruchBrief };
 }
 
 const DAY = 86_400_000;
@@ -121,7 +122,7 @@ export function radarVertraege(vertraege: { id: string; name: string; provider: 
 }
 
 /** Brief zum Fund. Der Nutzer schickt ihn selbst, als Absender steht er drauf. */
-export function radarBrief(f: { art: FundArt; anbieter: string | null; betragCents: number | null; detail?: { daten?: string[] } | null }, o: { absender: string | null; kundennummer: string | null }): { betreff: string; text: string } | null {
+export function radarBrief(f: { art: FundArt; anbieter: string | null; betragCents: number | null; detail?: { daten?: string[]; brief?: AnspruchBrief } | null }, o: { absender: string | null; kundennummer: string | null }): { betreff: string; text: string } | null {
   const an = f.anbieter ?? "Damen und Herren";
   const kd = o.kundennummer ? `Kundennummer: ${o.kundennummer}\n\n` : "";
   const anrede = `${kd}Sehr geehrte Damen und Herren,\n\n`;
@@ -138,8 +139,30 @@ export function radarBrief(f: { art: FundArt; anbieter: string | null; betragCen
     betreff: `Anfrage aktuelles Angebot${o.kundennummer ? ` (${o.kundennummer})` : ""}`,
     text: `${anrede}ich bin seit einigen Jahren Kunde bei ${an}. Bevor ich meinen Vertrag verlängere oder wechsle, möchte ich fragen, ob Sie mir ein aktuelles, günstigeres Angebot machen können, so wie es Neukunden derzeit bekommen.\n\nIch freue mich auf Ihre Antwort.${gruss}`,
   };
+  if (f.art === "anspruch" && f.detail?.brief === "kaution") return {
+    betreff: "Rückzahlung meiner Mietkaution",
+    text: `${anrede}seit meinem Auszug ist einige Zeit vergangen, und ich habe meine Mietkaution noch nicht zurückerhalten. Bitte rechnen Sie die Kaution einschließlich der angefallenen Zinsen ab und überweisen Sie mir den Betrag, der mir zusteht.\n\nFalls Sie einen Teil wegen einer noch ausstehenden Nebenkostenabrechnung zurückbehalten möchten, nennen Sie mir bitte den Betrag und den Grund. Den übrigen Teil bitte ich schon jetzt zu überweisen.\n\nBitte melden Sie sich bis spätestens in zwei Wochen.${gruss}`,
+  };
+  if (f.art === "anspruch" && f.detail?.brief === "nebenkosten") return {
+    betreff: "Nebenkostenabrechnung",
+    text: `${anrede}für meine Wohnung habe ich für einen Abrechnungszeitraum, der schon länger als zwölf Monate vorbei ist, noch keine Nebenkostenabrechnung erhalten. Bitte schicken Sie mir die Abrechnung zu.\n\nSollte sich daraus ein Guthaben ergeben, überweisen Sie es bitte auf mein Konto.${gruss}`,
+  };
   return null;
 }
+
+/**
+ * Kurzer Check: Fragen nach Dingen, die man aus Konto und Kennenlernen nicht sehen kann.
+ * Antworten landen als Profilantworten (Thema geld), daraus entstehen Hinweise im Geld-Radar.
+ */
+export const CHECK_FRAGEN: { id: string; frage: string; nurWenn?: (a: Record<string, string | null | undefined>) => boolean }[] = [
+  { id: "geld_flug", frage: "War einer deiner Flüge in den letzten drei Jahren mehr als drei Stunden zu spät oder ist ausgefallen?" },
+  { id: "geld_bahn", frage: "Kam ein Zug in den letzten drei Monaten mindestens eine Stunde zu spät an?" },
+  { id: "geld_kaution", frage: "Bist du ausgezogen und wartest noch auf deine Mietkaution?" },
+  { id: "geld_nebenkosten", frage: "Fehlt dir eine Nebenkostenabrechnung für ein Jahr, das schon länger als zwölf Monate vorbei ist?", nurWenn: (a) => a.wohnform !== "Im Eigentum" && a.wohnform !== "Bei Familie" },
+  { id: "geld_vl", frage: "Zahlt dein Arbeitgeber dir vermögenswirksame Leistungen?", nurWenn: (a) => !a.arbeit || a.arbeit === "Angestellt" },
+  { id: "geld_rundfunk", frage: "Zahlst du Rundfunkbeitrag für mehr als eine Wohnung, oder zahlen zwei Leute in eurer Wohnung?" },
+];
+export const checkFragen = (a: Record<string, string | null | undefined>) => CHECK_FRAGEN.filter((q) => !q.nurWenn || q.nurWenn(a));
 
 /**
  * Anspruchs-Check: Hinweise auf Leistungen aus dem Kennenlernen. Bewusst nur „könnte passen" mit offiziellem Rechner,
@@ -169,5 +192,28 @@ export function radarAnsprueche(a: Record<string, string | null | undefined>, ja
   if ((arbeit === "Angestellt" || arbeit === "Rente" || studium) && (a.steuer_ab === "nein" || a.steuer_hilfe === "Gar nicht")) add(`steuer:${jahr}`, "Steuererklärung kann Geld bringen",
     "Wer angestellt ist und keine Steuererklärung abgeben muss, darf es trotzdem tun, bis zu vier Jahre rückwirkend. Oft gibt es Geld zurück, zum Beispiel für Fahrtkosten, Arbeitsmittel oder Umzug. Auch Studierende mit Nebenjob bekommen oft Lohnsteuer zurück.",
     a.steuer_ab === "nein" ? "Deine letzte Steuererklärung ist noch nicht abgegeben." : "Du machst bisher keine Steuererklärung.", "https://www.elster.de", "ELSTER, das Steuerportal der Finanzverwaltung");
+
+  // Aus dem kurzen Check: Rückerstattungen und Ansprüche, die oft liegen bleiben
+  const ja = (k: string) => a[k] === "ja";
+  if (ja("geld_flug")) add("flug", "Entschädigung für deinen Flug",
+    "Kommt ein Flug mehr als drei Stunden zu spät an oder fällt kurzfristig aus, stehen dir nach EU-Recht je nach Strecke 250, 400 oder 600 € pro Person zu, außer die Airline kann außergewöhnliche Umstände wie ein Unwetter nachweisen. Fordere es zuerst bei der Airline ein. Lehnt sie ab, hilft die Schlichtungsstelle kostenlos. In Deutschland hast du drei Jahre Zeit, gerechnet ab Ende des Jahres, in dem der Flug war.",
+    "Du hattest einen verspäteten oder ausgefallenen Flug.", "https://soep-online.de/", "Schlichtungsstelle für den öffentlichen Personenverkehr (söp)");
+  if (ja("geld_bahn")) add("bahn", "Geld zurück für den späten Zug",
+    "Ab 60 Minuten Verspätung am Ziel bekommst du 25 % des Fahrpreises zurück, ab 120 Minuten 50 %. Für Zeitkarten wie das Deutschlandticket gibt es eine kleine Pauschale pro Verspätung. Den Antrag stellst du online oder in der DB-App, am besten innerhalb von drei Monaten.",
+    "Ein Zug war bei dir mindestens eine Stunde zu spät.", "https://www.bahn.de/service/informationen-buchung/fahrgastrechte", "Fahrgastrechte bei der Bahn");
+  if (ja("geld_kaution")) out.push({ art: "anspruch", schluessel: "anspruch:kaution", titel: "Deine Mietkaution zurückholen",
+    text: "Nach dem Auszug darf sich der Vermieter etwas Zeit zum Prüfen nehmen, meist ein paar Monate. Dann muss er abrechnen und die Kaution mit Zinsen zurückzahlen. Nur für eine noch offene Nebenkostenabrechnung darf er einen angemessenen Teil länger behalten. Ich schreibe dir die Aufforderung vor.",
+    betragCents: null, proJahr: false, frist: null, anbieter: "Vermieter",
+    detail: { weil: "Du wartest noch auf deine Kaution.", link: "https://finanztip.de/mietkaution/", linkText: "Mietkaution erklärt bei Finanztip", brief: "kaution" } });
+  if (ja("geld_nebenkosten")) out.push({ art: "anspruch", schluessel: "anspruch:nebenkosten", titel: "Nebenkostenabrechnung einfordern",
+    text: "Dein Vermieter muss spätestens zwölf Monate nach Ende des Abrechnungszeitraums abrechnen. Kommt die Abrechnung später, darf er in der Regel keine Nachzahlung mehr verlangen, ein Guthaben steht dir aber weiter zu. Ich schreibe dir die Anfrage vor.",
+    betragCents: null, proJahr: false, frist: null, anbieter: "Vermieter",
+    detail: { weil: "Dir fehlt eine Nebenkostenabrechnung.", link: "https://www.adac.de/rund-ums-haus/energie/spartipps/nebenkostenabrechnung/", linkText: "Nebenkostenabrechnung prüfen beim ADAC", brief: "nebenkosten" } });
+  if (ja("geld_vl")) add(`vl:${jahr}`, "Arbeitnehmersparzulage beantragen",
+    "Auf vermögenswirksame Leistungen gibt der Staat eine Sparzulage, wenn dein zu versteuerndes Einkommen unter 40.000 € im Jahr liegt (80.000 € zu zweit). Sie kommt nicht von allein: Du beantragst sie mit der Anlage VL in der Steuererklärung, bis zu vier Jahre rückwirkend.",
+    "Dein Arbeitgeber zahlt dir vermögenswirksame Leistungen.", "https://www.elster.de", "ELSTER, das Steuerportal der Finanzverwaltung");
+  if (ja("geld_rundfunk")) add("rundfunk-doppelt", "Rundfunkbeitrag nur einmal zahlen",
+    "Pro Wohnung wird nur ein Beitrag fällig, egal wie viele dort wohnen. Zahlen zwei Leute in derselben Wohnung, kann sich einer abmelden. Für eine Zweitwohnung kannst du dich befreien lassen, wenn du für die Hauptwohnung schon zahlst.",
+    "Du zahlst Rundfunkbeitrag mehrfach.", "https://www.rundfunkbeitrag.de/", "Rundfunkbeitrag, offizielle Seite");
   return out;
 }
