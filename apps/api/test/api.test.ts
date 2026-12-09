@@ -9,7 +9,7 @@ import pg from "pg";
 import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
 import { buildApp } from "../src/app.js";
-import { PlaceholderProvider, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
+import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
 import { takeAi, usageToday } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { readPending } from "../src/lesen.js";
@@ -23,7 +23,13 @@ class TestAi extends PlaceholderProvider {
   calls: AskContext[] = [];
   async ask(ctx: AskContext) { this.calls.push(ctx); if (!this.script) return null; return this.script(ctx); }
   chats: ChatContext[] = [];
-  async chat(ctx: ChatContext) { this.chats.push(ctx); return super.chat(ctx); }
+  /** Wenn gesetzt, antwortet die Test-KI wie Claude und schlägt diese Ablage vor */
+  ablage: ((ctx: ChatContext) => ChatReply["ablage"]) | null = null;
+  async chat(ctx: ChatContext): Promise<ChatReply> {
+    this.chats.push(ctx);
+    if (this.ablage) return { text: "Klingt nach einem Plan.", sources: [], provider: "claude", ablage: this.ablage(ctx) };
+    return super.chat(ctx);
+  }
   drafts: DraftInput[] = [];
   draftResult: Draft | null = null;
   async draft(input: DraftInput) { this.drafts.push(input); return this.draftResult; }
@@ -1997,6 +2003,93 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
   } finally { kiAn(false); }
 });
 
+test("Pearl sortiert ein: Bereich, neuer Bereich, gemeinsames Vorhaben privat, ändern, nur eigene Orte", async () => {
+  kiAn(true);
+  const c = await register("ablage@test.de"), fremd = await register("ablage-fremd@test.de");
+  const as = (k: string) => (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: k }, payload });
+  const A = as(c), F = as(fremd);
+  const fremdVid = (await F("POST", "/api/vorhaben", { typ: "urlaub", titel: "Fremder Urlaub", start: "2027-07-01" })).json().vorhaben.id;
+  const vid = (await A("POST", "/api/vorhaben", { typ: "urlaub", titel: "Urlaub mit Jonas", start: "2027-08-01" })).json().vorhaben.id;
+  await pool.query("INSERT INTO life_areas (user_id, name, created_by) SELECT id, 'Auto', 'nutzer' FROM users WHERE email = 'ablage@test.de'");
+  try {
+    // 1) Neues Thema: Pearl legt einen Bereich an und notiert die Aufgabe dort
+    testAi.ablage = () => ({ art: "neu", id: null, name: "Umzug", aufgaben: [{ titel: "Umzugskartons besorgen", faellig: "2027-02-01" }, { titel: "Umzugskartons besorgen", faellig: null }] });
+    const r1 = (await A("POST", "/api/chat", { message: "Ich ziehe im Februar um und brauche Kartons" })).json();
+    assert.equal(r1.ablage.art, "bereich");
+    assert.equal(r1.ablage.name, "Umzug");
+    assert.equal(r1.ablage.neu, true);
+    assert.equal(r1.ablage.aufgaben, 1, "doppelte Aufgabe nur einmal");
+    const ctx1 = testAi.chats.at(-1)!;
+    assert.ok(ctx1.ablageOrte!.some((o) => o.art === "vorhaben" && o.id === vid && o.code === "V1"));
+    assert.ok(!ctx1.ablageOrte!.some((o) => o.id === fremdVid), "fremde Vorhaben sind kein Ablageort");
+    assert.match(chatPrompt(ctx1).facts, /V1 \| gemeinsames Vorhaben \| Urlaub mit Jonas/);
+    const umzug = r1.ablage.id;
+    const aufg = (await pool.query("SELECT title, due_at, life_area_id, source_chat_id, kind FROM obligations WHERE source_chat_id = $1", [r1.id])).rows;
+    assert.equal(aufg.length, 1);
+    assert.equal(aufg[0].life_area_id, umzug);
+    assert.equal(aufg[0].kind, "sonstiges");
+
+    // 2) Derselbe Name nochmal: kein zweiter Bereich
+    const r2 = (await A("POST", "/api/chat", { message: "Und was ist mit dem Nachsendeauftrag?" })).json();
+    assert.equal(r2.ablage.id, umzug);
+    assert.equal(r2.ablage.neu, false);
+
+    // 3) Gemeinsames Vorhaben: Aufgabe bleibt privat, als Hinweis verknüpft, nie als geteilter Schritt
+    const schritteVorher = Number((await pool.query("SELECT count(*) FROM vorhaben_schritte WHERE vorhaben_id = $1", [vid])).rows[0].count);
+    testAi.ablage = (ctx) => { const o = ctx.ablageOrte!.find((x) => x.code === "V1")!; return { art: "vorhaben", id: o.id, name: o.name, aufgaben: [{ titel: "Reisepass prüfen", faellig: null }] }; };
+    const r3 = (await A("POST", "/api/chat", { message: "Muss ich für den Urlaub mit Jonas an den Pass denken?" })).json();
+    assert.deepEqual([r3.ablage.art, r3.ablage.name, r3.ablage.aufgaben], ["vorhaben", "Urlaub mit Jonas", 1]);
+    assert.equal(Number((await pool.query("SELECT count(*) FROM vorhaben_schritte WHERE vorhaben_id = $1", [vid])).rows[0].count), schritteVorher);
+    const lage = (await A("GET", `/api/vorhaben/${vid}`)).json();
+    assert.ok(lage.meineHinweise.some((h: { titel: string }) => h.titel === "Reisepass prüfen"));
+    assert.equal(lage.gespraeche, 1);
+    // Der Chat dazu: Frage und Antwort
+    const imV = (await A("GET", `/api/chat?vorhaben=${vid}`)).json();
+    assert.deepEqual(imV.map((m: { role: string }) => m.role), ["user", "assistant"]);
+    assert.match(imV[0].content, /Pass/);
+    assert.equal((await F("GET", `/api/chat?vorhaben=${vid}`)).statusCode, 404);
+
+    // 4) Ein erfundener Ort (fremdes Vorhaben) wird ignoriert
+    testAi.ablage = () => ({ art: "vorhaben", id: fremdVid, name: "Fremder Urlaub", aufgaben: [{ titel: "Nicht anlegen", faellig: null }] });
+    const r4 = (await A("POST", "/api/chat", { message: "Hallo" })).json();
+    assert.equal(r4.ablage, null);
+    assert.equal((await pool.query("SELECT count(*) FROM obligations WHERE title = 'Nicht anlegen'")).rows[0].count, "0");
+
+    // 5) Ändern: Antwort und Aufgabe ziehen um, der leere neue Bereich verschwindet nicht, solange noch etwas drin ist
+    const orte = (await A("GET", "/api/ablage-orte")).json();
+    assert.ok(orte.some((o: { name: string }) => o.name === "Urlaub mit Jonas"));
+    assert.ok(!orte.some((o: { name: string }) => o.name === "Fremder Urlaub"));
+    let p = await A("PATCH", `/api/chat/${r1.id}/ablage`, { ziel: `vorhaben:${vid}` });
+    assert.equal(p.statusCode, 200, p.body);
+    assert.deepEqual([p.json().ablage.name, p.json().ablage.aufgaben], ["Urlaub mit Jonas", 1]);
+    assert.ok((await A("GET", `/api/vorhaben/${vid}`)).json().meineHinweise.some((h: { titel: string }) => h.titel === "Umzugskartons besorgen"));
+    assert.equal((await pool.query("SELECT life_area_id FROM obligations WHERE source_chat_id = $1", [r1.id])).rows[0].life_area_id, null);
+    assert.equal((await pool.query("SELECT count(*) FROM life_areas WHERE id = $1", [umzug])).rows[0].count, "1", "r2 liegt noch in Umzug");
+    p = await A("PATCH", `/api/chat/${r2.id}/ablage`, { ziel: null });
+    assert.equal(p.json().ablage, null);
+    assert.equal((await pool.query("SELECT count(*) FROM life_areas WHERE id = $1", [umzug])).rows[0].count, "0", "leerer Pearl-Bereich verschwindet");
+    // Zurück in einen Bereich: Hinweis-Verknüpfung fällt weg
+    const auto = orte.find((o: { art: string }) => o.art === "bereich");
+    if (auto) {
+      p = await A("PATCH", `/api/chat/${r1.id}/ablage`, { ziel: `bereich:${auto.id}` });
+      assert.equal(p.json().ablage.name, auto.name);
+      assert.ok(!(await A("GET", `/api/vorhaben/${vid}`)).json().meineHinweise.some((h: { titel: string }) => h.titel === "Umzugskartons besorgen"));
+    }
+    // Nur eigene Nachrichten und eigene Orte
+    assert.equal((await F("PATCH", `/api/chat/${r1.id}/ablage`, { ziel: null })).statusCode, 404);
+    assert.equal((await A("PATCH", `/api/chat/${r1.id}/ablage`, { ziel: `vorhaben:${fremdVid}` })).statusCode, 404);
+    assert.equal((await A("PATCH", `/api/chat/${r1.id}/ablage`, { ziel: "ordner:x" })).statusCode, 400);
+    const userMsg = (await A("GET", "/api/chat")).json().find((m: { role: string }) => m.role === "user").id;
+    assert.equal((await A("PATCH", `/api/chat/${userMsg}/ablage`, { ziel: null })).statusCode, 404);
+    // Verlauf zeigt die Ablage
+    const verlauf = (await A("GET", "/api/chat")).json();
+    assert.equal(verlauf.find((m: { id: number }) => m.id === r3.id).ablage.name, "Urlaub mit Jonas");
+  } finally {
+    testAi.ablage = null;
+    kiAn(false);
+  }
+});
+
 test("Testbetrieb außerhalb der EU: Pearl nur für den Betreiber, Hinweis nur für ihn", async () => {
   const { setNurBetreiber } = await import("../src/plan.js");
   kiAn(true);
@@ -2022,6 +2115,22 @@ test("Testbetrieb außerhalb der EU: Pearl nur für den Betreiber, Hinweis nur f
     (testAi as unknown as { testbetrieb: boolean }).testbetrieb = false;
     kiAn(false);
   }
+});
+
+test("Ablage aus Pearls JSON: nur bekannte Kürzel, neuer Bereich nur mit Namen, altes Format geht weiter", () => {
+  const orte = [{ code: "V1", art: "vorhaben" as const, id: "v-1", name: "Urlaub" }, { code: "B1", art: "bereich" as const, id: "b-1", name: "Wohnen" }];
+  const ctx = { obligations: [], documents: [], ablageOrte: orte };
+  const j = (ablage: object) => JSON.stringify({ antwort: " Gut. ", belege: [], ablage });
+  assert.deepEqual(parseChat(j({ ziel: "v1", neuer_bereich: "", aufgaben: [{ titel: "Pass prüfen", faellig: "2027-13-40" }] }), ctx).ablage,
+    { art: "vorhaben", id: "v-1", name: "Urlaub", aufgaben: [{ titel: "Pass prüfen", faellig: null }] });
+  assert.equal(parseChat(j({ ziel: "V9", neuer_bereich: "", aufgaben: [] }), ctx).ablage, null);
+  assert.equal(parseChat(j({ ziel: "keins", neuer_bereich: "", aufgaben: [] }), ctx).ablage, null);
+  assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "  ", aufgaben: [] }), ctx).ablage, null);
+  assert.deepEqual(parseChat(j({ ziel: "neu", neuer_bereich: "„wohnen“", aufgaben: [] }), ctx).ablage, { art: "bereich", id: "b-1", name: "Wohnen", aufgaben: [] });
+  assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "Hochzeit", aufgaben: [1, 2, 3, 4, 5].map((i) => ({ titel: `A${i}`, faellig: "" })) }), ctx).ablage!.aufgaben.length, 3);
+  assert.equal(parseChat(j({ ziel: "keins", neuer_bereich: "", aufgaben: [] }), ctx).text, "Gut.");
+  const alt = parseChat("Hallo.\nBelege: keine", ctx);
+  assert.deepEqual([alt.text, alt.ablage], ["Hallo.", null]);
 });
 
 // ---------- Bezahlen mit Stripe ----------
