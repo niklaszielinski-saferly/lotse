@@ -30,6 +30,8 @@ import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
+import { handelnRoutes } from "./handeln-routes.js";
+import type { BriefDienst, MailSender } from "./versand.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 export interface AppOptions {
@@ -48,6 +50,10 @@ export interface AppOptions {
   features?: string[];
   /** Bezahlen (Stripe); null = Tarife setzt nur der Betreiber */
   zahlung?: Zahlung | null;
+  /** Pearl handelt: Mail aus dem eigenen Postfach senden (nach Ja) */
+  sender?: MailSender | null;
+  /** Pearl handelt: Briefe per Post; null = noch nicht eingerichtet */
+  brief?: BriefDienst | null;
 }
 
 /** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
@@ -365,6 +371,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // ---------- Ab hier nur angemeldet ----------
   app.register(async (priv) => {
     priv.addHook("onRequest", requireUser);
+    const handeln = handelnRoutes(priv, { pool, ai, filesDir: opts.filesDir, sender: opts.sender ?? null, brief: opts.brief ?? null, log: logAction,
+      warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
 
     priv.get("/api/me", async (req) => {
       const r = await pool.query(
@@ -811,6 +819,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       frist: r.frist ? isoDay(r.frist) : null, anbieter: r.anbieter, vertragId: r.contract_id, status: r.status,
       gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art),
       link: r.detail?.link ?? null, linkText: r.detail?.linkText ?? null, weil: r.detail?.weil ?? null,
+      antrag: r.art === "anspruch" && /^anspruch:(wohngeld|bafoeg|kiz|rundfunk)$/.test(r.schluessel),
     });
 
     priv.get("/api/radar", async (req) => {
@@ -1427,6 +1436,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const decision = str(req.body, "decision")!;
       if (!["ja", "nein", "aendern"].includes(decision)) throw new HttpError(400, "Unbekannte Entscheidung.");
       const newPayload = (req.body as Record<string, unknown>)?.payload;
+      // Kündigung, Widerspruch, Antrag, Antwort: Ja heißt hier „prüfen und verschicken“, das macht handeln selbst
+      if (decision !== "nein") {
+        const kind = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT action_kind FROM proposals WHERE id = $1", [id])).rows[0]?.action_kind);
+        if (handeln.istHandeln(kind)) {
+          if (decision === "aendern") throw new HttpError(400, "Ändern geht direkt in der Ansicht dieser Freigabe.");
+          return handeln.freigeben(req.userId!, id, {});
+        }
+      }
       const result = await asUser(pool, req.userId!, async (c) => {
         const p = (await c.query("SELECT * FROM proposals WHERE id = $1 FOR UPDATE", [id])).rows[0];
         if (!p) throw new HttpError(404, "Nicht gefunden");

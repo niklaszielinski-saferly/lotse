@@ -1,6 +1,7 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound } from "/flow.js";
 import { Netz } from "/netz.js";
+import { pearlErledigt, handelnAnsicht } from "/handeln.js";
 const $app = document.getElementById("app");
 const $tabs = document.getElementById("tabs");
 const $file = document.getElementById("filepick");
@@ -877,11 +878,16 @@ async function decide(id, decision, back = null) {
   else { haptic(); after(); }
 }
 
+/** Helfer für Pearl handelt (handeln.js). */
+const hctx = () => ({ $app, api, esc, scrib, reward, haptic, chime, datum, me });
+const HANDELN = ["kuendigung", "widerspruch", "antrag", "antwort"];
+
 /** Freigabe mit Vorschau: Warum, was genau rausgeht, woher Pearl das weiß. */
 async function freigabe(id) {
   const all = await api("/api/proposals");
   const p = all.find((x) => x.id === id);
   if (!p) return go("jetzt");
+  if (HANDELN.includes(p.actionKind)) return handelnAnsicht(hctx(), id, () => go("jetzt"));
   const pl = p.payload ?? {};
   const text = pl.text ?? pl.body ?? pl.entwurf ?? null;
   const warum = Array.isArray(pl.warum) ? pl.warum : p.reason ? [p.reason] : [];
@@ -1020,14 +1026,16 @@ async function eingang(arg) {
   wireCommon();
 }
 // ---------- Antwort entwerfen ----------
-const WUENSCHE = ["Bestätigen, dass ich es erhalten habe", "Um mehr Zeit bitten", "Ratenzahlung anfragen", "Rückfrage stellen", "Kündigen"];
+const WUENSCHE = ["Bestätigen, dass ich es erhalten habe", "Um mehr Zeit bitten", "Ratenzahlung anfragen", "Rückfrage stellen", "Widerspruch einlegen", "Kündigen"];
+const artAusWunsch = (w) => /widersp|einspruch/i.test(w) ? "widerspruch" : /kündig/i.test(w) ? "kuendigung" : /antrag|beantrag/i.test(w) ? "antrag" : "antwort";
 async function entwurf(d) {
   if (!d) return go("eingang");
   const from = (d.from ?? "").replace(/\s*<[^>]*>\s*$/, "") || "Absender";
+  let wunsch = "";
   const ask = () => {
     $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
       <h1>Antwort an ${esc(from)}</h1>
-      <p class="lead small-lead">Was möchtest du erreichen? Ich schreibe einen Entwurf. Verschickt wird nichts, das machst du selbst.</p>
+      <p class="lead small-lead">Was möchtest du erreichen? Ich schreibe einen Entwurf. Raus geht er erst mit deinem Ja.</p>
       <div class="chips">${WUENSCHE.map((w) => `<button class="chip" data-w="${esc(w)}">${esc(w)}</button>`).join("")}</div>
       <form id="wf" class="card" style="display:grid;gap:10px"><textarea name="wunsch" rows="3" maxlength="500" placeholder="Oder in deinen Worten, z. B. „Ich habe schon bezahlt, am 2. Dezember“"></textarea>
         <button class="primary">Entwurf schreiben</button><div class="err" id="werr"></div></form>`;
@@ -1038,7 +1046,8 @@ async function entwurf(d) {
       e.preventDefault();
       const btn = e.target.querySelector("button");
       btn.disabled = true; btn.textContent = "Ich schreibe …";
-      try { show(await api(`/api/documents/${d.id}/entwurf`, { method: "POST", body: { wunsch: ta.value.trim() } })); }
+      wunsch = ta.value.trim();
+      try { show(await api(`/api/documents/${d.id}/entwurf`, { method: "POST", body: { wunsch } })); }
       catch (err) { document.getElementById("werr").textContent = err.message; btn.disabled = false; btn.textContent = "Entwurf schreiben"; }
     };
   };
@@ -1048,12 +1057,14 @@ async function entwurf(d) {
       <h1>${esc(r.betreff || `Antwort an ${from}`)}</h1>
       ${r.hinweis ? `<section class="card hint"><div class="label">Bevor du es abschickst</div><p>${esc(r.hinweis)}</p></section>` : ""}
       <section class="card"><textarea id="dtext" class="letter" rows="14">${esc(r.text)}</textarea></section>
-      <div class="decide sticky"><button class="primary" id="copy">Text kopieren</button>
+      <button class="primary pearlmacht" id="dpearl">Pearl schickt es ab</button>
+      <div class="decide sticky"><button id="copy">Text kopieren</button>
         ${r.an ? `<a class="quiet btnlike" id="mail" href="mailto:${encodeURIComponent(r.an)}?subject=${encodeURIComponent(r.betreff ?? "")}">Als Mail öffnen</a>` : ""}
         <button class="quiet" id="neu">Anders formulieren</button></div>`;
     document.getElementById("back").onclick = () => go("eingang");
     document.getElementById("neu").onclick = ask;
     const text = () => document.getElementById("dtext").value;
+    document.getElementById("dpearl").onclick = (e) => { haptic(); pearlErledigt(hctx(), { dokumentId: d.id, art: artAusWunsch(wunsch), wunsch, betreff: r.betreff, text: text() }, () => go("eingang"), e.target); };
     document.getElementById("copy").onclick = async (e) => {
       try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("dtext").select(); }
     };
@@ -1442,6 +1453,7 @@ async function kuendigen(v) {
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button><span class="needs">Kündigung</span></div>
     <h1>${esc(v.name)} ${scrib("kündigen", "var(--p-rose)")}</h1>
     ${r.frist ? `<p class="lead small-lead">Muss bis <b>${esc(datum(r.frist.kuendigenBis))}</b> beim Anbieter sein, ${esc(fristText(r.frist))}. Dann endet der Vertrag am ${esc(datum(r.frist.laufzeitEnde))}${v.proMonatCents ? ` und du sparst ${esc(eur(v.proMonatCents))} im Monat` : ""}.</p>` : `<p class="lead small-lead">Ich kündige zum nächstmöglichen Termin.</p>`}
+    <button class="primary pearlmacht" id="kpearl">Pearl kündigt für dich</button>
     <section class="card"><textarea id="ktext" class="letter" rows="12">${esc(r.text)}</textarea></section>
     <section class="card hint"><div class="label">So kommt sie sicher an</div>
       <p class="muted">Online abgeschlossen? Dann muss der Anbieter auf seiner Website einen Kündigungsbutton haben, das geht am schnellsten. Sonst per Mail oder Brief, und heb dir die Bestätigung auf.</p></section>
@@ -1454,6 +1466,7 @@ async function kuendigen(v) {
     <button class="focusbtn" id="kdone">${PENCHECK.replace('class="pencheck"', 'class="pencheck mini"')}Ich habe gekündigt</button>`;
   document.getElementById("back").onclick = () => go("vertraege");
   const text = () => document.getElementById("ktext").value;
+  document.getElementById("kpearl").onclick = (e) => { haptic(); pearlErledigt(hctx(), { vertragId: v.id, betreff: r.betreff, text: text() }, () => go("vertraege"), e.target); };
   document.getElementById("kcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("ktext").select(); } };
   const m = document.getElementById("kmail");
   if (m) m.onclick = () => { m.href = `mailto:${encodeURIComponent(r.an)}?subject=${encodeURIComponent(r.betreff)}&body=${encodeURIComponent(text())}`; };
@@ -2057,7 +2070,7 @@ async function geldRadar() {
       <h3>${esc(f.titel)}</h3>
       <p>${esc(f.text)}</p>${f.weil ? `<p class="muted small fweil">Warum ich drauf komme: ${esc(f.weil)}</p>` : ""}
       ${f.status === "offen" && tage !== null ? `<div class="vline ${tage <= 14 ? "soon" : ""}"><span>Geht noch bis <b>${esc(datum(f.frist))}</b>${tage <= 14 ? ` · noch ${tage} ${tage === 1 ? "Tag" : "Tage"}` : ""}</span></div>` : ""}
-      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">Offiziell prüfen</a>` : ""}
+      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.antrag ? `<button class="srcchip primarychip" data-antrag="${esc(f.id)}">Antrag stellen</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">Offiziell prüfen</a>` : ""}
         <button class="srcchip" data-geholt="${esc(f.id)}">Erledigt</button><button class="srcchip" data-passt="${esc(f.id)}">Passt so</button></div>` : ""}
     </article>`;
   };
@@ -2068,7 +2081,7 @@ async function geldRadar() {
         : offen.length ? `<b>${offen.length}</b><span>${offen.length === 1 ? "Fund" : "Funde"} für dich</span>` : `<b class="quiet">Alles ruhig</b>`}</div>
       ${r.gespartCents ? `<p class="saved">Schon geholt: ${scrib(eur(r.gespartCents), "var(--p-mint)")}</p>` : ""}
     </section>
-    ${offen.length ? `${geld.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor, schicken tust du sie selbst, mit deinem Namen.</p>${geld.map(card).join("")}` : ""}
+    ${offen.length ? `${geld.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor und schicke sie nach deinem Ja ab, mit deinem Namen.</p>${geld.map(card).join("")}` : ""}
       ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir beim Kennenlernen erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
       : `<section class="card"><p class="muted">Gerade nichts gefunden. Lies einen aktuellen Kontoauszug ein oder gleich deine Bank ab, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen, Gebühren und Verträgen, bei denen Nachfragen lohnt.</p>
         <div class="row small"><button class="srcchip primarychip" data-go="vertraege">Zu Verträgen und Konto</button></div></section>`}
@@ -2077,6 +2090,7 @@ async function geldRadar() {
   document.getElementById("back").onclick = () => go("vertraege");
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
   $app.querySelectorAll("[data-brief]").forEach((el) => el.onclick = () => { haptic(); radarBriefZeigen(r.funde.find((f) => f.id === el.dataset.brief)); });
+  $app.querySelectorAll("[data-antrag]").forEach((el) => el.onclick = () => { haptic(); pearlErledigt(hctx(), { fundId: el.dataset.antrag }, () => geldRadar(), el); });
   $app.querySelectorAll("[data-geholt]").forEach((el) => el.onclick = async () => {
     const f = r.funde.find((x) => x.id === el.dataset.geholt);
     el.disabled = true;
@@ -2100,13 +2114,15 @@ async function radarBriefZeigen(f) {
   const r = await api(`/api/radar/${f.id}/brief`);
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Brief</span></div>
     <h1>An ${esc(f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
-    <p class="lead small-lead">Ich habe ihn vorgeschrieben. Lies drüber, ändere, was du willst, und schick ihn selbst ab. Die Antwort lese ich mit, wenn sie in deinem Postfach landet.</p>
+    <p class="lead small-lead">Ich habe ihn vorgeschrieben. Lies drüber und ändere, was du willst. Ich schicke ihn nach deinem Ja ab, oder du machst es selbst. Die Antwort lese ich mit.</p>
+    <button class="primary pearlmacht" id="rpearl">Pearl schickt es ab</button>
     <section class="card"><input id="rbetreff" value="${esc(r.betreff)}" aria-label="Betreff"><textarea id="rtext" class="letter" rows="13">${esc(r.text)}</textarea></section>
     ${f.art === "doppelt" && f.frist ? `<section class="card hint"><div class="label">Schneller geht's über die Bank</div><p class="muted">Eine Lastschrift kannst du bis ${esc(datum(f.frist))} in deiner Banking-App zurückgeben. Dann ist das Geld sofort wieder da, und der Brief erklärt dem Anbieter, warum.</p></section>` : ""}
     <div class="decide sticky"><button class="primary" id="rcopy">Text kopieren</button>
       <a class="btnlike" id="rmail" href="#">Als Mail öffnen</a></div>`;
   document.getElementById("back").onclick = () => geldRadar();
   const text = () => document.getElementById("rtext").value;
+  document.getElementById("rpearl").onclick = (e) => { haptic(); pearlErledigt(hctx(), { fundId: f.id, betreff: document.getElementById("rbetreff").value, text: text() }, () => geldRadar(), e.target); };
   document.getElementById("rcopy").onclick = async (e) => { try { await navigator.clipboard.writeText(text()); haptic(); e.target.textContent = "Kopiert"; } catch { document.getElementById("rtext").select(); } };
   const m = document.getElementById("rmail");
   m.onclick = () => { m.href = `mailto:${r.an ? encodeURIComponent(r.an) : ""}?subject=${encodeURIComponent(document.getElementById("rbetreff").value)}&body=${encodeURIComponent(text())}`; };
