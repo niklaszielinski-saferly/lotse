@@ -12,7 +12,7 @@ import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
 import { isBezahlPlan, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber } from "./plan.js";
+import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
 import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -295,7 +295,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (ai.name === "platzhalter") return ai.name;
     return (await pearlWach(pool, userId)) ? ai.name : "schlaeft";
   }
-  const SCHLAEFT = "Im kostenlosen Unnoise schweige ich. Ab Lite lese ich deine Briefe, finde Fristen, merke mir, was dir wichtig ist, und denke mit dir mit.";
+  const SCHLAEFT = "Im kostenlosen Unnoise erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Lite.";
 
   // ---------- Backup ----------
   async function requireAdmin(userId: string) {
@@ -1044,6 +1044,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // ---------- Morgen-Briefing (feste Regeln) ----------
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
+      const frei = ki === "schlaeft" ? await freieBriefe(pool, req.userId!) : null;
       const me = await pool.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
@@ -1129,7 +1130,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
         ki,
         // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
-        pearlHaette: ki === "schlaeft" ? { briefe: d.wartend } : null,
+        pearlHaette: ki === "schlaeft" ? { briefe: d.wartend, frei } : null,
       };
     });
 

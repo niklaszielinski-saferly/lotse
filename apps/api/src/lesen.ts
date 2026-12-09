@@ -5,7 +5,7 @@ import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
 import { takeAi } from "./budget.js";
-import { pearlWachSql } from "./plan.js";
+import { freieBriefe, freiLesenSql, pearlWachSql } from "./plan.js";
 import { notifyLetter, type PushSender } from "./push.js";
 
 const MAX_ATTEMPTS = 3;
@@ -34,12 +34,19 @@ export async function readPending(
   const result: ReadResult = { gelesen: 0, fehler: 0 };
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
-  const users = (await pool.query(`SELECT id, display_name FROM users WHERE ${pearlWachSql()}`)).rows;
+  const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach FROM users WHERE ${pearlWachSql()} OR ${freiLesenSql()}`)).rows;
   for (const u of users) {
+    // Free: nur so viele, wie diesen Monat noch frei sind
+    let max = opts.perUser ?? 10;
+    if (!u.wach) {
+      const f = await freieBriefe(pool, u.id, opts.now);
+      if (!f || f.rest <= 0) continue;
+      max = Math.min(max, f.rest);
+    }
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts
-           FROM documents d WHERE d.status = 'wartet_auf_ki' ORDER BY d.received_at DESC LIMIT $1`, [opts.perUser ?? 10],
+           FROM documents d WHERE d.status = 'wartet_auf_ki' ORDER BY d.received_at DESC LIMIT $1`, [max],
       )).rows,
     );
     for (const d of docs) {
