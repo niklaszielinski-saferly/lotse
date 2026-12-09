@@ -218,6 +218,11 @@ export interface KiTransport {
 
 const textAus = (content: { type: string; text?: string }[]) => content.map((b) => (b.type === "text" ? b.text ?? "" : "")).join("");
 
+/** Ältere Modelle (bis Claude 4.5) kennen den effort-Parameter nicht und lehnen die Anfrage sonst ab. */
+export function kannEffort(modell: string): boolean {
+  return !/claude-(?:haiku|sonnet|opus)-(?:3|4)(?:-[0-5])?(?:-\d{8}|-v\d|:|$)/.test(modell);
+}
+
 /** Baut den Request-Body. Exportiert für Tests: so sieht genau das aus, was nach Frankfurt geht. */
 export function messagesBody(a: KiAnfrage, modell: string) {
   const system: { type: "text"; text: string; cache_control?: { type: "ephemeral" } }[] = [{ type: "text", text: a.system, cache_control: { type: "ephemeral" } }];
@@ -227,7 +232,9 @@ export function messagesBody(a: KiAnfrage, modell: string) {
     max_tokens: a.maxTokens,
     system,
     messages: a.messages,
-    output_config: { effort: a.effort ?? "low", ...(a.schema ? { format: { type: "json_schema" as const, schema: a.schema } } : {}) },
+    ...(kannEffort(modell) || a.schema
+      ? { output_config: { ...(kannEffort(modell) ? { effort: a.effort ?? "low" } : {}), ...(a.schema ? { format: { type: "json_schema" as const, schema: a.schema } } : {}) } }
+      : {}),
   };
 }
 

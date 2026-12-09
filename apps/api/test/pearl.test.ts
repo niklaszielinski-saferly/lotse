@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeProvider, createAiProvider, messagesBody, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
+import { ClaudeProvider, createAiProvider, messagesBody, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { pruefeAntwort } from "../src/pearl.js";
 
@@ -57,6 +57,12 @@ test("Bedrock-Anfrage: EU-Profil, fester Teil zwischengespeichert, Persönliches
   assert.ok(!("fallbacks" in body) && !("betas" in body));
   const strukturiert = messagesBody({ system: "x", maxTokens: 10, schema: { type: "object" }, messages: [] }, "m");
   assert.deepEqual(strukturiert.output_config, { effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
+  // Ältere Modelle wie Haiku 4.5 lehnen effort ab: dann nur das Schema
+  const haiku = "eu.anthropic.claude-haiku-4-5-20251001-v1:0";
+  assert.equal(kannEffort(haiku), false);
+  for (const m of ["eu.anthropic.claude-sonnet-5-5", "eu.anthropic.claude-haiku-5-5", "eu.anthropic.claude-opus-4-6", "m"]) assert.equal(kannEffort(m), true, m);
+  assert.deepEqual(messagesBody({ system: "x", maxTokens: 10, schema: { type: "object" }, messages: [] }, haiku).output_config, { format: { type: "json_schema", schema: { type: "object" } } });
+  assert.ok(!("output_config" in messagesBody({ system: "x", maxTokens: 10, messages: [] }, haiku)));
 });
 
 test("Pearls Wesen und Leitplanken stehen in jedem Prompt", () => {
