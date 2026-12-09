@@ -265,9 +265,10 @@ function fairePlaetze() {
   const st = me?.studi, p = me?.plan;
   if (!st || !p) return "";
   const namen = { lite: "Lite", standard: "Standard" };
-  const preise = st.plaene.map((x) => `${namen[x.id] ?? x.id} ${euro(x.preis)}`).join(", ");
-  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>Studium oder Schule</b> <span class="deiner">bald</span>
-      <div class="muted small">Solange du lernst, zahlst du für Lite und Standard die Hälfte: ${esc(preise)} im Monat. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
+  const liste = me?.plaene ?? [];
+  const preise = st.plaene.map((x) => `${namen[x.id] ?? x.id} <s>${euro(liste.find((y) => y.id === x.id)?.preis ?? x.preis * 2)}</s> <b>${euro(x.preis)}</b>`).join(", ");
+  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>−${st.prozent} % Rabatt fürs Studium und die Schule</b> <span class="deiner">bald</span>
+      <div class="muted small">Solange du lernst, gibt es ${st.prozent} % auf Lite und Standard: ${preise} im Monat. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
       <div class="preis"><button class="small" id="studivormerken" data-an="${p.studiVorgemerkt ? "1" : ""}">${p.studiVorgemerkt ? "Nicht mehr vormerken" : "Vormerken"}</button></div></div>`;
   const frei = `<div class="item"><div class="grow"><b>Freie Plätze</b>
       <div class="muted small">Auf je 20 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten. Für Menschen mit kleinem Einkommen, mit Behinderung oder in rechtlicher Betreuung. Die Plätze vergeben Organisationen wie Betreuungsvereine, die Lebenshilfe oder Sozialberatungen, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
