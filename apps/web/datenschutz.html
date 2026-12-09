@@ -23,12 +23,18 @@ p,li{color:var(--soft)}p{margin:0 0 10px}
 .box{background:var(--card);border-radius:24px;padding:22px;margin:24px 0;box-shadow:0 20px 40px -32px rgba(30,40,90,.5)}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 code{font:500 15px Inter,sans-serif;word-break:break-all}
+mark{background:light-dark(#FFF1B8,#4A3F10);color:inherit;border-radius:4px;padding:0 3px}
+h3{font-size:15px;font-weight:600;margin:22px 0 6px;color:var(--ink)}
+ul{padding-left:20px;margin:0 0 10px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0 12px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--soft)}th{color:var(--ink);font-weight:600}
+.part{font-family:"Newsreader","Instrument Serif",Georgia,serif;font-weight:400;font-size:clamp(30px,5vw,40px);line-height:1.1;margin:56px 0 8px}
 </style>
 </head>
 <body><main>
 <a class="back" href="/">‹ Zur Startseite</a>
 <h1>Datenschutz</h1>
-<div class="note"><b>Vorläufige Fassung.</b> Diese Erklärung gilt für die Website und die Warteliste. Sie wird vor dem Start der App rechtlich geprüft und um die App ergänzt.</div>
+<p>Diese Erklärung hat zwei Teile: Teil A gilt für die Website und die Warteliste, Teil B für die App Unnoise unter <a href="https://app.unnoise.app">app.unnoise.app</a>.</p>
+<p class="part">Teil A: Website und Warteliste</p>
 <h2>1. Verantwortlicher</h2>
 <p>Saferly UG (haftungsbeschränkt) i. G., Saarbrücker Straße 28, 10405 Berlin, vertreten durch Niklas Zielinski. E-Mail: <a href="mailto:hello@unnoise.app">hello@unnoise.app</a></p>
 <h2>2. Aufruf der Website</h2>
@@ -44,7 +50,32 @@ code{font:500 15px Inter,sans-serif;word-break:break-all}
 <p>Schreibst du uns, verarbeiten wir deine Nachricht, um sie zu beantworten (Art. 6 Abs. 1 lit. b bzw. f DSGVO). Unser Postfach liegt bei Apple iCloud.</p>
 <h2>6. Deine Rechte</h2>
 <p>Du hast das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Datenübertragbarkeit und Widerspruch sowie das Recht, eine Einwilligung jederzeit zu widerrufen. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren, zum Beispiel bei der Berliner Beauftragten für Datenschutz und Informationsfreiheit.</p>
-<h2>7. Stand</h2>
+<p class="part">Teil B: App Unnoise</p>
+<h2>B.1 Verantwortlicher</h2>
+<p>Saferly UG (haftungsbeschränkt) i. G., Saarbrücker Straße 28, 10405 Berlin, vertreten durch Niklas Zielinski. E-Mail: <a href="mailto:hello@unnoise.app">hello@unnoise.app</a></p><p>Fragen zum Datenschutz: <a href="mailto:hello@unnoise.app">hello@unnoise.app</a></p>
+<h2>B.2 Worum es geht</h2>
+<p>Unnoise hilft dir, Post, Fristen, Verträge und gemeinsame Vorhaben im Blick zu behalten. Dafür verarbeiten wir, was du selbst hochlädst oder eingibst. Wir verkaufen keine Daten, zeigen keine Werbung und empfehlen keine Versicherungen oder Kredite.</p>
+<h2>B.3 Konto</h2>
+<ul><li><b>Daten:</b> E-Mail-Adresse, Name oder Spitzname, Passwort (nur als Hash), optional Zwei-Faktor-Schlüssel, Einladungscode, Tarif.</li><li><b>Zweck und Rechtsgrundlage:</b> Bereitstellung der App nach unseren Nutzungsbedingungen (Art. 6 Abs. 1 lit. b DSGVO).</li><li><b>Speicherdauer:</b> bis du dein Konto löschst.</li></ul>
+<h2>B.4 Briefe, Dokumente und was daraus erkannt wird</h2>
+<ul><li><b>Daten:</b> Fotos und PDFs von Briefen, deren Text, Zusammenfassungen, Fristen, Beträge, Absender, Verträge, Dokumente im Tresor (zum Beispiel Ausweisdaten mit Ablaufdatum).</li><li><b>Zweck und Rechtsgrundlage:</b> Briefe erklären, Fristen erinnern, Antworten vorbereiten (Art. 6 Abs. 1 lit. b DSGVO).</li><li><b>Schutz:</b> Hochgeladene Dateien werden mit AES-256-GCM verschlüsselt gespeichert. Jede Person sieht nur ihre eigenen Daten, das erzwingt die Datenbank selbst.</li><li><b>Speicherdauer:</b> bis du sie löschst oder dein Konto löschst.</li></ul>
+<h2>B.5 Gespräche mit Pearl und künstliche Intelligenz</h2>
+<ul><li><b>Daten:</b> deine Nachrichten an Pearl, Pearls Antworten, was Pearl sich über dich merkt, Antworten aus dem Kennenlernen.</li><li><b>Wie die KI läuft:</b> Pearl nutzt das Sprachmodell Claude von Anthropic über Amazon Web Services (AWS Bedrock) in der Region Frankfurt am Main. Die Anfragen verlassen die EU dafür nicht. Weder AWS noch Anthropic nutzen deine Daten, um Modelle zu trainieren. Einen direkten Weg zu Anthropic in den USA gibt es in der App nicht.</li><li><b>Im Free-Tarif</b> erklärt Pearl bis zu 5 Briefe im Monat. Nur dafür gehen Daten an AWS Bedrock in Frankfurt. Gespräche und Gedächtnis gibt es erst ab Lite.</li><li><b>Rechtsgrundlage:</b> Art. 6 Abs. 1 lit. b DSGVO.</li><li><b>Keine automatische Entscheidung:</b> Pearl schlägt vor. Nichts wird verschickt, gekündigt oder bezahlt, ohne dass du ausdrücklich Ja sagst.</li></ul>
+<h2>B.6 Gesundheitsdaten und andere besondere Daten</h2>
+<p>Manche Briefe enthalten Gesundheitsdaten, etwa Atteste oder Pflegebescheide. Pearl fragt nach solchen Themen nur, wenn du vorher ausdrücklich eingewilligt hast (Art. 9 Abs. 2 lit. a DSGVO). Du kannst die Einwilligung in den Einstellungen jederzeit widerrufen. Dann löschen wir die Antworten, die darauf beruhen.</p>
+<h2>B.7 Gemeinsame Vorhaben, Haushalt und Begleiten</h2>
+<p>Wenn du andere einlädst, sehen sie nur, was du im Vorhaben, im Haushalt oder in der Begleitung teilst. Beim Begleiten bestimmt die begleitete Person den Umfang, und jeder Blick wird für sie sichtbar vermerkt. Wir lesen kein Adressbuch aus und schicken keine Nachrichten an Dritte. Einladungen verschickst du selbst.</p><p>Über Personen, die du Pearl gegenüber erwähnst, speichert Pearl nur Vorname oder Spitzname und kurze Stichworte. Wer erwähnt wurde und kein Konto hat, kann die Löschung per Mail an hello@unnoise.app verlangen.</p>
+<h2>B.8 Beta-Programm</h2>
+<p>In der Beta speichern wir zusätzlich deinen Einladungscode und deine Welle, deine Antworten auf kurze Fragen in der App und, falls du ihn reservierst, deinen Gründerplatz. Wir werten Nutzungszahlen aus (aktive Tage, Zahl der Gespräche und Briefe), um die App zu verbessern. Das sehen nur wir, nur als Zahlen pro Welle. Rechtsgrundlage ist unser berechtigtes Interesse an einer funktionierenden App (Art. 6 Abs. 1 lit. f DSGVO) und die Teilnahmevereinbarung der Beta (<a href="/beta-bedingungen">Beta-Bedingungen</a>).</p>
+<h2>B.9 Dienstleister</h2>
+<p>Wir setzen nur Dienstleister ein, mit denen ein Vertrag zur Auftragsverarbeitung besteht:</p><table><tr><th>Dienstleister</th><th>Wofür</th><th>Ort</th></tr><tr><td>netcup GmbH (Karlsruhe)</td><td>Server und Datenbank der App</td><td>Nürnberg</td></tr><tr><td>Amazon Web Services EMEA SARL</td><td>KI (Bedrock)</td><td>Frankfurt am Main</td></tr><tr><td>Resend</td><td>E-Mails der App</td><td>Irland (EU)</td></tr><tr><td>Supabase</td><td>Warteliste</td><td>Frankfurt am Main</td></tr><tr><td>Apple, Google, Mozilla</td><td>Zustellung von Mitteilungen aufs Gerät, nur wenn du sie einschaltest</td><td>je nach Gerät</td></tr><tr><td>Stripe Payments Europe</td><td>Zahlung, erst wenn du einen bezahlten Tarif buchst</td><td>Irland (EU)</td></tr></table><p>Mitteilungen enthalten nur einen kurzen Hinweis, keine Inhalte deiner Briefe.</p>
+<h2>B.10 Sicherheit und Sicherungen</h2>
+<p>Die Verbindung ist verschlüsselt (TLS). Dateien liegen verschlüsselt. Wir erstellen jede Nacht eine verschlüsselte Sicherung auf unserem Server bei netcup und bewahren sie 14 Tage auf. Vor jeder Aktualisierung der App sichern wir die Datenbank zusätzlich verschlüsselt auf einem Rechner des Betreibers. Gelöschte Daten verschwinden spätestens nach 14 Tagen auch aus den Sicherungen.</p>
+<h2>B.11 Deine Rechte</h2>
+<p>Du kannst Auskunft, Berichtigung, Löschung, Einschränkung, Datenübertragbarkeit verlangen und widersprechen. In der App geht das direkt: Unter Einstellungen exportierst du alles als ZIP oder löschst dein Konto vollständig. Einwilligungen kannst du jederzeit widerrufen. Du kannst dich außerdem bei einer Aufsichtsbehörde beschweren, zum Beispiel bei der Berliner Beauftragten für Datenschutz und Informationsfreiheit.</p>
+<h2>B.12 Änderungen</h2>
+<p>Wenn wir diese Erklärung wesentlich ändern, sagen wir es dir in der App, bevor die Änderung gilt.</p>
+<h2>Stand</h2>
 <p>Dezember 2026</p>
 </main>
 </body></html>

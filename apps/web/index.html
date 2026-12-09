@@ -258,7 +258,8 @@ details[open] summary:after{transform:rotate(45deg)}
 details p{padding:0 0 20px;color:var(--soft);max-width:62ch}
 footer{margin-top:clamp(80px,11vw,160px);padding:32px max(5vw,18px) 48px;border-top:1px solid var(--line);font-size:13px;color:var(--soft);background:var(--bg)}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
-footer .wrap>:last-child{margin-left:auto;display:flex;gap:20px}
+footer .wrap>:last-child{margin-left:auto;display:flex;flex-wrap:wrap;gap:10px 20px}
+footer .wrap>:last-child a{white-space:nowrap}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}html{scroll-behavior:auto}.rv{opacity:1;transform:none}.scrib path,.amt path,.check path{stroke-dashoffset:0}}
 .share{margin-top:28px;padding-top:22px;border-top:1px dashed color-mix(in srgb,var(--ink) 18%,transparent);display:grid;gap:12px;justify-items:center}
 .sh-t{margin:0;font-weight:500}.sh-t span{display:block;font-weight:400;opacity:.65;font-size:.92em;margin-top:2px}
@@ -484,7 +485,7 @@ nav{background:var(--bg)!important}
 
 <nav aria-label="Hauptnavigation">
   <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span data-brand>Unnoise</span></a>
-  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#sofunktionierts">So geht's</a><a href="#fuerwen">Momente</a><a href="#kann">Funktionen</a><a href="#abnehmen">Beispiel</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a></div>
+  <div class="links"><a href="#tag">Ein Tag</a><a href="#zusammen">Zusammen</a><a href="#sofunktionierts">So geht's</a><a href="#fuerwen">Momente</a><a href="#kann">Funktionen</a><a href="#abnehmen">Beispiel</a><a href="#preise">Preise</a><a href="#vertrauen">Daten</a><a href="https://app.unnoise.app">Mit Code starten</a></div>
   <a class="btn" href="#warteliste">Warteliste</a>
 </nav>
 
@@ -493,7 +494,7 @@ nav{background:var(--bg)!important}
     <div class="txt" id="heroTxt">
       <h1>Dein Kopf fürs Große.<br><em>Pearl für den Rest.</em></h1>
       <p class="lede">Du entscheidest. Pearl erledigt den Alltagsnoise, merkt sich alles und plant mit deinen Leuten. Unnoise your life.</p>
-      <div class="ctas"><a class="btn" href="#warteliste">Platz sichern</a><a class="link" href="#tag">Einen Tag erleben ›</a></div>
+      <div class="ctas"><a class="btn" href="#warteliste">Platz sichern</a><a class="link" href="https://app.unnoise.app">Beta-Code? Mit Code starten ›</a></div>
     </div>
     <div class="stage" id="stage" role="img" aria-label="Illustration: Briefe, Mails und Fotos fliegen beim Scrollen in ein Handy und werden dort abgelegt">
       <div class="glowbg"></div>
@@ -800,6 +801,7 @@ nav{background:var(--bg)!important}
       <p class="lede">Für alle, die ihren Kopf für Größeres brauchen. Sei bei den Ersten, die <span data-brand>Unnoise</span> erleben, mit 12 Monaten Gründerpreis.</p>
       <form id="wl" novalidate><label for="mail">E-Mail-Adresse</label><input id="mail" type="email" autocomplete="email" placeholder="deine@mail.de" required><button class="btn" type="submit">Platz sichern</button><input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true"></form>
       <p class="consent">Wir schicken dir eine Mail zur Bestätigung. Abmelden geht jederzeit, mehr in der <a href="/datenschutz">Datenschutzerklärung</a>.</p>
+      <p class="consent">Schon einen Beta-Code? <a href="https://app.unnoise.app">Mit Code starten ›</a></p>
       <p class="ok" id="ok" aria-live="polite"></p>
       <div class="share">
         <p class="sh-t">Wer fällt dir ein? <span>Wer über dich kommt, rückt mit dir nach vorn.</span></p>
@@ -836,7 +838,7 @@ nav{background:var(--bg)!important}
   <div class="wrap">
     <a class="logo" href="#top" style="font-size:22px"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span data-brand>Unnoise</span></a>
     <span>Unnoise your life. · Ein Produkt der Saferly UG (haftungsbeschränkt) i. G.</span>
-    <span><a href="https://instagram.com/unnoise.app" target="_blank" rel="noopener">Instagram</a><a href="/transparenz">Transparenz</a><a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutz</a></span>
+    <span><a href="https://instagram.com/unnoise.app" target="_blank" rel="noopener">Instagram</a><a href="/transparenz">Transparenz</a><a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutz</a><a href="/agb">AGB</a><a href="/beta-bedingungen">Beta-Bedingungen</a></span>
   </div>
 </footer>
 
