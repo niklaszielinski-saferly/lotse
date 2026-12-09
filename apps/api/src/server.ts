@@ -7,6 +7,7 @@ import { buildApp } from "./app.js";
 import { EnableBanking } from "./bank.js";
 import { createAiProvider } from "./ai.js";
 import { StripeZahlung } from "./stripe.js";
+import { ResendVersand } from "./versand.js";
 import { ImapFetcher, syncAll } from "./mail.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 
@@ -25,6 +26,7 @@ const app = await buildApp({
   ai: createAiProvider(),
   bank: EnableBanking.fromEnv(),
   zahlung: StripeZahlung.fromEnv(),
+  versand: ResendVersand.fromEnv(),
   filesDir: process.env.FILES_DIR ?? path.resolve(here, "../../../data/files"),
   inviteCode: process.env.INVITE_CODE || undefined,
   features: (process.env.FEATURES ?? "").split(",").map((x) => x.trim()).filter(Boolean),

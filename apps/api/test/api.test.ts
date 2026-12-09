@@ -50,6 +50,7 @@ import { parseKonto, decodeCsv, findeWiederkehrende, guessCategory } from "../sr
 import { mapTransaction, enableBankingJwt, bankState, checkBankState, type BankProvider } from "../src/bank.js";
 import type { MailFetcher, FetchedMail } from "../src/mail.js";
 import { syncAll, classifyMail } from "../src/mail.js";
+import { kuendigungsBrief, type Brief } from "../src/versand.js";
 import { StripeZahlung, formular, pruefeSignatur, signiere, planAusAbo, restMonate, type Zahlung, type CheckoutAuftrag } from "../src/stripe.js";
 import type { FastifyInstance } from "fastify";
 
@@ -2144,7 +2145,8 @@ class FakeZahlung implements Zahlung {
   async portal(o: { customerId: string; gruppe: string }) { this.portale.push(`${o.customerId}/${o.gruppe}`); return { url: "https://billing.stripe.test/p" }; }
   async beenden(id: string) { this.beendet.push(id); }
   gekuendigt: string[] = [];
-  async kuendigen(id: string) { this.gekuendigt.push(id); return { bis: new Date(1800000000 * 1000) }; }
+  kuendigtZum: (Date | null)[] = [];
+  async kuendigen(id: string, zum?: Date | null) { this.gekuendigt.push(id); this.kuendigtZum.push(zum ?? null); return { bis: zum ?? new Date(1800000000 * 1000) }; }
   gruender: string[] = []; gruenderFehler = false;
   async gruenderMitnehmen(id: string, plan: string, g: string) { if (this.gruenderFehler) throw new Error("Stripe weg"); this.gruender.push(`${id}/${plan}/${g}`); return `unnoise_gruender_${plan}_${g}`; }
   ereignis(raw: Buffer, sig: string | undefined) { return pruefeSignatur(raw, sig, WH); }
@@ -2202,7 +2204,8 @@ test("Stripe: Checkout-Sitzung mit Preis per Lookup-Key, Gründer-Coupon, Steuer
 
 test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne Datenverlust", async () => {
   const z = new FakeZahlung();
-  const app2 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z });
+  const post: Brief[] = [];
+  const app2 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } } });
   try {
     const r = await app2.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zahlt@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" } });
     const c = `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
@@ -2281,6 +2284,13 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     await app2.inject({ method: "POST", url: "/api/abo/kuendigen", headers: { ...H, cookie: c } });
     assert.deepEqual(z.gekuendigt, ["sub_1"], "nicht doppelt kündigen");
     assert.equal((await app2.inject({ method: "POST", url: "/api/abo/kuendigen", headers: { cookie: c } })).statusCode, 403, "Schutzkopf nötig");
+    // Bestätigung in Textform (§ 312k Abs. 4): Mail mit Eingang und Vertragsende, bei der zweiten Kündigung erneut
+    assert.equal(k.json().mail, true);
+    assert.equal(post[0].an, "zahlt@test.de");
+    assert.match(post[0].betreff, /Bestätigung deiner Kündigung/);
+    assert.match(post[0].text, /eingegangen/);
+    assert.match(post[0].text, /Vertragsende: \d+\. \w+ 2027/);
+    assert.match(post[0].text, /Unnoise Standard/);
 
     // Gekündigt zum Periodenende: noch Standard, App zeigt das Ende
     await senden({ id: "evt_4", type: "customer.subscription.updated", created: 400, data: { object: abo("active", "standard", { cancel_at_period_end: true }) } });
@@ -2429,4 +2439,50 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   assert.equal((await inj("DELETE", "/api/beta/reservierung", anna)).json().plan, null);
   // Andere sehen fremde Antworten nicht
   assert.equal((await pool.query("SELECT count(*) FROM beta_antworten WHERE user_id = $1", [u.id])).rows[0].count, "3");
+});
+
+test("Öffentliche Kündigungsseite: ohne Anmeldung, gleiche Antwort für alle, Bestätigung per Mail", async () => {
+  const z = new FakeZahlung();
+  const post: Brief[] = [];
+  const app3 = await buildApp({ pool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } }, publicDir: path.resolve(here, "../public") });
+  try {
+    await app3.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "Seite@Test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" } });
+    const uid = (await pool.query("SELECT id FROM users WHERE lower(email) = 'seite@test.de'")).rows[0].id;
+    await pool.query("UPDATE users SET plan = 'suite', abo_id = 'sub_seite', abo_status = 'active', abo_bis = $2 WHERE id = $1", [uid, new Date("2027-01-15T10:00:00Z")]);
+
+    const seite = await app3.inject({ method: "GET", url: "/kuendigen" });
+    assert.equal(seite.statusCode, 200);
+    assert.match(seite.body, /Verträge hier kündigen/);
+    assert.match(seite.body, /Jetzt kündigen/);
+
+    const k = (payload: object, headers: Record<string, string> = H) => app3.inject({ method: "POST", url: "/api/kuendigen", headers, payload });
+    assert.equal((await k({ name: "S", email: "seite@test.de" }, {})).statusCode, 403, "Schutzkopf gegen fremde Seiten");
+    assert.equal((await k({ name: "S", email: "kein-mail" })).statusCode, 400);
+    assert.equal((await k({ name: "S", email: "seite@test.de", zeitpunkt: "datum", datum: "morgen" })).statusCode, 400);
+
+    // Wunschdatum nach dem Periodenende: genau dann
+    const r = await k({ name: "Sabine", email: "SEITE@test.de", zeitpunkt: "datum", datum: "2027-03-31" });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.deepEqual(z.gekuendigt, ["sub_seite"]);
+    assert.equal(z.kuendigtZum[0]!.toISOString().slice(0, 10), "2027-03-31");
+    assert.match(post[0].text, /Hallo Sabine/);
+    assert.match(post[0].text, /Unnoise Suite/);
+    assert.match(post[0].text, /31\. März 2027/);
+    assert.equal((await pool.query("SELECT abo_kuendigt FROM users WHERE id = $1", [uid])).rows[0].abo_kuendigt, true);
+
+    // Unbekannte Adresse: gleiche Antwort, Mail sagt, dass nichts gefunden wurde
+    const fremd = await k({ name: "X", email: "niemand@test.de" });
+    assert.equal(fremd.statusCode, 200);
+    assert.deepEqual(Object.keys(fremd.json()).sort(), Object.keys(r.json()).sort());
+    assert.equal(post[1].an, "niemand@test.de");
+    assert.match(post[1].text, /kein laufendes bezahltes Abo/);
+    assert.deepEqual(z.gekuendigt, ["sub_seite"]);
+  } finally { await app3.close(); }
+});
+
+test("Kündigungsbrief: Textform mit Eingang, Ende und ohne HTML-Einschleusung", () => {
+  const b = kuendigungsBrief({ an: "a@b.de", name: "<b>Max</b>", eingang: new Date("2026-12-09T13:00:00Z"), plan: "Lite", bis: new Date("2027-01-09T13:00:00Z"), gefunden: true, agb: "https://unnoise.app/agb" });
+  assert.match(b.text, /9\. Dezember 2026 um 14:00 Uhr/);
+  assert.match(b.text, /Vertragsende: 9\. Januar 2027/);
+  assert.ok(!b.html!.includes("<b>Max</b>"));
 });

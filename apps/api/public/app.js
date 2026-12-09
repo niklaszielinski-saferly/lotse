@@ -1200,7 +1200,7 @@ async function mehr() {
     try {
       const r = await api("/api/abo/kuendigen", { method: "POST" }); haptic();
       const ok = document.getElementById("kuendigok");
-      ok.textContent = `Deine Kündigung ist am ${new Date(r.eingang).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })} eingegangen. Dein Tarif läuft ${r.bis ? `bis ${fmtDate(r.bis)}` : "bis zum Ende der bezahlten Zeit"}, danach Free. Bitte speichere diese Bestätigung, zum Beispiel als Bildschirmfoto.`;
+      ok.textContent = `Deine Kündigung ist am ${new Date(r.eingang).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })} eingegangen. Dein Tarif läuft ${r.bis ? `bis ${fmtDate(r.bis)}` : "bis zum Ende der bezahlten Zeit"}, danach Free. ${r.mail ? `Die Bestätigung geht auch per Mail an ${r.email}.` : "Bitte speichere diese Bestätigung, zum Beispiel als Bildschirmfoto."}`;
       ok.hidden = false; document.getElementById("kuendigbox").hidden = true;
       me = await api("/api/me");
     } catch (err) { kGo.disabled = false; document.getElementById("abomsg").textContent = err.message; }

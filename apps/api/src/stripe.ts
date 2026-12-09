@@ -60,7 +60,7 @@ export interface Zahlung {
    */
   gruenderMitnehmen(aboId: string, plan: BezahlPlan, gruppe: Preisgruppe): Promise<string | null>;
   /** Kündigen zum Ende der bezahlten Zeit (Kündigungsbutton). Gibt das Ende zurück. */
-  kuendigen(aboId: string): Promise<{ bis: Date | null }>;
+  kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }>;
   /** Sofort beenden, z. B. wenn jemand sein Konto löscht */
   beenden(aboId: string): Promise<void>;
   /** Prüft die Signatur und gibt das Ereignis zurück, sonst Fehler */
@@ -214,8 +214,11 @@ export class StripeZahlung implements Zahlung {
     return id;
   }
 
-  async kuendigen(aboId: string): Promise<{ bis: Date | null }> {
-    const r = await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { cancel_at_period_end: true }, `kuendigen-${aboId}`);
+  async kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }> {
+    // Wunschtermin nach dem Periodenende: genau dann enden, ohne anteilige Gutschrift; sonst zum Periodenende
+    const params = zum ? { cancel_at: Math.floor(zum.getTime() / 1000), proration_behavior: "none" } : { cancel_at_period_end: true };
+    const r = await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, params, `kuendigen-${aboId}-${zum ? zum.getTime() : "ende"}`);
+    if (zum) return { bis: zum };
     const sek = r.items?.data?.[0]?.current_period_end ?? r.current_period_end ?? r.cancel_at ?? null;
     return { bis: sek ? new Date(sek * 1000) : null };
   }

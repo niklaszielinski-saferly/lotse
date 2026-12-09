@@ -11,8 +11,9 @@ import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTo
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday } from "./budget.js";
+import { kuendigungsBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
+import { PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -48,6 +49,8 @@ export interface AppOptions {
   features?: string[];
   /** Bezahlen (Stripe); null = Tarife setzt nur der Betreiber */
   zahlung?: Zahlung | null;
+  /** Mails an Nutzer (Resend); null = kein Versand */
+  versand?: Versand | null;
 }
 
 /** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
@@ -190,6 +193,65 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       app.log.info({ event: "stripe_webhook", typ: ev.type, verarbeitet: r.verarbeitet, grund: r.grund }, "Stripe-Ereignis");
       return { ok: true };
     });
+  });
+
+  // ---------- Kündigen (§ 312k BGB) ----------
+  /**
+   * Kündigt das Abo eines Kontos zum nächstmöglichen Termin oder zum Wunschdatum (falls später) und
+   * bestätigt per Mail. Auch ohne Treffer geht eine Mail raus, damit niemand im Unklaren bleibt.
+   */
+  async function kuendigeAbo(wer: { userId: string } | { email: string }, wunsch: Date | null, name: string | null, quelle: "app" | "seite") {
+    const eingang = new Date();
+    const u = (await pool.query(
+      "SELECT id, email, display_name, plan, abo_id, abo_status, abo_kuendigt, abo_bis FROM users WHERE " + ("userId" in wer ? "id = $1" : "lower(email) = lower($1)"),
+      ["userId" in wer ? wer.userId : wer.email.trim()],
+    )).rows[0];
+    const aktiv = !!u?.abo_id && u.abo_status !== "canceled";
+    let bis: Date | null = u?.abo_bis ? new Date(u.abo_bis) : null;
+    if (aktiv && !u.abo_kuendigt) {
+      const zum = wunsch && bis && wunsch.getTime() > bis.getTime() ? wunsch : null;
+      try { bis = (await opts.zahlung!.kuendigen(u.abo_id, zum)).bis ?? bis; }
+      catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns an hallo@unnoise.app."); }
+      await pool.query("UPDATE users SET abo_kuendigt = true, abo_bis = coalesce($2, abo_bis) WHERE id = $1", [u.id, bis]);
+      await logAction(u.id, null, "abo_gekuendigt", { plan: u.plan, bis: bis?.toISOString() ?? null, eingang: eingang.toISOString(), quelle }, "ok");
+      if (opts.push) sendToUser(pool, u.id, { title: "Unnoise", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
+    }
+    // In der App ohne Abo: Fehler anzeigen statt Mail
+    if (!aktiv && quelle === "app") return { gefunden: false, eingang, bis, email: u?.email ?? null, mail: false };
+    const an = u?.email ?? ("email" in wer ? wer.email.trim() : null);
+    let mail = false;
+    if (an && opts.versand) {
+      const plan = aktiv ? PLAENE.find((x) => x.id === u.plan)?.name ?? null : null;
+      try { await opts.versand.senden(kuendigungsBrief({ an, name: name ?? u?.display_name ?? null, eingang, plan, bis, gefunden: aktiv, agb: rechtsLinks().agb })); mail = true; }
+      catch (e) { app.log.error(e); }
+    } else if (an) app.log.warn({ event: "kuendigung_ohne_mail" }, "Kündigungsbestätigung nicht gesendet: Mailversand ist nicht eingerichtet");
+    return { gefunden: aktiv, eingang, bis, email: an, mail };
+  }
+
+  // Öffentliche Kündigungsseite: ohne Anmeldung, mit Name, E-Mail und Zeitpunkt.
+  // Antwort ist immer gleich, damit niemand herausfinden kann, wer ein Konto hat.
+  app.post("/api/kuendigen", async (req) => {
+    throttle(`kuendigen|${req.ip}`);
+    const name = str(req.body, "name", { max: 200 })!.trim();
+    const email = str(req.body, "email", { max: 200 })!.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Bitte gib eine gültige E-Mail-Adresse an.");
+    throttle(`kuendigen|${email.toLowerCase()}`);
+    const zeitpunkt = str(req.body, "zeitpunkt", { optional: true, max: 20 }) ?? "naechstmoeglich";
+    let wunsch: Date | null = null;
+    if (zeitpunkt === "datum") {
+      const d = str(req.body, "datum", { max: 10 })!;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(new Date(`${d}T00:00:00Z`).getTime())) throw new HttpError(400, "Das Datum sieht nicht richtig aus.");
+      wunsch = new Date(`${d}T12:00:00Z`); // mittags: in Berlin eindeutig dieser Tag
+    }
+    if (!opts.zahlung) throw new HttpError(503, "Kündigen ist gerade nicht möglich. Bitte schreib uns an hallo@unnoise.app.");
+    const r = await kuendigeAbo({ email }, wunsch, name || null, "seite");
+    return { ok: true, eingang: r.eingang.toISOString() };
+  });
+
+  // Die Seite dazu liegt unter /kuendigen (app.unnoise.app/kuendigen)
+  app.get("/kuendigen", async (_req, reply) => {
+    if (!opts.publicDir || !fs.existsSync(path.join(opts.publicDir, "kuendigen.html"))) return reply.status(404).send("Nicht gefunden");
+    return reply.type("text/html; charset=utf-8").header("cache-control", "no-cache").send(fs.readFileSync(path.join(opts.publicDir, "kuendigen.html")));
   });
 
   app.get("/health", async () => {
@@ -1709,18 +1771,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Gekündigt wird ordentlich zum Ende der bezahlten Zeit; danach Free, Daten bleiben.
     priv.post("/api/abo/kuendigen", async (req) => {
       if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
-      const u = (await pool.query("SELECT email, plan, abo_id, abo_status, abo_kuendigt, abo_bis FROM users WHERE id = $1", [req.userId])).rows[0];
-      if (!u?.abo_id || u.abo_status === "canceled") throw new HttpError(404, "Du hast kein laufendes Abo.");
-      const eingang = new Date();
-      let bis: Date | null = u.abo_bis;
-      if (!u.abo_kuendigt) {
-        try { bis = (await opts.zahlung.kuendigen(u.abo_id)).bis ?? bis; }
-        catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns."); }
-        await pool.query("UPDATE users SET abo_kuendigt = true, abo_bis = coalesce($2, abo_bis) WHERE id = $1", [req.userId, bis]);
-        await logAction(req.userId!, null, "abo_gekuendigt", { plan: u.plan, bis: bis?.toISOString() ?? null, eingang: eingang.toISOString() }, "ok");
-        if (opts.push) sendToUser(pool, req.userId!, { title: "Unnoise", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
-      }
-      return { ok: true, eingang: eingang.toISOString(), bis: bis ? new Date(bis).toISOString() : null, email: u.email };
+      const r = await kuendigeAbo({ userId: req.userId! }, null, null, "app");
+      if (!r.gefunden) throw new HttpError(404, "Du hast kein laufendes Abo.");
+      return { ok: true, eingang: r.eingang.toISOString(), bis: r.bis?.toISOString() ?? null, email: r.email, mail: r.mail };
     });
 
     // ---------- Beta 1 ----------

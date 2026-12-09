@@ -52,6 +52,8 @@ services:
       GRUENDERPREIS: ${GRUENDERPREIS:-}
       AGB_URL: ${AGB_URL:-}
       WIDERRUF_URL: ${WIDERRUF_URL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - lotse_files:/data/files
     ports:

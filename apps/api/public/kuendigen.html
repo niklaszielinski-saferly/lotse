@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Verträge hier kündigen · Unnoise</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .kseite { max-width: 520px; margin: 0 auto; padding: 32px 20px 48px; }
+    .kseite h1 { font-size: 1.6rem; margin: 0 0 8px; }
+    .kseite form { display: grid; gap: 12px; margin-top: 16px; }
+    .kseite label { display: grid; gap: 4px; font-weight: 600; font-size: .95rem; }
+    .kseite fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+    .kseite fieldset label { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+    .kseite button.primary { width: 100%; margin-top: 6px; }
+    .kseite .ok { padding: 14px; border-radius: 12px; background: var(--mint); }
+  </style>
+</head>
+<body>
+  <div class="atmo" aria-hidden="true"><i></i><i></i><i></i></div>
+  <main class="kseite">
+    <div class="card">
+      <h1>Verträge hier kündigen</h1>
+      <p class="muted">Hier kündigst du dein Unnoise-Abo, auch ohne Anmeldung. Die Bestätigung schicken wir dir per E-Mail. Deine Daten bleiben erhalten, du bist danach im kostenlosen Free-Tarif.</p>
+      <form id="kform" novalidate>
+        <label>Name <input name="name" autocomplete="name" required maxlength="200"></label>
+        <label>E-Mail-Adresse deines Unnoise-Kontos <input name="email" type="email" autocomplete="email" required maxlength="200"></label>
+        <fieldset><legend><b>Zeitpunkt der Kündigung</b></legend>
+          <label><input type="radio" name="zeitpunkt" value="naechstmoeglich" checked> Zum nächstmöglichen Zeitpunkt (Ende der bezahlten Zeit)</label>
+          <label><input type="radio" name="zeitpunkt" value="datum"> Zu einem späteren Datum</label>
+          <input name="datum" type="date" aria-label="Wunschdatum" hidden>
+        </fieldset>
+        <p class="muted small">Kündigungsart: ordentliche Kündigung. Für eine außerordentliche Kündigung schreib uns bitte mit Grund an <a href="mailto:hallo@unnoise.app">hallo@unnoise.app</a>.</p>
+        <button class="primary" id="kgo">Jetzt kündigen</button>
+        <div class="err" id="kerr" role="alert"></div>
+      </form>
+      <div class="ok" id="kok" hidden></div>
+    </div>
+    <p class="muted small" style="text-align:center;margin-top:16px"><a href="/">Zur App</a> · <a href="https://unnoise.app/agb" target="_blank" rel="noopener">AGB</a> · <a href="https://unnoise.app/widerruf" target="_blank" rel="noopener">Widerrufsbelehrung</a></p>
+  </main>
+  <script>
+    const f = document.getElementById("kform"), datum = f.elements.datum;
+    f.addEventListener("change", () => { datum.hidden = f.elements.zeitpunkt.value !== "datum"; });
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = document.getElementById("kerr"), btn = document.getElementById("kgo");
+      err.textContent = "";
+      const body = { name: f.elements.name.value.trim(), email: f.elements.email.value.trim(), zeitpunkt: f.elements.zeitpunkt.value, datum: datum.value || undefined };
+      if (!body.name || !body.email) { err.textContent = "Bitte gib deinen Namen und deine E-Mail-Adresse an."; return; }
+      if (body.zeitpunkt === "datum" && !body.datum) { err.textContent = "Bitte wähle ein Datum."; return; }
+      btn.disabled = true;
+      try {
+        const r = await fetch("/api/kuendigen", { method: "POST", headers: { "x-lotse": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || "Da ist etwas schiefgelaufen. Bitte versuch es noch einmal.");
+        const ok = document.getElementById("kok");
+        ok.textContent = `Deine Kündigung ist am ${new Date(j.eingang).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })} Uhr eingegangen. Die Bestätigung mit dem Vertragsende geht an ${body.email}. Bitte speichere diese Seite oder die Mail.`;
+        ok.hidden = false; f.hidden = true;
+      } catch (x) { err.textContent = x.message; btn.disabled = false; }
+    });
+  </script>
+</body>
+</html>
