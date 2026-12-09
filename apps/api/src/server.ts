@@ -11,6 +11,14 @@ import { ResendVersand } from "./versand.js";
 import { ImapFetcher, syncAll } from "./mail.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 import { platzRun } from "./platz.js";
+import { pruefeUmgebung } from "./startpruefung.js";
+
+const pruefung = pruefeUmgebung(process.env);
+for (const w of pruefung.warnungen) console.warn(`Start: ${w}`);
+if (pruefung.fehler.length) {
+  for (const f of pruefung.fehler) console.error(`Start abgebrochen: ${f}`);
+  process.exit(1);
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pool = createPool();

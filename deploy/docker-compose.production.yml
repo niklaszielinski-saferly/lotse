@@ -1,0 +1,75 @@
+# Lotse Produktion (app.unnoise.app). Gleicher Aufbau wie Staging, aber:
+# - NODE_ENV=production: KI läuft ausschließlich über Bedrock in der EU, KI_PROVIDER=anthropic greift nie.
+# - Pflichtwerte (FILES_KEY, POSTGRES_PASSWORD) fehlen nie still; die API prüft beim Start und bricht sonst ab.
+# - Der Projektname bleibt „lotse-staging“, weil die bestehende Datenbank und die Dokumente in den Volumes
+#   lotse-staging_lotse_db und lotse-staging_lotse_files liegen. Ein anderer Name würde leere Volumes anlegen.
+#
+# Umstellen vom Staging-Compose (einmalig, Daten bleiben):
+#   podman-compose -f deploy/docker-compose.staging.yml --env-file .env down
+#   podman-compose -f deploy/docker-compose.production.yml --env-file .env build
+#   podman-compose -f deploy/docker-compose.production.yml --env-file .env up -d --force-recreate
+#   curl http://127.0.0.1:4100/health   # muss "env":"production" zeigen
+name: lotse-staging
+
+services:
+  db:
+    image: docker.io/pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lotse
+      POSTGRES_DB: lotse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?setzen}
+    volumes:
+      - lotse_db:/var/lib/postgresql/data
+    networks: [lotse]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lotse"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_PORT: 4100
+      DATABASE_URL: postgres://lotse:${POSTGRES_PASSWORD}@db:5432/lotse
+      # KI nur über Amazon Bedrock in der EU (Frankfurt, EU-Inferenzprofil). Kein Anthropic-Schlüssel in Produktion.
+      KI_PROVIDER: bedrock
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
+      AWS_REGION: ${AWS_REGION:-eu-central-1}
+      BEDROCK_MODEL: ${BEDROCK_MODEL:-eu.anthropic.claude-sonnet-5-5}
+      FEATURES: ${FEATURES:-}
+      PREISTEST: ${PREISTEST:-}
+      FILES_KEY: ${FILES_KEY:?setzen}
+      INVITE_CODE: ${INVITE_CODE:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ENABLEBANKING_APP_ID: ${ENABLEBANKING_APP_ID:-}
+      ENABLEBANKING_KEY_B64: ${ENABLEBANKING_KEY_B64:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_TAX: ${STRIPE_TAX:-}
+      GRUENDERPREIS: ${GRUENDERPREIS:-}
+      AGB_URL: ${AGB_URL:-}
+      WIDERRUF_URL: ${WIDERRUF_URL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    volumes:
+      - lotse_files:/data/files
+    ports:
+      - "127.0.0.1:4100:4100"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [lotse]
+
+volumes:
+  lotse_db:
+  lotse_files:
+
+networks:
+  lotse:

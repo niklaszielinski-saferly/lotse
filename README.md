@@ -63,6 +63,12 @@ curl http://127.0.0.1:4100/health
 
 Bei Updates: `podman-compose ... build` und danach `up -d --force-recreate`, sonst startet Podman den alten Container wieder.
 
+## Produktion
+
+Produktion nutzt `deploy/docker-compose.production.yml` (`NODE_ENV=production`, KI nur über Bedrock in der EU). Die API bricht den Start ab, wenn `DATABASE_URL` oder `FILES_KEY` fehlen, und warnt bei Resten aus dem Staging (z. B. `ANTHROPIC_API_KEY`, Stripe-Testschlüssel). Umstellen siehe Kopf der Datei; Projektname und Volumes bleiben gleich, die Daten auch.
+
+Das Image wird mit `npm ci` exakt aus der `package-lock.json` gebaut. Paketupdates also immer mit `npm install` lokal, Lockfile mit committen.
+
 Migrationen wendet die API beim Start selbst an. Neue Tabellen nur als neue Migrationsdatei, bestehende nie ändern.
 
 ## MVP-Reihenfolge (10 Wochen)
