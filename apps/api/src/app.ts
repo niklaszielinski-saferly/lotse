@@ -27,7 +27,7 @@ import { buildExport } from "./export.js";
 import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
 import { briefPdf } from "./pdf.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
-import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
+import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
@@ -809,7 +809,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const mapFund = (r: Record<string, any>) => ({
       id: r.id, art: r.art, titel: r.titel, text: r.text, betragCents: r.betrag_cents === null ? null : Number(r.betrag_cents), proJahr: r.pro_jahr,
       frist: r.frist ? isoDay(r.frist) : null, anbieter: r.anbieter, vertragId: r.contract_id, status: r.status,
-      gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art),
+      gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art) || !!r.detail?.brief,
       link: r.detail?.link ?? null, linkText: r.detail?.linkText ?? null, weil: r.detail?.weil ?? null,
     });
 
@@ -827,12 +827,36 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       const funde = rows.map(mapFund);
       const offen = funde.filter((f) => f.status === "offen");
+      const geholt = funde.filter((f) => f.status === "erledigt" && (f.gespartCents ?? f.betragCents ?? 0) > 0);
       return {
         funde,
         potenzialCents: offen.reduce((s, f) => s + (f.betragCents ?? 0), 0),
         gespartCents: funde.filter((f) => f.status === "erledigt").reduce((s, f) => s + (f.gespartCents ?? f.betragCents ?? 0), 0),
         offen: offen.length,
+        // Für die teilbare Bilanz: nur Anzahl und Arten, nie Anbieter oder Daten
+        geholt: { anzahl: geholt.length, arten: [...new Set(geholt.map((f) => f.art))] },
       };
+    });
+
+    // Kurzer Check: ein paar Ja-Nein-Fragen zu Dingen, die weder Konto noch Kennenlernen zeigen
+    priv.get("/api/radar/check", async (req) => {
+      const antworten = await asUser(pool, req.userId!, async (c) =>
+        Object.fromEntries((await c.query("SELECT question_id, answer FROM profile_answers")).rows.map((r) => [r.question_id, r.answer])));
+      return { fragen: checkFragen(antworten).map((q) => ({ id: q.id, frage: q.frage, antwort: antworten[q.id] ?? null })) };
+    });
+    priv.post("/api/radar/check", async (req) => {
+      const b = ((req.body ?? {}) as { antworten?: Record<string, unknown> }).antworten ?? {};
+      const fragen = new Map(CHECK_FRAGEN.map((q) => [q.id, q]));
+      const eintraege = Object.entries(b).filter(([id]) => fragen.has(id));
+      if (!eintraege.length || eintraege.some(([, v]) => v !== "ja" && v !== "nein")) throw new HttpError(400, "Bitte mit ja oder nein antworten.");
+      await asUser(pool, req.userId!, async (c) => {
+        for (const [id, v] of eintraege) await c.query(
+          `INSERT INTO profile_answers (user_id, question_id, topic, question, answer) VALUES ($1, $2, 'Geld', $3, $4)
+           ON CONFLICT (user_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, question = EXCLUDED.question, created_at = now()`,
+          [req.userId, id, fragen.get(id)!.frage, v]);
+      });
+      await logAction(req.userId!, null, "geld_check", { fragen: eintraege.length, ja: eintraege.filter(([, v]) => v === "ja").length }, "ok");
+      return { ok: true };
     });
 
     priv.patch("/api/radar/:id", async (req) => {

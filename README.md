@@ -29,6 +29,7 @@ Konzept und Bauplan: siehe Konzeptpapier „Jarvis als Produkt“ im Projekt.
 - Eingang: Briefe als Foto oder PDF, verschlüsselt gespeichert (AES-256-GCM)
 - Aktionsprotokoll: alles, was passiert, nur ergänzbar
 - Postfach: iCloud per IMAP mit App-Passwort, nur lesend, alle 10 Minuten
+- Geld-Radar: doppelte Abbuchungen, Preiserhöhungen, Gebühren, Ansprüche aus dem Kennenlernen und ein kurzer Ja-Nein-Check (Flug, Bahn, Kaution, Nebenkosten, Sparzulage, Rundfunkbeitrag). Beim Erledigen zählt, was wirklich zurückkam; die Bilanz „Unnoise hat mir X € zurückgeholt“ lässt sich als Bild teilen, ohne Anbieter oder Daten
 - Backup: verschlüsselte Gesamtsicherung inkl. FILES_KEY, nächtlich per iOS-Kurzbefehl in iCloud Drive, Wiederherstellung per Skript (siehe [docs/backup.md](docs/backup.md))
 
 ## Bezahlen (Stripe)
