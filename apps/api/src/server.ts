@@ -1,7 +1,7 @@
 import "./env.js"; // zuerst: Compose-Platzhalter reparieren, bevor irgendwas die Umgebung liest
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPool, createAppPool } from "./db.js";
+import { createPool, createAppPool, createServerPool } from "./db.js";
 import { migrate } from "./migrate.js";
 import { buildApp } from "./app.js";
 import { EnableBanking } from "./bank.js";
@@ -27,13 +27,16 @@ const migrationsDir = process.env.MIGRATIONS_DIR ?? path.resolve(here, "../../..
 const owner = createPool();
 await migrate(owner, migrationsDir, (m) => console.log(m));
 await owner.end();
+// App-Rolle ohne RLS-Umgehung für alles im Namen einer Person, Server-Rolle für Hintergrundläufe und Aufgaben über Personen hinweg
 const pool = createAppPool();
+const server = createServerPool();
 
 const mail = new ImapFetcher();
 const push = new WebPushSender();
 const filesDir = process.env.FILES_DIR ?? path.resolve(here, "../../../data/files");
 const app = await buildApp({
   pool,
+  server,
   mail,
   push,
   ai: createAiProvider(),
@@ -57,7 +60,7 @@ let syncing = false;
 const tick = async () => {
   if (syncing) return;
   syncing = true;
-  try { await syncAll(pool, mail, (m) => app.log.info(m)); }
+  try { await syncAll(server, mail, (m) => app.log.info(m)); }
   finally { syncing = false; }
   // Neue Mails gleich lesen lassen (ohne KI-Schlüssel passiert nichts)
   void app.leser.kick();
@@ -70,12 +73,12 @@ setInterval(() => { void app.leser.kick(); }, 5 * 60_000).unref();
 setTimeout(() => { void app.leser.kick(); }, 20_000).unref();
 
 // Morgen-Mitteilung: alle 5 Minuten prüfen, ob ab 8 Uhr (Berlin) jemand dran ist
-setInterval(() => { morningRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 5 * 60_000).unref();
+setInterval(() => { morningRun(server, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 5 * 60_000).unref();
 
 // Plattenplatz: stündlich prüfen, ab 70 % einmal am Tag den Betreiber warnen
-const platzCheck = () => { platzRun(pool, filesDir, push, new Date(), (m) => app.log.warn(m)).catch((e) => app.log.error(e)); };
+const platzCheck = () => { platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)).catch((e) => app.log.error(e)); };
 setInterval(platzCheck, 60 * 60_000).unref();
 setTimeout(platzCheck, 60_000).unref();
 
 // Erinnerung am Vortag einer Frist: ab 18 Uhr, jede Frist nur einmal
-setInterval(() => { reminderRun(pool, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 10 * 60_000).unref();
+setInterval(() => { reminderRun(server, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 10 * 60_000).unref();

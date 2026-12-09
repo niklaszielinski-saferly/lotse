@@ -14,6 +14,8 @@ import { ARTEN, BEREICHE, fuerPearl, isArt, isBereich, stand, zielwertAus, type 
 
 export interface ZieleDeps {
   pool: pg.Pool;
+  /** Server-Rolle für Tarif- und Budgetprüfung über Personen hinweg; fehlt sie, gilt pool. */
+  server?: pg.Pool;
   ai: AiProvider;
   log: (userId: string, proposalId: string | null, kind: string, detail: object, result: string) => Promise<void>;
   warn: (m: string, err?: unknown) => void;
@@ -68,6 +70,7 @@ export async function zieleKoerperLoeschen(c: pg.PoolClient): Promise<number> {
 
 export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
   const { pool, ai } = d;
+  const sys = d.server ?? pool;
 
   /** Alles laden und ausrechnen. Ein Schritt gilt auch als erledigt, wenn seine Aufgabe in Jetzt abgehakt wurde. */
   async function laden(c: pg.PoolClient, userId: string, nurAktiv = false) {
@@ -295,8 +298,8 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
       anrede: ((await c.query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences?.anrede === "sie" ? "sie" : "du") as "du" | "sie",
     }));
     if (ai.name === "platzhalter" || !ai.plan) return { plan: null, grund: "aus" };
-    if (!(await pearlWach(pool, req.userId!))) return { plan: null, grund: "schlaeft" };
-    if (!(await takeAi(pool, req.userId!, "gespraech"))) return { plan: null, grund: "limit" };
+    if (!(await pearlWach(sys, req.userId!))) return { plan: null, grund: "schlaeft" };
+    if (!(await takeAi(sys, req.userId!, "gespraech"))) return { plan: null, grund: "limit" };
     try {
       const plan = await ai.plan({ today: heute(), anrede, wunsch: z.titel, warum: z.warum, andere });
       return plan ? { plan } : { plan: null, grund: "leer" };
