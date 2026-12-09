@@ -165,12 +165,13 @@ export function progress(answers: AnswerRow[], gesperrt: readonly string[] = [])
   }));
 }
 
-/** Prüft und normalisiert eine Antwort. Gibt null zurück, wenn sie nicht zur Karte passt. */
+/** Prüft und normalisiert eine Antwort. Gibt null zurück, wenn sie nicht zur Karte passt (nur bei Monaten möglich). */
 export function normalizeAnswer(card: Card, raw: string): string | null {
   const v = raw.replace(/\s+/g, " ").trim().slice(0, 500);
   if (!v) return null;
-  if (card.type === "yesno") return v === "ja" || v === "nein" ? v : null;
-  if (card.type === "choice") return card.options!.includes(v) ? v : null;
+  // Antwort-Knöpfe sind nur Vorschläge: Wer frei schreibt oder spricht, wird genauso verstanden
+  if (card.type === "yesno") return /^ja[.!]?$/i.test(v) ? "ja" : /^nein[.!]?$/i.test(v) ? "nein" : v;
+  if (card.type === "choice") return card.options!.find((o) => o.toLowerCase() === v.toLowerCase()) ?? v;
   if (card.type === "month") return /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;
   return v;
 }
