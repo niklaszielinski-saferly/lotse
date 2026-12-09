@@ -18,6 +18,8 @@ export const isBezahlPlan = (v: unknown): v is BezahlPlan => BEZAHLPLAENE.includ
 export const produktId = (p: BezahlPlan) => `unnoise_${p}`;
 export const preisKey = (p: BezahlPlan, g: Preisgruppe) => `unnoise_${p}_${g}`;
 export const gruenderCoupon = (p: BezahlPlan, g: Preisgruppe) => `unnoise_gruender_${p}_${g}`;
+/** Studienrabatt (50 % auf Lite und Standard). Wird erst ausgegeben, wenn ein Prüfdienst den Nachweis übernimmt. */
+export const STUDI_COUPON = "unnoise_studi_50";
 
 export interface CheckoutAuftrag {
   userId: string;
