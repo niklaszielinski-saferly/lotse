@@ -2828,7 +2828,7 @@ async function betaAdmin(neu = null) {
 /** Betreiber: KI-Kosten, Budget und wer wie viel nutzt. */
 async function kiKosten() {
   const k = await api("/api/admin/ki-kosten");
-  const eur = (v) => v.toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 4 : 2 });
+  const eur = (v) => v.toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 4 : 2 });
   const tok = (n) => n >= 1e6 ? `${(n / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} Mio.` : n >= 1e3 ? `${Math.round(n / 1e3).toLocaleString("de-DE")} Tsd.` : String(n);
   const ART = { gespraech: "Gespräch", lesen: "Post lesen", entwurf: "Entwürfe", kennenlernen: "Kennenlernen" };
   const TARIF = { betreiber: "Betreiber", probe: "Probezeit", free: "Free", lite: "Lite", standard: "Standard", suite: "Suite" };
