@@ -652,6 +652,20 @@ button.chip.on, .topic.on { background: var(--ink); border-color: var(--ink); co
 .srcchip.bell svg { width: 15px; height: 15px; }
 .srcchip.bell.on { background: var(--lav); color: var(--i-lav); border-color: transparent; }
 .vnote { margin-top: 18px; }
+/* Pearl handelt: ein klarer Knopf, Wege als Auswahl */
+button.pearlmacht { width: 100%; min-height: 54px; border-radius: 999px; font-weight: 600; margin: 4px 0 14px; }
+.chips.wege { display: grid; gap: 8px; }
+.chips.wege .chip.weg { border-radius: 16px; padding: 12px 14px; justify-content: flex-start; }
+.chips.wege .chip.weg.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.chips.wege .chip.weg.on .muted { color: inherit; opacity: .75; }
+.chips.wege .chip.weg.aus { opacity: .5; }
+.hform { margin: 10px 0 4px; }
+#wegfelder { display: grid; gap: 10px; margin-top: 10px; }
+#wegfelder label.small { display: grid; gap: 6px; }
+#hbetreff { margin-bottom: 10px; font-weight: 600; }
+.card.hint.warn { border-color: color-mix(in srgb, var(--rot, #c0392b) 55%, var(--line)); }
+#wegfelder label.erlaubnis { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; }
+#wegfelder label.erlaubnis input { flex: none; margin-top: 3px; }
 .vteaser { width: 100%; text-align: left; display: grid; gap: 2px; position: relative; background: linear-gradient(135deg, var(--mint), var(--blue)); border-color: transparent; margin-top: 18px; }
 .vteaser .chev { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); font-size: 26px; color: var(--quiet); }
 .vform { display: grid; gap: 12px; }
@@ -970,17 +984,3 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .gpstufe.on { background: var(--accent-soft); }
 .gppreis { display: grid; justify-items: end; }
 
-/* Pearl handelt: ein klarer Knopf, Wege als Auswahl */
-button.pearlmacht { width: 100%; min-height: 54px; border-radius: 999px; font-weight: 600; margin: 4px 0 14px; }
-.chips.wege { display: grid; gap: 8px; }
-.chips.wege .chip.weg { border-radius: 16px; padding: 12px 14px; justify-content: flex-start; }
-.chips.wege .chip.weg.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
-.chips.wege .chip.weg.on .muted { color: inherit; opacity: .75; }
-.chips.wege .chip.weg.aus { opacity: .5; }
-.hform { margin: 10px 0 4px; }
-#wegfelder { display: grid; gap: 10px; margin-top: 10px; }
-#wegfelder label.small { display: grid; gap: 6px; }
-#hbetreff { margin-bottom: 10px; font-weight: 600; }
-.card.hint.warn { border-color: color-mix(in srgb, var(--rot, #c0392b) 55%, var(--line)); }
-#wegfelder label.erlaubnis { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; }
-#wegfelder label.erlaubnis input { flex: none; margin-top: 3px; }
