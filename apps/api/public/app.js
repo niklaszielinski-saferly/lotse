@@ -1,6 +1,7 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound } from "/flow.js";
 import { Netz } from "/netz.js";
+import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 const $app = document.getElementById("app");
 const $tabs = document.getElementById("tabs");
 const $file = document.getElementById("filepick");
@@ -206,7 +207,8 @@ async function fokus() {
 
 // ---------- Wochenrückblick zum Durchtippen ----------
 async function rueckblick() {
-  const r = await api("/api/rueckblick");
+  const [r, zl] = await Promise.all([api("/api/rueckblick"), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
+  const zr = zieleRueckblick(zl);
   const name = me?.displayName ? `, ${me.displayName}` : "";
   const slides = [
     { cls: "s1", big: "Deine Woche", text: `Schön, dass du da bist${name}. Lass uns kurz zurückschauen.` },
@@ -214,6 +216,7 @@ async function rueckblick() {
     { cls: "s3", big: String(r.fristenGehalten), text: r.fristenGehalten ? `${r.fristenGehalten === 1 ? "Frist" : "Fristen"} rechtzeitig gehalten. Alles rechtzeitig, ganz entspannt.` : "Keine Frist ist dir durchgerutscht." },
     { cls: "s4", big: String(r.aussortiert), text: `Newsletter und Werbung hab ich aussortiert.${r.post ? ` Dazu ${r.post} ${r.post === 1 ? "Brief" : "Briefe"} abgelegt.` : ""}` },
     ...(r.neuesWissen || r.neueKontakte ? [{ cls: "s5", big: String(r.neuesWissen + r.neueKontakte), text: `neue Punkte in deinem Netz. Ich kenne dich jetzt ein bisschen besser.` }] : []),
+    ...(zr ? [{ cls: "s5", ...zr }] : []),
     ...(r.topBereich ? [{ cls: "s6", big: r.topBereich, text: "war diese Woche dein fleißigster Bereich." }] : []),
     { cls: "s7", big: r.naechsteWoche.length ? "Die nächsten Tage" : "Freie Bahn", text: r.naechsteWoche.length ? "" : "Nichts Festes steht an. Ich passe trotzdem auf.", list: r.naechsteWoche },
   ];
@@ -411,7 +414,7 @@ async function onboarding() {
 
   if (!again) {
     await chat.say("Hallo. Ich bin Pearl.");
-    await chat.say("Ich kümmere mich um Post, Fristen und Verträge, damit du den Kopf frei hast. Ohne dein Ja passiert nie etwas nach außen.");
+    await chat.say("Ich halte deinen Alltag zusammen: Post, Fristen, Verträge, Geld und das, was du erreichen willst. Ohne dein Ja passiert nie etwas nach außen.");
     const name = await chat.ask({ placeholder: "Dein Vorname", value: me.displayName ?? "", skip: "Später" });
     body.displayName = name ?? "";
     await chat.say(name ? `Schön, dass du da bist, ${name}.` : "Kein Problem.");
@@ -436,8 +439,8 @@ async function onboarding() {
       if (a !== null) body.antworten[q.id] = a;
     }
 
-    await chat.say("Was beschäftigt dich gerade? Ganz egal, wie groß oder klein.");
-    body.anliegen = (await chat.ask({ type: "longtext", placeholder: "Erzähl einfach …", skip: "Gerade nichts" })) ?? "";
+    await chat.say("Was beschäftigt dich gerade, oder was hast du vor? Ganz egal, wie groß oder klein.");
+    body.anliegen = (await chat.ask({ type: "longtext", placeholder: "z. B. Steuer machen, Halbmarathon laufen, 5.000 € sparen …", skip: "Gerade nichts" })) ?? "";
     if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
 
@@ -626,7 +629,7 @@ const FREIHEIT = [
 ];
 async function duMore() {
   const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
-  const [hh, vl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null)]);
+  const [hh, vl, zl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
@@ -634,6 +637,7 @@ async function duMore() {
   host.innerHTML = `<button class="card vteaser" data-go="vertraege"><span class="label">Verträge &amp; Fixkosten</span>
       <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
       <span class="muted small">${vt?.summe.anzahl ? `${vt.summe.anzahl} ${vt.summe.anzahl === 1 ? "Vertrag" : "Verträge"}${vf ? ` · nächste Frist ${esc(fristText(vf))}` : ""}` : "Trag deine Verträge ein, ich behalte die Fristen im Blick."}</span><span class="chev" aria-hidden="true">›</span></button>
+    ${zl ? zieleTeaser(zctx(), zl) : ""}
     ${rd ? radarTeaser(rd) : ""}
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
@@ -679,17 +683,20 @@ async function treeLoop(chat, state, thema, onTurn) {
 let me = null;
 /** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
 const an = (f) => !!me?.features?.includes(f);
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin };
+/** Helfer für Ziele (ziele.js). */
+const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go, eur, fmtDate });
+const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   document.body.dataset.view = tab.split("/")[0];
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
-  const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt" }[tab];
+  const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/);
+  const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
   const view = gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
-    : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
+    : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   const nr = ++ansichtNr;
   view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
     // Eine Ansicht, die man schon verlassen hat, darf die neue nicht überschreiben
@@ -771,7 +778,7 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Fang mit einem Brief an, den Rest mache ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}<div id="zielejetzt"></div>${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
@@ -779,6 +786,7 @@ async function jetzt() {
   wireCommon();
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
+  if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
   betaKarte();
 }
 

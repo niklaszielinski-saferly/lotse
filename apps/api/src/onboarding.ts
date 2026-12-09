@@ -24,6 +24,12 @@ export const CATALOG: SituationGroup[] = [
     { id: "kinder", label: "Ich habe Kinder", area: "Familie" },
     { id: "haustier", label: "Ich habe ein Haustier", area: "Haustier" },
   ] },
+  { title: "Was du vorhast", situations: [
+    { id: "sparziel", label: "Ich spare auf etwas oder baue Rücklagen auf", area: "Sparen" },
+    { id: "karriere", label: "Ich will beruflich weiterkommen", area: "Karriere" },
+    { id: "lernen", label: "Ich lerne gerade etwas Neues", area: "Lernen" },
+    { id: "sport", label: "Ich trainiere regelmäßig", area: "Sport" },
+  ] },
   { title: "Unterwegs und Gesundheit", situations: [
     { id: "auto", label: "Ich habe ein Auto", area: "Mobilität" },
     { id: "gkv", label: "Ich bin gesetzlich versichert", area: "Gesundheit" },

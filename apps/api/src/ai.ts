@@ -1,6 +1,7 @@
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
+import { PLAN_REGELN, PLAN_SCHEMA, parsePlan, planText, type PlanInput, type ZielPlan } from "./ziele.js";
 import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
 
 /** Ein Beleg, auf den sich eine Antwort stützt. */
@@ -24,6 +25,8 @@ export interface ChatContext {
   vorhaben?: { titel: string; art: string; zeitraum: string | null; leute: number; schritte: { titel: string; faellig: string | null; bei: "dir" | "jemand anderem" | "offen" }[] }[];
   /** Wohin Pearl ein Gespräch einsortieren darf: Bereiche und Vorhaben dieser Person, mit Kürzeln statt ids */
   ablageOrte?: AblageOrt[];
+  /** Persönliche Ziele und Wünsche, je eine Zeile mit Stand */
+  ziele?: string[];
   history: { role: "user" | "assistant"; content: string }[];
   message: string;
   /** Gewählte Sprache (z. B. tr, ar, einfach). Leer = Deutsch */
@@ -66,6 +69,8 @@ export interface AiProvider {
   read(doc: ReadInput): Promise<DocReading | null>;
   /** Schreibt einen Antwortentwurf auf einen Brief oder eine Mail. null = keine KI. Verschickt wird nie etwas. */
   draft(input: DraftInput): Promise<Draft | null>;
+  /** Macht aus einem Wunsch einen kleinen Plan. Fehlt die Methode oder kommt null, legt die Person selbst los. */
+  plan?(input: PlanInput): Promise<ZielPlan | null>;
   /** Erklärt einen Brief in einfacher Sprache oder einer anderen Sprache, oder beantwortet eine Rückfrage. Fehlt = keine KI. */
   erklaere?(input: ErklaerInput): Promise<string | null>;
   /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
@@ -334,6 +339,12 @@ export class ClaudeProvider implements AiProvider {
     return raw ? parseDraft(raw) : null;
   }
 
+  async plan(input: PlanInput): Promise<ZielPlan | null> {
+    const system = [pearlWesen({ name: null, sie: input.anrede === "sie" }), LEITPLANKEN, PLAN_REGELN].join("\n\n");
+    const raw = await this.json({ system, maxTokens: 900, schema: PLAN_SCHEMA as unknown as Record<string, unknown>, messages: [{ role: "user", content: planText(input) }] });
+    return raw ? parsePlan(raw, input.today) : null;
+  }
+
   async erklaere(input: ErklaerInput): Promise<string | null> {
     return erklaere(this.transport, input);
   }
@@ -525,7 +536,7 @@ export function askPrompt(ctx: AskContext): { system: string; user: string } {
     pearlWesen({ name: ctx.displayName, sie }),
     "Jetzt lernst du die Person kennen. Eine Frage auf einmal, kurz, konkret, nie bohrend, nie wertend.",
     ctx.modus === "intro"
-      ? `Das ist das allererste Gespräch nach der Anmeldung. Ziel: in höchstens ${INTRO_MAX} Fragen ein grobes Bild der Lebenslage bekommen (Wohnen, Arbeit, Menschen, Geld, was gerade drückt). Beginne leicht und offen. Frag nach dem, was die letzte Antwort nahelegt, statt Themen abzuhaken. Setze next.done auf true, sobald du ein gutes erstes Bild hast oder Schritt ${INTRO_MAX} erreicht ist; reaction ist dann ein kurzer, warmer Abschluss.`
+      ? `Das ist das allererste Gespräch nach der Anmeldung. Ziel: in höchstens ${INTRO_MAX} Fragen ein grobes Bild der Lebenslage bekommen (Wohnen, Arbeit, Menschen, Geld, was gerade ansteht und was die Person vorhat). Beginne leicht und offen. Frag nach dem, was die letzte Antwort nahelegt, statt Themen abzuhaken. Setze next.done auf true, sobald du ein gutes erstes Bild hast oder Schritt ${INTRO_MAX} erreicht ist; reaction ist dann ein kurzer, warmer Abschluss.`
       : "Das ist der Kennenlern-Bereich der App. Der Nutzer beantwortet hier freiwillig Fragen, damit Pearl ihn besser versteht. Stelle interessante, leichte Fragen und greife Antworten auf. Wiederhole nichts, was du schon weißt.",
     ctx.thema ? `Bleib beim Thema ${ctx.thema}.` : "Wechsle ab und zu das Thema, wenn eins erschöpft ist.",
     "Fragetypen: choice mit 2 bis 6 kurzen Optionen (bevorzugt, weil leicht zu beantworten), yesno ohne Optionen, month für einen Monat in der Zukunft, text für freie Antworten mit passendem placeholder.",
@@ -613,6 +624,8 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     ...(ctx.known ?? []).map((k) => `- [${k.topic}]${k.private ? " (privat)" : ""} ${k.answer}`),
     ctx.vorhaben?.length ? "Geteilt – gemeinsame Vorhaben (alle Beteiligten sehen das):" : "",
     ...(ctx.vorhaben ?? []).map((v) => `- ${v.titel} (${v.art}${v.zeitraum ? `, ${v.zeitraum}` : ""}, ${v.leute} ${v.leute === 1 ? "Person" : "Leute"})${v.schritte.length ? `: ${v.schritte.map((x) => `${x.titel}${x.faellig ? ` bis ${x.faellig}` : ""} [bei ${x.bei}]`).join("; ")}` : ""}`),
+    ctx.ziele?.length ? "Persönliche Ziele und Wünsche (nur ansprechen, wenn es passt; nie drängen):" : "",
+    ...(ctx.ziele ?? []).map((z) => `- ${z}`),
     "Ablageorte (Kürzel | Art | Name):",
     ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}`),
     ctx.ablageOrte?.length ? "" : "(noch keine)",
