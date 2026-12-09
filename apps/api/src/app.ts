@@ -12,7 +12,7 @@ import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday, ausgaben } from "./budget.js";
 import { platz } from "./platz.js";
-import { kuendigungsBrief, type Versand } from "./versand.js";
+import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
 import { PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
@@ -46,6 +46,8 @@ export interface AppOptions {
   ai: AiProvider;
   filesDir: string;
   inviteCode?: string;
+  /** Offener Start: Registrierung ohne Code (mit Zustimmung zu AGB und Datenschutz). Codes wirken weiter. */
+  offen?: boolean;
   secureCookies?: boolean;
   publicDir?: string;
   logger?: boolean;
@@ -60,6 +62,9 @@ export interface AppOptions {
   /** Mails an Nutzer (Resend); null = kein Versand */
   versand?: Versand | null;
 }
+
+/** Fassung der AGB, der bei der Registrierung zugestimmt wird. Bei geänderten AGB per AGB_VERSION hochzählen. */
+export const AGB_VERSION = process.env.AGB_VERSION?.trim() && !process.env.AGB_VERSION.startsWith("${") ? process.env.AGB_VERSION.trim() : "2026-12-09";
 
 /** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
 export const BALD: { id: string; name: string; text: string; gebaut: boolean }[] = [
@@ -313,25 +318,32 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   });
 
   // ---------- Anmeldung ----------
+  // Was die Anmeldeseite vor dem Login wissen muss
+  app.get("/api/auth/start", async () => ({ offen: !!opts.offen, mail: !!opts.versand, recht: rechtsLinks() }));
+
   app.post("/api/auth/register", async (req, reply) => {
-    const invite = str(req.body, "inviteCode")!;
+    const invite = str(req.body, "inviteCode", { optional: true, max: 200 })?.trim() ?? "";
+    const zugestimmt = (req.body as { zustimmung?: unknown } | null)?.zustimmung === true;
     // Gäste dürfen sich mit dem Link zu einem gemeinsamen Vorhaben registrieren
-    const instanzCode = !!opts.inviteCode && crypto.timingSafeEqual(Buffer.from(sha256(invite)), Buffer.from(sha256(opts.inviteCode)));
+    const instanzCode = !!opts.inviteCode && !!invite && crypto.timingSafeEqual(Buffer.from(sha256(invite)), Buffer.from(sha256(opts.inviteCode)));
     let vorhabenLink: { vorhaben_id: string } | undefined;
     // Beta: persönlicher Code, einmal einlösbar, mit Welle und eigener Pearl-Zeit
     let beta: { id: string; welle: number; pearl_tage: number } | undefined;
-    if (!instanzCode && istBetaCode(invite)) {
+    if (!instanzCode && invite && istBetaCode(invite)) {
       throttle(`register|${req.ip}`);
       beta = (await sys.query("SELECT id, welle, pearl_tage FROM beta_codes WHERE code_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()", [betaCodeHash(invite)])).rows[0];
       if (!beta) throw new HttpError(403, "Dieser Beta-Code gilt nicht mehr. Schreib uns kurz, dann bekommst du einen neuen.");
-      if ((req.body as { zustimmung?: unknown } | null)?.zustimmung !== true) throw new HttpError(400, "Bitte stimm den Beta-Bedingungen und der Datenschutzerklärung zu.");
     }
     // Creator-Code mit Beta-Plätzen: öffnet die Beta, solange Plätze frei sind
     let partnerBeta: { id: string; beta_welle: number | null } | undefined;
-    if (!instanzCode && !beta && istPartnerCode(invite)) {
+    // Offener Start: ein Creator-Code im Codefeld gilt als Creator-Code (Rabatt), nicht als Einladung
+    let partnerOffen: { id: string } | null = null;
+    if (!instanzCode && !beta && invite && istPartnerCode(invite)) {
       throttle(`register|${req.ip}`);
       const p = await partnerZuCode(sys, invite);
-      if (p && p.beta_plaetze > 0) {
+      if (p && opts.offen && !(p.beta_plaetze > 0 && (await freieBetaPlaetze(sys, p.id)) > 0)) {
+        partnerOffen = p;
+      } else if (p && p.beta_plaetze > 0) {
         if ((await freieBetaPlaetze(sys, p.id)) <= 0) throw new HttpError(403, `Die Beta-Plätze über ${p.name} sind gerade alle vergeben. Trag dich gern auf unnoise.app ein, dann melden wir uns.`);
         partnerBeta = p;
       } else if (p) {
@@ -340,16 +352,19 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
     // Zusätzlich angegebener Creator-Code (z. B. mit Beta-Code oder Instanz-Code)
     const partnerCodeRaw = str(req.body, "partnerCode", { optional: true, max: 40 })?.trim();
-    let partnerExtra: { id: string } | null = null;
-    if (partnerCodeRaw && !partnerBeta) {
+    let partnerExtra: { id: string } | null = partnerOffen;
+    if (partnerCodeRaw && !partnerBeta && !partnerOffen) {
       partnerExtra = await partnerZuCode(sys, partnerCodeRaw);
       if (!partnerExtra) throw new HttpError(400, "Diesen Creator-Code kennen wir nicht. Lass das Feld gern leer.");
     }
-    if (!instanzCode && !beta && !partnerBeta) {
+    if (!instanzCode && !beta && !partnerBeta && !partnerOffen) {
       throttle(`register|${req.ip}`);
-      vorhabenLink = (await sys.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
-      if (!vorhabenLink) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
+      if (invite) vorhabenLink = (await sys.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
+      if (!vorhabenLink && !opts.offen) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
+      if (!vorhabenLink && invite) throw new HttpError(400, "Diesen Code kennen wir nicht. Lass das Feld einfach leer, Anmelden geht auch ohne.");
     }
+    // Jede Registrierung braucht das Häkchen zu AGB und Datenschutz (bei Beta-Codes zusätzlich die Beta-Bedingungen)
+    if (!zugestimmt) throw new HttpError(400, "Bitte akzeptier die AGB und bestätige, dass du die Datenschutzerklärung gelesen hast.");
     const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Die E-Mail-Adresse sieht nicht richtig aus.");
     const password = str(req.body, "password", { min: 10, max: 200 })!;
@@ -377,6 +392,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       } else if (partnerExtra) {
         await client.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerExtra.id]);
       }
+      await client.query("UPDATE users SET agb_at = now(), agb_version = $2 WHERE id = $1", [u.rows[0].id, AGB_VERSION]);
       if (vorhabenLink) await client.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [vorhabenLink.vorhaben_id, u.rows[0].id]);
       await client.query("COMMIT");
       await startSession(reply, u.rows[0].id);
@@ -405,6 +421,42 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!verifyTotp(row.totp_secret, code)) throw new HttpError(401, "Der Code stimmt nicht.");
     }
     await startSession(reply, row.id);
+    return { ok: true };
+  });
+
+  // ---------- Passwort vergessen ----------
+  // Antwortet immer gleich, damit niemand herausfinden kann, ob eine Adresse registriert ist.
+  app.post("/api/auth/passwort-vergessen", async (req) => {
+    const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+    throttle(`pwreset|${req.ip}`);
+    throttle(`pwreset|${email}`);
+    const u = (await sys.query("SELECT id, display_name FROM users WHERE email = $1", [email])).rows[0];
+    if (u && opts.versand) {
+      // Höchstens drei Links pro Stunde und Person
+      const n = Number((await sys.query("SELECT count(*) AS n FROM passwort_resets WHERE user_id = $1 AND created_at > now() - interval '1 hour'", [u.id])).rows[0].n);
+      if (n < 3) {
+        const token = newToken();
+        await sys.query("INSERT INTO passwort_resets (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')", [u.id, sha256(token)]);
+        const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
+        try { await opts.versand.senden(passwortBrief({ an: email, name: u.display_name, link: `${base}/#reset/${token}` })); }
+        catch (err) { app.log.error({ err, event: "pwreset_mail_fehler" }, "Mail zum Zurücksetzen konnte nicht gesendet werden"); }
+      }
+    }
+    return { ok: true, mail: !!opts.versand };
+  });
+
+  app.post("/api/auth/passwort-neu", async (req, reply) => {
+    const token = str(req.body, "token", { max: 200 })!;
+    const password = str(req.body, "password", { min: 10, max: 200 })!;
+    throttle(`pwneu|${req.ip}`);
+    const r = await sys.query("UPDATE passwort_resets SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id", [sha256(token)]);
+    const userId = r.rows[0]?.user_id as string | undefined;
+    if (!userId) throw new HttpError(400, "Dieser Link gilt nicht mehr. Fordere einfach einen neuen an.");
+    await sys.query("UPDATE credentials SET password_hash = $2 WHERE user_id = $1", [userId, hashPassword(password)]);
+    // Alle bisherigen Sitzungen beenden, offene Links verwerfen
+    await sys.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+    await sys.query("UPDATE passwort_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", [userId]);
+    await startSession(reply, userId);
     return { ok: true };
   });
 

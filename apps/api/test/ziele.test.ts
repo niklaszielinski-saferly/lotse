@@ -67,7 +67,7 @@ after(async () => {
 });
 
 async function register(email: string): Promise<string> {
-  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", displayName: email.split("@")[0], inviteCode: "einladung-123" } });
+  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", zustimmung: true, displayName: email.split("@")[0], inviteCode: "einladung-123" } });
   assert.equal(r.statusCode, 201, r.body);
   return `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
 }

@@ -37,7 +37,7 @@ export interface CheckoutAuftrag {
 /** Rechtstexte auf der Website. Anpassbar, falls sie woanders liegen. */
 export const rechtsLinks = (env = process.env) => ({
   agb: /^https:\/\//.test(env.AGB_URL?.trim() ?? "") ? env.AGB_URL!.trim() : "https://unnoise.app/agb",
-  widerruf: /^https:\/\//.test(env.WIDERRUF_URL?.trim() ?? "") ? env.WIDERRUF_URL!.trim() : "https://unnoise.app/widerruf",
+  widerruf: /^https:\/\//.test(env.WIDERRUF_URL?.trim() ?? "") ? env.WIDERRUF_URL!.trim() : "https://unnoise.app/agb#widerruf",
 });
 
 /**

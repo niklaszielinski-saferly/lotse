@@ -1056,3 +1056,10 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .zew p { margin: 0; }
 .zwlabel { margin: 4px 0 0; }
 .zkarte .zwlabel { display: none; }
+
+/* Anmeldung: dezenter Textknopf (Passwort vergessen) */
+button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); text-decoration: underline; cursor: pointer; font: inherit; }
+.auth button.link.small { justify-self: center; font-size: 14px; }
+.auth .zustimmung { display: flex; flex-wrap: nowrap; gap: 10px; align-items: flex-start; text-align: left; }
+.auth .zustimmung span { flex: 1; min-width: 0; }
+.auth .zustimmung input[type="checkbox"] { width: 20px; height: 20px; flex: none; margin: 2px 0 0; accent-color: var(--p-mint); }

@@ -176,7 +176,7 @@ after(async () => {
 });
 
 async function register(email: string): Promise<string> {
-  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", displayName: email.split("@")[0], inviteCode: "einladung-123" } });
+  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", zustimmung: true, displayName: email.split("@")[0], inviteCode: "einladung-123" } });
   assert.equal(r.statusCode, 201, r.body);
   const c = r.cookies.find((x) => x.name === "lotse_session");
   assert.ok(c);
@@ -198,7 +198,7 @@ test("Migrationen sind wiederholbar", async () => {
 });
 
 test("Registrierung braucht den Einladungscode", async () => {
-  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "x@y.de", password: "sehr-geheimes-pw", inviteCode: "falsch" } });
+  const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "x@y.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "falsch" } });
   assert.equal(r.statusCode, 403);
 });
 
@@ -1919,13 +1919,13 @@ test("Gemeinsame Vorhaben: anlegen, Gast per Link, Schritte und Kosten geteilt, 
   assert.equal(pre.json().titel, "Umzug nach Köln");
   assert.ok(!pre.body.includes("jonas@test.de"), "keine E-Mail in der Vorschau");
   assert.equal((await app.inject({ method: "GET", url: "/api/vorhaben/link/AAAAAAAAAAAAAAAA" })).statusCode, 404);
-  const gast = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "mia@test.de", password: "sehr-geheimes-pw", displayName: "Mia", inviteCode: code } });
+  const gast = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "mia@test.de", password: "sehr-geheimes-pw", zustimmung: true, displayName: "Mia", inviteCode: code } });
   assert.equal(gast.statusCode, 201, gast.body);
   assert.equal(gast.json().vorhaben, vid);
   const mia = `lotse_session=${gast.cookies.find((x) => x.name === "lotse_session")!.value}`;
   const M = as(mia);
   // Ein falscher Code öffnet keine Registrierung
-  assert.equal((await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "x@test.de", password: "sehr-geheimes-pw", inviteCode: "BBBBBBBBBBBBBBBB" } })).statusCode, 403);
+  assert.equal((await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "x@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "BBBBBBBBBBBBBBBB" } })).statusCode, 403);
   const mSicht = (await M("GET", `/api/vorhaben/${vid}`)).json();
   assert.equal(mSicht.mitglieder.length, 2);
   assert.equal(mSicht.meineHinweise.length, 0, "Jonas' Hinweise bleiben bei Jonas");
@@ -2381,7 +2381,7 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
   const post: Brief[] = [];
   const app2 = await buildApp({ pool: appPool, server: serverPool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } } });
   try {
-    const r = await app2.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zahlt@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" } });
+    const r = await app2.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zahlt@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "einladung-123" } });
     const c = `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
     const uid = (await pool.query("SELECT id FROM users WHERE email = 'zahlt@test.de'")).rows[0].id as string;
     await app2.inject({ method: "POST", url: "/api/obligations", headers: { ...H, cookie: c }, payload: { title: "Steuer abgeben", kind: "frist", dueAt: "2027-05-31" } });
@@ -2656,20 +2656,20 @@ test("Creator-Codes: Beta-Plätze, 10 % Rabatt beim Buchen, 10 % Provision für 
     assert.equal((await inj("GET", "/api/partner/code/NIEMAND")).statusCode, 404);
 
     // Code mit Beta-Plätzen öffnet die Beta, bis die Plätze weg sind
-    const r1 = await inj("POST", "/api/auth/register", undefined, { email: "follower1@test.de", password: "sehr-geheimes-pw", inviteCode: "lena" });
+    const r1 = await inj("POST", "/api/auth/register", undefined, { email: "follower1@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "lena" });
     assert.equal(r1.statusCode, 201, r1.body);
     const f1 = keks(r1);
     const u1 = (await pool.query("SELECT id, beta_welle, partner_id FROM users WHERE email = 'follower1@test.de'")).rows[0];
     assert.equal(u1.beta_welle, 1);
     assert.equal(u1.partner_id, lena.id);
-    const voll = await inj("POST", "/api/auth/register", undefined, { email: "follower2@test.de", password: "sehr-geheimes-pw", inviteCode: "LENA" });
+    const voll = await inj("POST", "/api/auth/register", undefined, { email: "follower2@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "LENA" });
     assert.equal(voll.statusCode, 403);
     assert.match(voll.json().error, /alle vergeben/);
     // Ohne Beta-Plätze kein Zugang, aber freundlich
-    assert.match((await inj("POST", "/api/auth/register", undefined, { email: "follower3@test.de", password: "sehr-geheimes-pw", inviteCode: "MO123" })).json().error, /sobald Unnoise startet/);
+    assert.match((await inj("POST", "/api/auth/register", undefined, { email: "follower3@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "MO123" })).json().error, /sobald Unnoise startet/);
     // Mit Einladung plus Creator-Code
-    assert.equal((await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123", partnerCode: "gibtsnicht" })).statusCode, 400);
-    const r4 = await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123", partnerCode: "mo123" });
+    assert.equal((await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "einladung-123", partnerCode: "gibtsnicht" })).statusCode, 400);
+    const r4 = await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "einladung-123", partnerCode: "mo123" });
     assert.equal(r4.statusCode, 201, r4.body);
     const f4 = keks(r4);
     assert.equal((await inj("GET", "/api/me", f4)).json().partner.code, "MO123");
@@ -2764,7 +2764,7 @@ test("Öffentliche Kündigungsseite: ohne Anmeldung, gleiche Antwort für alle, 
   const post: Brief[] = [];
   const app3 = await buildApp({ pool: appPool, server: serverPool, ai: testAi, filesDir, inviteCode: "einladung-123", zahlung: z, versand: { name: "fake", async senden(b: Brief) { post.push(b); } }, publicDir: path.resolve(here, "../public") });
   try {
-    await app3.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "Seite@Test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" } });
+    await app3.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "Seite@Test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "einladung-123" } });
     const uid = (await pool.query("SELECT id FROM users WHERE lower(email) = 'seite@test.de'")).rows[0].id;
     await pool.query("UPDATE users SET plan = 'suite', abo_id = 'sub_seite', abo_status = 'active', abo_bis = $2 WHERE id = $1", [uid, new Date("2027-01-15T10:00:00Z")]);
 
@@ -2952,7 +2952,7 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
   const app4 = await buildApp({ pool: appPool, server: serverPool, ai: new ClaudeProvider(mock), filesDir, inviteCode: "einladung-123" });
   try {
     const reg = async (email: string) => {
-      const r = await app4.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", displayName: "K", inviteCode: "einladung-123" } });
+      const r = await app4.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", zustimmung: true, displayName: "K", inviteCode: "einladung-123" } });
       assert.equal(r.statusCode, 201, r.body);
       return `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
     };
@@ -3005,4 +3005,44 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
     assert.ok(k.arten.some((x: { art: string }) => x.art === "gespraech"));
     assert.ok(k.tage.length >= 1);
   } finally { await app4.close(); }
+});
+
+test("Offener Start: ohne Code nur mit Häkchen, unbekannter Code freundlich, Passwort vergessen per Mail", async () => {
+  const post: Brief[] = [];
+  const app5 = await buildApp({ pool: appPool, server: serverPool, ai: testAi, filesDir, inviteCode: "einladung-123", offen: true, versand: { name: "fake", async senden(b: Brief) { post.push(b); } } });
+  const inj = (url: string, payload: Record<string, unknown>) => app5.inject({ method: "POST", url, headers: H, payload, remoteAddress: "10.9.8.7" });
+  try {
+    assert.deepEqual((await app5.inject({ method: "GET", url: "/api/auth/start" })).json().offen, true);
+    // Ohne Häkchen kein Konto, auch nicht mit Instanz-Code
+    assert.equal((await inj("/api/auth/register", { email: "offen@test.de", password: "sehr-geheimes-pw" })).statusCode, 400);
+    assert.equal((await inj("/api/auth/register", { email: "offen@test.de", password: "sehr-geheimes-pw", inviteCode: "einladung-123" })).statusCode, 400);
+    // Unbekannter Code: freundlicher Hinweis statt Ablehnung der Person
+    assert.match((await inj("/api/auth/register", { email: "offen@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "quatsch" })).json().error, /ohne/);
+    const r = await inj("/api/auth/register", { email: "Offen@Test.de", password: "sehr-geheimes-pw", zustimmung: true });
+    assert.equal(r.statusCode, 201, r.body);
+    const u = (await pool.query("SELECT agb_at, agb_version, is_admin, probe_bis FROM users WHERE email = 'offen@test.de'")).rows[0];
+    assert.ok(u.agb_at && u.agb_version);
+    assert.equal(u.is_admin, false);
+
+    // Passwort vergessen: gleiche Antwort für unbekannte Adressen, Mail nur für bekannte
+    assert.equal((await inj("/api/auth/passwort-vergessen", { email: "niemand@test.de" })).statusCode, 200);
+    assert.equal(post.length, 0);
+    assert.equal((await inj("/api/auth/passwort-vergessen", { email: "offen@test.de" })).statusCode, 200);
+    assert.equal(post.length, 1);
+    const token = post[0].text.match(/#reset\/([A-Za-z0-9_-]+)/)![1];
+    assert.equal(post[0].an, "offen@test.de");
+    // Alte Sitzung endet, neues Passwort gilt, Link nur einmal
+    const alt = `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    assert.equal((await inj("/api/auth/passwort-neu", { token: "falsch", password: "ganz-neues-pw-1" })).statusCode, 400);
+    const neu = await inj("/api/auth/passwort-neu", { token, password: "ganz-neues-pw-1" });
+    assert.equal(neu.statusCode, 200, neu.body);
+    assert.equal((await app5.inject({ method: "GET", url: "/api/me", headers: { cookie: alt } })).statusCode, 401);
+    assert.equal((await inj("/api/auth/passwort-neu", { token, password: "noch-ein-pw-22" })).statusCode, 400);
+    assert.equal((await inj("/api/auth/login", { email: "offen@test.de", password: "sehr-geheimes-pw" })).statusCode, 401);
+    assert.equal((await inj("/api/auth/login", { email: "offen@test.de", password: "ganz-neues-pw-1" })).statusCode, 200);
+    // Die App-Rolle kommt an die Links nicht heran
+    assert.equal((await appPool.query("SELECT count(*)::int AS n FROM passwort_resets")).rows[0].n, 0);
+  } finally { await app5.close(); }
+  // Geschlossen (Standard): ohne Code weiterhin kein Konto
+  assert.equal((await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zu@test.de", password: "sehr-geheimes-pw", zustimmung: true }, remoteAddress: "10.9.8.6" })).statusCode, 403);
 });
