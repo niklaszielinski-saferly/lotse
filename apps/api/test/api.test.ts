@@ -2034,6 +2034,9 @@ test("Stripe: Checkout-Sitzung mit Preis per Lookup-Key, Gründer-Coupon, Steuer
   }) as unknown as typeof fetch;
   const z = new StripeZahlung("sk_test_x", WH, { steuer: true }, "https://api.stripe.test", fetcher);
   assert.equal(z.testmodus, true);
+  assert.equal(StripeZahlung.fromEnv({ STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}", STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:-}" }), null, "Platzhalter gilt als leer");
+  assert.equal(StripeZahlung.fromEnv({ STRIPE_SECRET_KEY: "sk_test_1", STRIPE_WEBHOOK_SECRET: "" }), null);
+  assert.ok(StripeZahlung.fromEnv({ STRIPE_SECRET_KEY: "sk_test_1", STRIPE_WEBHOOK_SECRET: "whsec_1" }));
   const probe = new Date(Date.now() + 10 * 86400000);
   const r = await z.checkout({ userId: "u1", customerId: "cus_1", plan: "lite", gruppe: "a", gruender: true, trialEnd: probe, successUrl: "https://x/ok", cancelUrl: "https://x/no" });
   assert.equal(r.url, "https://checkout.stripe.com/c/cs_1");
