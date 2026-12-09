@@ -11,6 +11,7 @@ import { migrate } from "../src/migrate.js";
 import { buildApp } from "../src/app.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
 import { takeAi, usageToday } from "../src/budget.js";
+import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { readPending } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche } from "../src/radar.js";
@@ -1935,27 +1936,54 @@ test("Free: Pearl schweigt ohne KI-Aufruf, ab Lite lebt sie, Testphase 14 Tage",
     const vorher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
     const chat = (await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: { message: "Was steht an?" } })).json();
     assert.equal(chat.ki, "schlaeft");
-    assert.match(chat.content, /ab Lite/i);
+    assert.match(chat.content, /5 Briefe im Monat/);
+    assert.match(chat.content, /Lite/);
     const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
     assert.equal(b.ki, "schlaeft");
-    assert.deepEqual(b.pearlHaette, { briefe: 0 });
+    assert.deepEqual(b.pearlHaette, { briefe: 0, frei: { genutzt: 0, limit: 5, rest: 5 } });
     const nachher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
-    assert.equal(nachher, vorher, "im Free-Tarif kein KI-Aufruf");
+    assert.equal(nachher, vorher, "Gespräch im Free-Tarif ohne KI-Aufruf");
+    assert.equal(await takeAi(pool, uid, "gespraech"), false, "kein Gespräch im Free-Tarif");
+    assert.equal(await takeAi(pool, uid, "entwurf"), false, "keine Entwürfe im Free-Tarif");
 
-    // Briefe werden abgelegt, aber nicht gelesen; Pearl zeigt, was sie getan hätte
-    const form = new FormData();
-    form.append("file", new Blob([Buffer.from("%PDF-1.4 frei")], { type: "application/pdf" }), "Brief Free.pdf");
-    const up = await app.inject({ method: "POST", url: "/api/documents", headers: { ...H, cookie: c }, payload: form as any });
-    assert.equal(up.statusCode, 201, up.body);
+    // Free: Pearl erklärt bis zu 5 Briefe im Monat
+    const hochladen = async (name: string) => {
+      const form = new FormData();
+      form.append("file", new Blob([Buffer.from("%PDF-1.4 " + name)], { type: "application/pdf" }), name + ".pdf");
+      const up = await app.inject({ method: "POST", url: "/api/documents", headers: { ...H, cookie: c }, payload: form as any });
+      assert.equal(up.statusCode, 201, up.body);
+      return up.json().id as string;
+    };
+    await hochladen("Brief Free");
     const gelesen: string[] = [];
     const leser = new (class extends PlaceholderProvider {
       async read(doc: ReadInput): Promise<DocReading | null> { gelesen.push(doc.title ?? ""); return null; }
     })();
     (leser as unknown as { name: string }).name = "claude";
     await readPending(pool, leser, filesDir);
-    assert.ok(!gelesen.includes("Brief Free"), "Free-Briefe gehen nicht an die KI");
-    assert.deepEqual((await pool.query("SELECT status, read_attempts FROM documents WHERE id = $1", [up.json().id])).rows[0], { status: "wartet_auf_ki", read_attempts: 0 });
-    assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette, { briefe: 1 });
+    assert.ok(gelesen.includes("Brief Free"), "Free-Briefe gehen an die KI, solange Kontingent frei ist");
+    // Jeder Leseaufruf zählt (auch der vom Hochladen angestoßene Lauf), damit die Kosten gedeckelt bleiben
+    const lesenCalls = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n);
+    assert.ok(lesenCalls >= 1 && lesenCalls < 5);
+    assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette.frei, { genutzt: lesenCalls, limit: 5, rest: 5 - lesenCalls });
+
+    // Kontingent aufgebraucht: weitere Briefe warten, Pearl zeigt, was sie getan hätte
+    await pool.query("UPDATE ai_usage SET calls = 5 WHERE user_id = $1 AND kind = 'lesen'", [uid]);
+    await pool.query("UPDATE documents SET status = 'verarbeitet' WHERE user_id = $1", [uid]);
+    const sechster = await hochladen("Brief Sechs");
+    await new Promise((r) => setTimeout(r, 50));
+    gelesen.length = 0;
+    await readPending(pool, leser, filesDir);
+    assert.ok(!gelesen.includes("Brief Sechs"), "über 5 im Monat liest Pearl nicht");
+    assert.deepEqual((await pool.query("SELECT status, read_attempts FROM documents WHERE id = $1", [sechster])).rows[0], { status: "wartet_auf_ki", read_attempts: 0 });
+    assert.equal(await takeAi(pool, uid, "lesen"), false);
+    assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette, { briefe: 1, frei: { genutzt: 5, limit: 5, rest: 0 } });
+    // Neuer Monat: wieder 5 frei
+    const naechsterMonat = new Date(Date.now() + 32 * 86400000);
+    assert.equal((await freieBriefe(pool, uid, naechsterMonat))!.rest, 5);
+    // Testbetrieb außerhalb der EU: Free liest gar nicht
+    setNurBetreiber(true);
+    try { assert.equal(await freieBriefe(pool, uid), null); } finally { setNurBetreiber(false); }
 
     // Nur der Betreiber setzt Tarife
     assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: c }, payload: { email: "free@test.de", plan: "lite" } })).statusCode, 403);
@@ -2143,6 +2171,9 @@ test("Stripe: Checkout-Sitzung mit Preis per Lookup-Key, Gründer-Coupon, Steuer
   }) as unknown as typeof fetch;
   const z = new StripeZahlung("sk_test_x", WH, { steuer: true }, "https://api.stripe.test", fetcher);
   assert.equal(z.testmodus, true);
+  assert.equal(StripeZahlung.fromEnv({ STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}", STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:-}" }), null, "Platzhalter gilt als leer");
+  assert.equal(StripeZahlung.fromEnv({ STRIPE_SECRET_KEY: "sk_test_1", STRIPE_WEBHOOK_SECRET: "" }), null);
+  assert.ok(StripeZahlung.fromEnv({ STRIPE_SECRET_KEY: "sk_test_1", STRIPE_WEBHOOK_SECRET: "whsec_1" }));
   const probe = new Date(Date.now() + 10 * 86400000);
   const r = await z.checkout({ userId: "u1", customerId: "cus_1", plan: "lite", gruppe: "a", gruender: true, trialEnd: probe, successUrl: "https://x/ok", cancelUrl: "https://x/no" });
   assert.equal(r.url, "https://checkout.stripe.com/c/cs_1");

@@ -13,7 +13,7 @@ async function api(path, { method = "GET", body, form } = {}) {
   const r = await fetch(path, opts);
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : null;
   if (r.status === 401 && !path.startsWith("/api/auth/")) { showAuth(); throw new Error("abgemeldet"); }
-  if (!r.ok) { const e = new Error(data?.error ?? "Da ist etwas schiefgelaufen."); e.data = data; throw e; }
+  if (!r.ok) { const e = new Error(data?.error ?? "Da ist etwas schiefgelaufen."); e.data = data; e.status = r.status; throw e; }
   return data;
 }
 
@@ -246,18 +246,21 @@ async function rueckblick() {
 const kiNote = (ki, haette) => (me?.testbetrieb ? `<div class="card note testbetrieb"><b>Testbetrieb.</b> Pearl läuft gerade über die Anthropic-API, also außerhalb der EU. Das siehst nur du als Betreiber. Alle anderen Konten bekommen keine KI, bis Bedrock in Frankfurt läuft.</div>` : "") + (ki === "platzhalter"
   ? `<div class="card note">Die KI ist gerade nicht verbunden. Ich lege ab und erinnere dich, deine Post lese ich, sobald sie wieder da ist.</div>`
   : ki === "schlaeft" ? pearlHaette(haette) : probeNote());
-/** Free: Pearl schweigt, zeigt aber ruhig, was sie getan hätte. Ohne KI gezählt. */
+/** Free: Pearl erklärt 5 Briefe im Monat. Ist das Kontingent leer, zeigt sie ruhig, was sie getan hätte. */
 function pearlHaette(h) {
-  const n = h?.briefe ?? 0;
+  const n = h?.briefe ?? 0, f = h?.frei;
+  if (f && f.rest > 0) return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow">
+    <b>${f.genutzt ? `Noch ${f.rest === 1 ? "ein Brief" : `${f.rest} Briefe`} frei in diesem Monat.` : `Ich erkläre dir ${f.limit} Briefe im Monat.`}</b>
+    <span class="muted small">Kurz und klar, mit Fristen und Erinnerung. Gespräche mit mir und alle Briefe gibt es ab Lite.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   return `<button class="card haette" data-go="plan"><span class="orb mini schlaeft" aria-hidden="true"></span><span class="grow">
-    <b>${n ? `Pearl hätte ${n === 1 ? "deinen Brief" : `${n} Briefe`} schon gelesen.` : "Pearl schläft gerade."}</b>
-    <span class="muted small">${n ? "Und dir gesagt, was drinsteht und bis wann. Ab Lite liest sie alles nach, was hier wartet." : "Ab Lite liest sie deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+    <b>${n ? `Pearl hätte ${n === 1 ? "deinen Brief" : `${n} Briefe`} schon gelesen.` : f ? `Deine ${f.limit} Briefe für diesen Monat sind erklärt.` : "Pearl ruht gerade."}</b>
+    <span class="muted small">${n ? (f ? "Ab Lite liest sie alles, was hier wartet. Sonst geht es nächsten Monat weiter." : "Ab Lite liest sie alles nach, was hier wartet.") : "Ab Lite liest sie all deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 /** Testphase: erst in den letzten Tagen leise erwähnen. */
 function probeNote() {
   const p = me?.plan;
   if (!p?.probe || p.probeTage > 3) return "";
-  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da, nur Pearl schweigt, bis du Lite oder mehr hast.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es ab Lite.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 /** Tarif in „Mehr“: wo du stehst und was Pearl ab Lite kann. */
 function planKarte() {
@@ -475,9 +478,11 @@ async function du(thema = "") {
   let progress = [];
   let kiAn = !!me.ki && me.ki === "claude";
   const renderTopics = () => {
-    document.getElementById("topics").innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
+    const el = document.getElementById("topics");
+    if (!el) return; // Ansicht schon verlassen
+    el.innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
       ...progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open || kiAn || p.gesperrt ? "" : "disabled"}>${esc(p.topic)}${p.gesperrt ? `<span class="schloss" aria-label="braucht deine Einwilligung">🔒</span>` : ""}<i style="--p:${kiAn ? Math.min(1, p.done / 8) : p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
-    document.querySelectorAll("#topics [data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
+    el.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
   };
   const onTurn = async (r, a) => {
     progress = r.progress; kiAn = r.ki; renderTopics();
@@ -612,8 +617,17 @@ function go(tab) {
   const view = gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
-  view().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
+  const nr = ++ansichtNr;
+  view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
+    // Eine Ansicht, die man schon verlassen hat, darf die neue nicht überschreiben
+    if (nr !== ansichtNr || e.message === "abgemeldet") return;
+    console.error(e);
+    $app.innerHTML = `<div class="card fehlerkarte"><b>Das hat gerade nicht geklappt.</b><p class="muted">${esc(e.status ? e.message : "Lade die Ansicht einfach nochmal.")}</p><button class="primary" id="nochmal">Nochmal laden</button></div>`;
+    document.getElementById("nochmal").onclick = () => go(tab);
+  });
 }
+/** Zählt Ansichtswechsel, damit ein spätes Ergebnis einer alten Ansicht nichts mehr anrichtet. */
+let ansichtNr = 0;
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
 $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); suche(); } });
@@ -981,7 +995,8 @@ async function eingang(arg) {
   const [docs, news, b] = await Promise.all([api("/api/documents"), api("/api/documents?kategorie=newsletter"), api("/api/briefing")]);
   const sender = (x) => (x ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || x;
   const ki = b.ki === "claude";
-  const schlaeft = b.ki === "schlaeft";
+  // Free mit freien Briefen: Pearl liest, nur eben begrenzt
+  const schlaeft = b.ki === "schlaeft" && !(b.pearlHaette?.frei?.rest > 0);
   const initials = (t) => (t ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "•";
   const card = (d) => {
     const [bg, fg] = d.category === "newsletter" ? ["var(--tile-soft)", "var(--quiet)"] : areaColor(d.area);
@@ -1012,7 +1027,7 @@ async function eingang(arg) {
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
     : unread && ki ? `Ich lese gerade ${unread === 1 ? "einen Brief" : `${unread} Briefe`}. Einen Moment.`
-    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. Ab Lite liest Pearl ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
+    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. ${b.pearlHaette?.frei ? "Deine freien Briefe für diesen Monat sind erklärt. Ab Lite liest Pearl" : "Ab Lite liest Pearl"} ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && b.pearlHaette?.frei?.rest > 0 ? `${unread === 1 ? "Ein Brief wartet" : `${unread} Briefe warten`}, ich erkläre ${unread === 1 ? "ihn" : "sie"} dir gleich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>

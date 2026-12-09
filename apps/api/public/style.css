@@ -935,22 +935,18 @@ nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var
 /* Dezente Farbschleier wie auf unnoise.app: eine feste, statische Ebene hinter allem.
    Nur Verläufe, kein Blur-Filter, keine Animation, eigene Ebene (kein Neuzeichnen beim Scrollen). */
 body { background-color: transparent; }
-body::before {
-  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; transform: translateZ(0);
-  --a: 24%;
-  background:
-    radial-gradient(closest-side, color-mix(in srgb, var(--p-lav) var(--a), transparent), transparent) var(--g1, -18vw -8vh) / 78vw 62vh no-repeat,
-    radial-gradient(closest-side, color-mix(in srgb, var(--p-rose) calc(var(--a) * .8), transparent), transparent) var(--g2, 52vw 46vh) / 70vw 56vh no-repeat,
-    radial-gradient(closest-side, color-mix(in srgb, var(--p-mint) calc(var(--a) * .75), transparent), transparent) var(--g3, -10vw 70vh) / 66vw 50vh no-repeat;
-}
-@media (prefers-color-scheme: dark) { body::before { --a: 13%; } }
-/* Je Bildschirm etwas anders verteilt, damit es lebendig wirkt, ohne sich zu bewegen */
-body[data-view="gespraech"]::before { --g1: 40vw -10vh; --g2: -20vw 40vh; --g3: 45vw 72vh; }
-body[data-view="zeit"]::before { --g1: 30vw 8vh; --g2: -22vw 60vh; --g3: 50vw 78vh; }
-body[data-view="du"]::before { --g1: -20vw 30vh; --g2: 48vw -6vh; --g3: 20vw 74vh; }
-body[data-view="eingang"]::before { --g1: 46vw 20vh; --g2: -16vw -4vh; --g3: -8vw 66vh; }
-body[data-view="mehr"]::before { --g1: -14vw 54vh; --g2: 44vw 70vh; --g3: 40vw -6vh; }
-@media (prefers-reduced-transparency: reduce) { body::before { display: none; } }
+/* Atmosphäre: ein fester Hintergrund für alle Bildschirme, der langsam atmet.
+   Drei weiche Farbflecken bewegen sich nur über transform, das kostet auf dem Handy fast nichts. */
+.atmo { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; --a: 24%; contain: strict; }
+.atmo i { position: absolute; border-radius: 50%; will-change: transform; animation: atmen 26s ease-in-out infinite alternate; }
+.atmo i:nth-child(1) { width: 82vmax; height: 70vmax; left: -26vmax; top: -24vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--p-lav) var(--a), transparent), transparent); }
+.atmo i:nth-child(2) { width: 74vmax; height: 62vmax; right: -30vmax; top: 30vh; background: radial-gradient(closest-side, color-mix(in srgb, var(--p-rose) calc(var(--a) * .8), transparent), transparent); animation-duration: 32s; animation-delay: -11s; animation-name: atmen2; }
+.atmo i:nth-child(3) { width: 70vmax; height: 58vmax; left: -18vmax; bottom: -28vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--p-mint) calc(var(--a) * .75), transparent), transparent); animation-duration: 38s; animation-delay: -23s; }
+@keyframes atmen { 0% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(9vw, 5vh, 0) scale(1.08); } 100% { transform: translate3d(-5vw, 9vh, 0) scale(.95); } }
+@keyframes atmen2 { 0% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(-10vw, -6vh, 0) scale(1.1); } 100% { transform: translate3d(4vw, -10vh, 0) scale(.96); } }
+@media (prefers-color-scheme: dark) { .atmo { --a: 13%; } }
+@media (prefers-reduced-motion: reduce) { .atmo i { animation: none; } }
+@media (prefers-reduced-transparency: reduce) { .atmo { display: none; } }
 
 /* Pearl sortiert ein: leise Zeile unter der Antwort */
 .ablage { align-self: flex-start; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--quiet); margin: -4px 0 6px 6px; }
@@ -992,3 +988,4 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .gpstufe { display: flex; gap: 12px; align-items: center; cursor: pointer; }
 .gpstufe.on { background: var(--accent-soft); }
 .gppreis { display: grid; justify-items: end; }
+.fehlerkarte { display: grid; gap: 8px; } .fehlerkarte p { margin: 0; }
