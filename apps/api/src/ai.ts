@@ -1,3 +1,4 @@
+import { GRUNDARTEN, isGrundart, type Grundart } from "./bereiche.js";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
@@ -54,6 +55,8 @@ export interface AblageOrt {
   art: "vorhaben" | "bereich";
   id: string;
   name: string;
+  /** Grundart eines Bereichs (Arbeit, Lernen, Gesundheit …), hilft Pearl beim Zuordnen */
+  grundart?: Grundart | null;
 }
 
 export interface AblageVorschlag {
@@ -61,6 +64,8 @@ export interface AblageVorschlag {
   art: "vorhaben" | "bereich" | "neu";
   id: string | null;
   name: string;
+  /** Nur bei neu: zu welcher Grundart der neue Bereich gehört */
+  grundart?: Grundart | null;
   /** Was die Person im Gespräch selbst vorhat, höchstens drei */
   aufgaben: { titel: string; faellig: string | null }[];
 }
@@ -683,7 +688,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     ctx.ziele?.length ? "Persönliche Ziele und Wünsche (nur ansprechen, wenn es passt; nie drängen):" : "",
     ...(ctx.ziele ?? []).map((z) => `- ${z}`),
     "Ablageorte (Kürzel | Art | Name):",
-    ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}`),
+    ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}${o.grundart && GRUNDARTEN[o.grundart] !== o.name ? ` (${GRUNDARTEN[o.grundart]})` : ""}`),
     ctx.ablageOrte?.length ? "" : "(noch keine)",
   ].filter(Boolean).join("\n");
   return { system, facts };
@@ -696,8 +701,9 @@ export const BEREICHE_TRENNEN = "Studium, Hochschule, Uni, Schule, Berufsschule,
 export const ABLAGE = [
   "Einsortieren: Du legst jedes Gespräch still dort ab, wo es hingehört, so wie ein guter Assistent Unterlagen in die richtige Mappe legt. Die Person führt ein einziges Gespräch mit dir und muss nichts selbst sortieren.",
   "ablage.ziel: das Kürzel eines Ablageorts (z. B. V1 oder B3), wenn das Gespräch klar dazu gehört. Ein gemeinsames Vorhaben hat Vorrang vor einem Bereich, wenn es genau darum geht.",
-  "'neu', wenn ein neues Thema beginnt, das die Person länger begleiten wird (z. B. Umzug, Promotion, Jobwechsel, Hochzeit, Pflege eines Angehörigen, Hausbau), und kein Ort passt. Dann steht in ablage.neuer_bereich ein kurzer Name mit ein bis drei Wörtern, sonst bleibt es leer.",
-  "'keins' bei Smalltalk, allgemeinen Fragen, Dank, oder wenn du unsicher bist. Lieber keins als falsch.",
+  "'neu', wenn ein neues Thema beginnt, das die Person länger begleiten wird (z. B. Umzug, Promotion, Jobwechsel, Hochzeit, Pflege eines Angehörigen, Hausbau), und kein Ort passt. Dann steht in ablage.neuer_bereich ein kurzer Name mit ein bis drei Wörtern und in ablage.grundart die passende Grundart (arbeit, lernen, geld, wohnen, gesundheit, menschen, freizeit, unterwegs), sonst bleibt beides leer.",
+  "Gehört das Thema in einen vorhandenen Bereich, nimm ihn, auch wenn sein Name im Gespräch nicht vorkommt. Die Grundart in Klammern hilft: ein Schwimmkurs gehört zu Sport oder Fitness, ein Elternabend zu einem Bereich für die Kinder, ein Urlaubsantrag zu Arbeit.",
+  "'keins' bei Smalltalk, allgemeinen Wissensfragen, Dank, und wenn wirklich kein Thema aus dem eigenen Leben erkennbar ist.",
   BEREICHE_TRENNEN,
   "Ein Ort passt nur, wenn sein Name das Thema selbst trifft, nicht wenn er bloß benachbart ist. Geht es klar um ein Thema wie Studium und es gibt dafür keinen Ort, nimm 'neu' mit einem passenden Namen (z. B. Studium) statt eines Nachbarorts wie Arbeit.",
   "ablage.aufgaben: nur Dinge, die die Person selbst erledigen will oder muss und die im Gespräch ausdrücklich vorkommen. Höchstens drei, kurz als Tätigkeit formuliert (z. B. 'Kapitel an Betreuerin schicken' oder 'Kita-Anmeldung abgeben'). faellig als JJJJ-MM-TT, wenn ein Datum genannt wurde, sonst leer. Nichts erfinden, nichts doppeln, was schon bei den Fristen steht, keine Aufgaben für andere Menschen. Meistens ist die Liste leer.",
@@ -728,10 +734,11 @@ const CHAT_SCHEMA = {
     ablage: {
       type: "object",
       additionalProperties: false,
-      required: ["ziel", "neuer_bereich", "aufgaben"],
+      required: ["ziel", "neuer_bereich", "grundart", "aufgaben"],
       properties: {
         ziel: { type: "string" },
         neuer_bereich: { type: "string" },
+        grundart: { type: "string", enum: ["", ...Object.keys(GRUNDARTEN)] },
         aufgaben: {
           type: "array",
           items: { type: "object", additionalProperties: false, required: ["titel", "faellig"], properties: { titel: { type: "string" }, faellig: { type: "string" } } },
@@ -789,7 +796,8 @@ function leseAblage(raw: unknown, orte: AblageOrt[]): AblageVorschlag | null {
     if (!name) return null;
     // Gibt es den Bereich schon unter diesem Namen, landet es dort
     const gleich = orte.find((o) => o.art === "bereich" && o.name.toLowerCase() === name.toLowerCase());
-    return gleich ? { art: "bereich", id: gleich.id, name: gleich.name, aufgaben } : { art: "neu", id: null, name, aufgaben };
+    const grundart = isGrundart(a.grundart) ? a.grundart : null;
+    return gleich ? { art: "bereich", id: gleich.id, name: gleich.name, aufgaben } : { art: "neu", id: null, name, grundart, aufgaben };
   }
   return null;
 }

@@ -2196,6 +2196,7 @@ test("Pearl sortiert ein: Bereich, neuer Bereich, gemeinsames Vorhaben privat, �
     assert.equal(r1.ablage.name, "Umzug");
     assert.equal(r1.ablage.neu, true);
     assert.equal(r1.ablage.aufgaben, 1, "doppelte Aufgabe nur einmal");
+    assert.equal(r1.ablage.grundart, "wohnen", "ohne Angabe von Pearl rät die Datenbank die Grundart aus dem Namen");
     const ctx1 = testAi.chats.at(-1)!;
     assert.ok(ctx1.ablageOrte!.some((o) => o.art === "vorhaben" && o.id === vid && o.code === "V1"));
     assert.ok(!ctx1.ablageOrte!.some((o) => o.id === fremdVid), "fremde Vorhaben sind kein Ablageort");
@@ -2205,6 +2206,13 @@ test("Pearl sortiert ein: Bereich, neuer Bereich, gemeinsames Vorhaben privat, �
     assert.equal(aufg.length, 1);
     assert.equal(aufg[0].life_area_id, umzug);
     assert.equal(aufg[0].kind, "sonstiges");
+
+    // Pearl gibt bei einem neuen Bereich die Grundart mit, die Liste der Ablageorte zeigt sie
+    testAi.ablage = () => ({ art: "neu", id: null, name: "Promotion", grundart: "lernen", aufgaben: [] });
+    const rp = (await A("POST", "/api/chat", { message: "Ich fange im März mit der Promotion an" })).json();
+    assert.deepEqual([rp.ablage.name, rp.ablage.grundart], ["Promotion", "lernen"]);
+    assert.ok((await A("GET", "/api/ablage-orte")).json().some((o: { name: string; grundart: string }) => o.name === "Promotion" && o.grundart === "lernen"));
+    testAi.ablage = () => ({ art: "neu", id: null, name: "Umzug", aufgaben: [] });
 
     // 2) Derselbe Name nochmal: kein zweiter Bereich
     const r2 = (await A("POST", "/api/chat", { message: "Und was ist mit dem Nachsendeauftrag?" })).json();
@@ -2305,6 +2313,8 @@ test("Ablage aus Pearls JSON: nur bekannte Kürzel, neuer Bereich nur mit Namen,
   assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "  ", aufgaben: [] }), ctx).ablage, null);
   assert.deepEqual(parseChat(j({ ziel: "neu", neuer_bereich: "„wohnen“", aufgaben: [] }), ctx).ablage, { art: "bereich", id: "b-1", name: "Wohnen", aufgaben: [] });
   assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "Hochzeit", aufgaben: [1, 2, 3, 4, 5].map((i) => ({ titel: `A${i}`, faellig: "" })) }), ctx).ablage!.aufgaben.length, 3);
+  assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "Promotion", grundart: "lernen", aufgaben: [] }), ctx).ablage!.grundart, "lernen");
+  assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "Promotion", grundart: "quatsch", aufgaben: [] }), ctx).ablage!.grundart, null);
   assert.equal(parseChat(j({ ziel: "keins", neuer_bereich: "", aufgaben: [] }), ctx).text, "Gut.");
   const alt = parseChat("Hallo.\nBelege: keine", ctx);
   assert.deepEqual([alt.text, alt.ablage], ["Hallo.", null]);

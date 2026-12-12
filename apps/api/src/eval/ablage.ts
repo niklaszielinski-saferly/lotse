@@ -2,6 +2,7 @@
  * Misst, wie gut Pearl Gespräche einsortiert und wie ruhig sie antwortet.
  * Läuft gegen jede AiProvider-Instanz: im Test gegen den Mock, auf dem Server gegen die echte KI (kostet Tokens).
  */
+import type { Grundart } from "../bereiche.js";
 import type { AblageOrt, AiProvider, ChatContext } from "../ai.js";
 import { FAELLE, PERSONEN, type Fall, type Person } from "./faelle.js";
 
@@ -26,10 +27,16 @@ export interface Ergebnis {
   fehler?: string;
 }
 
+/** Grundarten der Testset-Bereiche, so wie die Datenbank sie rät (bereich_art, Migration 036). */
+const GRUNDART_TESTSET: Record<string, Grundart> = {
+  Promotion: "lernen", Ausbildung: "lernen", Lehre: "arbeit", Arbeit: "arbeit", Kunden: "arbeit", Wohnen: "wohnen", Zuhause: "wohnen", Garten: "wohnen",
+  Finanzen: "geld", Steuern: "geld", Sport: "gesundheit", Fitness: "gesundheit", Gesundheit: "gesundheit", Kinder: "menschen", Familie: "menschen", Freizeit: "freizeit",
+};
+
 export function orteFuer(p: Person): AblageOrt[] {
   return [
     ...(p.vorhaben ?? []).map((name, i) => ({ code: `V${i + 1}`, art: "vorhaben" as const, id: `v-${p.id}-${i}`, name })),
-    ...p.bereiche.map((name, i) => ({ code: `B${i + 1}`, art: "bereich" as const, id: `b-${p.id}-${i}`, name })),
+    ...p.bereiche.map((name, i) => ({ code: `B${i + 1}`, art: "bereich" as const, id: `b-${p.id}-${i}`, name, grundart: GRUNDART_TESTSET[name] ?? null })),
   ];
 }
 

@@ -149,7 +149,7 @@ test("Wunsch anlegen, Pearl zeigt einen Weg, Schritt mit Datum wird Aufgabe und 
   await call(a, "POST", "/api/chat", { message: "Wie läuft's mit dem Sparen?" });
   const zeilen = ki.chats.at(-1)!.ziele!;
   assert.equal(zeilen.length, 1);
-  assert.match(zeilen[0], /Japan-Reise .*Sparen.*Reisen & Erleben/);
+  assert.match(zeilen[0], /Japan-Reise .*Sparen.*Freizeit/);
   assert.match(zeilen[0], /Nächster Schritt: Reiseführer ausleihen/);
   assert.match(chatPrompt(ki.chats.at(-1)!).facts, /Persönliche Ziele und Wünsche/);
 
@@ -190,6 +190,63 @@ test("Fitness & Gesundheit nur mit Einwilligung; Widerruf löscht diese Ziele", 
   await call(a, "DELETE", "/api/einwilligungen/gesundheit");
   const rest = (await call(a, "GET", "/api/ziele")).json().ziele;
   assert.deepEqual(rest.map((z: { titel: string }) => z.titel), ["Bewerbung schreiben"]);
+});
+
+test("Ein Bereichssystem: Ziele hängen an eigenen Bereichen, Grundart steuert Farbe und Einwilligung", async () => {
+  const a = await register("ziel-bereich@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'ziel-bereich@test.de'")).rows[0].id;
+  // Eigene Bereiche mit freien Namen bekommen ihre Grundart von der Datenbank
+  const promo = (await pool.query("INSERT INTO life_areas (user_id, name) VALUES ($1, 'Promotion') RETURNING id, grundart", [uid])).rows[0];
+  const sport = (await pool.query("INSERT INTO life_areas (user_id, name) VALUES ($1, 'Sport') RETURNING id, grundart", [uid])).rows[0];
+  const anderes = (await pool.query("INSERT INTO life_areas (user_id, name) VALUES ($1, 'Sonstiges') RETURNING grundart", [uid])).rows[0];
+  assert.equal(promo.grundart, "lernen");
+  assert.equal(sport.grundart, "gesundheit");
+  assert.equal(anderes.grundart, null);
+
+  // Auswahl: eigene Bereiche zuerst, dann Grundarten, die noch fehlen (Lernen und Gesundheit sind schon da)
+  const liste = (await call(a, "GET", "/api/ziele")).json().bereiche as { bereich: string; name: string; grundart: string | null }[];
+  assert.deepEqual(liste.slice(0, 3).map((b) => b.name), ["Promotion", "Sport", "Sonstiges"]);
+  assert.ok(!liste.some((b) => b.bereich === "lernen" || b.bereich === "gesundheit"));
+  assert.ok(liste.some((b) => b.bereich === "geld" && b.name === "Geld"));
+
+  // Per id an den eigenen Bereich
+  const z1 = await call(a, "POST", "/api/ziele", { art: "meilenstein", titel: "Kapitel 2 abgeben", bereich: promo.id });
+  assert.equal(z1.statusCode, 201, z1.body);
+  const k = z1.json().ziele.find((z: { titel: string }) => z.titel === "Kapitel 2 abgeben");
+  assert.deepEqual([k.bereich, k.bereichName, k.bereichArt], [promo.id, "Promotion", "lernen"]);
+
+  // Grundart ohne eigenen Bereich: einer wird angelegt; beim zweiten Mal wiederverwendet
+  await call(a, "POST", "/api/ziele", { art: "sparen", titel: "Notgroschen", zielwert: 1000, bereich: "geld" });
+  await call(a, "POST", "/api/ziele", { art: "sparen", titel: "Neues Rad", zielwert: 800, bereich: "geld" });
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM life_areas WHERE user_id = $1 AND grundart = 'geld'", [uid])).rows[0].n, 1);
+  // Alter Schlüssel und Grundart landen im vorhandenen eigenen Bereich gleicher Art
+  const alt = (await call(a, "POST", "/api/ziele", { art: "wunsch", titel: "Habilitation?", bereich: "lernen" })).json();
+  assert.equal(alt.ziele.find((z: { titel: string }) => z.titel === "Habilitation?").bereichName, "Promotion");
+
+  // Fremde oder unbekannte Bereiche gehen nicht
+  const b = await register("ziel-bereich-b@test.de");
+  assert.equal((await call(b, "POST", "/api/ziele", { titel: "Fremd", bereich: promo.id })).statusCode, 400);
+  assert.equal((await call(a, "POST", "/api/ziele", { titel: "Quatsch", bereich: "irgendwas" })).statusCode, 400);
+
+  // Eigener Bereich mit Grundart Gesundheit braucht die Einwilligung, Widerruf löscht diese Ziele
+  assert.equal((await call(a, "POST", "/api/ziele", { art: "gewohnheit", titel: "Dreimal laufen", zielwert: 3, bereich: sport.id })).statusCode, 403);
+  const kid = z1.json().id;
+  assert.equal((await call(a, "PATCH", `/api/ziele/${kid}`, { bereich: sport.id })).statusCode, 403);
+  await call(a, "POST", "/api/einwilligungen/gesundheit", { einwilligen: true });
+  assert.equal((await call(a, "POST", "/api/ziele", { art: "gewohnheit", titel: "Dreimal laufen", zielwert: 3, bereich: sport.id })).statusCode, 201);
+  await call(a, "DELETE", "/api/einwilligungen/gesundheit");
+  const titel = (await call(a, "GET", "/api/ziele")).json().ziele.map((z: { titel: string }) => z.titel);
+  assert.ok(!titel.includes("Dreimal laufen"));
+  assert.ok(titel.includes("Kapitel 2 abgeben"));
+
+  // Pearl sieht den eigenen Namen
+  ki.chats.length = 0;
+  await call(a, "POST", "/api/chat", { message: "Wie stehe ich?" });
+  assert.ok(ki.chats.at(-1)!.ziele!.some((z) => /Kapitel 2 abgeben .*Promotion/.test(z)));
+  // Die App bekommt die Grundarten der eigenen Namen für die Farben
+  const me = (await call(a, "GET", "/api/me")).json();
+  assert.equal(me.bereichArten.Promotion, "lernen");
+  assert.equal(me.bereichArten.Sonstiges, undefined);
 });
 
 test("Alte Einwilligung (anderer Wortlaut) reicht nicht für Gesundheitsziele, neues Okay schon", async () => {
