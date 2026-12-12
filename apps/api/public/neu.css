@@ -323,3 +323,13 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] .post .row.small { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 :root[data-look="unnoise"] .post .row.small::-webkit-scrollbar { display: none; }
 :root[data-look="unnoise"] .post .srcchip, :root[data-look="unnoise"] .post a.srcchip { flex: none; }
+
+/* Neue Struktur im Look Unnoise */
+:root[data-look="unnoise"] .bk { border-color: var(--line); box-shadow: inset 0 1px 0 var(--edge), var(--shadow); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
+:root[data-look="unnoise"] .seg { background: var(--glass-hi, var(--card)); border-color: var(--line); }
+:root[data-look="unnoise"] .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.2), inset 0 1px 0 var(--edge); }
+:root[data-look="unnoise"] .day.sel:not(.today) { outline-color: var(--ink); }
+:root[data-look="unnoise"] .top .sucheb { display: none; }
+:root[data-look="unnoise"] .list button.item { background: none; box-shadow: none; border-bottom-color: var(--line); }
+:root[data-look="unnoise"] .mtag, :root[data-look="unnoise"] .seg button { background: none; box-shadow: none; border: 0; }
+:root[data-look="unnoise"] .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.2), inset 0 1px 0 var(--edge); }
