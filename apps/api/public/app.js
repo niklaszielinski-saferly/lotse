@@ -601,6 +601,7 @@ async function du(thema = "") {
   netz?.destroy();
   $app.innerHTML = `${top("Du")}
     <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
+      <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
     <div class="topics" id="topics"></div>
@@ -611,6 +612,18 @@ async function du(thema = "") {
   let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
     onGame: (e) => netzSpiel(e),
+    // Eingetaucht: oben steht, wo du bist, der Knopf führt zurück zu dir
+    onFokus: (f) => {
+      const c = document.getElementById("netzcenter"), pfad = document.getElementById("netzpfad");
+      c.textContent = f ? "←" : "◎"; c.setAttribute("aria-label", f ? "Zurück zu dir" : "Zentrieren");
+      pfad.hidden = !f;
+      if (!f) return;
+      const t = themaZuBereich(f.label);
+      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${t ? `<button class="small" data-tief="${esc(t)}">Mehr erzählen</button>` : ""}`;
+      pfad.querySelector("[data-raus]").onclick = () => { haptic(); netz.auftauchen(); };
+      const tief = pfad.querySelector("[data-tief]");
+      if (tief) tief.onclick = () => { haptic(); du(tief.dataset.tief); };
+    },
     onSelect: (n) => {
       info.hidden = !n;
       if (!n) return;
