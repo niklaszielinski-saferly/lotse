@@ -1,6 +1,16 @@
-import { bereichPunkt } from "/farben.js";
-// Das Netz des Lebens: kräftebasiertes Layout auf Canvas, ruhig animiert, mit Finger verschieb- und zoombar.
+import { bereichPunkt, bereichHue } from "/farben.js";
+import { lookNetz } from "/looks.js";
+// Das Netz des Lebens in 3D: kräftebasiertes Layout im Raum, auf Canvas 2D projiziert (kein WebGL, läuft auf jedem Handy).
+// Ein Finger dreht, zwei Finger zoomen und verschieben, Punkte lassen sich ziehen. Hinten wird es blasser und kleiner.
+// Dreht sich langsam von selbst, außer bei reduzierter Bewegung oder einem reizarmen Look.
 import { haptic, calm, ton } from "/flow.js";
+
+/** Brennweite der Kamera: kleiner = stärkere Perspektive. */
+const F = 700;
+const KAMERA = { yaw: 0.35, pitch: -0.5 };
+/** Die Bereiche liegen auf einer Umlaufbahn um dich, an ihrem Platz auf dem Farbkreis (farben.js). */
+const BAHN = 105;
+const DREH = 0.08; // rad/s, eine Runde in gut einer Minute
 
 const STYLE = {
   ich:          { r: 22, ring: true },
@@ -34,6 +44,9 @@ export class Netz {
     this.nodes = new Map();
     this.links = [];
     this.view = { x: 0, y: 0, k: 1 };
+    this.cam = { ...KAMERA, vy: 0, vp: 0 };
+    this.flat = false;
+    this.lastTouch = performance.now();
     this.alpha = 1;
     this.sel = null;
     this.onSelect = onSelect;
@@ -43,13 +56,15 @@ export class Netz {
     this.resize();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { this.pal = palette(); });
+    this.onTheme = () => { this.pal = palette(); };
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", this.onTheme);
+    window.addEventListener("look", this.onTheme);
     this.bind();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
   }
 
-  destroy() { cancelAnimationFrame(this.raf); this.ro.disconnect(); clearTimeout(this.holdTimer); clearTimeout(this.spielEndeTimer); }
+  destroy() { cancelAnimationFrame(this.raf); this.ro.disconnect(); window.removeEventListener("look", this.onTheme); clearTimeout(this.holdTimer); clearTimeout(this.spielEndeTimer); }
 
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -70,10 +85,15 @@ export class Netz {
       const old = this.nodes.get(n.id);
       if (old) { Object.assign(old, n); continue; }
       const p = this.nodes.get(neighbor.get(n.id));
-      const a = Math.random() * Math.PI * 2;
-      const x = n.id === "me" ? 0 : (p ? p.x : 0) + Math.cos(a) * 8;
-      const y = n.id === "me" ? 0 : (p ? p.y : 0) + Math.sin(a) * 8;
-      this.nodes.set(n.id, { ...n, x, y, vx: 0, vy: 0, born: performance.now() + fresh * 45, phase: Math.random() * 6.28 });
+      // Zufällige Richtung im Raum, damit das Netz von Anfang an Tiefe hat
+      const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, rr = Math.sqrt(1 - u * u);
+      const me = n.id === "me";
+      let x = me ? 0 : (p ? p.x : 0) + Math.cos(a) * rr * 8;
+      let y = me ? 0 : (p ? p.y : 0) + Math.sin(a) * rr * 8;
+      let z = me ? 0 : (p ? p.z : 0) + u * 8;
+      const h = n.type === "bereich" ? bereichHue(n.label) : null;
+      if (h != null) { const w = (h * Math.PI) / 180; x = Math.cos(w) * BAHN * 0.3; y = 0; z = Math.sin(w) * BAHN * 0.3; }
+      this.nodes.set(n.id, { ...n, x, y, z, vx: 0, vy: 0, vz: 0, born: performance.now() + fresh * 45, phase: Math.random() * 6.28 });
       fresh++;
     }
     this.links = data.links.filter((l) => this.nodes.has(l.a) && this.nodes.has(l.b));
@@ -92,33 +112,70 @@ export class Netz {
       const p = ns[i];
       for (let j = i + 1; j < ns.length; j++) {
         const q = ns[j];
-        let dx = q.x - p.x, dy = q.y - p.y;
-        let d2 = dx * dx + dy * dy;
-        if (d2 < 0.01) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = .5; }
+        let dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z;
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 0.01) { dx = Math.random() - .5; dy = Math.random() - .5; dz = Math.random() - .5; d2 = .75; }
         if (d2 > 90000) continue;
         const f = (p.type === "bereich" || q.type === "bereich" ? 1300 : 650) / d2 * a;
         const d = Math.sqrt(d2);
-        p.vx -= dx / d * f; p.vy -= dy / d * f; q.vx += dx / d * f; q.vy += dy / d * f;
+        p.vx -= dx / d * f; p.vy -= dy / d * f; p.vz -= dz / d * f; q.vx += dx / d * f; q.vy += dy / d * f; q.vz += dz / d * f;
       }
     }
     for (const l of this.links) {
       const p = this.nodes.get(l.a), q = this.nodes.get(l.b);
-      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+      const dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z, d = Math.hypot(dx, dy, dz) || 1;
       const rest = REST[q.type] ?? 30;
       const k = 0.06 * a * (d - rest) / d;
       const bp = 1 / (1 + (this.deg.get(l.a) ?? 1) * 0.15), bq = 1 / (1 + (this.deg.get(l.b) ?? 1) * 0.15);
-      if (p.id !== "me") { p.vx += dx * k * bp; p.vy += dy * k * bp; }
-      if (q.id !== "me") { q.vx -= dx * k * bq; q.vy -= dy * k * bq; }
+      if (p.id !== "me") { p.vx += dx * k * bp; p.vy += dy * k * bp; p.vz += dz * k * bp; }
+      if (q.id !== "me") { q.vx -= dx * k * bq; q.vy -= dy * k * bq; q.vz -= dz * k * bq; }
     }
     for (const n of ns) {
-      if (n.id === "me") { n.x *= 0.9; n.y *= 0.9; n.vx = n.vy = 0; continue; }
+      if (n.type === "bereich" && n !== this.drag) {
+        // Bereiche zieht es an ihren Platz auf der Bahn: Winkel = Farbton, also liegen Verwandte nebeneinander
+        const h = bereichHue(n.label);
+        if (h != null) {
+          const w = (h * Math.PI) / 180;
+          n.vx += (Math.cos(w) * BAHN - n.x) * 0.05 * a; n.vy += (0 - n.y) * 0.05 * a; n.vz += (Math.sin(w) * BAHN - n.z) * 0.05 * a;
+        }
+      }
+      if (n.id === "me") { n.x *= 0.9; n.y *= 0.9; n.z *= 0.9; n.vx = n.vy = n.vz = 0; continue; }
       if (n === this.drag) continue;
-      n.vx -= n.x * 0.002 * a; n.vy -= n.y * 0.002 * a;
-      n.vx *= 0.82; n.vy *= 0.82;
-      n.x += n.vx; n.y += n.vy;
+      n.vx -= n.x * 0.004 * a; n.vy -= n.y * 0.004 * a; n.vz -= n.z * 0.004 * a;
+      n.vx *= 0.82; n.vy *= 0.82; n.vz *= 0.82;
+      n.x += n.vx; n.y += n.vy; n.z += n.vz;
     }
     this.alpha *= 0.985;
   }
+
+  // ---------- Kamera ----------
+  /** Punkt im Raum auf die Ebene: [x, y, Maßstab, Tiefe]. Im Spiel flach, ohne Drehung. */
+  project(x, y, z) {
+    if (this.flat) return [x, y, 1, 0];
+    const { yaw, pitch } = this.cam, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+    const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+    const s = F / Math.max(80, F + z2);
+    return [x1 * s, y2 * s, s, z2];
+  }
+  /** Umkehrung: Bildpunkt in gegebener Tiefe zurück in den Raum (zum Ziehen von Punkten). */
+  unproject(sx, sy, z2) {
+    if (this.flat) return [sx, sy, 0];
+    const { yaw, pitch } = this.cam, cy = Math.cos(yaw), sy_ = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const s = F / Math.max(80, F + z2), x1 = sx / s, y2 = sy / s;
+    const y = y2 * cp + z2 * sp, z1 = -y2 * sp + z2 * cp;
+    return [x1 * cy - z1 * sy_, y, x1 * sy_ + z1 * cy];
+  }
+  /** Dreht von selbst, wenn niemand tippt: nicht im Spiel, nicht bei Ruhe, nicht während ein Punkt gewählt ist. */
+  drehen(now, dt) {
+    const c = this.cam, ruhig = calm();
+    if (this.pointers.size === 0 && !ruhig) {
+      c.yaw += c.vy; c.pitch = Math.max(-1.25, Math.min(1.25, c.pitch + c.vp));
+      c.vy *= 0.94; c.vp *= 0.94;
+    }
+    if (!ruhig && !this.flat && !this.sel && this.pointers.size === 0 && lookNetz().drehen && now - this.lastTouch > 4000 && now - this.lastTouch < 60000) c.yaw += DREH * dt;
+  }
+  get bewegt() { const c = this.cam; return Math.abs(c.vy) > 1e-4 || Math.abs(c.vp) > 1e-4 || (!calm() && !this.flat && !this.sel && lookNetz().drehen && performance.now() - this.lastTouch < 60000); }
 
   // ---------- Easter Egg: Entwirren ----------
   /** Zählt, wie viele Verbindungen sich kreuzen (gerade Linien, gemeinsame Punkte zählen nicht). */
@@ -158,7 +215,8 @@ export class Netz {
     const RANG = { ich: 0, bereich: 1, person: 2, organisation: 2, aufgabe: 3, post: 4, wissen: 5 };
     const ns = [...this.nodes.values()].sort((a, b) => (RANG[a.type] ?? 9) - (RANG[b.type] ?? 9)).slice(0, 22);
     if (ns.length < 6) { this.onGame?.({ type: "klein" }); return; }
-    this.saved = new Map([...this.nodes.values()].map((n) => [n.id, [n.x, n.y]]));
+    this.saved = new Map([...this.nodes.values()].map((n) => [n.id, [n.x, n.y, n.z]]));
+    this.flat = true;
     this.spielPunkte = new Set(ns);
     this.fäden = this.fädenBauen(ns);
     // Die Infokarte liegt unten über dem Netz: Spielfeld etwas nach oben rücken
@@ -171,7 +229,7 @@ export class Netz {
       const k = this.kreuzungen().n;
       if (!best || k > best.k) best = { k, pos: order.map((n) => [n, n.x, n.y]) };
     }
-    if (best.k < 2) { for (const n of ns) [n.x, n.y] = this.saved.get(n.id); this.saved = null; this.fäden = null; this.onGame?.({ type: "klein" }); return; }
+    if (best.k < 2) { for (const n of ns) [n.x, n.y, n.z] = this.saved.get(n.id); this.saved = null; this.fäden = null; this.flat = false; this.onGame?.({ type: "klein" }); return; }
     for (const [n, x, y] of best.pos) { n.x = x; n.y = y; n.vx = n.vy = 0; }
     this.sel = null; this.onSelect?.(null);
     const k = this.kreuzungen();
@@ -208,7 +266,8 @@ export class Netz {
   spielEnde() {
     clearTimeout(this.spielEndeTimer);
     if (!this.game) return;
-    if (this.saved) for (const n of this.nodes.values()) { const p = this.saved.get(n.id); if (p) [n.x, n.y] = p; n.vx = n.vy = 0; }
+    if (this.saved) for (const n of this.nodes.values()) { const p = this.saved.get(n.id); if (p) [n.x, n.y, n.z] = p; n.vx = n.vy = n.vz = 0; }
+    this.flat = false;
     this.saved = null; this.game = null; this.fäden = null; this.spielPunkte = null;
     this.alpha = Math.max(this.alpha, 0.2);
     this.onGame?.({ type: "ende" });
@@ -224,12 +283,15 @@ export class Netz {
   }
 
   loop(now) {
-    // Sparsam: wenn das Netz zur Ruhe gekommen ist und niemand tippt, reichen 24 Bilder pro Sekunde; unsichtbar gar keins
+    // Sparsam: steht das Netz still und niemand tippt, reichen 24 Bilder pro Sekunde (beim langsamen Drehen 30); unsichtbar gar keins
     const ruhig = this.alpha < 0.01 && this.pointers.size === 0 && !this.game && !this.hold;
-    if (document.hidden || (ruhig && now - (this.last ?? 0) < 41)) { this.raf = requestAnimationFrame(this.loop); return; }
+    const takt = this.bewegt ? 33 : 41;
+    if (document.hidden || (ruhig && now - (this.last ?? 0) < takt)) { this.raf = requestAnimationFrame(this.loop); return; }
+    const dt = Math.min(0.1, (now - (this.last ?? now)) / 1000);
     this.last = now;
     this.step();
-    const ctx = this.ctx, P = this.pal, v = this.view;
+    this.drehen(now, dt);
+    const ctx = this.ctx, P = this.pal, v = this.view, look = lookNetz();
     const t = (now - this.t0) / 1000;
     const still = calm();
     ctx.clearRect(0, 0, this.w, this.h);
@@ -238,18 +300,29 @@ export class Netz {
     ctx.scale(v.k, v.k);
 
     const near = this.sel ? new Set([this.sel.id, ...this.links.filter((l) => l.a === this.sel.id || l.b === this.sel.id).flatMap((l) => [l.a, l.b])]) : null;
-    const pos = (n) => {
-      if (this.game) return [n.x, n.y];
-      const drift = still ? 0 : 1.6;
-      return [n.x + Math.sin(t * 0.6 + n.phase) * drift, n.y + Math.cos(t * 0.5 + n.phase) * drift];
-    };
     const grow = (n) => {
       if (still) return 1;
       const x = Math.min(1, Math.max(0, (now - n.born) / 650));
       return 1 + 2.7 * Math.pow(x - 1, 3) + 1.7 * Math.pow(x - 1, 2); // easeOutBack
     };
+    // Einmal pro Bild projizieren: Position auf dem Schirm, Maßstab und Tiefe
+    const drift = still || this.game ? 0 : 1.6;
+    for (const n of this.nodes.values()) {
+      n._p = this.project(n.x + Math.sin(t * 0.6 + n.phase) * drift, n.y + Math.cos(t * 0.5 + n.phase) * drift, n.z);
+    }
+    /** Hinten blasser: 1 vorn, etwa 0,3 ganz hinten. */
+    const nebel = (s) => this.flat ? 1 : Math.max(0.28, Math.min(1, 0.3 + (s - 0.72) * 1.25));
 
-    // Verbindungen: weiche Bögen (im Spiel gerade Linien, Kreuzungen leuchten)
+    // Orientierung: ein ganz leiser Ring um dich, wie die Umlaufbahn von Pearls Kugel
+    if (!this.flat) {
+      const R = BAHN;
+      ctx.globalAlpha = 0.14; ctx.strokeStyle = P.quiet; ctx.lineWidth = 1 / Math.sqrt(v.k);
+      ctx.beginPath();
+      for (let i = 0; i <= 64; i++) { const a = (i / 64) * 6.2832, [x, y] = this.project(Math.cos(a) * R, 0, Math.sin(a) * R); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+    }
+
+    // Verbindungen (im Spiel gerade Linien, Kreuzungen leuchten)
     ctx.lineCap = "round";
     if (this.game) {
       const g = this.game, fertig = g.done ? Math.min(1, (now - g.done) / 900) : 0;
@@ -261,7 +334,6 @@ export class Netz {
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
       });
       if (g.done) {
-        // Einmal pulsieren, in den Farben des Netzes
         const t2 = (now - g.done) / 1000;
         for (const n of this.spielPunkte) {
           const rr = (STYLE[n.type]?.r ?? 4) + t2 * 60;
@@ -275,59 +347,74 @@ export class Netz {
       const p = this.nodes.get(l.a), q = this.nodes.get(l.b);
       const g = Math.min(grow(p), grow(q));
       if (g <= 0.02) continue;
-      const [x1, y1] = pos(p), [x2, y2] = pos(q);
+      const [x1, y1, s1] = p._p, [x2, y2, s2] = q._p;
       const lit = near && near.has(p.id) && near.has(q.id);
-      ctx.globalAlpha = (near ? (lit ? 0.75 : 0.08) : 0.32) * Math.min(1, g);
+      ctx.globalAlpha = (near ? (lit ? 0.75 : 0.06) : 0.34) * Math.min(1, g) * nebel((s1 + s2) / 2);
       ctx.strokeStyle = lit ? this.color(q) : P.quiet;
-      ctx.lineWidth = (lit ? 1.6 : 1) / Math.sqrt(v.k);
-      const mx = (x1 + x2) / 2 + (y2 - y1) * 0.08, my = (y1 + y2) / 2 - (x2 - x1) * 0.08;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx, my, x2, y2); ctx.stroke();
+      ctx.lineWidth = (lit ? 1.6 : 1) * Math.sqrt((s1 + s2) / 2) / Math.sqrt(v.k);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
 
-    // Punkte
-    const order = [...this.nodes.values()].sort((a, b) => (STYLE[a.type]?.r ?? 4) - (STYLE[b.type]?.r ?? 4));
+    // Punkte: von hinten nach vorn, damit Vorderes Hinteres verdeckt
+    const order = [...this.nodes.values()].sort((a, b) => b._p[3] - a._p[3]);
+    const schilder = [];
     for (const n of order) {
       if (this.game && !this.spielPunkte.has(n)) continue;
       const g = grow(n);
       if (g <= 0.01) continue;
-      const [x, y] = pos(n);
-      const s = STYLE[n.type] ?? { r: 4 };
+      const [x, y, sc] = this.game ? [n.x, n.y, 1] : n._p;
+      const st = STYLE[n.type] ?? { r: 4 };
       const breathe = still || this.game ? 1 : 1 + Math.sin(t * 1.4 + n.phase) * (n.type === "ich" ? 0.04 : 0.025);
-      const r = s.r * g * breathe * (this.sel === n ? 1.25 : 1);
+      const r = st.r * sc * g * breathe * (this.sel === n ? 1.25 : 1);
       const col = this.color(n);
       const dim = near && !near.has(n.id);
-      ctx.globalAlpha = dim ? 0.18 : 1;
-      // Schein
-      const glow = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 2.6);
-      glow.addColorStop(0, col + "55"); glow.addColorStop(1, col + "00");
-      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, 6.283); ctx.fill();
-      // Kugel mit Licht oben links, wie das Pearl-Orb
-      const body = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
-      body.addColorStop(0, "#ffffff"); body.addColorStop(0.35, col); body.addColorStop(1, col);
-      ctx.fillStyle = body; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
-      if (n.type === "ich") { ctx.strokeStyle = P.line; ctx.lineWidth = 1.5; ctx.stroke(); }
-      if (s.ring) {
+      const fog = nebel(sc);
+      ctx.globalAlpha = (dim ? 0.18 : 1) * fog;
+      if (look.glanz) {
+        // Schein und Kugel mit Licht oben links, wie das Pearl-Orb
+        const glow = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 2.6);
+        glow.addColorStop(0, col + "55"); glow.addColorStop(1, col + "00");
+        ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, 6.283); ctx.fill();
+        const body = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+        body.addColorStop(0, "#ffffff"); body.addColorStop(0.35, col); body.addColorStop(1, col);
+        ctx.fillStyle = body;
+      } else ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
+      if (n.type === "ich" || !look.glanz) { ctx.strokeStyle = n.type === "ich" ? (P.dark ? P.line : P.quiet) : P.bg; if (n.type === "ich" && !P.dark) ctx.globalAlpha *= 0.35; ctx.lineWidth = n.type === "ich" ? 1.5 : 1; ctx.stroke(); }
+      if (st.ring && !still) {
         ctx.globalAlpha = (dim ? 0.1 : 0.35) * (0.6 + 0.4 * Math.sin(t * 1.2));
         ctx.strokeStyle = col; ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.arc(x, y, r + 6 + Math.sin(t * 1.2) * 2, 0, 6.283); ctx.stroke();
       }
-      // Beschriftung
-      const showLabel = this.game ? n.type === "ich" : n.type === "ich" || n.type === "bereich" || this.sel === n || (near && near.has(n.id)) || v.k > 1.6;
+      // Beschriftung: du und die Bereiche immer, der Rest wenn gewählt, verbunden, nah vorn oder hineingezoomt
+      const vorn = sc > 1.12;
+      const showLabel = this.game ? n.type === "ich" : n.type === "ich" || n.type === "bereich" || this.sel === n || (near && near.has(n.id)) || v.k * sc > 1.9 || (vorn && v.k > 1.3);
       if (showLabel && g > 0.6) {
-        ctx.globalAlpha = dim ? 0.2 : (n.type === "ich" || n.type === "bereich" ? 0.95 : 0.8);
-        ctx.fillStyle = P.ink;
-        ctx.font = `${n.type === "ich" ? 600 : n.type === "bereich" ? 600 : 500} ${(n.type === "ich" ? 13 : n.type === "bereich" ? 12 : 10.5) / Math.max(1, v.k * 0.8)}px -apple-system, system-ui, sans-serif`;
-        ctx.textAlign = "center";
-        const label = n.label.length > 26 ? n.label.slice(0, 25) + "…" : n.label;
-        ctx.fillText(label, x, y + r + 13 / Math.max(1, v.k * 0.8));
+        const fs = (n.type === "ich" ? 13 : n.type === "bereich" ? 12 : 10.5) * Math.min(1.15, Math.max(0.85, sc)) / Math.max(1, v.k * 0.8);
+        const prio = n.type === "ich" ? 9 : this.sel === n ? 8 : (n.type === "bereich" ? 2 : 0) + sc;
+        schilder.push({ n, x, y: y + r + 13 / Math.max(1, v.k * 0.8), fs, prio, a: (dim ? 0.2 : (n.type === "ich" || n.type === "bereich" ? 0.95 : 0.8)) * Math.max(0.45, fog) });
       }
+    }
+    // Beschriftungen zuletzt und ohne Überlappung: Wichtiges und Vorderes zuerst, was sich überdecken würde, bleibt weg
+    schilder.sort((a, b) => b.prio - a.prio);
+    const belegt = [];
+    ctx.textAlign = "center"; ctx.fillStyle = P.ink;
+    for (const L of schilder) {
+      ctx.font = `${L.n.type === "ich" || L.n.type === "bereich" ? 600 : 500} ${L.fs}px -apple-system, system-ui, sans-serif`;
+      const label = L.n.label.length > 26 ? L.n.label.slice(0, 25) + "…" : L.n.label;
+      const w = ctx.measureText(label).width, box = [L.x - w / 2 - 2, L.y - L.fs, L.x + w / 2 + 2, L.y + 3];
+      if (belegt.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+      belegt.push(box);
+      ctx.globalAlpha = L.a;
+      ctx.fillText(label, L.x, L.y);
     }
     if (this.hold && !this.game) {
       const me = this.nodes.get("me");
       const k = Math.min(1, (now - this.hold) / 2600);
       if (me && k > 0.08) {
+        const [mx, my, ms] = me._p;
         ctx.globalAlpha = 0.8; ctx.strokeStyle = P.accent; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(me.x, me.y, (STYLE.ich.r) + 12, -Math.PI / 2, -Math.PI / 2 + k * 6.283); ctx.stroke();
+        ctx.beginPath(); ctx.arc(mx, my, STYLE.ich.r * ms + 12, -Math.PI / 2, -Math.PI / 2 + k * 6.283); ctx.stroke();
       }
     }
     ctx.restore();
@@ -341,11 +428,13 @@ export class Netz {
     return [(px - this.w / 2 - v.x) / v.k, (py - this.h / 2 - v.y) / v.k];
   }
 
+  /** Treffer auf dem Schirm: der nächste Punkt, bei Gleichstand der vordere. */
   hit(px, py) {
     const [x, y] = this.toWorld(px, py);
     let best = null, bd = Infinity;
     for (const n of this.game ? this.spielPunkte : this.nodes.values()) {
-      const d = Math.hypot(n.x - x, n.y - y) - (STYLE[n.type]?.r ?? 4);
+      const [sx, sy, sc, z] = this.game || !n._p ? [n.x, n.y, 1, 0] : n._p;
+      const d = Math.hypot(sx - x, sy - y) - (STYLE[n.type]?.r ?? 4) * sc + z * 0.002;
       if (d < bd) { bd = d; best = n; }
     }
     return bd < 14 / this.view.k ? best : null;
@@ -361,21 +450,25 @@ export class Netz {
   bind() {
     const c = this.c;
     c.style.touchAction = "none";
-    let start = null, moved = false, pinch = null;
+    let start = null, moved = false, pinch = null, prev = null;
     c.addEventListener("pointerdown", (e) => {
       c.setPointerCapture(e.pointerId);
+      this.lastTouch = performance.now();
       const r = c.getBoundingClientRect();
       this.pointers.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
       moved = false;
+      this.cam.vy = this.cam.vp = 0;
       if (this.pointers.size === 2) {
+        // Zwei Finger: zoomen und verschieben
         const [a, b] = [...this.pointers.values()];
-        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: this.view.k };
-        this.drag = null;
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: this.view.k, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, vx: this.view.x, vy: this.view.y };
+        this.drag = null; start = null;
         return;
       }
       const p = this.pointers.get(e.pointerId);
       const n = this.hit(p.x, p.y);
-      start = { x: p.x, y: p.y, vx: this.view.x, vy: this.view.y, node: n };
+      start = { x: p.x, y: p.y, node: n };
+      prev = { x: p.x, y: p.y, t: performance.now() };
       if (this.game) { if (n && !this.game.done) this.drag = n; return; }
       if (n && n.id !== "me") this.drag = n;
       // Geheim: Pearls Kugel lange halten startet „Entwirren“
@@ -390,27 +483,38 @@ export class Netz {
       const r = c.getBoundingClientRect();
       const p = { x: e.clientX - r.left, y: e.clientY - r.top };
       this.pointers.set(e.pointerId, p);
+      this.lastTouch = performance.now();
       if (pinch && this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
         this.view.k = Math.min(3.5, Math.max(0.4, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+        this.view.x = pinch.vx + (a.x + b.x) / 2 - pinch.mx;
+        this.view.y = pinch.vy + (a.y + b.y) / 2 - pinch.my;
         return;
       }
       if (!start) return;
       if (Math.hypot(p.x - start.x, p.y - start.y) > 4) { moved = true; if (this.hold) { clearTimeout(this.holdTimer); this.hold = null; } }
       if (this.drag) {
-        const [x, y] = this.toWorld(p.x, p.y);
-        this.drag.x = x; this.drag.y = y; this.drag.vx = this.drag.vy = 0;
+        // Punkt bleibt in seiner Tiefe und folgt dem Finger
+        const [wx, wy] = this.toWorld(p.x, p.y);
+        const z2 = this.drag._p?.[3] ?? 0;
+        [this.drag.x, this.drag.y, this.drag.z] = this.unproject(wx, wy, z2);
+        this.drag.vx = this.drag.vy = this.drag.vz = 0;
         if (this.game) this.spielZug(); else this.alpha = Math.max(this.alpha, 0.3);
-      } else if (moved) {
-        this.view.x = start.vx + p.x - start.x;
-        this.view.y = start.vy + p.y - start.y;
+      } else if (moved && !this.game) {
+        // Ein Finger auf freier Fläche dreht das Netz
+        const dx = p.x - prev.x, dy = p.y - prev.y, now = performance.now(), dtm = Math.max(8, now - prev.t);
+        this.cam.yaw += dx * 0.008;
+        this.cam.pitch = Math.max(-1.25, Math.min(1.25, this.cam.pitch + dy * 0.008));
+        this.cam.vy = dx * 0.008 * Math.min(1, 16 / dtm); this.cam.vp = dy * 0.008 * Math.min(1, 16 / dtm);
       }
+      prev = { x: p.x, y: p.y, t: performance.now() };
     });
     const up = (e) => {
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) pinch = null;
       if (this.hold) { clearTimeout(this.holdTimer); this.hold = null; }
       if (start && !moved && !this.game) this.select(start.node);
+      if (calm() || (prev && performance.now() - prev.t > 80)) this.cam.vy = this.cam.vp = 0;
       this.drag = null;
       start = null;
     };
@@ -418,10 +522,11 @@ export class Netz {
     c.addEventListener("pointercancel", up);
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
+      this.lastTouch = performance.now();
       this.view.k = Math.min(3.5, Math.max(0.4, this.view.k * Math.exp(-e.deltaY * 0.0015)));
     }, { passive: false });
   }
 
-  /** Alles wieder in die Mitte holen. */
-  recenter() { if (this.game) { this.spielEnde(); return; } this.view = { x: 0, y: 0, k: 1 }; this.alpha = Math.max(this.alpha, 0.3); }
+  /** Alles wieder in die Mitte holen, Blickwinkel zurück auf Anfang. */
+  recenter() { if (this.game) { this.spielEnde(); return; } this.view = { x: 0, y: 0, k: 1 }; this.cam = { ...KAMERA, vy: 0, vp: 0 }; this.lastTouch = performance.now(); this.alpha = Math.max(this.alpha, 0.3); }
 }

@@ -40,4 +40,16 @@ export const STUFE = {
   hell: { flaeche: [0.955, 0.035], schrift: [0.47, 0.12], punkt: [0.72, 0.13] },
   dunkel: { flaeche: [0.29, 0.045], schrift: [0.86, 0.08], punkt: [0.74, 0.12] },
 };
-export const bereichPunkt = (name, dark) => { const h = bereichHue(name); if (h == null) return null; const [L, C] = STUFE[dark ? "dunkel" : "hell"].punkt; return oklchHex(L, C, h); };
+/** Wie kräftig die Bereichsfarben sind, kommt vom Look (looks.js): 1 = normal, kleiner = reizärmer. Der Farbton bleibt immer gleich. */
+let kraft = 1;
+const cache = new Map();
+export function setzeKraft(k) {
+  kraft = Math.max(0, Math.min(1.6, Number(k) || 1)); cache.clear();
+  document.documentElement.style.setProperty("--kraft", String(kraft));
+}
+export const bereichPunkt = (name, dark) => {
+  const h = bereichHue(name); if (h == null) return null;
+  const key = `${h}|${dark ? 1 : 0}`;
+  if (!cache.has(key)) { const [L, C] = STUFE[dark ? "dunkel" : "hell"].punkt; cache.set(key, oklchHex(L, C * kraft, h)); }
+  return cache.get(key);
+};
