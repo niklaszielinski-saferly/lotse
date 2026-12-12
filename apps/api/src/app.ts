@@ -28,7 +28,7 @@ import { TYPEN as VORHABEN_TYPEN, isTyp as isVorhabenTyp, vorlage as vorhabenVor
 import { ARTEN as TRESOR_ARTEN, isArt as isTresorArt, zustand, erinnerung, fehlt as tresorFehlt, type Art as TresorArt } from "./tresor.js";
 import { CARDS, nextCard, progress, normalizeAnswer, areaFor, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
-import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
+import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen, betaTag, ERSTE_TESTER, ERSTE_WELLE } from "./beta.js";
 import { briefPdf } from "./pdf.js";
 import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
 import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
@@ -328,7 +328,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   // ---------- Anmeldung ----------
   // Was die Anmeldeseite vor dem Login wissen muss
-  app.get("/api/auth/start", async () => ({ offen: !!opts.offen, mail: !!opts.versand, recht: rechtsLinks() }));
+  app.get("/api/auth/start", async () => ({ offen: !!opts.offen, mail: !!opts.versand, recht: rechtsLinks(), probeTage: PROBE_TAGE }));
 
   app.post("/api/auth/register", async (req, reply) => {
     const invite = str(req.body, "inviteCode", { optional: true, max: 200 })?.trim() ?? "";
@@ -400,6 +400,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + interval '30 days', partner_id = $3, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerBeta.beta_welle ?? 1, partnerBeta.id]);
       } else if (partnerExtra) {
         await client.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerExtra.id]);
+      }
+      // Offener Start: die ersten Menschen ohne Beta-Code laufen als Welle 0 mit (Fragekarte, Rückmeldung, Wochenzahlen)
+      if (opts.offen && !beta && !partnerBeta) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('erste_tester'))");
+        await client.query(
+          "UPDATE users SET beta_welle = $2, beta_seit = now() WHERE id = $1 AND NOT is_admin AND (SELECT count(*) FROM users WHERE beta_welle = $2) < $3",
+          [u.rows[0].id, ERSTE_WELLE, ERSTE_TESTER]);
       }
       await client.query("UPDATE users SET agb_at = now(), agb_version = $2 WHERE id = $1", [u.rows[0].id, AGB_VERSION]);
       if (vorhabenLink) await client.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [vorhabenLink.vorhaben_id, u.rows[0].id]);
@@ -2249,8 +2256,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/beta/frage", async (req) => asUser(pool, req.userId!, async (c) => {
       const frage = await naechsteFrage(c, req.userId!);
       // Ab Tag 21 und ohne Reservierung: Hinweis auf den Gründerplatz
-      const g = (await c.query("SELECT beta_seit <= now() - interval '21 days' AS faellig, EXISTS (SELECT 1 FROM beta_reservierungen) AS hat FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
-      return { frage, gruenderplatz: !!g?.faellig && !g?.hat };
+      // Erste Tester (Welle 0) kommen im offenen Start und können direkt buchen, für sie gibt es keinen Gründerplatz
+      const g = (await c.query("SELECT beta_welle, beta_seit, beta_seit <= now() - interval '21 days' AS faellig, EXISTS (SELECT 1 FROM beta_reservierungen) AS hat FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
+      // tester: ab Tag 1 bis Woche 5 ein leiser Weg für Rückmeldungen in Jetzt
+      return { frage, gruenderplatz: !!g?.faellig && !g?.hat && g.beta_welle !== ERSTE_WELLE, tester: !!g && betaTag(new Date(g.beta_seit)) >= 1 && betaTag(new Date(g.beta_seit)) <= 35 };
     }));
 
     priv.post("/api/beta/antwort", async (req) => {
@@ -2267,6 +2276,28 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await c.query("INSERT INTO beta_antworten (user_id, frage, bezug, antwort, kommentar) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", [req.userId, frage, bezug, antwort.trim(), kommentar]);
       });
       return { ok: true };
+    });
+
+    // Rückmeldung: ein freier Satz an den Betreiber, für alle. Der Betreiber bekommt eine Mitteilung.
+    priv.post("/api/rueckmeldung", async (req) => {
+      const text = str(req.body, "text", { max: 2000 })!.trim();
+      const ort = str(req.body, "ort", { optional: true, max: 40 })?.trim() || null;
+      if (!text) throw new HttpError(400, "Schreib einfach einen Satz.");
+      throttle(`rueckmeldung|${req.userId}`);
+      await asUser(pool, req.userId!, (c) => c.query("INSERT INTO rueckmeldungen (user_id, text, ort) VALUES ($1, $2, $3)", [req.userId, text, ort]));
+      if (opts.push) {
+        const u = (await sys.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
+        const wer = ((u?.display_name || u?.email?.split("@")[0] || "Jemand") as string).split(/\s+/)[0];
+        const admins = (await sys.query("SELECT id FROM users WHERE is_admin AND id <> $1", [req.userId])).rows;
+        for (const a of admins) sendToUser(sys, a.id, { title: "Neue Rückmeldung", body: `${wer}: ${text.length > 120 ? `${text.slice(0, 117)}…` : text}`, url: "/#beta", tag: "rueckmeldung" }, opts.push).catch(() => {});
+      }
+      return { ok: true };
+    });
+    priv.get("/api/admin/rueckmeldungen", async (req) => {
+      await requireAdmin(req.userId!);
+      const rows = (await sys.query(
+        `SELECT r.id, r.text, r.ort, r.created_at, u.display_name, u.email, u.beta_welle FROM rueckmeldungen r JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC LIMIT 100`)).rows;
+      return { rueckmeldungen: rows.map((r) => ({ id: r.id, text: r.text, ort: r.ort, at: r.created_at, name: r.display_name ?? null, email: r.email, welle: r.beta_welle })) };
     });
 
     // Gründerplatz: Stufe reservieren, ohne Zahlung. Beta-Tester und Betreiber.

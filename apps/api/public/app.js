@@ -374,7 +374,7 @@ function showAuth(mode, msg = "") {
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
   }
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1></div></div>
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl erklärt deine Post, behält Fristen im Blick und hilft dir bei dem, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Post, Fristen und Vorhaben an einem ruhigen Ort."}</p>` : ""}</div></div>
     ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
@@ -382,8 +382,8 @@ function showAuth(mode, msg = "") {
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
       ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}">${zustimmungHtml(blink || cbeta)}`
-        : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="${offen ? "Einladungs- oder Beta-Code (optional)" : "Einladungscode"}" value="${esc(blink ?? "")}" ${offen ? "" : "required"} autocomplete="off">
-        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off">${zustimmungHtml(blink || cbeta)}` : ""}
+        : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}${offen ? `<details class="codes" ${blink || ccode ? "open" : ""}><summary class="muted small">Ich habe einen Code</summary>` : ""}<input name="inviteCode" placeholder="${offen ? "Einladungs- oder Beta-Code (optional)" : "Einladungscode"}" value="${esc(blink ?? "")}" ${offen ? "" : "required"} autocomplete="off">
+        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off">${offen ? "</details>" : ""}${zustimmungHtml(blink || cbeta)}` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : offen ? "Neu hier? Kostenlos starten" : "Ich habe eine Einladung"}</button>
@@ -864,7 +864,7 @@ function sperrKarte(f, text) {
 }
 /** Helfer für Ziele (ziele.js). */
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go, eur, fmtDate });
-const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -1673,6 +1673,7 @@ async function mehr() {
     </div>`}
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
+    <div class="card"><h3>Rückmeldung</h3><p class="muted">Etwas hat geholfen, gestört oder fehlt dir? Schreib es Niklas direkt.</p><button id="rueckmeldung">Schreiben</button></div>
     ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>KI-Kosten</h3><p class="muted">Budget für heute und diesen Monat, Tokens und wer wie viel nutzt.</p><button id="kikosten">Öffnen</button></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>Creator</h3><p class="muted">Creator-Codes anlegen, Provisionen sehen und als ausgezahlt markieren.</p><button id="partneradmin">Öffnen</button></div>` : ""}
@@ -1782,6 +1783,7 @@ async function mehr() {
   if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const ba = document.getElementById("betaadmin"); if (ba) ba.onclick = () => go("beta");
+  const rm = document.getElementById("rueckmeldung"); if (rm) rm.onclick = () => { sessionStorage.setItem("rmzurueck", "mehr"); go("rueckmeldung"); };
   const pa = document.getElementById("partneradmin"); if (pa) pa.onclick = () => go("creator");
   const kk = document.getElementById("kikosten"); if (kk) kk.onclick = () => go("kikosten");
   const kc = document.getElementById("kicheck");
@@ -3116,13 +3118,18 @@ async function betaKarte() {
   let r; try { r = await api("/api/beta/frage"); } catch { return; }
   const f = r.frage;
   if (!f) {
+    if (r.tester && !r.gruenderplatz) {
+      host.innerHTML = `<button class="card haette rmjetzt" data-go="rueckmeldung"><span class="grow"><b>Etwas aufgefallen?</b><span class="muted small">Ein Satz an Niklas reicht. Er liest jede Nachricht selbst.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+      host.querySelector("[data-go]").onclick = () => { haptic(); sessionStorage.setItem("rmzurueck", "jetzt"); go("rueckmeldung"); };
+      return;
+    }
     if (r.gruenderplatz) {
       host.innerHTML = `<button class="card haette" data-go="gruenderplatz"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Dein Gründerplatz.</b><span class="muted small">12 Monate zum Gründerpreis. Reservieren kostet nichts.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
       host.querySelector("[data-go]").onclick = () => { haptic(); go("gruenderplatz"); };
     }
     return;
   }
-  host.innerHTML = `<section class="card betafrage"><span class="label">Kurze Frage aus der Beta</span><h3>${esc(f.text)}</h3>${f.bezugTitel ? `<p class="muted">${esc(f.bezugTitel)}</p>` : ""}
+  host.innerHTML = `<section class="card betafrage"><span class="label">Kurze Frage</span><h3>${esc(f.text)}</h3>${f.bezugTitel ? `<p class="muted">${esc(f.bezugTitel)}</p>` : ""}
     ${f.art === "wahl" ? `<div class="chips">${f.optionen.map((o) => `<button class="chip" data-antwort="${esc(o.value)}">${esc(o.label)}</button>`).join("")}</div>`
       : `<form class="betatext"><textarea name="t" rows="3" maxlength="2000" placeholder="Ein Satz reicht"></textarea><button class="primary">Senden</button></form>`}
     <button class="quiet small" data-spaeter>Nicht jetzt</button></section>`;
@@ -3137,6 +3144,29 @@ async function betaKarte() {
   host.querySelector("[data-spaeter]").onclick = () => senden("uebersprungen");
   const form = host.querySelector(".betatext");
   if (form) form.onsubmit = (e) => { e.preventDefault(); const t = form.t.value.trim(); if (t) senden(t); };
+}
+
+/** Rückmeldung an Niklas: ein freier Satz, jederzeit. */
+async function rueckmeldung() {
+  const zurueck = sessionStorage.getItem("rmzurueck") || "mehr";
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
+    <h1>Deine ${scrib("Rückmeldung", "var(--p-mint)")}.</h1>
+    <p class="lead small-lead">Was hat geholfen, was hat gestört, was fehlt dir? Ein Satz reicht. Niklas baut Unnoise und liest jede Nachricht selbst.</p>
+    <form id="rmform" class="card" style="display:grid;gap:10px"><textarea name="t" rows="5" maxlength="2000" placeholder="Zum Beispiel: Beim Brief vom Finanzamt hat Pearl die Frist falsch gelesen." required></textarea>
+      <button class="primary">Senden</button><p class="err" id="rmerr"></p></form>`;
+  document.getElementById("back").onclick = () => go(zurueck);
+  const form = document.getElementById("rmform");
+  setTimeout(() => form.t.focus({ preventScroll: true }), 200);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = form.t.value.trim(); if (!text) return;
+    form.querySelector("button").disabled = true;
+    try { await api("/api/rueckmeldung", { method: "POST", body: { text, ort: zurueck } }); }
+    catch (err) { form.querySelector("button").disabled = false; document.getElementById("rmerr").textContent = err.message; return; }
+    haptic("stark");
+    form.outerHTML = `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>Danke.</h3><div class="muted">Kommt direkt bei Niklas an.</div></div></section>`;
+    setTimeout(() => go(zurueck), 2200);
+  };
 }
 
 /** Gründerplatz: Stufe reservieren, ohne Zahlung. */
@@ -3167,13 +3197,14 @@ async function gruenderplatz() {
 
 /** Betreiber: Codes je Welle anlegen, Liste, Wochenzahlen. */
 async function betaAdmin(neu = null) {
-  const [codes, alle] = await Promise.all([api("/api/admin/beta/codes"), api("/api/admin/beta/woche")]);
+  const [codes, alle, rm] = await Promise.all([api("/api/admin/beta/codes"), api("/api/admin/beta/woche"), api("/api/admin/rueckmeldungen").catch(() => ({ rueckmeldungen: [] }))]);
   const pct = (q) => q.anteil === null ? "–" : `${q.anteil} %`;
   const zahl = (label, q, ziel) => `<div class="item"><div class="grow">${esc(label)}<div class="muted small">Ziel ${esc(ziel)} · Basis ${q.basis}</div></div><b>${pct(q)}</b></div>`;
   const STATUS = { offen: "offen", eingeloest: "eingelöst", gesperrt: "gesperrt", abgelaufen: "abgelaufen" };
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Beta</span></div>
-    <h1>Beta 1</h1>
-    <div class="card"><h3>Diese Woche</h3><p class="muted">${alle.tester} Tester, ${alle.aktiv7} in den letzten 7 Tagen aktiv.</p>
+    <h1>Erste Tester</h1>
+    <div class="card"><h3>Rückmeldungen</h3>${rm.rueckmeldungen.length ? `<div class="list">${rm.rueckmeldungen.map((x) => `<div class="item"><div class="grow">${esc(x.text)}<div class="muted small">${esc(x.name ?? x.email)} · <a href="mailto:${esc(x.email)}">${esc(x.email)}</a> · ${esc(new Date(x.at).toLocaleString("de-DE", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }))}</div></div></div>`).join("")}</div>` : `<p class="muted">Noch keine. Jede neue kommt auch als Mitteilung.</p>`}</div>
+    <div class="card"><h3>Diese Woche</h3><p class="muted">${alle.tester} Tester, ${alle.aktiv7} in den letzten 7 Tagen aktiv. Wer sich ohne Code registriert, zählt als Welle 0 (die ersten 50).</p>
       <div class="list">${zahl("Pearl an 4 von 7 Tagen", alle.pearlVierTage, "40 %")}${zahl("Brief in Woche 1", alle.briefWoche1, "70 %")}${zahl("5 Dokumente oder Verträge in Woche 1", alle.fuenfDokumenteWoche1, "70 %")}
         ${zahl("Brief richtig verstanden", alle.briefRichtig, "85 %")}${zahl("Aktiv nach 4 Wochen", alle.aktivNach4Wochen, "50 %")}${zahl("Sehr enttäuscht ohne Unnoise", alle.sehrEnttaeuscht, "40 %")}
         ${zahl(`Gründerplatz reserviert (Lite ${alle.reserviert.lite}, Standard ${alle.reserviert.standard}, Suite ${alle.reserviert.suite})`, alle.reserviert, "30 %")}</div>
