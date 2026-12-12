@@ -479,9 +479,137 @@ nav{background:var(--bg)!important}
 .lnx{position:absolute;right:10px;top:8px;width:34px;height:34px;border:0;border-radius:50%;background:var(--bg);color:var(--soft);font-size:20px;cursor:pointer}
 .lnet-hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);margin:0;font-size:13px;color:var(--soft);transition:opacity .5s;pointer-events:none}
 .zfoot{max-width:980px}
+
+/* ===== MIX: Aurora + Noise ordnet sich + 3D-Flug ===== */
+body{background-image:none;background-color:var(--bg)}
+.scrib{display:none}
+.aur{position:fixed;inset:-20vmax;z-index:-2;pointer-events:none;overflow:hidden}
+@property --c{syntax:'<color>';inherits:false;initial-value:#b191ea}
+.aur i{position:absolute;width:80vmax;height:80vmax;border-radius:50%;background:radial-gradient(circle,var(--c) 0%,color-mix(in srgb,var(--c) 45%,transparent) 35%,transparent 68%);opacity:.55;transition:--c 1.6s ease;will-change:transform}
+.aur i:nth-child(1){--c:#b191ea;left:5%;top:0;animation:au1 22s ease-in-out infinite alternate}
+.aur i:nth-child(2){--c:#6aa7f4;right:0;top:20%;animation:au2 26s ease-in-out infinite alternate}
+.aur i:nth-child(3){--c:#e181b0;left:25%;bottom:0;animation:au3 30s ease-in-out infinite alternate;opacity:.38}
+@keyframes au1{to{transform:translate(18vmax,12vmax) scale(1.1)}}
+@keyframes au2{to{transform:translate(-16vmax,-8vmax) scale(.9)}}
+@keyframes au3{to{transform:translate(10vmax,-14vmax) scale(1.15)}}
+.aur-veil{position:fixed;inset:0;z-index:-1;pointer-events:none;background:light-dark(rgba(246,246,251,.4),rgba(15,16,22,.72))}
+@media(prefers-reduced-motion:reduce){.aur i{animation:none}}
+/* Kacheln leicht durchscheinend, damit das Licht durchkommt */
+:root{--blue:light-dark(rgba(228,236,252,.74),rgba(23,32,56,.74));--lav:light-dark(rgba(236,232,252,.74),rgba(31,27,56,.74));--mint:light-dark(rgba(221,243,236,.74),rgba(17,41,42,.74));--rose:light-dark(rgba(252,232,240,.74),rgba(44,26,42,.74));--card:light-dark(rgba(255,255,255,.8),rgba(29,31,40,.82));--tileline:light-dark(rgba(255,255,255,.7),rgba(255,255,255,.07))}
+/* Navigation als schwebende Glas-Pille */
+nav{position:fixed;top:10px;left:50%;transform:translateX(-50%);width:min(1160px,calc(100% - 20px));border-radius:999px;padding:8px 8px 8px 20px;background:light-dark(rgba(255,255,255,.58),rgba(22,24,32,.62));border:1px solid light-dark(rgba(255,255,255,.75),rgba(255,255,255,.08));box-shadow:0 12px 34px -20px rgba(40,40,90,.45)}
+nav.scrolled{box-shadow:0 12px 34px -20px rgba(40,40,90,.45)}
+html{scroll-padding-top:84px}
+/* Bühne: Noise ordnet sich */
+.nz{height:330vh;position:relative}
+.nz-pin{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}
+.nz-pearl{position:absolute;left:50%;top:22%;width:min(22vmin,180px);aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%);z-index:2;background:radial-gradient(circle at var(--lx,34%) var(--ly,28%),#fff 0 8%,#e8eafb 22%,#a9b0e6 58%,#6b72b8 88%,#4b5294);box-shadow:inset -14px -20px 46px rgba(40,40,110,.35),0 40px 80px -36px rgba(60,60,140,.6)}
+.nz-pearl::after{content:"";position:absolute;inset:-16%;border-radius:50%;background:radial-gradient(circle,rgba(177,145,234,.38),transparent 65%);z-index:-1;filter:blur(10px)}
+.nz-copy{position:absolute;left:0;right:0;text-align:center;padding:0 18px;z-index:3;pointer-events:none}
+.nz-hero{top:58%;transform:translateY(-50%)}
+.nz-hero .nz-s{display:grid;justify-items:center;gap:16px;pointer-events:auto}
+.nz-hero .livep{margin:0}
+.nz-hero h1{font-size:clamp(46px,8.6vw,128px);line-height:.94}
+.nz-hero .lede{margin:2px auto 6px;max-width:46ch}
+.nz-low{bottom:6vh}
+.nz-low p{font-family:var(--serif);font-size:clamp(34px,4.6vw,64px);line-height:1;margin:0;opacity:0}
+.nz-low p em{font-style:italic}
+.nz-ss{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);font-size:13px;color:var(--soft);z-index:3}
+.nz-chip{position:absolute;left:0;top:0;display:flex;align-items:center;gap:10px;padding:9px 14px 9px 10px;border-radius:14px;background:light-dark(rgba(255,255,255,.86),rgba(29,31,40,.88));border:1px solid light-dark(rgba(255,255,255,.95),rgba(255,255,255,.08));box-shadow:0 12px 30px -16px rgba(30,30,80,.35);font-size:14px;white-space:nowrap;will-change:transform;transform-origin:left center;z-index:1}
+.nz-chip i{width:26px;height:26px;border-radius:8px;background:var(--f);display:grid;place-items:center;flex:none}
+.nz-chip i::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--d)}
+.nz-chip small{display:block;font-size:11px;color:var(--soft);line-height:1.1}
+.nz-chip b{font-weight:500;line-height:1.2}
+.nz-grp{position:absolute;left:0;top:0;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--soft);opacity:0;display:flex;align-items:center;gap:8px}
+.nz-grp::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--d)}
+@media(max-width:720px){.nz-chip{font-size:12px;padding:7px 11px 7px 8px}.nz-chip i{width:22px;height:22px}.nz-pearl{top:19%}.nz-hero{top:57%}}
+/* 3D-Flug */
+.fly{position:relative;background:#07080d;color:#eef0f7;margin-top:calc(18vh + clamp(60px,8vw,120px));--soft:#9aa0b4;--ink:#eef0f7;--btn:#eef0f7;--btnInk:#0a0b10}
+.fly::before,.fly::after{content:"";position:absolute;left:0;right:0;height:18vh;pointer-events:none;z-index:1}
+.fly::before{top:-18vh;background:linear-gradient(transparent,#07080d)}
+.fly::after{bottom:-18vh;background:linear-gradient(#07080d,transparent)}
+.fy-pin{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}
+.fy-pin canvas{width:100%;height:100%;display:block}
+.fy-vign{position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 90% at 50% 45%,transparent 40%,rgba(7,8,13,.85) 100%)}
+.fy-prog{position:absolute;left:max(5vw,18px);bottom:22px;display:flex;gap:6px}
+.fy-prog i{width:18px;height:3px;border-radius:2px;background:rgba(255,255,255,.18);transition:background .4s,width .4s}
+.fy-prog i.on{background:#eef0f7;width:34px}
+.fy-chs{position:relative;margin-top:-100vh;margin-top:-100svh;z-index:2}
+.fy-ch{min-height:100vh;display:flex;align-items:center;padding:0 clamp(20px,7vw,110px)}
+.fy-ch.r{justify-content:flex-end}.fy-ch.c{justify-content:center;text-align:center}
+.fy-in{max-width:540px;opacity:0;transform:translateY(24px);transition:opacity .7s ease,transform .7s ease}
+.fy-ch.c .fy-in{max-width:820px}
+.fy-ch.on .fy-in{opacity:1;transform:none}
+.fy-kick{font-size:12px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:#9aa0b4;margin:0 0 14px;display:flex;align-items:center;gap:10px}
+.fy-ch.c .fy-kick{justify-content:center}
+.fy-kick b{width:9px;height:9px;border-radius:50%;background:var(--dot,#fff);box-shadow:0 0 14px var(--dot,#fff)}
+.fly h2{font-size:clamp(42px,6vw,84px);line-height:.98;color:#eef0f7}
+.fly h2 em{color:#9aa0b4;white-space:normal}
+.fy-lede{font-size:clamp(17px,1.5vw,20px);color:#9aa0b4;margin:20px 0 0;max-width:480px}
+.fy-ch.c .fy-lede{margin-left:auto;margin-right:auto}
+.fy-ch .ctas{margin-top:28px}
+.fy-card{margin-top:24px;padding:18px 20px;border-radius:20px;background:rgba(20,22,32,.6);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.08);max-width:420px}
+.fy-card small{display:block;font-size:12px;color:#9aa0b4;margin-bottom:6px}
+.fy-card p{margin:0;font-family:var(--serif);font-size:22px;line-height:1.25}
+.fy-rows{display:grid;gap:8px;margin-top:22px;max-width:420px}
+.fy-rows div{display:flex;justify-content:space-between;gap:12px;padding:12px 16px;border-radius:14px;background:rgba(20,22,32,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.07);font-size:15px}
+.fy-rows span{color:#9aa0b4}
+@media(max-width:720px){.fy-ch,.fy-ch.r{justify-content:flex-start;align-items:flex-end;padding-bottom:15vh}.fy-ch.c{align-items:center;padding-bottom:0}}
+.fly+.band{padding-top:calc(18vh + clamp(60px,8vw,120px))}
+/* ===== Verzauberung ===== */
+.plan{background:var(--card)}
+/* Licht folgt dem Finger auf Karten */
+.ow,.f,.b,.tw,.plan,.how li{position:relative;isolation:isolate}
+.ow::after,.f::after,.b::after,.tw::after,.plan::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:0;transition:opacity .35s;background:radial-gradient(420px circle at var(--mx,50%) var(--my,50%),light-dark(rgba(255,255,255,.75),rgba(255,255,255,.08)),transparent 60%)}
+.ow:hover::after,.f:hover::after,.b:hover::after,.tw:hover::after,.plan:hover::after{opacity:1}
+@media(hover:hover) and (pointer:fine){.tilt{transition:transform .25s ease-out!important;transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) translateY(var(--ty,0))!important}}
+/* Überschriften Wort für Wort */
+.rv h2 .w{display:inline-block;opacity:0;transform:translateY(.45em);filter:blur(8px);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1),filter .8s;transition-delay:calc(var(--i)*55ms + .1s)}
+.rv.in h2 .w{opacity:1;transform:none;filter:none}
+@media(prefers-reduced-motion:reduce){.rv h2 .w{opacity:1;transform:none;filter:none;transition:none}}
+/* So funktioniert's: Linie füllt sich beim Scrollen */
+.how li{border-top-color:light-dark(rgba(22,24,31,.18),rgba(255,255,255,.16))}
+.how li::before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:linear-gradient(90deg,#6aa7f4,#b191ea,#e181b0);transform:scaleX(var(--f,0));transform-origin:left;border-radius:2px}
+.how .n{transition:color .5s,text-shadow .5s;color:var(--soft)}
+.how li.lit .n{color:var(--ink);text-shadow:0 0 28px rgba(177,145,234,.55)}
+/* Schimmernde Zahlen */
+.fair .tw .big{background:linear-gradient(100deg,var(--ink) 20%,#6aa7f4 40%,#b191ea 50%,#e181b0 60%,var(--ink) 80%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shim 7s ease-in-out infinite}
+@keyframes shim{0%,100%{background-position:100% 0}50%{background-position:0 0}}
+/* Lite: leuchtender Ring */
+@property --ang{syntax:"<angle>";inherits:false;initial-value:0deg}
+.plan.hi::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:2px;background:conic-gradient(from var(--ang),#6aa7f4,#b191ea,#e181b0,#3fbe90,#6aa7f4);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:ring 6s linear infinite;pointer-events:none}
+.plan.hi{box-shadow:0 30px 70px -36px rgba(120,100,220,.55)}
+@keyframes ring{to{--ang:360deg}}
+/* Laufband aus dem Alltag */
+.mq{margin-top:clamp(60px,8vw,110px);display:grid;gap:12px;overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+.mq .tr{display:flex;gap:12px;width:max-content;animation:mqa 46s linear infinite}
+.mq .tr.rev{animation-direction:reverse;animation-duration:54s}
+.mq:hover .tr{animation-play-state:paused}
+.mq span{display:inline-flex;align-items:center;gap:10px;padding:10px 16px 10px 12px;border-radius:999px;background:var(--card);box-shadow:inset 0 0 0 1px var(--tileline),0 10px 24px -18px rgba(30,30,80,.4);font-size:15px;white-space:nowrap}
+.mq span i{width:9px;height:9px;border-radius:50%;background:var(--d);box-shadow:0 0 10px var(--d)}
+.mq span small{color:var(--soft);font-size:13px}
+@keyframes mqa{to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.mq .tr{animation:none}}
+/* Dunkle Kachel und Schluss mit eigenem Licht */
+.origin,.tile.cta{position:relative;isolation:isolate}
+.origin::before,.tile.cta::before{content:"";position:absolute;inset:-30%;z-index:-1;pointer-events:none;background:radial-gradient(30% 40% at 20% 30%,rgba(106,167,244,.35),transparent 70%),radial-gradient(28% 36% at 80% 70%,rgba(225,129,176,.3),transparent 70%),radial-gradient(26% 30% at 60% 20%,rgba(177,145,234,.35),transparent 70%);animation:drift 18s ease-in-out infinite alternate}
+.tile.cta::before{opacity:.8}
+@keyframes drift{to{transform:translate(6%,-4%) rotate(8deg)}}
+.cta-orb{width:clamp(90px,12vw,140px);aspect-ratio:1;margin:0 auto 26px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff 0 8%,#e8eafb 22%,#a9b0e6 58%,#6b72b8 88%,#4b5294);box-shadow:inset -10px -16px 36px rgba(40,40,110,.35),0 36px 70px -30px rgba(60,60,140,.65);animation:bob 5s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-12px)}}
+@media(prefers-reduced-motion:reduce){.cta-orb,.origin::before,.tile.cta::before{animation:none}}
+/* Fragen als Glas */
+.faq details{border-bottom:0;margin-bottom:10px;border-radius:20px;padding:0 22px;background:var(--card);box-shadow:inset 0 0 0 1px var(--tileline),0 14px 30px -26px rgba(30,30,80,.45);transition:background .3s}
+.faq details[open]{background:light-dark(rgba(255,255,255,.95),rgba(36,38,50,.9))}
+.faq details p{padding-bottom:20px}
+/* Licht, das dem Zeiger folgt */
+.cglow{position:fixed;left:0;top:0;width:520px;height:520px;margin:-260px 0 0 -260px;border-radius:50%;pointer-events:none;z-index:-1;background:radial-gradient(circle,light-dark(rgba(177,145,234,.22),rgba(140,150,255,.1)),transparent 65%);transition:opacity .4s;opacity:0}
+@media(hover:hover) and (pointer:fine){.cglow{opacity:1}}
+.sh-t span span{display:inline;font:inherit;color:inherit}
 </style>
 </head>
 <body>
+<div class="aur" aria-hidden="true"><i></i><i></i><i></i></div><div class="aur-veil" aria-hidden="true"></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <defs>
 <radialGradient id="orbg" cx="34%" cy="28%" r="80%"><stop offset="0" stop-color="#FBFAF7"/><stop offset=".38" stop-color="#BCCBE8"/><stop offset=".82" stop-color="#7189BA"/><stop offset="1" stop-color="#55699A"/></radialGradient>
@@ -508,25 +636,19 @@ nav{background:var(--bg)!important}
   <a class="btn" href="https://app.unnoise.app/#start">Jetzt starten</a>
 </nav>
 
-<section class="hero" id="top">
-  <div class="pin"><div class="mover" id="mover">
-    <div class="txt" id="heroTxt">
+<section class="nz" id="top" aria-label="Start">
+  <div class="nz-pin" id="nzPin">
+    <div class="nz-pearl" id="nzPearl" aria-hidden="true"></div>
+    <div class="nz-copy nz-hero"><div class="nz-s" id="nzC1">
       <a class="livep" href="https://app.unnoise.app/#start"><i></i>Jetzt online. Kostenlos starten</a>
       <h1>Dein Kopf fürs Große.<br><em>Pearl für den Rest.</em></h1>
-      <p class="lede">Dein persönlicher Life Manager. Pearl richtet sich nach deinem Leben, nimmt dir den Alltagsnoise ab und plant mit deinen Leuten. Du entscheidest.</p>
+      <p class="lede">Dein persönlicher Life Manager. Pearl merkt sich, was dir wichtig ist, nimmt dir den Alltagsnoise ab und plant mit deinen Leuten. Du entscheidest.</p>
       <div class="ctas"><a class="btn" href="https://app.unnoise.app/#start">Kostenlos starten</a><a class="link" href="#tag">Einen Tag erleben ›</a></div>
-    </div>
-    <div class="stage" id="stage" role="img" aria-label="Illustration: Briefe, Mails und Fotos fliegen beim Scrollen in ein Handy und werden dort abgelegt">
-      <div class="glowbg"></div>
-      <div class="phone" id="hphone"><div class="scr">
-        <div><p class="date" id="today">Heute</p><div class="hi"><b>Guten Morgen.</b><svg viewBox="0 0 100 100" id="horb" aria-hidden="true"><use href="#orb"/></svg></div></div>
-        <div class="lab"><span>Eingang</span><span id="cnt">0 abgelegt</span></div>
-        <div class="rows" id="rows"></div>
-        <p class="foot" id="hfoot">Alles an seinem Platz.</p>
-      </div></div>
-      <div class="note-p" id="np" style="left:calc(50% + 190px);top:30%"><svg viewBox="0 0 70 40" aria-hidden="true"><path pathLength="1" d="M66 6C46 4 20 10 8 30M8 30l2-11M8 30l11-3" fill="none" stroke="#9B8BEA" stroke-width="3" stroke-linecap="round" filter="url(#pencil)"/></svg>ganz von allein</div>
-    </div>
-  </div></div>
+    </div></div>
+    <div class="nz-copy nz-low"><p class="nz-s" id="nzC2">Das ist der Noise.</p></div>
+    <div class="nz-copy nz-low"><p class="nz-s" id="nzC3">Und so sieht er <em>mit Pearl</em> aus.</p></div>
+    <div class="nz-ss" id="nzSS">Scrollen</div>
+  </div>
 </section>
 
 <section class="story" id="tag">
@@ -581,34 +703,50 @@ nav{background:var(--bg)!important}
   </div>
 </section>
 
-<section class="band" id="zusammen">
-  <div class="wrap">
-    <div class="head rv"><p class="kick">Das Herz von Unnoise</p><h2>Jeder sein eigenes Pearl. <em>Zusammen geplant.</em></h2><p class="lede">Sag einfach „Ich fahr im August mit Jonas nach Lissabon“. Pearl baut daraus einen gemeinsamen Plan. Gäste sind per Link dabei, gratis.</p></div>
-    <div class="tile zus rv">
-      <div class="seg" role="group" aria-label="Ansicht"><button type="button" data-z="0" aria-pressed="true">Dein Pearl</button><button type="button" data-z="1" aria-pressed="false">Mit anderen</button></div>
-      <div class="lnet" id="lnet" aria-label="Pearl in der Mitte, verbunden mit Quellen und Lebensbereichen. Antippen zeigt ein Beispiel.">
-        <svg class="lnet-svg" id="lnSvg" aria-hidden="true"><g id="lnEdges"></g><g id="lnPulses"></g></svg>
-        <div id="lnNodes"></div>
-        <div class="lnet-core" id="lnCore"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><b>Du</b></div>
-        <div class="lnet-card" id="lnCard" role="dialog" aria-live="polite" hidden><button type="button" class="lnx" aria-label="Schließen">×</button><p class="lnk" id="lnKick"></p><h3 id="lnTitle"></h3><p id="lnText"></p><p class="lnmeta" id="lnMeta"></p></div>
-        <p class="lnet-hint" id="lnHint">Tipp auf einen Punkt</p>
-      </div>
-      <div class="zfoot">
-        <p id="zcap">Dein Pearl verbindet, was zusammengehört: Post, Termine, Verträge, Ziele. Alles bleibt bei dir.</p>
-        <span class="zlegend"><i class="lp"></i>privat <i class="ls"></i>geteilt</span>
-      </div>
-    </div>
-    <div class="zplan rv">
-      <div class="zmsg"><span id="ztype"></span><span class="caret"></span></div>
-      <div class="zcard" id="zcard">
-        <div class="ln"><b>Lissabon</b><span class="pill" style="--c:#C3EBDF">mit Jonas</span></div>
-        <div class="ln"><small>Zeitraum</small><b>August, 5 Tage</b></div>
-        <div class="ln"><small>To-dos</small><b>Flüge, Unterkunft, Urlaub</b></div>
-        <div class="ln"><small>Im Kalender</small><b>bei euch beiden, per Abo</b></div>
-        <div class="ln"><small>Jonas</small><b>per Link dabei, kostenlos</b></div>
-        <p class="znote">Jonas sieht nur diesen Plan. Nicht deine Termine, nicht deine Dokumente.</p>
-      </div>
-    </div>
+<section class="fly" id="zusammen" aria-label="Dein Netz">
+  <div class="fy-pin"><canvas id="fyCv" aria-hidden="true"></canvas><div class="fy-vign"></div><div class="fy-prog" id="fyProg"></div></div>
+  <div class="fy-chs">
+    <div class="fy-ch c" data-f="all"><div class="fy-in">
+      <p class="fy-kick">Dein Netz</p>
+      <h2>Alles hängt <em>zusammen.</em></h2>
+      <p class="fy-lede">Pearl merkt sich nicht nur, was ansteht, sondern auch, wie es zusammenhängt. Flieg einmal hinein.</p>
+    </div></div>
+    <div class="fy-ch" data-f="ich"><div class="fy-in">
+      <p class="fy-kick"><b style="--dot:#fff"></b>In der Mitte</p>
+      <h2>Du bist <em>der Fixpunkt.</em></h2>
+      <p class="fy-lede">Alles andere ordnet sich um dich. Termine, Ziele, Verträge, Menschen: Pearl merkt sich, was wohin gehört.</p>
+    </div></div>
+    <div class="fy-ch r" data-f="Arbeit"><div class="fy-in">
+      <p class="fy-kick"><b style="--dot:#6aa7f4"></b>Arbeit</p>
+      <h2>Was ansteht, <em>steht schon da.</em></h2>
+      <div class="fy-rows"><div>Bewerbung Praktikum<span>Frist Fr</span></div><div>Kapitel 3 abgeben<span>Entwurf bereit</span></div><div>Team-Termin<span>Do, 10 Uhr</span></div></div>
+    </div></div>
+    <div class="fy-ch" data-f="Gesundheit"><div class="fy-in">
+      <p class="fy-kick"><b style="--dot:#eb8373"></b>Gesundheit</p>
+      <h2>Zeit für dich, <em>schon freigehalten.</em></h2>
+      <div class="fy-card"><small>Pearl · Beispiel</small><p>„Lauftraining heute um 18 Uhr? Der Abend ist frei, morgen früh steht der Zahnarzt an.“</p></div>
+    </div></div>
+    <div class="fy-ch r" data-f="Unterwegs"><div class="fy-in">
+      <p class="fy-kick"><b style="--dot:#00b8d7"></b>Unterwegs</p>
+      <h2>Ein Satz, <em>ein Plan.</em></h2>
+      <div class="fy-card"><small>Du · Beispiel</small><p>„Ich fahr im August mit Jonas nach Lissabon.“</p></div>
+      <p class="fy-lede">Pearl legt den Zeitraum in euren Kalender und merkt sich die Flüge. Jonas ist per Link dabei, kostenlos, und sieht nur diesen Plan.</p>
+    </div></div>
+    <div class="fy-ch" data-f="Menschen"><div class="fy-in">
+      <p class="fy-kick"><b style="--dot:#e181b0"></b>Menschen</p>
+      <h2>Gemeinsam, <em>mit klaren Grenzen.</em></h2>
+      <p class="fy-lede">Du teilst einen Plan, nicht dein Leben. Wer dabei ist, sieht genau das, was ihr teilt, und sonst nichts.</p>
+    </div></div>
+    <div class="fy-ch r" data-f="Geld"><div class="fy-in">
+      <p class="fy-kick"><b style="--dot:#3fbe90"></b>Geld</p>
+      <h2>Bevor sich etwas verlängert, <em>weißt du es.</em></h2>
+      <div class="fy-rows"><div>Handyvertrag<span>kündbar bis 31. Jan</span></div><div>Fitnessstudio<span>Kündigung als Entwurf</span></div></div>
+    </div></div>
+    <div class="fy-ch c" data-f="all"><div class="fy-in">
+      <h2>Dein Leben, <em>auf einen Blick.</em></h2>
+      <p class="fy-lede">Privat bleibt privat. Geteilt wird nur, was du teilst.</p>
+      <div class="ctas"><a class="btn" href="https://app.unnoise.app/#start">Kostenlos starten</a></div>
+    </div></div>
   </div>
 </section>
 
@@ -644,6 +782,7 @@ nav{background:var(--bg)!important}
     <div class="head rv"><h2>Für alles, <em>was gerade ansteht.</em></h2><p class="lede">Pearl richtet sich nach dem, was in deinem Leben gerade los ist.</p></div>
     <div class="pgrid"><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Ein großes Ziel.</h3><p>Halbmarathon, eine neue Sprache, das eigene Projekt. Du legst das Ziel in der App an, Pearl behält den nächsten Schritt im Blick und plant die Zeit dafür ein.</p></div><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Ein voller Kalender.</h3><p>Uni, Job, Training, Familie. Pearl sortiert deinen Morgen, sagt, was heute zählt, und erinnert rechtzeitig an den Rest.</p></div><div class="pw rv" style="background:var(--lav)"><span class="dot" style="background:var(--p-lav)"></span><h3>Ein Urlaub.</h3><p>Flüge vergleichen, Termine abgleichen, Kosten teilen. Pearl plant mit, auch mit denen, die mitkommen.</p></div><div class="pw rv" style="background:var(--rose)"><span class="dot" style="background:var(--p-rose)"></span><h3>Ein Umzug.</h3><p>Ummelden, Strom, Internet, Kaution. Pearl hält die Liste, erinnert an jeden Schritt und entwirft die Mails.</p></div><div class="pw rv" style="background:var(--blue)"><span class="dot" style="background:var(--p-blue)"></span><h3>Ein Haushalt mit anderen.</h3><p>WG oder Partner: Pläne und To-dos teilt ihr schon heute. Geteilte Verträge und Fixkosten an einem Ort kommen bald.</p></div><div class="pw rv" style="background:var(--mint)"><span class="dot" style="background:var(--p-mint)"></span><h3>Post, die Fragen aufwirft.</h3><p>Pearl sagt dir in einem Satz, worum es geht, merkt sich die Frist und legt die Antwort als Entwurf bereit.</p></div></div>
   </div>
+<div class="mq" aria-hidden="true"><div class="tr"><span><i style="--d:#6aa7f4"></i>Bewerbung Praktikum<small>Frist Fr</small></span><span><i style="--d:#00b8d7"></i>Flüge Lissabon<small>gemerkt</small></span><span><i style="--d:#3fbe90"></i>Handyvertrag<small>kündbar bis 31. Jan</small></span><span><i style="--d:#9ab04b"></i>Konzert<small>Sa, 20 Uhr</small></span><span><i style="--d:#d49838"></i>Umzug<small>März</small></span><span><i style="--d:#eb8373"></i>Zahnarzt<small>Do, 9 Uhr</small></span><span><i style="--d:#e181b0"></i>Geburtstag Lea<small>Sonntag</small></span><span><i style="--d:#b191ea"></i>Halbmarathon<small>April</small></span><span><i style="--d:#6aa7f4"></i>Bewerbung Praktikum<small>Frist Fr</small></span><span><i style="--d:#00b8d7"></i>Flüge Lissabon<small>gemerkt</small></span><span><i style="--d:#3fbe90"></i>Handyvertrag<small>kündbar bis 31. Jan</small></span><span><i style="--d:#9ab04b"></i>Konzert<small>Sa, 20 Uhr</small></span><span><i style="--d:#d49838"></i>Umzug<small>März</small></span><span><i style="--d:#eb8373"></i>Zahnarzt<small>Do, 9 Uhr</small></span><span><i style="--d:#e181b0"></i>Geburtstag Lea<small>Sonntag</small></span><span><i style="--d:#b191ea"></i>Halbmarathon<small>April</small></span></div><div class="tr rev"><span><i style="--d:#eb8373"></i>Lauftraining<small>18 Uhr</small></span><span><i style="--d:#3fbe90"></i>Nebenkosten<small>abgelegt</small></span><span><i style="--d:#00b8d7"></i>Packliste<small>mit Jonas</small></span><span><i style="--d:#9ab04b"></i>Spanischkurs<small>jeden Di</small></span><span><i style="--d:#6aa7f4"></i>Team-Termin<small>Do, 10 Uhr</small></span><span><i style="--d:#d49838"></i>Stadtwerke<small>erklärt</small></span><span><i style="--d:#e181b0"></i>Mama anrufen<small>heute</small></span><span><i style="--d:#b191ea"></i>Neue Sprache<small>Tag 12</small></span><span><i style="--d:#eb8373"></i>Lauftraining<small>18 Uhr</small></span><span><i style="--d:#3fbe90"></i>Nebenkosten<small>abgelegt</small></span><span><i style="--d:#00b8d7"></i>Packliste<small>mit Jonas</small></span><span><i style="--d:#9ab04b"></i>Spanischkurs<small>jeden Di</small></span><span><i style="--d:#6aa7f4"></i>Team-Termin<small>Do, 10 Uhr</small></span><span><i style="--d:#d49838"></i>Stadtwerke<small>erklärt</small></span><span><i style="--d:#e181b0"></i>Mama anrufen<small>heute</small></span><span><i style="--d:#b191ea"></i>Neue Sprache<small>Tag 12</small></span></div></div>
 </section>
 
 <section class="band" id="sofunktionierts">
@@ -817,6 +956,7 @@ nav{background:var(--bg)!important}
 <section class="band" id="warteliste">
   <div class="wrap">
     <div class="tile cta rv">
+      <div class="cta-orb" aria-hidden="true"></div>
       <h2>Kopf <em>frei.</em></h2>
       <p class="lede">Mit allem, was bei dir gerade ansteht. <span data-brand>Unnoise</span> ist jetzt online. Free kostet nichts, und wer jetzt startet, bekommt 12 Monate den Gründerpreis.</p>
       <div class="ctas" style="justify-content:center;margin:6px 0 26px"><a class="btn" href="https://app.unnoise.app/#start">Jetzt kostenlos starten</a><a class="link" href="#app">So kommt es aufs Handy ›</a></div>
@@ -882,7 +1022,7 @@ nav{background:var(--bg)!important}
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Nürnberg, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
       <details><summary>Was kostet es?</summary><p>Free kostet nichts, für immer: Pearl erklärt dir bis zu 5 Briefe im Monat, behält Fristen im Blick und hält Kalender, Listen, Dokumente und gemeinsame Pläne zusammen. Ganz lebendig wird Pearl ab Lite: Lite 15 €, Standard 39 €, Suite 99 € im Monat. Wer jetzt startet, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht.</p></details>
-      <details><summary>Gibt es <span data-brand>Unnoise</span> im App Store oder bei Google Play?</summary><p>Nicht nötig. <span data-brand>Unnoise</span> ist eine Web-App: Du öffnest app.unnoise.app und legst sie auf den Home-Bildschirm. Wie das geht, steht oben unter <a href="#app">Aufs Handy</a>. Updates kommen automatisch, ohne Store.</p></details>
+      <details><summary><span>Gibt es <span data-brand>Unnoise</span> im App Store oder bei Google Play?</span></summary><p>Nicht nötig. <span data-brand>Unnoise</span> ist eine Web-App: Du öffnest app.unnoise.app und legst sie auf den Home-Bildschirm. Wie das geht, steht oben unter <a href="#app">Aufs Handy</a>. Updates kommen automatisch, ohne Store.</p></details>
       <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler bekommen 50 % Rabatt auf Lite und Standard, also 7,50 € statt 15 € und 19,50 € statt 39 €. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin startest du mit Free. Und auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Diese Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
     </div>
   </div>
@@ -908,36 +1048,6 @@ const geo=new Map();const prog=el=>{let g=geo.get(el);if(!g){const r=el.getBound
 /* pencil underlines */
 const pens=['#9B8BEA','#6E95E6','#3FB397','#EA8DB1'];
 document.querySelectorAll('h1 em,h2 em').forEach((em,i)=>{em.insertAdjacentHTML('beforeend','<svg class="scrib" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 13C22 7 40 15 60 10S88 7 98 11" fill="none" stroke="'+pens[i%4]+'" stroke-width="6" stroke-linecap="round" filter="url(#pencil)"/></svg>')});
-setTimeout(()=>document.getElementById('heroTxt').classList.add('in'),200);
-const d=new Date();document.getElementById('today').textContent=d.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'});
-
-/* hero: incoming items fly into the phone */
-const items=[
- ['Kalender','Lauftraining','i-heart','#C3EBDF','Fitness',-1.55,.05,-8],
- ['E-Mail','Flüge Lissabon','i-mail','#CFDDFA','Reisen',1.5,.1,6],
- ['Foto','Zahnarztpraxis','i-cam','#FAD6E4','Gesundheit',-1.7,.42,5],
- ['Post','Stadtwerke','i-post','#DCD5FA','Wohnen',1.65,.4,-5],
- ['Notiz','Bewerbung Praktikum','i-doc','#CFDDFA','Arbeit',-1.35,.74,-4],
- ['PDF','Handyvertrag','i-doc','#DCD5FA','Verträge',1.4,.72,7]];
-const stage=document.getElementById('stage'),hphone=document.getElementById('hphone'),rows=document.getElementById('rows'),cnt=document.getElementById('cnt'),hfoot=document.getElementById('hfoot'),np=document.getElementById('np'),heroTxt=document.getElementById('heroTxt'),horb=document.getElementById('horb');
-rows.innerHTML=items.map(it=>'<div class="rowi" style="--c:'+it[3]+'"><i><svg><use href="#'+it[2]+'"/></svg></i><span><b>'+it[1]+'</b><small>'+it[0]+' · abgelegt unter '+it[4]+'</small></span></div>').join('');
-const docs=items.map(it=>{const e=document.createElement('div');e.className='doc';e.style.setProperty('--c',it[3]);e.innerHTML='<i><svg><use href="#'+it[2]+'"/></svg></i><span><small>'+it[0]+'</small><b>'+it[1]+'</b></span>';stage.appendChild(e);return e});
-const rowEls=[...rows.children],hero=document.querySelector('.hero');
-const HD={};function measureHero(){HD.txt=heroTxt.offsetHeight;HD.sw=stage.clientWidth;HD.ph=hphone.offsetHeight;HD.pw=hphone.offsetWidth;HD.ew=docs.map(d=>d.offsetWidth)}
-function heroDraw(){if(!HD.ew)measureHero();
-  const p=prog(hero);const sh=ease(clamp(p/.28))*(HD.txt+Math.min(innerHeight*.04,40)-8);document.getElementById('mover').style.transform='translateY('+(-sh)+'px)';const sw=HD.sw,ph=HD.ph,pw=HD.pw;const cx=sw/2,narrow=sw<600;
-  let n=0;
-  items.forEach((it,i)=>{const e=docs[i];const t=ease(clamp((p-.3-i*.065)/.28));
-    const ew=HD.ew[i];const x0=clamp(cx+it[5]*pw*(narrow?.62:1)-ew/2,6,sw-ew-6),y0=it[6]*ph+(narrow?30:10);
-    const x1=cx-ew/2,y1=ph*.45;
-    e.style.transform='translate('+(x0+(x1-x0)*t)+'px,'+(y0+(y1-y0)*t)+'px) rotate('+(it[7]*(1-t))+'deg) scale('+(1-.55*t)+')';
-    e.style.opacity=t>.92?0:1;
-    const on=t>.9;rowEls[i].classList.toggle('on',on);if(on)n++});
-  if(cnt._n!==n){cnt._n=n;cnt.textContent=n+' abgelegt'}hfoot.classList.toggle('on',n===items.length);
-  const hf=n===items.length?'drop-shadow(0 0 10px rgba(155,139,234,.9))':'none';if(horb._f!==hf){horb._f=hf;horb.style.filter=hf}
-  np.style.opacity=n===items.length?1:0;
-  heroTxt.style.opacity=clamp(1-p*3.2);
-}
 /* story */
 const story=document.getElementById('tag'),stepEls=[...document.querySelectorAll('#steps li')],views=[...document.querySelectorAll('#sscr .view')];let cur=-1;
 function storyDraw(){const p=prog(story);const k=Math.min(3,Math.floor(p*4));if(k!==cur){cur=k;stepEls.forEach((s,i)=>s.classList.toggle('on',i===k));views.forEach((v,i)=>v.classList.toggle('on',i===k));if(k===3)ripple()}}
@@ -946,9 +1056,9 @@ function ripple(){if(reduce)return;for(let i=0;i<2;i++){const r=document.createE
 ck.addEventListener('click',()=>{ripple();try{navigator.vibrate&&navigator.vibrate(15)}catch(e){}});
 
 const navEl=document.querySelector('nav');let tick=false;
-function frame(){heroDraw();storyDraw();navEl.classList.toggle('scrolled',scrollY>8);tick=false}
+function frame(){storyDraw();navEl.classList.toggle('scrolled',scrollY>8);tick=false}
 addEventListener('scroll',()=>{if(!tick){tick=true;requestAnimationFrame(frame)}},{passive:true});
-const remeasure=()=>{geo.clear();measureHero();frame()};addEventListener('resize',remeasure);document.fonts&&document.fonts.ready.then(remeasure);frame();
+const remeasure=()=>{geo.clear();frame()};addEventListener('resize',remeasure);document.fonts&&document.fonts.ready.then(remeasure);frame();
 
 /* reveal */
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
@@ -973,90 +1083,111 @@ const famSeg=document.querySelector('#familie .seg'),fcard=document.getElementBy
 famSeg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const f=fam[+b.dataset.f];famSeg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
   fcard.style.opacity=0;setTimeout(()=>{document.getElementById('fA').textContent=f[0];document.getElementById('fB').textContent=f[1];document.getElementById('fMeta').textContent=f[2];document.getElementById('fTxt').textContent=f[3];fcard.style.opacity=1},reduce?0:250)});
 
-/* zusammen */
-(()=>{const box=document.getElementById('lnet');if(!box)return;const NS='http://www.w3.org/2000/svg';
-const C={b:'#6E95E6',l:'#9B8BEA',m:'#3FB397',r:'#EA8DB1',s:'#A7ABB8'};
-/* Bereiche: id, Name, Farbe, Ring(0 Quelle,1 Bereich), Winkel, Beispiel, Status */
-const N=[
-['mail','Mail',C.s,0,-60,'Quelle','Rechnungen und Bestätigungen aus deinem Postfach landen bei Pearl, sortiert und mit Frist.'],
-['kal','Kalender',C.s,0,30,'Quelle','Termine kommen per Abo in deinen Kalender, ob iPhone, Google oder Outlook.'],
-['foto','Fotos',C.s,0,120,'Quelle','Ein Foto vom Brief reicht. Pearl liest ihn und sagt dir in einem Satz, worum es geht.'],
-['pdf','PDFs',C.s,0,210,'Quelle','Bescheide, Verträge, Belege: Pearl merkt sich, was drinsteht.'],
-['brief','Briefe',C.b,1,-90,'Beispiel','Ein Schreiben vom Vermieter. Pearl erklärt es in einem Satz, merkt sich die Frist und legt die Antwort als Entwurf bereit.'],
-['frist','Fristen',C.l,1,-54,'Beispiel','Die Kfz-Steuer ist am 15. fällig. Pearl erinnert dich drei Tage vorher, ruhig und nur einmal.'],
-['vertrag','Verträge',C.l,1,-18,'Beispiel','Dein Handyvertrag verlängert sich im März. Pearl sagt rechtzeitig Bescheid und entwirft die Kündigung, du verschickst.'],
-['geld','Geld',C.m,1,18,'Beispiel','Pearl zeigt deine Fixkosten aus allen Verträgen auf einen Blick. Abos aus dem Kontoauszug kommen bald.','bald'],
-['ziel','Ziele',C.r,1,54,'Beispiel','Halbmarathon im Oktober. Pearl legt die Etappen in deinen Kalender und fragt, wie es läuft.','bald'],
-['fit','Fitness',C.r,1,90,'Beispiel','Montag, Mittwoch, Freitag um 7. Pearl hält die Trainings im Kalender frei und erinnert dich am Abend davor.'],
-['essen','Ernährung',C.m,1,126,'Beispiel','Wochenplan und Einkaufsliste an einem Ort. Pearl merkt sich, was du dir vorgenommen hast.'],
-['gesund','Gesundheit',C.r,1,162,'Beispiel','Die Zahnarzt-Kontrolle ist wieder dran. Pearl erinnert, und die Rechnung liegt gleich bei den Belegen.'],
-['reise','Reisen',C.b,1,198,'Beispiel','Lissabon im August. Pearl baut aus einem Satz einen Plan mit Flügen, Unterkunft und To-dos.'],
-['wohnen','Wohnen',C.b,1,234,'Beispiel','Umzug im März: ummelden, Strom, Internet, Kaution. Pearl hält die Liste und entwirft die Mails.']];
-const X=[['fit','vertrag'],['ziel','fit'],['gesund','frist'],['essen','gesund'],['reise','geld'],['wohnen','vertrag'],['brief','frist'],['geld','vertrag'],['reise','kal'],['fit','kal'],['brief','foto'],['brief','mail'],['vertrag','pdf']];
-const P=[['jonas','Jonas','J',C.m,'reise','Ihr plant Lissabon zusammen. Jonas ist per Link dabei, kostenlos, und sieht nur diesen Plan.'],
-['lea','Lea','L',C.b,'wohnen','Lea zieht mit dir um. Ihr teilt die Umzugsliste und wisst, wer was übernimmt.'],
-['mama','Mama','M',C.r,'brief','Ein Foto von Mamas Brief, und Pearl erklärt ihn. Gemeinsamer Zugang, bei dem sie die Kontrolle behält, kommt bald.']];
-const nodes={},el=document.getElementById('lnNodes'),eg=document.getElementById('lnEdges'),pg=document.getElementById('lnPulses'),core=document.getElementById('lnCore');
-const mkLine=()=>{const l=document.createElementNS(NS,'line');eg.append(l);return l};
-N.forEach(([id,t,c,ring,ang,kick,txt,st])=>{const b=document.createElement('button');b.type='button';b.className='lnn'+(ring?'':' src');b.style.setProperty('--c',c);b.innerHTML='<i></i>'+t+(st?'<small>'+st+'</small>':'');el.append(b);nodes[id]={id,t,c,ring,ang,kick,txt,st,b,ph:Math.random()*6.28,l:mkLine(),x:0,y:0}});
-const PA={jonas:192,lea:232,mama:-62};P.forEach(([id,t,ini,c,to,txt])=>{const b=document.createElement('button');b.type='button';b.className='lnn ppl';b.style.setProperty('--c',c);b.innerHTML='<em>'+ini+'</em>'+t;el.append(b);nodes[id]={id,t,c,ring:2,pa:PA[id],to,txt,b,ph:Math.random()*6.28,l:mkLine(),x:0,y:0,kick:'Geteilt'}});
-const xl=X.map(([a,b])=>({a,b,l:mkLine()}));
-let mode=0,W=0,H=0,cx=0,cy=0,mob=false,sel=null;
-function layout(){W=box.clientWidth;H=box.clientHeight;mob=W<600;const NH=H-(mob?190:120);cx=W/2;cy=NH/2+(mob?6:10);
- const k=mode&&!mob?0.8:1;
- const R1x=mob?W*0.25:Math.min(W*0.2,190),R1y=mob?NH*0.17:NH*0.24;
- const R2x=(mob?W*0.37:Math.min(W*0.4,390))*k,R2y=(mob?NH*0.42:NH*0.42)*k;
- Object.values(nodes).forEach(n=>{let rx,ry,a;
-  if(n.ring===0){rx=R1x;ry=R1y;a=n.ang}else if(n.ring===1){rx=R2x;ry=R2y;a=n.ang}
-  else{a=n.pa;rx=(mob?W*0.42:Math.min(W*0.47,455));ry=NH*0.48}
-  const r=a*Math.PI/180;n.bx=cx+rx*Math.cos(r);n.by=cy+ry*Math.sin(r);n.w=n.b.offsetWidth;n.h=n.b.offsetHeight;
-  if(n.ring===2&&mob){const t=nodes[n.to];n.bx=t.bx+t.w/2-6;n.by=t.by-t.h/2-4}
-  else if(n.ring===2){n.bx=Math.max(n.w/2+4,Math.min(W-n.w/2-4,n.bx));n.by=Math.max(n.h/2+4,Math.min(NH-n.h/2,n.by))}});
- style()}
-function style(){Object.values(nodes).forEach(n=>{const show=(n.ring===1)||(n.ring===0&&!mob)||(n.ring===2&&mode===1);n.b.classList.toggle('off',!show);if(n.ring===2)n.b.classList.toggle('badge',mob);if(n.ring===1)n.b.classList.toggle('shr',mode===1&&P.some(p=>p[4]===n.id));n.b.style.opacity=show?1:0;n.b.style.pointerEvents=show?'auto':'none';n.b.tabIndex=show?0:-1;
-  const sh=mode===1&&n.ring===2&&!mob;
-  n.l.setAttribute('stroke',sh?C.m:'#9B8BEA');n.l.setAttribute('stroke-width',sh?2.4:(n.ring?1.6:1.2));n.l.style.opacity=(!show||(n.ring===2&&mob))?0:sh?.9:(mode?.3:(n.ring?.5:.35))});
- xl.forEach(x=>{x.l.setAttribute('stroke','#9B8BEA');x.l.setAttribute('stroke-width',1);x.l.setAttribute('stroke-dasharray','2 6');x.l.style.opacity=mode?.12:.3})}
-/* Pulse: Punkte, die langsam ueber die Linien wandern */
-const pulses=[];function addPulse(from,to,c){const d=document.createElementNS(NS,'circle');d.setAttribute('r',3);d.setAttribute('fill',c);pg.append(d);pulses.push({from,to,t:Math.random(),v:.0018+Math.random()*.0016,d})}
-['mail','foto','pdf','kal'].forEach(id=>addPulse(id,'core','#9B8BEA'));['frist','vertrag','ziel','fit','brief','reise'].forEach(id=>addPulse('core',id,'#9B8BEA'));P.forEach(p=>addPulse(p[0],p[4],C.m));
-const pos=id=>id==='core'?{x:cx,y:cy}:nodes[id];
-let T0=performance.now(),run=false;
-function frame(now){const t=(now-T0)/1000;
- Object.values(nodes).forEach(n=>{const amp=reduce?0:(mob?3:5);n.x=n.bx+Math.sin(t*.6+n.ph)*amp;n.y=n.by+Math.cos(t*.5+n.ph*1.3)*amp;n.b.style.transform=`translate(${n.x-n.w/2}px,${n.y-n.h/2}px)`;
-  const to=n.ring===2?nodes[n.to]:{x:cx,y:cy};n.l.setAttribute('x1',to.x);n.l.setAttribute('y1',to.y);n.l.setAttribute('x2',n.x);n.l.setAttribute('y2',n.y)});
- xl.forEach(x=>{const a=nodes[x.a],b=nodes[x.b];x.l.setAttribute('x1',a.x);x.l.setAttribute('y1',a.y);x.l.setAttribute('x2',b.x);x.l.setAttribute('y2',b.y)});
- core.style.transform=`translate(${cx-core.offsetWidth/2}px,${cy-59*(mob?.75:1)}px)`;
- pulses.forEach(p=>{const shared=nodes[p.from]&&nodes[p.from].ring===2;const src=(nodes[p.from]&&nodes[p.from].ring===0)||(nodes[p.to]&&nodes[p.to].ring===0);const vis=!reduce&&(shared?mode===1&&!mob:true)&&!(src&&mob);if(!vis){p.d.style.opacity=0;return}
-  p.t+=p.v*(mode&&!shared?.5:1);if(p.t>1)p.t=0;const a=pos(p.from),b=pos(p.to);p.d.setAttribute('cx',a.x+(b.x-a.x)*p.t);p.d.setAttribute('cy',a.y+(b.y-a.y)*p.t);p.d.style.opacity=(Math.sin(p.t*Math.PI)*(shared?1:.7)).toFixed(2)});
+/* Noise ordnet sich (Hero) */
+(()=>{const pin=document.getElementById('nzPin');if(!pin)return;const sec=pin.parentElement;
+const C={Arbeit:['#e1f2ff','#6aa7f4'],Unterwegs:['#d7f7ff','#00b8d7'],Geld:['#dcf8ea','#3fbe90'],Freizeit:['#edf4da','#9ab04b'],Wohnen:['#feedd7','#d49838'],Gesundheit:['#ffe8e2','#eb8373'],Menschen:['#ffe7f3','#e181b0'],Ziele:['#f3ebff','#b191ea']};
+const I=[['Arbeit','Frist Fr','Bewerbung Praktikum'],['Arbeit','Do, 10 Uhr','Team-Termin'],['Arbeit','Entwurf','Kapitel 3'],
+['Unterwegs','E-Mail','Flüge Lissabon'],['Unterwegs','läuft ab','Bahncard'],['Unterwegs','Liste','Packliste'],
+['Geld','PDF','Handyvertrag'],['Geld','Abrechnung','Nebenkosten'],['Geld','Ziel','Sparen für Urlaub'],
+['Freizeit','Sa, 20 Uhr','Konzert'],['Freizeit','Kurs','Spanisch'],
+['Wohnen','März','Umzug'],['Wohnen','Post','Stadtwerke'],['Wohnen','WG','Putzplan'],
+['Gesundheit','Do, 9 Uhr','Zahnarzt'],['Gesundheit','18 Uhr','Lauftraining'],['Gesundheit','abholen','Rezept'],
+['Menschen','Sonntag','Geburtstag Lea'],['Menschen','Anruf','Mama'],['Menschen','geteilt','Grillen mit Jonas'],
+['Ziele','April','Halbmarathon'],['Ziele','jeden Tag','Neue Sprache']];
+let seed=11;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+const els=I.map(([a,s,t])=>{const d=document.createElement('div');d.className='nz-chip';d.setAttribute('aria-hidden','true');d.style.setProperty('--f','light-dark('+C[a][0]+',#1d1f28)');d.style.setProperty('--d',C[a][1]);d.innerHTML='<i></i><span><small>'+s+'</small><b>'+t+'</b></span>';pin.appendChild(d);return{d,a,r:rnd(),r2:rnd(),r3:rnd(),ph:rnd()*6.28}});
+const areas=Object.keys(C);const gl=areas.map(a=>{const g=document.createElement('div');g.className='nz-grp';g.setAttribute('aria-hidden','true');g.style.setProperty('--d',C[a][1]);g.textContent=a;pin.appendChild(g);return g});
+let L=[],SC=.92;
+function layout(){const W=pin.clientWidth,H=pin.clientHeight,mob=W<720;
+ const cols=mob?2:4,rows=Math.ceil(areas.length/cols),top=mob?70:120,bot=mob?128:150,sc=mob?.7:.92;SC=sc;
+ const side=mob?12:Math.max(60,(W-1160)/2),cw=(W-side*2)/cols,ch=(H-top-bot)/rows;const counts={};
+ L=els.map(e=>{const w=e.d.offsetWidth,h=e.d.offsetHeight;let x=e.r*(W-w),y=70+e.r2*(H-h-90);
+  const dx=x+w/2-W/2,dy=y+h/2-H*.55;if(Math.abs(dx)<W*.3&&Math.abs(dy)<H*.28)x+=dx<0?-W*.3:W*.3;
+  x=Math.max(-w*.3,Math.min(W-w*.7,x));
+  const ai=areas.indexOf(e.a),k=counts[e.a]=(counts[e.a]||0);counts[e.a]++;
+  return{x,y,rot:(e.r3-.5)*28,gx:side+(ai%cols)*cw,gy:top+Math.floor(ai/cols)*ch+22+k*(h*sc+(mob?4:6))}});
+ gl.forEach((g,ai)=>{g.style.transform='translate('+(side+(ai%cols)*cw)+'px,'+(top+Math.floor(ai/cols)*ch)+'px)'})}
+const c1=document.getElementById('nzC1'),c2=document.getElementById('nzC2'),c3=document.getElementById('nzC3'),pearl=document.getElementById('nzPearl'),ss=document.getElementById('nzSS');
+const aur=document.querySelectorAll('.aur i'),pal=[['#b191ea','#6aa7f4','#e181b0'],['#eb8373','#d49838','#e181b0'],['#3fbe90','#00b8d7','#6aa7f4']];let palI=-1,run=false,t0=performance.now();
+function frame(t){
+ const r=sec.getBoundingClientRect(),max=sec.offsetHeight-innerHeight,p=clamp(-r.top/max);
+ const intro=clamp((p-.04)/.14),ord=reduce?(p>.4?1:0):ease(clamp((p-.42)/.36));
+ c1.style.opacity=1-intro;c1.style.transform='translateY('+(-intro*40)+'px)';c1.style.visibility=intro>=1?'hidden':'visible';
+ pearl.style.opacity=clamp(1-intro*1.4);pearl.style.transform='translate(-50%,-50%) scale('+(1-intro*.4)+')';
+ c2.style.opacity=intro*(1-clamp(ord*3));c3.style.opacity=clamp((ord-.75)*4);ss.style.opacity=1-intro;
+ const tt=(t-t0)/1000,mobH=pin.clientWidth<720;
+ els.forEach((e,i)=>{const l=L[i];if(!l)return;const jig=reduce?0:1-ord,jx=Math.sin(tt*1.3+e.ph)*8*jig,jy=Math.cos(tt*1.1+e.ph)*8*jig;
+  const x=l.x+(l.gx-l.x)*ord+jx,y=l.y+(l.gy-l.y)*ord+jy,bl=(1-ord)*(e.r>.6?2.4:e.r<.2?1.2:0);
+  e.d.style.transform='translate3d('+x+'px,'+y+'px,0) rotate('+(l.rot*(1-ord))+'deg) scale('+(SC+(1-ord)*(.92-SC+e.r2*.2))+')';e.d.style.filter=bl>.2?'blur('+bl.toFixed(1)+'px)':'none';e.d.style.opacity=(mobH?.2:.35)+intro*(mobH?.8:.65)});
+ gl.forEach(g=>g.style.opacity=clamp((ord-.6)*2.5));
+ const pi=p<.3?0:p<.75?1:2;if(pi!==palI){palI=pi;aur.forEach((b,k)=>b.style.setProperty('--c',pal[pi][k]))}
  if(run)requestAnimationFrame(frame)}
-/* Auswahl */
-const lnc=document.getElementById('lnCard'),hint=document.getElementById('lnHint');
-function pick(n){sel=n;box.classList.toggle('focus',!!n);Object.values(nodes).forEach(m=>{m.b.classList.remove('on','hl')});
- if(!n){Object.values(nodes).forEach(m=>m.l.classList.remove('hl'));xl.forEach(x=>x.l.classList.remove('hl'));lnc.hidden=true;hint.style.opacity=1;return}
- const rel=new Set([n.id]);X.forEach(([a,b])=>{if(a===n.id)rel.add(b);if(b===n.id)rel.add(a)});P.forEach(p=>{if(p[0]===n.id)rel.add(p[4]);if(p[4]===n.id&&mode)rel.add(p[0])});
- rel.forEach(id=>nodes[id]&&nodes[id].b.classList.add('hl'));Object.values(nodes).forEach(m=>m.l.classList.toggle('hl',m===n||(m.ring===2&&m.to===n.id&&mode===1)||(n.ring===2&&m.id===n.to)));xl.forEach(x=>x.l.classList.toggle('hl',rel.has(x.a)&&rel.has(x.b)&&(x.a===n.id||x.b===n.id)));n.b.classList.add('on');
- document.getElementById('lnKick').textContent=n.kick;document.getElementById('lnKick').style.color=n.c;document.getElementById('lnTitle').textContent=n.t;document.getElementById('lnText').textContent=n.txt;
- const pp=P.find(p=>p[4]===n.id);const shared=mode===1&&(n.ring===2||!!pp);const who=n.ring===2?n.t:(pp||[])[1];
- document.getElementById('lnMeta').innerHTML=(n.st?'<b>'+n.st+'</b>':'')+(n.ring===0?'Quelle, bleibt privat.':shared?(n.ring===2?(n.id==='mama'?'Ihre Briefe, ihre Entscheidung. Deine bleiben privat.':'Geteilt wird nur dieser eine Plan. Alles andere bleibt privat.'):(n.id==='brief'?'Mamas Briefe erklärt Pearl mit. Deine bleiben privat.':'Ein Plan daraus ist mit '+who+' geteilt. Der Rest bleibt privat.')):'Privat. Nur du und dein Pearl.');
- lnc.hidden=false;hint.style.opacity=0}
-Object.values(nodes).forEach(n=>n.b.addEventListener('click',e=>{e.stopPropagation();stopDemo();pick(sel===n?null:n)}));
-lnc.querySelector('.lnx').addEventListener('click',e=>{e.stopPropagation();pick(null)});
-box.addEventListener('click',()=>{stopDemo();pick(null)});document.addEventListener('keydown',e=>{if(e.key==='Escape')pick(null)});
-/* Umschalter */
-const seg=document.querySelector('#zusammen .seg'),cap=document.getElementById('zcap');
-const CAP=['Dein Pearl verbindet, was zusammengehört: Post, Termine, Verträge, Ziele. Alles bleibt bei dir.','Geteilt wird nur, was du teilst: mit Jonas der Lissabon-Plan, mit Lea die Umzugsliste. Alles andere bleibt bei dir.'];
-function setMode(m){mode=m;seg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.z===m));cap.textContent=CAP[m];pick(null);layout()}
-let auto=true;seg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;auto=false;stopDemo();setMode(+b.dataset.z)});
-/* kleine Vorfuehrung, bis jemand selbst tippt */
-let demo=null;function stopDemo(){auto=false;if(demo){clearInterval(demo);demo=null}}
-function startDemo(){if(reduce||demo)return;const seq=['brief','fit','vertrag','ziel'];let i=0;demo=setInterval(()=>{if(!auto)return stopDemo();if(i<seq.length){pick(nodes[seq[i++]])}else if(i===seq.length){i++;pick(null);setMode(1)}else{pick(nodes.jonas);stopDemo()}},2600)}
-layout();addEventListener('resize',layout);document.fonts&&document.fonts.ready.then(layout);
-new IntersectionObserver(en=>{en.forEach(x=>{if(x.isIntersecting){if(!run){run=true;T0=performance.now()-0;requestAnimationFrame(frame)}if(auto)setTimeout(()=>auto&&startDemo(),1200)}else run=false})},{threshold:.35}).observe(box);
-frame(performance.now());
-const msg='Ich fahr im August mit Jonas nach Lissabon.',ty=document.getElementById('ztype'),card=document.getElementById('zcard');
-new IntersectionObserver((en,ob)=>{en.forEach(x=>{if(!x.isIntersecting)return;ob.disconnect();if(reduce){ty.textContent=msg;card.classList.add('on');return}let i=0;const t=setInterval(()=>{ty.textContent=msg.slice(0,++i);if(i>=msg.length){clearInterval(t);setTimeout(()=>card.classList.add('on'),400)}},45)})},{threshold:.6}).observe(document.querySelector('#zusammen .zplan'));
+addEventListener('resize',layout);document.fonts&&document.fonts.ready.then(layout);layout();
+new IntersectionObserver(es=>{const v=es[0].isIntersecting;if(v&&!run){run=true;requestAnimationFrame(frame)}else if(!v){run=false;if(scrollY>sec.offsetHeight)aur.forEach((b,k)=>b.style.setProperty('--c',pal[0][k])),palI=-1}}).observe(sec);
+addEventListener('pointermove',e=>{pearl.style.setProperty('--lx',(20+e.clientX/innerWidth*30)+'%');pearl.style.setProperty('--ly',(16+e.clientY/innerHeight*26)+'%')},{passive:true});
 })();
+
+/* Flug durchs 3D-Netz */
+(()=>{const cv=document.getElementById('fyCv');if(!cv)return;const cx=cv.getContext('2d'),sec=cv.closest('.fly');
+const A=[['Arbeit','#6aa7f4',['Bewerbung','Kapitel 3','Team-Termin','Präsentation']],['Unterwegs','#00b8d7',['Flüge Lissabon','Bahncard','Packliste']],['Geld','#3fbe90',['Handyvertrag','Nebenkosten','Sparziel']],['Freizeit','#9ab04b',['Konzert Sa','Spanischkurs','Gitarre']],['Wohnen','#d49838',['Umzug März','Stadtwerke','Putzplan']],['Gesundheit','#eb8373',['Zahnarzt Do','Lauftraining','Rezept']],['Menschen','#e181b0',['Jonas','Mama','Lea','Geburtstag']],['Ziele','#b191ea',['Halbmarathon','Neue Sprache','Eigenes Projekt']]];
+const N=[],E=[];let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+N.push({x:0,y:0,z:0,r:22,c:'#ffffff',l:'Du',big:1});
+A.forEach((a,i)=>{const t=i/A.length*Math.PI*2,ph=i%2?.35:-.3;const n={x:Math.cos(t)*260,y:Math.sin(ph)*120+(rnd()-.5)*60,z:Math.sin(t)*260,r:13,c:a[1],l:a[0],big:1,area:a[0]};N.push(n);E.push([0,N.length-1]);const pi=N.length-1;
+ a[2].forEach(s=>{const u=t+(rnd()-.5)*1.1,R=380+rnd()*140;N.push({x:Math.cos(u)*R,y:n.y+(rnd()-.5)*220,z:Math.sin(u)*R,r:5+rnd()*3,c:a[1],l:s,area:a[0]});E.push([pi,N.length-1]);
+  for(let m=0;m<2;m++){const q=N.length-1;N.push({x:N[q].x+(rnd()-.5)*160,y:N[q].y+(rnd()-.5)*160,z:N[q].z+(rnd()-.5)*160,r:2+rnd()*2,c:a[1],area:a[0]});E.push([q,N.length-1])}})});
+[[1,7],[2,8],[3,5],[6,7],[4,5]].forEach(([a,b])=>E.push([N.findIndex(n=>n.l===A[a-1][0]),N.findIndex(n=>n.l===A[b-1][0])]));
+const S=[];for(let i=0;i<220;i++)S.push({x:(rnd()-.5)*4000,y:(rnd()-.5)*4000,z:(rnd()-.5)*4000,a:.2+rnd()*.6});
+const shade=h=>{const n=parseInt(h.slice(1),16);return'#'+[(n>>16)&255,(n>>8)&255,n&255].map(v=>Math.round(v*.45).toString(16).padStart(2,'0')).join('')};
+const spr={};function sprite(c){if(spr[c])return spr[c];const s=document.createElement('canvas'),R=64;s.width=s.height=R*2;const g=s.getContext('2d');
+ const gl=g.createRadialGradient(R,R,0,R,R,R);gl.addColorStop(0,c+'66');gl.addColorStop(.45,c+'22');gl.addColorStop(1,c+'00');g.fillStyle=gl;g.fillRect(0,0,R*2,R*2);
+ const b=g.createRadialGradient(R*.82,R*.76,2,R,R,R*.42);b.addColorStop(0,'#ffffff');b.addColorStop(.25,c);b.addColorStop(1,shade(c));g.fillStyle=b;g.beginPath();g.arc(R,R,R*.4,0,7);g.fill();return spr[c]=s}
+let W,H;function size(){const D=Math.min(devicePixelRatio||1,2);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*D;cv.height=H*D;cx.setTransform(D,0,0,D,0,0)}size();addEventListener('resize',size);
+let mx=0,my=0;addEventListener('pointermove',e=>{mx=e.clientX/innerWidth-.5;my=e.clientY/innerHeight-.5},{passive:true});
+const chs=[...sec.querySelectorAll('.fy-ch')],prog=document.getElementById('fyProg');chs.forEach(()=>prog.appendChild(document.createElement('i')));
+let mode='all',side='c',ang=0,dist=1300,lift=0,OX=.5,DIM=.45,DU=1;
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('on');mode=e.target.dataset.f;side=e.target.classList.contains('r')?'r':e.target.classList.contains('c')?'c':'l';[...prog.children].forEach((p,i)=>p.classList.toggle('on',chs[i]===e.target))}else e.target.classList.remove('on')}),{threshold:.5});chs.forEach(c=>io.observe(c));
+let run=false;
+function frame(t){
+ const mob=W<720;let angT=ang,distT,liftT=0,area=null;
+ if(mode!=='all'&&mode!=='ich'){const n=N.find(n=>n.l===mode);angT=Math.atan2(n.x,n.z);distT=mob?70:40;liftT=n.y;area=mode}else{distT=mode==='ich'?420:1300;if(!reduce)angT=ang+.015}
+ const da=((angT-ang+Math.PI*3)%(Math.PI*2))-Math.PI;ang+=da*.045;dist+=(distT-dist)*.045;lift+=(liftT-lift)*.045;
+ DU+=((area?0:1)-DU)*.08;OX+=((mob?.5:side==='r'?.3:side==='c'?.5:.7)-OX)*.05;DIM+=((side==='c'?.45:1)-DIM)*.05;
+ const yaw=ang+mx*.25,pitch=-.16+my*.15,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ cx.clearRect(0,0,W,H);const F=Math.min(W,H)*1.05,ox=W*OX,oy=H*(mob?(area?.25:side==='c'?.8:.42):.5);
+ const P=p=>{const y=p.y-lift;let X=p.x*cy-p.z*sy,Z=p.x*sy+p.z*cy+dist,Y=y*cp-Z*sp;Z=y*sp+Z*cp;if(Z<20)return null;const k=F/Z;return{x:ox+X*k,y:oy+Y*k,k,z:Z}};
+ for(const s of S){const q=P(s);if(!q)continue;cx.fillStyle='rgba(220,225,255,'+(s.a*Math.min(1,q.k*3))+')';cx.fillRect(q.x,q.y,1.2,1.2)}
+ const pr=N.map(P);cx.lineWidth=1;cx.globalAlpha=DIM;
+ for(const [a,b] of E){const q=pr[a],w=pr[b];if(!q||!w||q.z<150||w.z<150)continue;const hl=!area||N[b].area===area||N[a].area===area;cx.strokeStyle=hl?'rgba(200,210,255,'+Math.min(.35,.12+q.k*.25)+')':'rgba(200,210,255,.05)';cx.beginPath();cx.moveTo(q.x,q.y);cx.lineTo(w.x,w.y);cx.stroke()}
+ cx.globalAlpha=1;cx.textAlign='center';
+ const order=N.map((n,i)=>i).filter(i=>pr[i]).sort((a,b)=>pr[b].z-pr[a].z);
+ for(const i of order){const n=N[i],q=pr[i],dim=area&&n.area!==area&&i!==0,r=n.r*q.k;if(r<.4)continue;const near=clamp((q.z-90)/160);if(near<=0)continue;
+  cx.globalAlpha=(dim?.22:1)*near*DIM*(i===0?DU:1);if(i===0&&DU<.02)continue;const R=r/.4;cx.drawImage(sprite(n.c),q.x-R,q.y-R,R*2,R*2);
+  if(DIM>.6&&n.l&&(n.big||(area&&n.area===area)||q.k>1.1)&&!dim){cx.globalAlpha=Math.min(1,n.big?1:q.k-.2)*near*DIM*(i===0?DU:1);cx.fillStyle='#eef0f7';cx.font=(n.big?'500 ':'400 ')+Math.max(11,Math.min(n.big?17:15,10*q.k+6))+'px Inter,sans-serif';cx.fillText(n.l,q.x,q.y+r+16)}}
+ cx.globalAlpha=1;if(run)requestAnimationFrame(frame)}
+new IntersectionObserver(es=>{const v=es[0].isIntersecting;if(v&&!run){run=true;size();requestAnimationFrame(frame)}else if(!v)run=false}).observe(sec);
+})();
+
+/* Verzauberung */
+(()=>{const fine=matchMedia('(hover:hover) and (pointer:fine)').matches;
+/* Überschriften Wort für Wort */
+document.querySelectorAll('.rv h2').forEach(h=>{if(h.closest('.fly'))return;let i=0;const walk=n=>{[...n.childNodes].forEach(c=>{if(c.nodeType===3){if(!c.textContent.trim())return;const f=document.createDocumentFragment();c.textContent.split(/(\s+)/).forEach(w=>{if(!w)return;if(/^\s+$/.test(w)){f.append(w);return}const s=document.createElement('span');s.className='w';s.style.setProperty('--i',i++);s.textContent=w;f.append(s)});c.replaceWith(f)}else if(c.nodeType===1&&c.id!=='rot'&&!c.classList.contains('scrib'))walk(c);else if(c.id==='rot'){c.classList.add('w');c.style.setProperty('--i',i++)}})};walk(h)});
+/* Licht und Neigung auf Karten */
+const cards=document.querySelectorAll('.ow,.f,.b,.tw,.plan');
+cards.forEach(c=>{c.addEventListener('pointermove',e=>{const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;c.style.setProperty('--mx',x*100+'%');c.style.setProperty('--my',y*100+'%');if(fine&&!reduce){c.classList.add('tilt');c.style.setProperty('--ry',(x-.5)*7+'deg');c.style.setProperty('--rx',(.5-y)*7+'deg')}},{passive:true});
+ c.addEventListener('pointerleave',()=>{c.style.setProperty('--rx','0deg');c.style.setProperty('--ry','0deg')})});
+/* So funktioniert's */
+const how=document.querySelector('.how');if(how){const lis=[...how.children];let tk=false;const upd=()=>{tk=false;const r=how.getBoundingClientRect(),p=clamp((innerHeight*.85-r.top)/(innerHeight*.6));const vert=getComputedStyle(how).gridTemplateColumns.split(' ').length<2;
+ lis.forEach((li,i)=>{let f;if(vert){const b=li.getBoundingClientRect();f=clamp((innerHeight*.75-b.top)/(innerHeight*.25))}else f=clamp(p*lis.length-i);li.style.setProperty('--f',f);li.classList.toggle('lit',f>.98)})};
+ addEventListener('scroll',()=>{if(!tk){tk=true;requestAnimationFrame(upd)}},{passive:true});upd()}
+/* Magnetische Buttons */
+if(fine&&!reduce)document.querySelectorAll('.btn').forEach(b=>{b.addEventListener('pointermove',e=>{const r=b.getBoundingClientRect();b.style.transform='translate('+((e.clientX-r.left-r.width/2)*.18)+'px,'+((e.clientY-r.top-r.height/2)*.28)+'px)'});b.addEventListener('pointerleave',()=>b.style.transform='')});
+/* Zeiger-Licht */
+if(fine){const g=document.createElement('div');g.className='cglow';g.setAttribute('aria-hidden','true');document.body.appendChild(g);let gx=innerWidth/2,gy=innerHeight/2,tx=gx,ty=gy,on=false;addEventListener('pointermove',e=>{tx=e.clientX;ty=e.clientY;if(!on){on=true;requestAnimationFrame(st)}},{passive:true});
+ function st(){gx+=(tx-gx)*.12;gy+=(ty-gy)*.12;g.style.transform='translate3d('+gx+'px,'+gy+'px,0)';if(Math.abs(tx-gx)+Math.abs(ty-gy)>.5)requestAnimationFrame(st);else on=false}}
+/* Fragen weich öffnen */
+document.querySelectorAll('.faq details').forEach(d=>{const s=d.querySelector('summary');s.addEventListener('click',e=>{if(reduce)return;e.preventDefault();const p=d.querySelector('p');if(d.open){const a=p.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(-6px)'}],{duration:200,easing:'ease-in'});a.onfinish=()=>d.open=false}else{d.open=true;p.animate([{opacity:0,transform:'translateY(-8px)'},{opacity:1,transform:'none'}],{duration:320,easing:'cubic-bezier(.2,.7,.2,1)'})}})});
+})();
+
 /* bento */
 const areas=[['Arbeit','i-doc','light-dark(#e1f2ff,#1c2c41)','#6aa7f4','Uni, Job, Bewerbungen, Projekte.',''],['Geld','i-coin','light-dark(#dcf8ea,#123226)','#3fbe90','Verträge, Fixkosten und Laufzeiten im Blick.',''],['Wohnen','i-home','light-dark(#feedd7,#382810)','#d49838','Miete, Nebenkosten, Umzug, Haushalt.',''],['Gesundheit','i-heart','light-dark(#ffe8e2,#3f221e)','#eb8373','Training, Vorsorge, Termine, Ernährung.',''],['Unterwegs','i-car','light-dark(#d7f7ff,#093139)','#00b8d7','Reisen, Auto, Tickets, Dokumente.',''],['Freizeit','i-shield','light-dark(#edf4da,#282f14)','#9ab04b','Hobbys, Wochenenden, Ideen für später.',''],['Menschen','i-people','light-dark(#ffe7f3,#3c222e)','#e181b0','Geteilt mit Familie, Freunden oder WG, mit klaren Rechten.','wide']];
 document.getElementById('bento').insertAdjacentHTML('beforeend',areas.map(a=>'<div class="b rv '+a[5]+'" style="background:'+a[2]+';--dot:'+a[3]+'"><span class="ic"><svg><use href="#'+a[1]+'"/></svg></span><h3>'+a[0]+'</h3><p>'+a[4]+'</p></div>').join(''));
