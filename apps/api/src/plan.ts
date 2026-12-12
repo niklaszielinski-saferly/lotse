@@ -20,7 +20,7 @@ const GRUENDERPREIS: Record<PlanId, number | null> = { free: null, lite: 12, sta
 
 const PLAN_TEXTE: { id: PlanId; name: string; pearl: boolean; text: string }[] = [
   { id: "free", name: "Free", pearl: false, text: "Dauerhaft ohne Abo: Briefe verstehen (5 im Monat, kurz erklärt), Fristen im Blick mit Erinnerung, Kalender-Abo, Listen, Dokumente und gemeinsame Vorhaben. Keine Werbung, kein Verkauf von Daten." },
-  { id: "lite", name: "Lite", pearl: true, text: "Pearl lebt: liest deine Briefe, findet Fristen, merkt sich, was dir wichtig ist, schreibt Entwürfe und denkt mit dir mit." },
+  { id: "lite", name: "Lite", pearl: true, text: "Pearl lebt: liest deine Briefe und dein Postfach, findet Fristen, merkt sich, was dir wichtig ist, schreibt Entwürfe und denkt mit dir mit." },
   { id: "standard", name: "Standard", pearl: true, text: "Alles aus Lite, dazu Bank, Geld-Radar und fertige Briefe, sobald sie da sind." },
   { id: "suite", name: "Suite", pearl: true, text: "Alles aus Standard, dazu der Post-Service, sobald er da ist." },
 ];
@@ -84,4 +84,49 @@ export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStan
 
 export async function pearlWach(pool: pg.Pool, userId: string): Promise<boolean> {
   return !!(await pool.query(`SELECT ${pearlWachSql()} AS wach FROM users WHERE id = $1`, [userId])).rows[0]?.wach;
+}
+
+/**
+ * Was ein Tarif freischaltet: Funktion → Mindesttarif. Eine Stelle für Server und App.
+ * In der Testphase und für Betreiber ist alles offen. Free behält dauerhaft: Briefe per Foto, Fristen,
+ * Kalender-Abo, Mitteilungen, Listen, Dokumente, Haushalt, Vorhaben, Ziele und Begleiten.
+ */
+export type Funktion = "postfach" | "bank" | "radar" | "postservice";
+export const FREISCHALTUNG: Record<Funktion, { ab: PlanId; name: string }> = {
+  postfach: { ab: "lite", name: "Postfach verbinden" },
+  bank: { ab: "standard", name: "Bank verbinden" },
+  radar: { ab: "standard", name: "Geld-Radar und Kontoauszug" },
+  postservice: { ab: "suite", name: "Post-Service" },
+};
+export const TARIF_RANG: Record<PlanId, number> = { free: 0, lite: 1, standard: 2, suite: 3 };
+const PLAN_NAME = (id: PlanId) => PLAN_TEXTE.find((p) => p.id === id)!.name;
+
+/** SQL-Bedingung (Tabelle users, Alias a): der Tarif schaltet mindestens ab frei. */
+export function abSql(ab: PlanId, a = "users"): string {
+  const ok = (Object.keys(TARIF_RANG) as PlanId[]).filter((p) => TARIF_RANG[p] >= TARIF_RANG[ab]).map((p) => `'${p}'`).join(",");
+  return `(${a}.is_admin OR ${a}.probe_bis > now() OR ${a}.plan IN (${ok}))`;
+}
+
+export interface Freigabe { rang: number; offen: boolean; frei: Funktion[]; gesperrt: { id: Funktion; name: string; ab: PlanId; abName: string }[] }
+
+/** Freigeschaltete Funktionen aus Tarif, Testphase und Betreiber-Rolle. */
+export function freigabe(r: { plan: PlanId; is_admin: boolean; probe_bis: Date | null }, now = new Date()): Freigabe {
+  const offen = !!r.is_admin || (!!r.probe_bis && new Date(r.probe_bis) > now);
+  const rang = offen ? TARIF_RANG.suite : TARIF_RANG[r.plan] ?? 0;
+  const alle = Object.keys(FREISCHALTUNG) as Funktion[];
+  const frei = alle.filter((f) => rang >= TARIF_RANG[FREISCHALTUNG[f].ab]);
+  return { rang, offen, frei, gesperrt: alle.filter((f) => !frei.includes(f)).map((f) => ({ id: f, name: FREISCHALTUNG[f].name, ab: FREISCHALTUNG[f].ab, abName: PLAN_NAME(FREISCHALTUNG[f].ab) })) };
+}
+
+export async function freigabeFuer(pool: pg.Pool, userId: string): Promise<Freigabe> {
+  const r = (await pool.query("SELECT plan, is_admin, probe_bis FROM users WHERE id = $1", [userId])).rows[0];
+  return freigabe(r ?? { plan: "free", is_admin: false, probe_bis: null });
+}
+
+/** Eine Funktion ist im Tarif nicht drin: Der Server antwortet mit 402 und sagt, ab welchem Tarif. */
+export class TarifSperre extends Error {
+  constructor(public funktion: Funktion) {
+    super(`${FREISCHALTUNG[funktion].name} gibt es ab ${PLAN_NAME(FREISCHALTUNG[funktion].ab)}.`);
+  }
+  get ab() { return FREISCHALTUNG[this.funktion].ab; }
 }

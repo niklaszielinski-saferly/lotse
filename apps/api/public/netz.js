@@ -1,3 +1,4 @@
+import { bereichPunkt } from "/farben.js";
 // Das Netz des Lebens: kräftebasiertes Layout auf Canvas, ruhig animiert, mit Finger verschieb- und zoombar.
 import { haptic, calm, ton } from "/flow.js";
 
@@ -217,7 +218,8 @@ export class Netz {
   color(n) {
     const P = this.pal;
     if (n.type === "aufgabe") return n.urgency === "rot" ? P.rot : n.urgency === "gelb" ? P.gelb : P.gruen;
-    if (n.type === "bereich" || n.type === "ich") return P.accent;
+    if (n.type === "ich") return P.dark ? "#f1f2f6" : "#ffffff";
+    if (n.type === "bereich") return bereichPunkt(n.label, P.dark) ?? P.quiet;
     return P[n.type] ?? P.quiet;
   }
 
@@ -303,6 +305,7 @@ export class Netz {
       const body = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
       body.addColorStop(0, "#ffffff"); body.addColorStop(0.35, col); body.addColorStop(1, col);
       ctx.fillStyle = body; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
+      if (n.type === "ich") { ctx.strokeStyle = P.line; ctx.lineWidth = 1.5; ctx.stroke(); }
       if (s.ring) {
         ctx.globalAlpha = (dim ? 0.1 : 0.35) * (0.6 + 0.4 * Math.sin(t * 1.2));
         ctx.strokeStyle = col; ctx.lineWidth = 1.2;
