@@ -2,6 +2,14 @@
 import { Chat, haptic, chime, sound } from "/flow.js";
 import { Netz } from "/netz.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
+/** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
+const ANLIEGEN_BEISPIELE = [
+  "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
+  "z. B. Kita-Platz finden, Steuer machen, Urlaub buchen …",
+  "z. B. Kunden-Rechnungen im Blick, Halbmarathon, 5.000 € sparen …",
+  "z. B. Arzttermine, Garten im Frühjahr, Enkel-Geburtstage …",
+  "z. B. Prüfung im Mai, erste eigene Wohnung, Führerschein …",
+];
 const $app = document.getElementById("app");
 const $tabs = document.getElementById("tabs");
 const $file = document.getElementById("filepick");
@@ -506,7 +514,7 @@ async function onboarding() {
     }
 
     await chat.say("Was beschäftigt dich gerade, oder was hast du vor? Ganz egal, wie groß oder klein.");
-    body.anliegen = (await chat.ask({ type: "longtext", placeholder: "z. B. Steuer machen, Halbmarathon laufen, 5.000 € sparen …", skip: "Gerade nichts" })) ?? "";
+    body.anliegen = (await chat.ask({ type: "longtext", placeholder: ANLIEGEN_BEISPIELE[Math.floor(Math.random() * ANLIEGEN_BEISPIELE.length)], skip: "Gerade nichts" })) ?? "";
     if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
 
@@ -945,7 +953,7 @@ function wireCommon() {
 // ---------- Gespräch ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 const BRIEF_ERKLAEREN = "Erklär mir einen Brief";
-const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Was habe ich vergessen?"];
+const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Hilf mir, etwas zu planen"];
 
 function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
@@ -1362,7 +1370,7 @@ async function erklaeren(d, { zurueck = "eingang", sprache } = {}) {
   document.getElementById("back").onclick = () => { speechSynthesis?.cancel(); go(zurueck); };
   const erk = document.getElementById("erk"), qa = document.getElementById("qa"), form = document.getElementById("nf");
   const attrs = () => { const x = sprachen.find((y) => y.id === s); return `lang="${esc(x?.lang ?? "de")}" dir="${x?.rtl ? "rtl" : "ltr"}"`; };
-  const PLATZHALTER = { einfach: "Frag nach, z. B. Was passiert, wenn ich nicht zahle?", tr: "Bir soru sor …", ar: "اطرح سؤالاً …", uk: "Запитай …", ru: "Задай вопрос …", pl: "Zapytaj …", en: "Ask a question …", ro: "Pune o întrebare …", fa: "سؤال بپرس …" };
+  const PLATZHALTER = { einfach: "Frag nach, z. B. Was bedeutet das für mich?", tr: "Bir soru sor …", ar: "اطرح سؤالاً …", uk: "Запитай …", ru: "Задай вопрос …", pl: "Zapytaj …", en: "Ask a question …", ro: "Pune o întrebare …", fa: "سؤال بپرس …" };
   const qaItem = (f) => `<div class="qaitem"><div class="msg user" ${attrs()}>${esc(f.frage)}</div><div class="msg assistant" ${attrs()}><span class="mtext">${esc(f.antwort)}</span><button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button></div></div>`;
   const zeigen = (text) => {
     const lang = langVon(s);

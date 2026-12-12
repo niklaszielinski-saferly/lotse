@@ -177,3 +177,11 @@ test("Abbrüche werden mit Grund und Kategorie gemeldet, ohne Inhalte", () => {
   assert.ok(log[0].includes("general_harms") && log[0].includes("7"));
   for (const l of log) assert.ok(!l.includes("Migräne"));
 });
+
+test("Pearl ist für alle Leben da und behandelt Themen neutral", () => {
+  const { system } = chatPrompt(ctx());
+  assert.ok(system.includes("egal welches Thema"));
+  assert.ok(system.includes("Du behandelst jedes Thema gleich sachlich"));
+  // Die Selbstbeschreibung stellt nicht mehr ein Thema (Post) an den Anfang
+  assert.ok(!system.includes("Gedächtnis für Post, Fristen, Verträge und Geld"));
+});
