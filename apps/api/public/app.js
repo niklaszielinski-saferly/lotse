@@ -1,5 +1,6 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound, calm } from "/flow.js";
+import "/effekte.js";
 import { setzeLook, lookAuswahl, LOOKS, setzeNetz, netzWahl } from "/looks.js";
 import { Netz } from "/netz.js";
 import { bereichHue } from "/farben.js";

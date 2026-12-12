@@ -1,0 +1,67 @@
+/* ---------- Effekte (effekte.js): nur Unnoise und Aurora, nie bei Ruhe ----------
+   Alles hängt an :root[data-wild], das sonst fehlt. Reizarme Looks und reduzierte Bewegung bleiben unberührt. */
+@media (prefers-reduced-motion: no-preference) {
+:root:is([data-look="unnoise"], [data-look="aurora"]):not(.ruhig):not(.look-ruhig) {
+
+  /* Aurora: ein vierter Farbfleck in Blau, alles etwas kräftiger */
+  & .atmo { --a: 32%; }
+  & .atmo::before { content: ""; position: absolute; width: 64vmax; height: 56vmax; right: -20vmax; top: -20vmax; border-radius: 50%;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--p-blue) calc(var(--a) * .9), transparent), transparent);
+    animation: atmen2 30s ease-in-out infinite alternate; will-change: transform; }
+
+  /* Überschriften: Wort für Wort aus der Unschärfe */
+  & .w { display: inline-block; opacity: 0; transform: translateY(.4em); filter: blur(6px);
+    transition: opacity .7s cubic-bezier(.2,.7,.2,1), transform .7s cubic-bezier(.2,.7,.2,1), filter .7s; transition-delay: calc(var(--i) * 60ms + 60ms); }
+  & .wort-an .w { opacity: 1; transform: none; filter: none; }
+
+  /* Karten fangen Licht: wo der Finger ist, wird es heller */
+  & :is(.card, .tile, .area, .optcard, .lookwahl) { position: relative; isolation: isolate; }
+  & :is(.card, .tile, .area, .optcard, .lookwahl)::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+    opacity: 0; transition: opacity .5s ease;
+    background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, #fff 55%, transparent), transparent 65%); }
+  & .tile::before { background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, #fff 40%, transparent), transparent 70%); }
+  & .licht::before { opacity: 1; transition-duration: .15s; }
+  & .tile.licht, & .card.licht { transform: translateY(-1px); }
+
+  /* Die Perle schwebt, ihr Glanz folgt dem Licht */
+  & .hero .orb { background: radial-gradient(circle at var(--lx, 34%) var(--ly, 28%), #FBFAF7 0, #BCCBE8 38%, #7189BA 82%, #55699A 100%);
+    animation: schweben 6s ease-in-out infinite; transition: background-position .3s; }
+  & .hero .orb::before { content: ""; position: absolute; inset: -38%; border-radius: 50%; z-index: -1; pointer-events: none;
+    background: radial-gradient(circle, color-mix(in srgb, var(--p-lav) 45%, transparent), transparent 62%); animation: glimmen 6s ease-in-out infinite; }
+  & .hero .orb.erwacht { animation: erwachen 1.6s cubic-bezier(.2,.8,.2,1) both, schweben 6s ease-in-out 1.6s infinite; }
+
+  /* Zahlen schimmern einmal kurz, wenn sie ankommen */
+  & .tile b { background: linear-gradient(100deg, currentColor 0 34%, var(--p-blue) 44%, var(--p-lav) 50%, var(--p-rose) 56%, currentColor 66% 100%);
+    background-size: 300% 100%; background-position: 100% 0; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    animation: schimmer 2.4s ease-out .4s both; }
+
+  /* Navigation als schwebende Glaspille (Handy) */
+  @media (max-width: 899px) {
+    & nav#tabs { left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); padding: 6px 4px; border-radius: 26px;
+      border: 1px solid color-mix(in srgb, #fff 55%, transparent); background: color-mix(in srgb, var(--card) 62%, transparent);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: 0 18px 40px -22px rgba(40,40,110,.55); }
+    & nav#tabs button.on::after { background: linear-gradient(90deg, var(--p-blue), var(--p-lav), var(--p-rose)); width: 22px; }
+  }
+
+  /* Hauptknopf: ein Lichtrand, der langsam umläuft */
+  & button.primary { position: relative; isolation: isolate; }
+  & button.primary::after { content: ""; position: absolute; inset: -2px; border-radius: inherit; z-index: -1; padding: 2px; pointer-events: none;
+    background: conic-gradient(from var(--ang), var(--p-blue), var(--p-lav), var(--p-rose), var(--p-mint), var(--p-blue));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: umlauf 6s linear infinite; opacity: .9; }
+}
+}
+@property --ang { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes umlauf { to { --ang: 360deg; } }
+@keyframes schweben { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes glimmen { 0%, 100% { opacity: .7; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes erwachen { 0% { transform: scale(.6); filter: blur(6px) saturate(.4); opacity: 0; } 60% { opacity: 1; } 100% { transform: scale(1); filter: none; } }
+@keyframes schimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-color-scheme: dark) {
+  :root:is([data-look="unnoise"], [data-look="aurora"]):not(.ruhig):not(.look-ruhig) :is(.card, .tile, .area, .optcard, .lookwahl)::before {
+    background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, #fff 8%, transparent), transparent 65%) !important; }
+  :root:is([data-look="unnoise"], [data-look="aurora"]) nav#tabs { border-color: color-mix(in srgb, #fff 8%, transparent) !important; }
+}
+/* Ordnung aus Rauschen: Leinwand über allem, nur für den Augenblick des Öffnens */
+.rauschen { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 60; }
