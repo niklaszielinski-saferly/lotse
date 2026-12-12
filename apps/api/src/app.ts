@@ -1445,6 +1445,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         if (isNaN(d.getTime())) throw new HttpError(400, "Ungültiges Datum.");
         patch.einrichtungLeiseBis = d.toISOString();
       }
+      // Aussehen (Looks aus public/looks.js)
+      if (b.look !== undefined) {
+        if (typeof b.look !== "string" || !["still", "papier", "unnoise", "kontrast", "aurora", "magazin"].includes(b.look)) throw new HttpError(400, "Diesen Look gibt es nicht.");
+        patch.look = b.look;
+      }
       if (b.sprache !== undefined) {
         if (!findeSprache(b.sprache)) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
         patch.sprache = b.sprache as string;

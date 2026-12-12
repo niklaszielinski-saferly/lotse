@@ -1,5 +1,6 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
-import { Chat, haptic, chime, sound } from "/flow.js";
+import { Chat, haptic, chime, sound, calm } from "/flow.js";
+import { setzeLook, lookAuswahl, LOOKS } from "/looks.js";
 import { Netz } from "/netz.js";
 import { bereichHue } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
@@ -26,7 +27,7 @@ const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div cl
 // Farblogik (farben.js): Du bist neutral, jeder Lebensbereich hat einen festen Farbton auf dem Farbkreis,
 // alle gleich hell und gleich kräftig. Fläche und Schrift kommen als CSS-Variablen, damit hell und dunkel von allein passen.
 const NEUTRAL = ["var(--tile-soft)", "var(--quiet)"];
-const tonVonHue = (h) => [`oklch(var(--ab-l) var(--ab-c) ${h})`, `oklch(var(--ai-l) var(--ai-c) ${h})`];
+const tonVonHue = (h) => [`oklch(var(--ab-l) calc(var(--ab-c) * var(--kraft, 1)) ${h})`, `oklch(var(--ai-l) calc(var(--ai-c) * var(--kraft, 1)) ${h})`];
 function areaColor(name) {
   const h = bereichHue(name);
   return h == null ? NEUTRAL : tonVonHue(h);
@@ -53,7 +54,7 @@ function dayRing(done, total) {
 }
 /** Zahlen zählen hoch, statt einfach da zu sein. */
 function countUp(root = $app) {
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = calm();
   root.querySelectorAll("[data-count]").forEach((el) => {
     const to = Number(el.dataset.count); if (still || !to) { el.textContent = String(to); return; }
     const t0 = performance.now(), dur = 700 + Math.min(to, 20) * 25;
@@ -63,7 +64,7 @@ function countUp(root = $app) {
 }
 /** Karten gleiten nacheinander herein. */
 function stagger(root = $app) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (calm()) return;
   [...root.children].forEach((el, k) => { el.style.setProperty("--i", String(Math.min(k, 10))); el.classList.add("enter"); });
 }
 /** Nach rechts wischen = erledigt. Nur auf Karten mit [data-swipe] und einem [data-done]-Knopf darin. */
@@ -1321,6 +1322,7 @@ const MIKRO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" wid
 /** Großer Text und weniger Bewegung gelten sofort und überall. */
 function zugang() {
   const p = me?.preferences ?? {};
+  if (typeof p.look === "string" && LOOKS[p.look] && p.look !== document.documentElement.dataset.look) setzeLook(p.look);
   document.documentElement.classList.toggle("gross", p.grossText === true);
   document.documentElement.classList.toggle("ruhig", p.ruhig === true);
 }
@@ -1510,6 +1512,12 @@ function wireZugang() {
   document.getElementById("zgross")?.addEventListener("change", (e) => setze({ grossText: e.target.checked }));
   document.getElementById("zvorlesen")?.addEventListener("change", (e) => { setze({ vorlesen: e.target.checked }); if (e.target.checked && ["de", "einfach"].includes(sel?.value ?? "de")) vorlesen("Ab jetzt lese ich dir vor.", "de-DE"); });
   document.getElementById("zruhig")?.addEventListener("change", (e) => setze({ ruhig: e.target.checked }));
+  // Aussehen: sofort umschalten, dann fürs Konto merken (gilt so auch auf anderen Geräten)
+  document.querySelectorAll("#lookcard input[name=look]").forEach((r) => r.addEventListener("change", () => {
+    const id = setzeLook(r.value);
+    document.querySelectorAll("#lookcard .lookwahl").forEach((l) => l.classList.toggle("on", l.dataset.lookid === id));
+    setze({ look: id });
+  }));
   document.getElementById("zbegleiten")?.addEventListener("click", () => document.getElementById("begleitcard")?.scrollIntoView({ behavior: "smooth", block: "start" }));
 }
 /** Was gebaut ist, aber erst später sichtbar wird: ruhig gelistet, ohne Werbung. */
@@ -1540,6 +1548,7 @@ async function mehr() {
   $app.innerHTML = `${top("Einstellungen")}
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
     ${zugangKarte()}
+    ${lookAuswahl(esc)}
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     ${einr ? einrichtKarte(einr) : ""}
     ${!frei("postfach") ? `<div class="card"><h3>Postfach</h3>${accounts.length ? `<p class="muted">${accounts.map((a) => esc(a.email)).join(", ")}: Der Abruf ruht, solange dein Tarif kein Postfach enthält. Die Verbindung bleibt.</p><div class="row small">${accounts.map((a) => `<button data-unlink="${esc(a.id)}">${esc(a.email)} trennen</button>`).join("")}</div>` : ""}${sperrKarte("postfach", "Pearl liest dein iCloud-Postfach mit, findet Rechnungen und Fristen und sortiert Werbung aus.")}</div>` : `<div class="card"><h3>Postfach</h3>

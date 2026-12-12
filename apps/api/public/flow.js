@@ -1,6 +1,7 @@
 // Gesprächs-Bausteine für Intro und Kennenlernen: ruhige Blasen, antippbare Antworten, spürbares Feedback.
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Ruhig heißt: das Gerät wünscht weniger Bewegung, „Weniger Bewegung“ ist an oder ein reizarmer Look ist gewählt. */
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.classList.contains("ruhig") || document.documentElement.classList.contains("look-ruhig");
 const sleep = (ms) => new Promise((r) => setTimeout(r, calm() ? Math.min(ms, 120) : ms));
 
 // Haptik: Android über vibrate, iPhone (Safari 18+) über einen versteckten Schalter, der beim Umschalten leicht klickt.
