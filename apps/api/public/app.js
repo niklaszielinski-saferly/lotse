@@ -4,7 +4,7 @@ import { setzeLook, lookAuswahl, LOOKS, setzeNetz, netzWahl } from "/looks.js";
 import { Netz } from "/netz.js";
 import { bereichHue } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
-import { hinweisFuer, hinweisHtml, wireHinweis } from "/hinweise.js";
+import { hinweisFuer, hinweisHtml } from "/hinweise.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
   "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
@@ -19,8 +19,6 @@ const $file = document.getElementById("filepick");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 /** Hinweis aus der Forschung für eine ruhige Stelle (höchstens einer am Tag, abschaltbar unter Einstellungen). */
 const hinweis = (ort) => hinweisHtml(hinweisFuer(ort, { aus: me?.preferences?.hinweise === false }), esc);
-const hinweiseAus = () => { if (me) me.preferences = { ...me.preferences, hinweise: false }; api("/api/vorlieben", { method: "PATCH", body: { hinweise: false } }).catch(() => {}); };
-const wireHinweise = (root) => wireHinweis(root, esc, hinweiseAus);
 
 async function api(path, { method = "GET", body, form } = {}) {
   const opts = { method, headers: { "x-lotse": "1" }, credentials: "same-origin" };
@@ -173,7 +171,6 @@ async function fokus() {
         <p class="reward-sub">${done ? "Gönn dir eine Pause. Der Rest wartet in Ruhe." : "Nichts davon musste jetzt sein. Auch gut."}</p>
         <button class="primary big" data-x>Fertig</button>${done ? hinweis("fokus") : ""}</div>`;
       el.querySelector("[data-x]").onclick = close;
-      wireHinweise(el);
       return;
     }
     const [bg, fg] = areaColor(o.lifeArea);
@@ -967,7 +964,7 @@ function ueberblick(b, parts) {
 
 function wireCommon() {
   document.querySelector("[data-erstbrief]")?.addEventListener("click", () => { haptic(); $file.click(); });
-  wireSwipe(); countUp(); wireHinweise($app);
+  wireSwipe(); countUp();
   const here = () => location.hash.slice(1) || "jetzt";
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
@@ -1272,7 +1269,6 @@ async function eingang(arg) {
     ${f === "aus" ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>` : ""}
     ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}
     ${docs.length && !need && !unread && f !== "aus" ? hinweis("eingang") : ""}`;
-  wireHinweise($app);
   document.getElementById("up").onclick = () => $file.click();
   $app.querySelectorAll("[data-f]").forEach((el) => el.onclick = () => { haptic(); eingangFilter = el.dataset.f; eingang(); });
   $app.querySelectorAll("[data-cat]").forEach((el) => el.onclick = async () => {
@@ -1528,7 +1524,7 @@ function zugangKarte() {
     ${box("zgross", p.grossText, "Großer Text", "Alles etwas größer und leichter zu lesen.")}
     ${"speechSynthesis" in window ? box("zvorlesen", p.vorlesen, "Antworten vorlesen", "Pearl liest ihre Antworten und Erklärungen von selbst vor.") : ""}
     ${box("zruhig", p.ruhig, "Weniger Bewegung", "Keine Animationen, der Hintergrund steht still.")}
-    ${box("zhinweise", p.hinweise !== false, "Hinweise aus der Forschung", "Ab und zu ein Satz, warum Ordnung dem Kopf hilft. Höchstens einer am Tag, immer mit Quelle.")}
+    ${box("zhinweise", p.hinweise !== false, "Gut zu wissen", "Ab und zu ein kleiner Satz aus der Forschung, der gut tut. Höchstens einer am Tag.")}
     <p class="muted small">Im Eingang erklärt dir Pearl jeden Brief mit „Erklären“, auf Wunsch in deiner Sprache. Verbindlich ist immer das deutsche Original.</p>
     ${an("begleiten") ? `<button class="srcchip" id="zbegleiten">${HERZ}Jemand soll dir helfen? Begleiten einrichten</button>` : ""}</div>`;
 }
