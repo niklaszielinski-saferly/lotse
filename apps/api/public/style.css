@@ -402,6 +402,8 @@ textarea.letter { width: 100%; box-sizing: border-box; font: inherit; line-heigh
   --blue: #E4ECFC; --lav: #ECE8FC; --mint: #DDF3EC; --rose: #FCE8F0; --tile-soft: #EEF0F5;
   --p-blue: #6E95E6; --p-lav: #9B8BEA; --p-mint: #3FB397; --p-rose: #EA8DB1;
   --i-blue: #2F5BB8; --i-lav: #5B47C2; --i-mint: #1E7A62; --i-rose: #A8406B;
+  /* Bereichsfarben: gleiche Helligkeit und Kraft, Farbton kommt aus farben.js */
+  --ab-l: .955; --ab-c: .035; --ai-l: .47; --ai-c: .12;
   --accent: var(--ink); --accent-soft: var(--blue); --accent-ink: var(--i-blue);
   --rot: var(--i-rose); --rot-soft: var(--rose); --gelb: var(--i-lav); --gelb-soft: var(--lav); --gruen: var(--i-mint); --gruen-soft: var(--mint);
   --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;
@@ -414,6 +416,7 @@ textarea.letter { width: 100%; box-sizing: border-box; font: inherit; line-heigh
     --grid: rgba(140,160,255,.05);
     --blue: #172038; --lav: #1F1B38; --mint: #11292A; --rose: #2C1A2A; --tile-soft: #20222C;
     --i-blue: #A9C1F5; --i-lav: #C4B8F7; --i-mint: #8CDCC2; --i-rose: #F3B3CC;
+    --ab-l: .29; --ab-c: .045; --ai-l: .86; --ai-c: .08;
     --shadow: 0 10px 30px -14px rgba(0,0,0,.6);
     --deep: #0A0B10; --deep-2: #1D1F28;
   }
@@ -474,7 +477,7 @@ em.sc { position: relative; font-style: italic; white-space: nowrap; }
 .freigabe-card { border: 1.5px solid color-mix(in srgb, var(--p-lav) 55%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--lav) 55%, var(--card)), var(--card) 60%); }
 .decide button { border-radius: 999px; }
 .decide button.quiet { border-color: transparent; background: transparent; }
-.avatar { background: var(--lav); color: var(--i-lav); font-family: var(--serif); font-weight: 400; font-size: 20px; }
+.avatar { background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); font-family: var(--serif); font-weight: 400; font-size: 20px; }
 
 /* Häkchen gezeichnet */
 .pencheck { width: 100%; height: 100%; overflow: visible; }
@@ -1086,3 +1089,7 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 .einrichttarif { padding: 10px 12px; border-radius: 14px; background: var(--lav); }
 .einrichttarif button.link { color: inherit; padding: 0; }
 .einrichtjetzt { cursor: pointer; }
+
+/* Bereichsfarben bei Zielen: Punkt und gewählter Bereich */
+.bdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 6px 1px 0; vertical-align: middle; background: oklch(.72 .13 var(--h)); }
+.zbereiche label.chip.bchip.on { background: oklch(var(--ab-l) var(--ab-c) var(--h)); color: oklch(var(--ai-l) var(--ai-c) var(--h)); border-color: oklch(.72 .13 var(--h)); }
