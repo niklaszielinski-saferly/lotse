@@ -44,3 +44,32 @@ test("Lauf gegen den Mock: zählt richtig und bricht bei Fehlern nicht ab", asyn
   assert.equal(e[2].fehler, "weg");
   assert.equal(zusammenfassung(e).richtig, 1);
 });
+
+test("Werkzeug-Testset: Fälle stimmen, Bewertung erkennt falsches Werkzeug, Erfundenes und Smalltalk", async () => {
+  const { WERKZEUG_FAELLE, bewerteWerkzeug, laufeWerkzeuge } = await import("../src/eval/werkzeuge.js");
+  const { WERKZEUGE } = await import("../src/werkzeuge.js");
+  const namen = WERKZEUGE.map((w) => w.name);
+  assert.ok(WERKZEUG_FAELLE.length >= 6);
+  for (const f of WERKZEUG_FAELLE) {
+    assert.ok(PERSONEN.some((p) => p.id === f.person), f.person);
+    for (const w of [...f.werkzeuge, ...Object.keys(f.daten)]) assert.ok(namen.includes(w), `${f.satz}: ${w}`);
+  }
+  const kaution = WERKZEUG_FAELLE[0];
+  assert.deepEqual(bewerteWerkzeug(kaution, ["suchen"], "Es waren 1.350 Euro."), { werkzeugOk: true, antwortOk: true });
+  assert.deepEqual(bewerteWerkzeug(kaution, [], "Es waren 1.350 Euro."), { werkzeugOk: false, antwortOk: true });
+  const kasse = WERKZEUG_FAELLE.find((f) => f.nicht)!;
+  assert.equal(bewerteWerkzeug(kasse, ["suchen"], "Dein Beitrag liegt bei 98,40 Euro.").antwortOk, false, "erfundener Betrag");
+  const danke = WERKZEUG_FAELLE.find((f) => !f.werkzeuge.length)!;
+  assert.equal(bewerteWerkzeug(danke, ["suchen"], "Gern!").werkzeugOk, false);
+
+  // Lauf gegen den Mock: Pearl sucht, bekommt die Falldaten und antwortet
+  const t = new MockTransport();
+  t.dann({ stop: "tool_use", content: [{ type: "tool_use", id: "a", name: "suchen", input: { stichworte: "Kaution" } }] },
+    ((a: { messages: { content: unknown }[] }) => {
+      const r = (a.messages.at(-1)!.content as { content: string }[])[0].content;
+      assert.match(r, /1\.350 Euro/);
+      return JSON.stringify({ antwort: "Die Kaution war 1.350 Euro.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [] });
+    }) as never);
+  const [e] = await laufeWerkzeuge(new ClaudeProvider(t), [kaution]);
+  assert.deepEqual([e.benutzt, e.richtig], [["suchen"], true]);
+});

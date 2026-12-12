@@ -1,3 +1,4 @@
+import { fuehreAus } from "./werkzeuge.js";
 import { type Grundart } from "./bereiche.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -1941,7 +1942,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         reply = { text: "Für heute habe ich mein Gesprächslimit erreicht, damit die Kosten im Rahmen bleiben. Morgen bin ich wieder voll da. Deine Fristen und Post siehst du natürlich weiterhin.", sources: [], provider: ai.name };
       } else {
         try {
-          reply = await ai.chat(chatCtx);
+          // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
+          const werkzeug = async (name: string, input: unknown) =>
+            asUser(pool, req.userId!, (c) => fuehreAus(c, req.userId!, name, input, heute()));
+          reply = await ai.chat(chatCtx, werkzeug);
         } catch (err) {
           app.log.warn({ err: (err as Error).message }, "Gespräch: KI nicht erreichbar");
           reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };
@@ -1949,6 +1953,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       }
       // Einsortieren: Pearl hat das Thema in derselben Antwort erkannt. Nur mit echter KI, nie im Free-Tarif.
       const vorschlag: AblageVorschlag | null = reply.provider === "claude" ? (reply as ChatReply).ablage ?? null : null;
+      const benutzt = reply.provider === "claude" ? (reply as ChatReply).werkzeuge ?? [] : [];
+      const vorschlaege = reply.provider === "claude" ? (reply as ChatReply).vorschlaege ?? [] : [];
+      if (benutzt.length) app.log.info({ werkzeuge: benutzt.map((w) => `${w.name}${w.ok ? "" : "!"}`) }, "Gespräch: Pearl hat nachgesehen");
+      for (const v of vorschlaege) await logAction(req.userId!, v.id, "vorschlag_von_pearl", { title: v.titel }, "offen");
       const merken = reply.provider === "claude" ? (reply as ChatReply).merken ?? [] : [];
       const saved = await asUser(pool, req.userId!, async (c) => {
         let vid: string | null = null, bid: string | null = null, name: string | null = null, neu = false;
@@ -1987,7 +1995,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       // Private Verknüpfung erst nach dem Commit. In geteilte Schritte schreibt Pearl nie.
       if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
-      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage, gemerkt: saved.gemerkt };
+      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage, gemerkt: saved.gemerkt,
+        nachgesehen: [...new Set(benutzt.filter((w) => w.ok && w.name !== "termin_vorschlagen").map((w) => w.name))], vorschlaege };
     });
 
     // ---------- Gedächtnis: was Pearl über dich weiß ----------

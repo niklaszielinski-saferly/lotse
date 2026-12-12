@@ -24,7 +24,8 @@ export class MockTransport implements KiTransport {
     // Wie Bedrock: jede Antwort meldet ihre Tokens
     const usage = o.usage ?? { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     await verbuche(usage, this.modell);
-    return { text: o.text ?? "", stop: o.stop ?? "end_turn", model: o.model ?? this.modell, usage };
+    // Wie Bedrock: content mit Blöcken, auch tool_use, wenn der Test es vorgibt
+    return { text: o.text ?? "", stop: o.stop ?? "end_turn", model: o.model ?? this.modell, usage, content: o.content ?? [{ type: "text", text: o.text ?? "" }] };
   }
 }
 
