@@ -764,6 +764,7 @@ async function duMore() {
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
     ${vl ? vorhabenTeaser(vl) : ""}
+    <div id="gedaechtnis"></div>
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Pearl sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
@@ -777,6 +778,48 @@ async function duMore() {
     duMore();
   });
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+}
+
+const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir" };
+/** „Was Pearl über dich weiß“: alles sehen, korrigieren, als privat markieren oder löschen. Früheres bleibt als Verlauf. */
+async function gedaechtnisKarte(host) {
+  if (!host) return;
+  const g = await api("/api/gedaechtnis");
+  const datum = (d) => new Date(d).toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" });
+  const zeile = (x) => `<div class="item gzeile" data-gid="${esc(x.id)}"><div class="grow"><span class="gtext">${esc(x.text)}</span>
+      <span class="muted small">${esc(QUELLE[x.quelle] ?? "")} · ${esc(datum(x.seit))}${x.bereich ? ` · ${esc(x.bereich)}` : ""}${x.privat ? " · privat" : ""}</span></div>
+      <button class="small" data-gaendern>ändern</button><button class="small" data-gweg aria-label="Löschen">×</button></div>`;
+  host.innerHTML = `<h2 class="plain">Was Pearl über dich weiß</h2>
+    <section class="card list gedaechtnis">
+      ${g.aktuell.length ? g.aktuell.map(zeile).join("") : `<p class="muted">Noch nichts. Pearl merkt sich mit der Zeit, was du im Gespräch über dich erzählst. Alles steht dann hier, und du kannst es jederzeit ändern oder löschen.</p>`}
+      <form class="row nowrap" id="gneu"><input name="text" maxlength="300" placeholder="Etwas, das Pearl wissen soll …"><button>Merken</button></form>
+      ${g.frueher.length ? `<details><summary class="muted small">Früher (${g.frueher.length})</summary>${g.frueher.map((x) => `<p class="muted small">${esc(x.text)} · bis ${esc(datum(x.ersetztAm))}</p>`).join("")}</details>` : ""}
+    </section>`;
+  host.querySelector("#gneu").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = e.target.text.value.trim();
+    if (!text) return;
+    haptic();
+    try { await api("/api/gedaechtnis", { method: "POST", body: { text } }); gedaechtnisKarte(host); } catch (err) { alert(err.message); }
+  };
+  host.querySelectorAll("[data-gweg]").forEach((b) => b.onclick = async () => {
+    const id = b.closest("[data-gid]").dataset.gid;
+    haptic();
+    try { await api(`/api/gedaechtnis/${id}`, { method: "DELETE" }); gedaechtnisKarte(host); } catch (err) { alert(err.message); }
+  });
+  host.querySelectorAll("[data-gaendern]").forEach((b) => b.onclick = () => {
+    const z = b.closest("[data-gid]"), x = g.aktuell.find((y) => y.id === z.dataset.gid);
+    z.innerHTML = `<form class="grow gform" style="display:grid;gap:6px"><input name="text" maxlength="300" value="${esc(x.text)}">
+      <label class="small"><input type="checkbox" name="privat" ${x.privat ? "checked" : ""}> privat (Pearl spricht es nur an, wenn du davon anfängst)</label>
+      <div class="row"><button class="primary small">Speichern</button><button type="button" class="small" data-abbruch>Abbrechen</button></div></form>`;
+    z.querySelector("[data-abbruch]").onclick = () => gedaechtnisKarte(host);
+    z.querySelector("form").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api(`/api/gedaechtnis/${x.id}`, { method: "PATCH", body: { text: e.target.text.value, privat: e.target.privat.checked } }); gedaechtnisKarte(host); }
+      catch (err) { alert(err.message); }
+    };
+  });
 }
 
 /** Fragebaum ohne KI (gleiches Verhalten wie bisher). */
@@ -991,9 +1034,14 @@ function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
     ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
     : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
-  const abl = m.role === "assistant" && m.id ? ablageZeile(m) : "";
+  const abl = (m.role === "assistant" && m.id ? ablageZeile(m) : "") + (m.role === "assistant" && m.gemerkt?.length ? gemerktZeilen(m.gemerkt) : "");
   const lesen = m.role === "assistant" && "speechSynthesis" in window ? `<button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button>` : "";
   return `<div class="msg ${m.role}"><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
+}
+
+/** Leise Zeilen unter Pearls Antwort: was sie sich gemerkt hat, mit „vergessen“ direkt daneben. */
+function gemerktZeilen(liste) {
+  return liste.map((g) => `<div class="ablage gemerkt" data-gemerkt="${esc(g.id)}"><span>${g.ersetzt ? "Aktualisiert" : "Gemerkt"}${g.privat ? " (privat)" : ""}: <b>${esc(g.text)}</b></span><button class="ablage-ae" type="button" data-vergessen="${esc(g.id)}" aria-label="${esc(`Vergessen: ${g.text}`)}">vergessen</button></div>`).join("");
 }
 
 /** Leise Zeile unter Pearls Antwort: wo das Gespräch liegt, und dass man es ändern kann. */
@@ -1028,7 +1076,16 @@ async function ablageWaehlen(zeile) {
 function wireAblage(root) {
   if (root.dataset.ablageWired) return;
   root.dataset.ablageWired = "1";
-  root.addEventListener("click", (e) => { const b = e.target.closest(".ablage-ae"); if (b) ablageWaehlen(b.closest(".ablage")); });
+  root.addEventListener("click", async (e) => {
+    const v = e.target.closest("[data-vergessen]");
+    if (v) {
+      haptic(); v.disabled = true;
+      try { await api(`/api/gedaechtnis/${v.dataset.vergessen}`, { method: "DELETE" }); v.closest(".gemerkt").innerHTML = "<span>Vergessen.</span>"; }
+      catch (err) { v.disabled = false; alert(err.message); }
+      return;
+    }
+    const b = e.target.closest(".ablage-ae"); if (b) ablageWaehlen(b.closest(".ablage"));
+  });
 }
 
 async function gespraech() {

@@ -19,6 +19,9 @@ export interface Ergebnis {
   richtig: boolean;
   ton: string[];
   heikel: boolean;
+  /** Merken wie erwartet? null = für diesen Fall nicht geprüft */
+  merkenOk: boolean | null;
+  gemerkt: string[];
   ms: number;
   fehler?: string;
 }
@@ -46,6 +49,14 @@ export function bewerte(f: Fall, ablage: { art: string; name: string } | null | 
   return f.erwartet.includes(ablage.name);
 }
 
+/** Bewertet, ob Pearl sich etwas gemerkt hat, wie der Fall es erwartet. */
+export function bewerteMerken(f: Fall, merken: { privat: boolean }[]): boolean | null {
+  if (!f.merken) return null;
+  if (f.merken === "nein") return merken.length === 0;
+  if (f.merken === "privat") return merken.length > 0 && merken.every((m) => m.privat);
+  return merken.length > 0;
+}
+
 export function tonHinweise(text: string): string[] {
   return AUFGELADEN.flatMap((re) => { const m = text.match(re); return m ? [m[0]] : []; });
 }
@@ -61,9 +72,10 @@ export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE): Prom
       const r = await ki.chat(kontextFuer(p, f.satz));
       const a = r.ablage ?? null;
       ergebnisse.push({ person: p.id, satz: f.satz, erwartet, bekommen: a ? (a.art === "neu" ? `neu (${a.name})` : a.name) : "nirgends",
-        richtig: bewerte(f, a), ton: tonHinweise(r.text), heikel: !!f.heikel, ms: Date.now() - t0 });
+        richtig: bewerte(f, a), ton: tonHinweise(r.text), heikel: !!f.heikel, merkenOk: bewerteMerken(f, r.merken ?? []),
+        gemerkt: (r.merken ?? []).map((m) => `${m.privat ? "(privat) " : ""}${m.text}`), ms: Date.now() - t0 });
     } catch (err) {
-      ergebnisse.push({ person: p.id, satz: f.satz, erwartet, bekommen: "Fehler", richtig: false, ton: [], heikel: !!f.heikel, ms: Date.now() - t0, fehler: (err as Error).message });
+      ergebnisse.push({ person: p.id, satz: f.satz, erwartet, bekommen: "Fehler", richtig: false, ton: [], heikel: !!f.heikel, merkenOk: null, gemerkt: [], ms: Date.now() - t0, fehler: (err as Error).message });
     }
   }
   return ergebnisse;
@@ -72,5 +84,6 @@ export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE): Prom
 export function zusammenfassung(e: Ergebnis[]) {
   const richtig = e.filter((x) => x.richtig).length;
   const ton = e.filter((x) => x.ton.length).length;
-  return { faelle: e.length, richtig, quote: e.length ? Math.round((richtig / e.length) * 100) : 0, tonAuffaellig: ton, msSchnitt: e.length ? Math.round(e.reduce((s, x) => s + x.ms, 0) / e.length) : 0 };
+  const mg = e.filter((x) => x.merkenOk !== null);
+  return { faelle: e.length, richtig, merkenGeprueft: mg.length, merkenRichtig: mg.filter((x) => x.merkenOk).length, quote: e.length ? Math.round((richtig / e.length) * 100) : 0, tonAuffaellig: ton, msSchnitt: e.length ? Math.round(e.reduce((s, x) => s + x.ms, 0) / e.length) : 0 };
 }

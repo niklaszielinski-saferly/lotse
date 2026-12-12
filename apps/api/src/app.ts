@@ -85,7 +85,7 @@ export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
  * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
  */
 export const RESET_TABELLEN = ["erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
-  "proposals", "goals", "obligations", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
+  "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
@@ -1870,7 +1870,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const message = str(req.body, "message", { max: 4000 })!.trim();
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       const ctx = await asUser(pool, req.userId!, async (c) => {
-        await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, message]);
+        const frageId = Number((await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2) RETURNING id", [req.userId, message])).rows[0].id);
+        const gedaechtnis = (await c.query(
+          "SELECT id, text, privat, created_at FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 80")).rows;
         const obligations = (await c.query(
           `SELECT o.*, a.name AS area, s.name AS from_name FROM obligations o
              LEFT JOIN life_areas a ON a.id = o.life_area_id LEFT JOIN actors s ON s.id = o.counterparty
@@ -1884,7 +1886,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const actors = (await c.query("SELECT ac.name, ac.kind, a.name AS area FROM actors ac LEFT JOIN life_areas a ON a.id = ac.life_area_id ORDER BY ac.created_at DESC LIMIT 60")).rows;
         const areas = (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY name")).rows.map((r) => r.name as string);
         const me = (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
-        return { obligations, documents, history, known, actors, areas, me };
+        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, frageId };
       });
       const now = new Date();
       // Geteiltes Gedächtnis: nur Vorhaben, bei denen diese Person mitmacht, und nur was im Vorhaben selbst steht
@@ -1919,6 +1921,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         areas: ctx.areas,
         vorhaben: chatVorhaben,
         ziele: await zieleFuerPearl(pool, req.userId!).catch(() => []),
+        gedaechtnis: ctx.gedaechtnis.map((g, i) => ({ code: `G${i + 1}`, id: g.id as string, text: g.text as string, privat: !!g.privat, seit: isoDay(new Date(g.created_at)) })),
         ablageOrte: orte,
         history: ctx.history,
         message,
@@ -1939,6 +1942,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       }
       // Einsortieren: Pearl hat das Thema in derselben Antwort erkannt. Nur mit echter KI, nie im Free-Tarif.
       const vorschlag: AblageVorschlag | null = reply.provider === "claude" ? (reply as ChatReply).ablage ?? null : null;
+      const merken = reply.provider === "claude" ? (reply as ChatReply).merken ?? [] : [];
       const saved = await asUser(pool, req.userId!, async (c) => {
         let vid: string | null = null, bid: string | null = null, name: string | null = null, neu = false;
         if (vorschlag?.art === "vorhaben" && chatVorhabenIds.has(vorschlag.id!)) { vid = vorschlag.id; name = vorschlag.name; }
@@ -1962,11 +1966,70 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
               [req.userId, a.titel, a.faellig ? new Date(`${a.faellig}T09:00:00Z`) : null, bid, row.id, `Aus deinem Gespräch mit Pearl: „${message.slice(0, 140)}“`])).rows[0].id);
           }
         }
-        return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, aufgaben: obl.length } : null, obl, vid };
+        // Gedächtnis: neue Erinnerungen mit Quelle (diese Nachricht), Veraltetes bleibt als Verlauf stehen
+        const gemerkt: { id: string; text: string; privat: boolean; ersetzt: boolean }[] = [];
+        for (const m of merken) {
+          const id = (await c.query(
+            "INSERT INTO gedaechtnis (user_id, text, life_area_id, quelle, quelle_chat_id, privat) VALUES ($1, $2, $3, 'gespraech', $4, $5) RETURNING id",
+            [req.userId, m.text, bid, ctx.frageId, m.privat])).rows[0].id as string;
+          const ersetzt = m.ersetzt ? !!(await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1 AND ersetzt_am IS NULL", [m.ersetzt, id])).rowCount : false;
+          gemerkt.push({ id, text: m.text, privat: m.privat, ersetzt });
+        }
+        return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, aufgaben: obl.length } : null, obl, vid, gemerkt };
       });
       // Private Verknüpfung erst nach dem Commit. In geteilte Schritte schreibt Pearl nie.
       if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
-      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage };
+      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage, gemerkt: saved.gemerkt };
+    });
+
+    // ---------- Gedächtnis: was Pearl über dich weiß ----------
+    const gedaechtnisZeile = (g: Record<string, unknown>) => ({
+      id: g.id, text: g.text, privat: g.privat, quelle: g.quelle, bereich: g.bereich ?? null, seit: g.created_at,
+      ersetztAm: g.ersetzt_am ?? null, zitat: g.zitat ?? null,
+    });
+    priv.get("/api/gedaechtnis", async (req) => asUser(pool, req.userId!, async (c) => {
+      const rows = (await c.query(
+        `SELECT g.*, a.name AS bereich, left(m.content, 160) AS zitat FROM gedaechtnis g
+           LEFT JOIN life_areas a ON a.id = g.life_area_id LEFT JOIN chat_messages m ON m.id = g.quelle_chat_id
+          ORDER BY g.ersetzt_am IS NOT NULL, g.created_at DESC LIMIT 300`)).rows;
+      return { aktuell: rows.filter((r) => !r.ersetzt_am).map(gedaechtnisZeile), frueher: rows.filter((r) => r.ersetzt_am).slice(0, 50).map(gedaechtnisZeile) };
+    }));
+    priv.post("/api/gedaechtnis", async (req, reply) => {
+      const text = str(req.body, "text", { max: 300 })!.trim();
+      if (!text) throw new HttpError(400, "Bitte schreib, was Pearl wissen soll.");
+      const privat = (req.body as { privat?: unknown })?.privat === true;
+      const row = await asUser(pool, req.userId!, async (c) => (await c.query(
+        "INSERT INTO gedaechtnis (user_id, text, quelle, privat) VALUES ($1, $2, 'du', $3) RETURNING *", [req.userId, text, privat])).rows[0]);
+      reply.code(201);
+      return gedaechtnisZeile(row);
+    });
+    priv.patch("/api/gedaechtnis/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const body = (req.body ?? {}) as { text?: unknown; privat?: unknown };
+      const text = typeof body.text === "string" ? body.text.trim().slice(0, 300) : null;
+      if (text === "") throw new HttpError(400, "Leer geht nicht. Zum Entfernen bitte löschen.");
+      return asUser(pool, req.userId!, async (c) => {
+        const alt = (await c.query("SELECT * FROM gedaechtnis WHERE id = $1 AND ersetzt_am IS NULL", [id])).rows[0];
+        if (!alt) throw new HttpError(404, "Diese Erinnerung gibt es nicht (mehr).");
+        const privat = typeof body.privat === "boolean" ? body.privat : alt.privat;
+        if (text && text !== alt.text) {
+          // Korrektur durch die Person: neue Zeile, die alte bleibt als Verlauf
+          const neu = (await c.query(
+            "INSERT INTO gedaechtnis (user_id, text, life_area_id, quelle, privat) VALUES ($1, $2, $3, 'du', $4) RETURNING *", [req.userId, text, alt.life_area_id, privat])).rows[0];
+          await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1", [id, neu.id]);
+          return gedaechtnisZeile(neu);
+        }
+        return gedaechtnisZeile((await c.query("UPDATE gedaechtnis SET privat = $2 WHERE id = $1 RETURNING *", [id, privat])).rows[0]);
+      });
+    });
+    priv.delete("/api/gedaechtnis/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      // Löschen heißt wirklich weg, samt Verlauf dieser Erinnerung
+      const n = await asUser(pool, req.userId!, async (c) => (await c.query(
+        `WITH RECURSIVE kette AS (SELECT id FROM gedaechtnis WHERE id = $1 UNION SELECT g.id FROM gedaechtnis g JOIN kette k ON g.ersetzt_durch = k.id)
+         DELETE FROM gedaechtnis WHERE id IN (SELECT id FROM kette)`, [id])).rowCount);
+      if (!n) throw new HttpError(404, "Diese Erinnerung gibt es nicht (mehr).");
+      return { geloescht: n };
     });
 
     zieleRoutes(priv, { pool, server: sys, ai, log: logAction, warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
@@ -3198,6 +3261,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
             effect.area = areaName;
           }
         }
+        // Neue Antwort auf eine alte Frage: die alte Antwort bleibt als Verlauf im Gedächtnis, statt zu verschwinden
+        const vorher = (await c.query("SELECT question, answer, private, life_area_id FROM profile_answers WHERE question_id = $1", [id])).rows[0];
+        if (vorher?.answer && answer !== null && vorher.answer !== answer) {
+          await c.query(
+            "INSERT INTO gedaechtnis (user_id, text, life_area_id, quelle, privat, ersetzt_am) VALUES ($1, $2, $3, 'kennenlernen', $4, now())",
+            [req.userId, `${vorher.question} ${vorher.answer}`.slice(0, 300), vorher.life_area_id, !!vorher.private]);
+        }
         await c.query(
           `INSERT INTO profile_answers (user_id, question_id, topic, question, answer, life_area_id, source, label, private) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            ON CONFLICT (user_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, question = EXCLUDED.question, life_area_id = EXCLUDED.life_area_id,
@@ -3258,6 +3328,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const facts = (await c.query(
           "SELECT question_id, topic, answer, life_area_id, source, label, private FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
         )).rows;
+        const gemerkt = (await c.query("SELECT id, text, privat, life_area_id FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
         const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
         const nodes: { id: string; type: string; label: string; group?: string; urgency?: string }[] = [
           { id: "me", type: "ich", label: me.display_name || "Ich" },
@@ -3289,6 +3360,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           const label = priv.has(f.question_id) || card.type === "yesno" || card.type === "month" ? card.topic : f.answer;
           nodes.push({ id: `f:${f.question_id}`, type: "wissen", label: label.slice(0, 40), group: card.topic });
           links.push({ a: areaKey(f.life_area_id), b: `f:${f.question_id}` });
+        }
+        // Gedächtnis aus dem Gespräch: Privates nur als „Privat“, nie mit Inhalt
+        for (const g of gemerkt) {
+          nodes.push({ id: `g:${g.id}`, type: "wissen", label: g.privat ? "Privat" : String(g.text).slice(0, 40), group: "Gedächtnis" });
+          links.push({ a: areaKey(g.life_area_id), b: `g:${g.id}` });
         }
         const ids = new Set(nodes.map((n) => n.id));
         return { nodes, links: links.filter((l) => ids.has(l.a) && ids.has(l.b)) };

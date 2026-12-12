@@ -45,3 +45,9 @@ Vier Rollen, von stark nach schwach:
 | `lotse_app` | jede Abfrage im Namen einer Person (`asUser(pool, …)`, `als(pool, …)`) | nur eigene Zeilen; bei Haushalt und Vorhaben alles, wo die Person Mitglied ist |
 
 Regel für neuen Code: Was eine Person sieht oder ändert, läuft über `asUser(pool, …)` oder `als(pool, …)`. `sys` nur, wenn es wirklich mehrere Personen betrifft, vor der Anmeldung oder Mitgliedschaft passiert, oder ein Hintergrundlauf ist. Neue Tabellen mit `user_id` bekommen in ihrer Migration RLS und eine Policy; geteilte Tabellen eine Policy über `lotse_im_haushalt`/`lotse_im_vorhaben`.
+
+## Persönliches Gedächtnis
+
+Pearl baut ihr Wissen über eine Person im Gespräch auf, egal zu welchem Thema (Tabelle `gedaechtnis`, Migration 035). Jede Erinnerung ist ein kurzer Satz mit Quelle (`gespraech` mit Verweis auf die Nachricht, `kennenlernen` oder `du`), Zeitpunkt, Bereich und `privat`. Nichts wird überschrieben: Ändert sich etwas, bekommt die alte Zeile `ersetzt_am` und `ersetzt_durch` und bleibt als Verlauf. Auch eine geänderte Kennenlern-Antwort landet so im Verlauf.
+
+Im Gespräch sieht Pearl die aktuellen Erinnerungen mit Kürzel (G1 …) und liefert in derselben Antwort `merken` (höchstens drei, mit `ersetzt`). Unter der Antwort steht „Gemerkt: …“ mit „vergessen“. Unter „Du“ zeigt „Was Pearl über dich weiß“ alles mit Quelle; die Person ergänzt, korrigiert, markiert als privat oder löscht (Löschen nimmt den Verlauf mit). Im Netz erscheint Privates nur als „Privat“. Gehört zu Export und „Pearl zurücksetzen“.
