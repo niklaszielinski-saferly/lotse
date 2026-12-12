@@ -1,6 +1,7 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound } from "/flow.js";
 import { Netz } from "/netz.js";
+import { bereichHue } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 const $app = document.getElementById("app");
 const $tabs = document.getElementById("tabs");
@@ -22,17 +23,13 @@ const today = () => new Date().toLocaleDateString("de-DE", { weekday: "long", da
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : "";
 const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div class="row">${extra}<button class="icon sucheb" data-suche aria-label="Suchen"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
 
-// Jeder Lebensbereich hat seine ruhige Pastellfarbe aus der Marke (Hintergrund, Schrift als CSS-Variablen)
-const TONE = { blau: ["var(--blue)", "var(--i-blue)"], lila: ["var(--lav)", "var(--i-lav)"], mint: ["var(--mint)", "var(--i-mint)"], rose: ["var(--rose)", "var(--i-rose)"] };
-const AREA_COLORS = { finanzen: TONE.mint, geld: TONE.mint, steuern: TONE.mint, wohnen: TONE.rose, gesundheit: TONE.rose,
-  arbeit: TONE.lila, ausbildung: TONE.lila, mobilität: TONE.blau, familie: TONE.rose, pflege: TONE.lila, freizeit: TONE.mint, ziele: TONE.lila };
-const SPARE = [TONE.blau, TONE.lila, TONE.mint, TONE.rose];
+// Farblogik (farben.js): Du bist neutral, jeder Lebensbereich hat einen festen Farbton auf dem Farbkreis,
+// alle gleich hell und gleich kräftig. Fläche und Schrift kommen als CSS-Variablen, damit hell und dunkel von allein passen.
+const NEUTRAL = ["var(--tile-soft)", "var(--quiet)"];
+const tonVonHue = (h) => [`oklch(var(--ab-l) var(--ab-c) ${h})`, `oklch(var(--ai-l) var(--ai-c) ${h})`];
 function areaColor(name) {
-  if (!name) return ["var(--tile-soft)", "var(--quiet)"];
-  const k = name.toLowerCase();
-  if (AREA_COLORS[k]) return AREA_COLORS[k];
-  let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return SPARE[h % SPARE.length];
+  const h = bereichHue(name);
+  return h == null ? NEUTRAL : tonVonHue(h);
 }
 /** Pearl: Perlmutt-Kugel mit Umlaufbahn; der kleine Mond läuft hinter der Kugel durch. */
 const ORBIT = `<svg class="orbit" viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-16 50 50)"><path class="orbit-back" d="M-20 52a70 19 0 0 1 140 0"/><path class="orbit-front" d="M-20 52a70 19 0 0 0 140 0"/>
@@ -1744,8 +1741,8 @@ start();
 // ---------- Verträge & Fixkosten ----------
 let pendingBank = null;
 let pendingVertrag = null;
-const KAT_TONE = { mobilfunk: TONE.blau, internet: TONE.blau, software: TONE.blau, strom: TONE.mint, gas: TONE.mint, versicherung: TONE.lila, kredit: TONE.lila, miete: TONE.lila, streaming: TONE.rose, fitness: TONE.rose, zeitung: TONE.rose };
-const katColor = (k) => KAT_TONE[k] ?? ["var(--tile-soft)", "var(--quiet)"];
+const KAT_BEREICH = { mobilfunk: "Wohnen", internet: "Wohnen", strom: "Wohnen", gas: "Wohnen", miete: "Wohnen", versicherung: "Geld", kredit: "Geld", software: "Arbeit", streaming: "Freizeit", zeitung: "Freizeit", fitness: "Gesundheit" };
+const katColor = (k) => areaColor(KAT_BEREICH[k]);
 const eur = (cents, opts = {}) => (cents / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0, ...opts });
 const datum = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
 const fristText = (f) => f.tage === 0 ? "heute" : f.tage === 1 ? "morgen" : `in ${f.tage} Tagen`;
