@@ -1,3 +1,4 @@
+import { GRUNDARTEN, isGrundart, type Grundart } from "./bereiche.js";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
@@ -28,6 +29,8 @@ export interface ChatContext {
   ablageOrte?: AblageOrt[];
   /** Persönliche Ziele und Wünsche, je eine Zeile mit Stand */
   ziele?: string[];
+  /** Persönliches Gedächtnis: was Pearl sich über diese Person gemerkt hat, mit Kürzel (G1 …) und seit wann */
+  gedaechtnis?: { code: string; id: string; text: string; privat: boolean; seit: string }[];
   history: { role: "user" | "assistant"; content: string }[];
   message: string;
   /** Gewählte Sprache (z. B. tr, ar, einfach). Leer = Deutsch */
@@ -40,7 +43,11 @@ export interface ChatReply {
   provider: "claude" | "platzhalter";
   /** Wohin das Gespräch gehört. null = nirgends, z. B. Smalltalk oder unklar */
   ablage?: AblageVorschlag | null;
+  /** Was Pearl sich aus dieser Nachricht merken will. ersetzt = id einer älteren Erinnerung, die damit veraltet ist */
+  merken?: Merken[];
 }
+
+export interface Merken { text: string; privat: boolean; ersetzt: string | null }
 
 /** Ein Ort, an dem ein Gespräch landen kann. code ist das Kürzel, das Pearl sieht (V1, B3). */
 export interface AblageOrt {
@@ -48,6 +55,8 @@ export interface AblageOrt {
   art: "vorhaben" | "bereich";
   id: string;
   name: string;
+  /** Grundart eines Bereichs (Arbeit, Lernen, Gesundheit …), hilft Pearl beim Zuordnen */
+  grundart?: Grundart | null;
 }
 
 export interface AblageVorschlag {
@@ -55,6 +64,8 @@ export interface AblageVorschlag {
   art: "vorhaben" | "bereich" | "neu";
   id: string | null;
   name: string;
+  /** Nur bei neu: zu welcher Grundart der neue Bereich gehört */
+  grundart?: Grundart | null;
   /** Was die Person im Gespräch selbst vorhat, höchstens drei */
   aufgaben: { titel: string; faellig: string | null }[];
 }
@@ -279,7 +290,8 @@ export class BedrockTransport implements KiTransport {
     const region = o.region ?? "eu-central-1";
     this.ort = `bedrock ${region}`;
     this.modell = o.modell ?? "eu.anthropic.claude-sonnet-5-5";
-    this.client = new AnthropicBedrock({ awsRegion: region });
+    // Bedrock drosselt bei vielen Anfragen kurz hintereinander (429): ein paar Wiederholungen mit Wartezeit statt Abbruch
+    this.client = new AnthropicBedrock({ awsRegion: region, maxRetries: 4 });
   }
   async create(a: KiAnfrage): Promise<KiRohantwort> {
     const t0 = Date.now();
@@ -300,7 +312,7 @@ export class AnthropicTransport implements KiTransport {
   private client: Anthropic;
   constructor(o: { apiKey: string; modell?: string }) {
     this.modell = o.modell ?? "claude-sonnet-5-5";
-    this.client = new Anthropic({ apiKey: o.apiKey });
+    this.client = new Anthropic({ apiKey: o.apiKey, maxRetries: 4 });
   }
   async create(a: KiAnfrage): Promise<KiRohantwort> {
     const t0 = Date.now();
@@ -333,9 +345,9 @@ export class ClaudeProvider implements AiProvider {
     const { system, facts } = chatPrompt(ctx);
     const r = await this.transport.create({ system, kontext: facts, maxTokens: 2500, schema: CHAT_SCHEMA as unknown as Record<string, unknown>,
       messages: [...ctx.history, { role: "user", content: ctx.message }] });
-    if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null };
-    const { text, sources, ablage } = parseChat(r.text, ctx);
-    return { text: pruefeAntwort(text).text, sources, provider: "claude", ablage };
+    if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null, merken: [] };
+    const { text, sources, ablage, merken } = parseChat(r.text, ctx);
+    return { text: pruefeAntwort(text).text, sources, provider: "claude", ablage, merken };
   }
 
   async ask(ctx: AskContext): Promise<AskTurn | null> {
@@ -651,6 +663,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten. Wenn dort etwas fehlt, sag es.",
     "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer.",
     ABLAGE,
+    MERKEN,
     TON_BEISPIELE,
   ].join("\n\n");
   const facts = [
@@ -669,10 +682,13 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     ...(ctx.known ?? []).map((k) => `- [${k.topic}]${k.private ? " (privat)" : ""} ${k.answer}`),
     ctx.vorhaben?.length ? "Geteilt – gemeinsame Vorhaben (alle Beteiligten sehen das):" : "",
     ...(ctx.vorhaben ?? []).map((v) => `- ${v.titel} (${v.art}${v.zeitraum ? `, ${v.zeitraum}` : ""}, ${v.leute} ${v.leute === 1 ? "Person" : "Leute"})${v.schritte.length ? `: ${v.schritte.map((x) => `${x.titel}${x.faellig ? ` bis ${x.faellig}` : ""} [bei ${x.bei}]`).join("; ")}` : ""}`),
+    "Gedächtnis – was du dir über die Person gemerkt hast (Kürzel | seit | Text):",
+    ...(ctx.gedaechtnis ?? []).map((g) => `${g.code} | ${g.seit} | ${g.privat ? "(privat) " : ""}${g.text}`),
+    ctx.gedaechtnis?.length ? "" : "(noch nichts)",
     ctx.ziele?.length ? "Persönliche Ziele und Wünsche (nur ansprechen, wenn es passt; nie drängen):" : "",
     ...(ctx.ziele ?? []).map((z) => `- ${z}`),
     "Ablageorte (Kürzel | Art | Name):",
-    ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}`),
+    ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}${o.grundart && GRUNDARTEN[o.grundart] !== o.name ? ` (${GRUNDARTEN[o.grundart]})` : ""}`),
     ctx.ablageOrte?.length ? "" : "(noch keine)",
   ].filter(Boolean).join("\n");
   return { system, facts };
@@ -685,28 +701,44 @@ export const BEREICHE_TRENNEN = "Studium, Hochschule, Uni, Schule, Berufsschule,
 export const ABLAGE = [
   "Einsortieren: Du legst jedes Gespräch still dort ab, wo es hingehört, so wie ein guter Assistent Unterlagen in die richtige Mappe legt. Die Person führt ein einziges Gespräch mit dir und muss nichts selbst sortieren.",
   "ablage.ziel: das Kürzel eines Ablageorts (z. B. V1 oder B3), wenn das Gespräch klar dazu gehört. Ein gemeinsames Vorhaben hat Vorrang vor einem Bereich, wenn es genau darum geht.",
-  "'neu', wenn ein neues Thema beginnt, das die Person länger begleiten wird (z. B. Umzug, Promotion, Jobwechsel, Hochzeit, Pflege eines Angehörigen, Hausbau), und kein Ort passt. Dann steht in ablage.neuer_bereich ein kurzer Name mit ein bis drei Wörtern, sonst bleibt es leer.",
-  "'keins' bei Smalltalk, allgemeinen Fragen, Dank, oder wenn du unsicher bist. Lieber keins als falsch.",
+  "'neu', wenn ein neues Thema beginnt, das die Person länger begleiten wird (z. B. Umzug, Promotion, Jobwechsel, Hochzeit, Pflege eines Angehörigen, Hausbau), und kein Ort passt. Dann steht in ablage.neuer_bereich ein kurzer Name mit ein bis drei Wörtern und in ablage.grundart die passende Grundart (arbeit, lernen, geld, wohnen, gesundheit, menschen, freizeit, unterwegs), sonst bleibt beides leer.",
+  "Gehört das Thema in einen vorhandenen Bereich, nimm ihn, auch wenn sein Name im Gespräch nicht vorkommt. Die Grundart in Klammern hilft: ein Schwimmkurs gehört zu Sport oder Fitness, ein Elternabend zu einem Bereich für die Kinder, ein Urlaubsantrag zu Arbeit.",
+  "'keins' bei Smalltalk, allgemeinen Wissensfragen, Dank, und wenn wirklich kein Thema aus dem eigenen Leben erkennbar ist.",
   BEREICHE_TRENNEN,
   "Ein Ort passt nur, wenn sein Name das Thema selbst trifft, nicht wenn er bloß benachbart ist. Geht es klar um ein Thema wie Studium und es gibt dafür keinen Ort, nimm 'neu' mit einem passenden Namen (z. B. Studium) statt eines Nachbarorts wie Arbeit.",
   "ablage.aufgaben: nur Dinge, die die Person selbst erledigen will oder muss und die im Gespräch ausdrücklich vorkommen. Höchstens drei, kurz als Tätigkeit formuliert (z. B. 'Kapitel an Betreuerin schicken' oder 'Kita-Anmeldung abgeben'). faellig als JJJJ-MM-TT, wenn ein Datum genannt wurde, sonst leer. Nichts erfinden, nichts doppeln, was schon bei den Fristen steht, keine Aufgaben für andere Menschen. Meistens ist die Liste leer.",
   "Erwähne das Einsortieren in deiner Antwort nicht, die App zeigt es selbst an.",
 ].join("\n");
 
+/** Wie Pearl ihr Gedächtnis pflegt. Gleich für alle, liegt im zwischengespeicherten Teil. */
+export const MERKEN = [
+  "Merken: Du baust dein Wissen über die Person nach und nach im Gespräch auf, statt sie auszufragen. Jedes Thema ist gleich wichtig, egal ob Studium, Familie, Arbeit, Gesundheit, Hobby oder Geld.",
+  "merken: Dinge, die die Person in ihrer letzten Nachricht über sich selbst sagt und die länger gelten (was sie macht, wo sie lebt, wer ihr wichtig ist, woran sie arbeitet, was sie mag oder nicht mag, wie sie es gern hätte). Höchstens drei, je ein kurzer Satz in der dritten Person ohne Namen, z. B. 'Promoviert in Biologie, Betreuerin ist Prof. Lang' oder 'Hat zwei Kinder, 4 und 9'. Meistens ist die Liste leer.",
+  "Nicht merken: Aufgaben und Termine (die gehören in ablage.aufgaben), Stimmungen des Moments, Vermutungen, was andere über die Person sagen, und alles, was schon genauso im Gedächtnis steht.",
+  "merken.ersetzt: Wenn etwas Neues eine Erinnerung im Gedächtnis überholt (z. B. umgezogen, neuer Job, Studium beendet), steht hier deren Kürzel (G3), sonst leer. So bleibt das Alte als Verlauf erhalten.",
+  "merken.privat: true bei Gesundheit, Gefühlen, Beziehungen, Geldsorgen und allem Intimen. Private Erinnerungen sprichst du nur an, wenn die Person selbst davon anfängt.",
+  "Erwähne das Merken in deiner Antwort nicht, die App zeigt es selbst an. Nutze das Gedächtnis ruhig und natürlich, ohne aufzuzählen, was du alles weißt.",
+].join("\n");
+
 const CHAT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["antwort", "belege", "ablage"],
+  required: ["antwort", "belege", "ablage", "merken"],
   properties: {
+    merken: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["text", "privat", "ersetzt"], properties: { text: { type: "string" }, privat: { type: "boolean" }, ersetzt: { type: "string" } } },
+    },
     antwort: { type: "string" },
     belege: { type: "array", items: { type: "string" } },
     ablage: {
       type: "object",
       additionalProperties: false,
-      required: ["ziel", "neuer_bereich", "aufgaben"],
+      required: ["ziel", "neuer_bereich", "grundart", "aufgaben"],
       properties: {
         ziel: { type: "string" },
         neuer_bereich: { type: "string" },
+        grundart: { type: "string", enum: ["", ...Object.keys(GRUNDARTEN)] },
         aufgaben: {
           type: "array",
           items: { type: "object", additionalProperties: false, required: ["titel", "faellig"], properties: { titel: { type: "string" }, faellig: { type: "string" } } },
@@ -720,13 +752,30 @@ const CHAT_SCHEMA = {
  * Liest Pearls JSON-Antwort. Behält nur Belege und Ablageorte, die es für diesen Nutzer wirklich gibt.
  * Kommt kein JSON zurück, gilt der Text als Antwort im alten Format mit Belegzeile.
  */
-export function parseChat(raw: string, ctx: Pick<ChatContext, "obligations" | "documents" | "ablageOrte">): { text: string; sources: Source[]; ablage: AblageVorschlag | null } {
+export function parseChat(raw: string, ctx: Pick<ChatContext, "obligations" | "documents" | "ablageOrte" | "gedaechtnis">): { text: string; sources: Source[]; ablage: AblageVorschlag | null; merken: Merken[] } {
   let j: Record<string, unknown> | null = null;
   try { const p = JSON.parse(raw); if (p && typeof p === "object" && typeof p.antwort === "string") j = p; } catch { /* altes Format */ }
-  if (!j) return { ...parseSources(raw, ctx), ablage: null };
+  if (!j) return { ...parseSources(raw, ctx), ablage: null, merken: [] };
   const belege = Array.isArray(j.belege) ? j.belege.filter((b): b is string => typeof b === "string") : [];
   const { sources } = parseSources(`x\nBelege: ${belege.join(", ")}`, ctx);
-  return { text: (j.antwort as string).trim(), sources, ablage: leseAblage(j.ablage, ctx.ablageOrte ?? []) };
+  return { text: (j.antwort as string).trim(), sources, ablage: leseAblage(j.ablage, ctx.ablageOrte ?? []), merken: leseMerken(j.merken, ctx.gedaechtnis ?? []) };
+}
+
+/** Prüft, was Pearl sich merken will: höchstens drei kurze Sätze, nichts doppelt, ersetzt nur echte Kürzel dieser Person. */
+export function leseMerken(raw: unknown, gedaechtnis: NonNullable<ChatContext["gedaechtnis"]>): Merken[] {
+  if (!Array.isArray(raw)) return [];
+  const schon = new Set(gedaechtnis.map((g) => g.text.toLowerCase()));
+  const out: Merken[] = [];
+  for (const x of raw.slice(0, 3)) {
+    const m = (x ?? {}) as Record<string, unknown>;
+    const text = zeile(m.text, 300).replace(/^["„“']+|["„“']+$/g, "");
+    if (text.length < 3 || schon.has(text.toLowerCase())) continue;
+    schon.add(text.toLowerCase());
+    const code = zeile(m.ersetzt, 10).toUpperCase();
+    const alt = code ? gedaechtnis.find((g) => g.code.toUpperCase() === code) : undefined;
+    out.push({ text, privat: m.privat === true, ersetzt: alt?.id ?? null });
+  }
+  return out;
 }
 
 const zeile = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
@@ -747,7 +796,8 @@ function leseAblage(raw: unknown, orte: AblageOrt[]): AblageVorschlag | null {
     if (!name) return null;
     // Gibt es den Bereich schon unter diesem Namen, landet es dort
     const gleich = orte.find((o) => o.art === "bereich" && o.name.toLowerCase() === name.toLowerCase());
-    return gleich ? { art: "bereich", id: gleich.id, name: gleich.name, aufgaben } : { art: "neu", id: null, name, aufgaben };
+    const grundart = isGrundart(a.grundart) ? a.grundart : null;
+    return gleich ? { art: "bereich", id: gleich.id, name: gleich.name, aufgaben } : { art: "neu", id: null, name, grundart, aufgaben };
   }
   return null;
 }

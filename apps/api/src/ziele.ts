@@ -2,6 +2,7 @@
  * Ziele: Fortschritt, Tempo und Wochen ausrechnen. Reine Funktionen, ohne Datenbank und ohne KI.
  * Ton: sachlich und ruhig, für alle gleich. Keine Serien, die reißen, kein Punktestand, kein Vergleich mit anderen.
  */
+import type { Grundart } from "./bereiche.js";
 
 export type Art = "wunsch" | "sparen" | "gewohnheit" | "zahl" | "meilenstein";
 export const ARTEN: Record<Art, { name: string; beispiel: string }> = {
@@ -11,13 +12,13 @@ export const ARTEN: Record<Art, { name: string; beispiel: string }> = {
   zahl: { name: "Eine Zahl erreichen", beispiel: "z. B. 500 km laufen, 12 Bücher lesen" },
   meilenstein: { name: "Etwas schaffen", beispiel: "z. B. Führerschein, Abschlussarbeit, Bewerbung" },
 };
-/** Lebensbereiche für Ziele. Körper (Fitness, Ernährung, Gesundheit) braucht die Einwilligung nach Art. 9 DSGVO. */
-export type Bereich = "geld" | "koerper" | "karriere" | "lernen" | "zuhause" | "menschen" | "erleben";
-export const BEREICHE: Record<Bereich, string> = {
-  geld: "Geld", koerper: "Fitness & Gesundheit", karriere: "Arbeit & Karriere", lernen: "Lernen",
-  zuhause: "Zuhause", menschen: "Menschen", erleben: "Reisen & Erleben",
+/**
+ * Alte feste Bereichsliste der Ziele. Seit dem einen Bereichssystem (bereiche.ts) hängen Ziele an den eigenen
+ * Lebensbereichen der Person. Die alten Schlüssel nimmt die API weiter an, damit ältere App-Stände funktionieren.
+ */
+export const ALTE_BEREICHE: Record<string, Grundart> = {
+  geld: "geld", koerper: "gesundheit", karriere: "arbeit", lernen: "lernen", zuhause: "wohnen", menschen: "menschen", erleben: "freizeit",
 };
-export const isBereich = (x: unknown): x is Bereich => typeof x === "string" && Object.hasOwn(BEREICHE, x);
 export const isArt = (x: unknown): x is Art => typeof x === "string" && Object.hasOwn(ARTEN, x);
 
 const DAY = 86_400_000;
@@ -126,8 +127,8 @@ export function zielwertAus(art: Art, eingabe: unknown): number | null {
 }
 
 /** Kurzform für Pearl: was sie über Ziele und Wünsche weiß. Ohne ids, ohne einzelne Einträge. */
-export function fuerPearl(z: { titel: string; art: Art; bereich: Bereich | null; warum: string | null; bis: string | null }, s: Stand, naechster: string | null): string {
-  const teile = [`${z.titel} (${[ARTEN[z.art].name, z.bereich ? BEREICHE[z.bereich] : null, z.bis ? `bis ${z.bis}` : null].filter(Boolean).join(", ")})`, s.satz];
+export function fuerPearl(z: { titel: string; art: Art; bereich: string | null; warum: string | null; bis: string | null }, s: Stand, naechster: string | null): string {
+  const teile = [`${z.titel} (${[ARTEN[z.art].name, z.bereich, z.bis ? `bis ${z.bis}` : null].filter(Boolean).join(", ")})`, s.satz];
   if (z.warum) teile.push(`Warum: ${z.warum}`);
   if (naechster) teile.push(`Nächster Schritt: ${naechster}`);
   return teile.join(" · ");

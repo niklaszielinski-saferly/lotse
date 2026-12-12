@@ -31,9 +31,11 @@ class TestAi extends PlaceholderProvider {
   chats: ChatContext[] = [];
   /** Wenn gesetzt, antwortet die Test-KI wie Claude und schlägt diese Ablage vor */
   ablage: ((ctx: ChatContext) => ChatReply["ablage"]) | null = null;
+  /** Was die Test-KI sich merken will (wie Claude) */
+  merken: ((ctx: ChatContext) => ChatReply["merken"]) | null = null;
   async chat(ctx: ChatContext): Promise<ChatReply> {
     this.chats.push(ctx);
-    if (this.ablage) return { text: "Klingt nach einem Plan.", sources: [], provider: "claude", ablage: this.ablage(ctx) };
+    if (this.ablage || this.merken) return { text: "Klingt nach einem Plan.", sources: [], provider: "claude", ablage: this.ablage?.(ctx) ?? null, merken: this.merken?.(ctx) ?? [] };
     return super.chat(ctx);
   }
   drafts: DraftInput[] = [];
@@ -2195,6 +2197,7 @@ test("Pearl sortiert ein: Bereich, neuer Bereich, gemeinsames Vorhaben privat, �
     assert.equal(r1.ablage.name, "Umzug");
     assert.equal(r1.ablage.neu, true);
     assert.equal(r1.ablage.aufgaben, 1, "doppelte Aufgabe nur einmal");
+    assert.equal(r1.ablage.grundart, "wohnen", "ohne Angabe von Pearl rät die Datenbank die Grundart aus dem Namen");
     const ctx1 = testAi.chats.at(-1)!;
     assert.ok(ctx1.ablageOrte!.some((o) => o.art === "vorhaben" && o.id === vid && o.code === "V1"));
     assert.ok(!ctx1.ablageOrte!.some((o) => o.id === fremdVid), "fremde Vorhaben sind kein Ablageort");
@@ -2204,6 +2207,13 @@ test("Pearl sortiert ein: Bereich, neuer Bereich, gemeinsames Vorhaben privat, �
     assert.equal(aufg.length, 1);
     assert.equal(aufg[0].life_area_id, umzug);
     assert.equal(aufg[0].kind, "sonstiges");
+
+    // Pearl gibt bei einem neuen Bereich die Grundart mit, die Liste der Ablageorte zeigt sie
+    testAi.ablage = () => ({ art: "neu", id: null, name: "Promotion", grundart: "lernen", aufgaben: [] });
+    const rp = (await A("POST", "/api/chat", { message: "Ich fange im März mit der Promotion an" })).json();
+    assert.deepEqual([rp.ablage.name, rp.ablage.grundart], ["Promotion", "lernen"]);
+    assert.ok((await A("GET", "/api/ablage-orte")).json().some((o: { name: string; grundart: string }) => o.name === "Promotion" && o.grundart === "lernen"));
+    testAi.ablage = () => ({ art: "neu", id: null, name: "Umzug", aufgaben: [] });
 
     // 2) Derselbe Name nochmal: kein zweiter Bereich
     const r2 = (await A("POST", "/api/chat", { message: "Und was ist mit dem Nachsendeauftrag?" })).json();
@@ -2304,6 +2314,8 @@ test("Ablage aus Pearls JSON: nur bekannte Kürzel, neuer Bereich nur mit Namen,
   assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "  ", aufgaben: [] }), ctx).ablage, null);
   assert.deepEqual(parseChat(j({ ziel: "neu", neuer_bereich: "„wohnen“", aufgaben: [] }), ctx).ablage, { art: "bereich", id: "b-1", name: "Wohnen", aufgaben: [] });
   assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "Hochzeit", aufgaben: [1, 2, 3, 4, 5].map((i) => ({ titel: `A${i}`, faellig: "" })) }), ctx).ablage!.aufgaben.length, 3);
+  assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "Promotion", grundart: "lernen", aufgaben: [] }), ctx).ablage!.grundart, "lernen");
+  assert.equal(parseChat(j({ ziel: "neu", neuer_bereich: "Promotion", grundart: "quatsch", aufgaben: [] }), ctx).ablage!.grundart, null);
   assert.equal(parseChat(j({ ziel: "keins", neuer_bereich: "", aufgaben: [] }), ctx).text, "Gut.");
   const alt = parseChat("Hallo.\nBelege: keine", ctx);
   assert.deepEqual([alt.text, alt.ablage], ["Hallo.", null]);
@@ -3123,4 +3135,61 @@ test("Tarif schaltet frei: Postfach ab Lite, Bank und Geld-Radar ab Standard, Te
   fakeMail.lastCreds = vorher;
   assert.equal((await get("/api/mail-accounts")).json().length, 1);
   assert.equal((await app.inject({ method: "POST", url: `/api/mail-accounts/${ok.json().id}/sync`, headers: { ...H, cookie: c } })).statusCode, 402);
+});
+
+test("Gedächtnis: Pearl merkt sich im Gespräch, mit Quelle und Verlauf; die Person sieht, ändert und löscht alles", async () => {
+  kiAn(true);
+  const c = await register("gedaechtnis@test.de"), fremd = await register("gedaechtnis-fremd@test.de");
+  const as = (k: string) => (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: k }, payload });
+  const A = as(c), F = as(fremd);
+  try {
+    // 1) Gemerkt aus dem Gespräch, mit Quelle
+    testAi.merken = () => [{ text: "Promoviert in Biologie", privat: false, ersetzt: null }, { text: "Wohnt in Leipzig", privat: false, ersetzt: null }];
+    const r1 = (await A("POST", "/api/chat", { message: "Ich promoviere in Bio und wohne in Leipzig" })).json();
+    assert.deepEqual(r1.gemerkt.map((g: { text: string }) => g.text), ["Promoviert in Biologie", "Wohnt in Leipzig"]);
+    let g = (await A("GET", "/api/gedaechtnis")).json();
+    assert.equal(g.aktuell.length, 2);
+    assert.equal(g.aktuell[0].quelle, "gespraech");
+    assert.match(g.aktuell[0].zitat, /promoviere in Bio/);
+
+    // 2) Beim nächsten Gespräch kennt Pearl es mit Kürzel; Umzug ersetzt den alten Wohnort, der bleibt als Verlauf
+    testAi.merken = (ctx) => {
+      const alt = ctx.gedaechtnis!.find((x) => x.text === "Wohnt in Leipzig")!;
+      assert.match(chatPrompt(ctx).facts, new RegExp(`${alt.code} \\| \\d{4}-\\d{2}-\\d{2} \\| Wohnt in Leipzig`));
+      return [{ text: "Wohnt in Köln", privat: false, ersetzt: alt.id }];
+    };
+    const r2 = (await A("POST", "/api/chat", { message: "Bin jetzt nach Köln gezogen" })).json();
+    assert.equal(r2.gemerkt[0].ersetzt, true);
+    g = (await A("GET", "/api/gedaechtnis")).json();
+    assert.deepEqual(g.aktuell.map((x: { text: string }) => x.text).sort(), ["Promoviert in Biologie", "Wohnt in Köln"]);
+    assert.deepEqual(g.frueher.map((x: { text: string }) => x.text), ["Wohnt in Leipzig"]);
+
+    // 3) Fremde sehen nichts und können nichts ändern
+    assert.equal((await F("GET", "/api/gedaechtnis")).json().aktuell.length, 0);
+    const kid = g.aktuell.find((x: { text: string }) => x.text === "Wohnt in Köln").id;
+    assert.equal((await F("PATCH", `/api/gedaechtnis/${kid}`, { text: "gehackt" })).statusCode, 404);
+    assert.equal((await F("DELETE", `/api/gedaechtnis/${kid}`)).statusCode, 404);
+
+    // 4) Selbst ergänzen, korrigieren (alte Fassung bleibt als Verlauf), privat markieren
+    const eig = (await A("POST", "/api/gedaechtnis", { text: "Mag keine Anrufe vor 10", privat: false })).json();
+    assert.equal(eig.quelle, "du");
+    const korr = (await A("PATCH", `/api/gedaechtnis/${eig.id}`, { text: "Mag keine Anrufe vor 11" })).json();
+    assert.notEqual(korr.id, eig.id);
+    const pr = (await A("PATCH", `/api/gedaechtnis/${korr.id}`, { privat: true })).json();
+    assert.equal(pr.id, korr.id);
+    assert.equal(pr.privat, true);
+    g = (await A("GET", "/api/gedaechtnis")).json();
+    assert.ok(g.frueher.some((x: { text: string }) => x.text === "Mag keine Anrufe vor 10"));
+
+    // 5) Privates erscheint im Netz nur als „Privat“
+    const netz = (await A("GET", "/api/netz")).json();
+    assert.ok(netz.nodes.some((n: { id: string; label: string }) => n.id === `g:${korr.id}` && n.label === "Privat"));
+    assert.ok(!netz.nodes.some((n: { label: string }) => n.label.includes("Anrufe")));
+
+    // 6) Löschen entfernt die Erinnerung samt ihrem Verlauf
+    assert.equal((await A("DELETE", `/api/gedaechtnis/${kid}`)).statusCode, 200);
+    g = (await A("GET", "/api/gedaechtnis")).json();
+    assert.ok(!g.aktuell.some((x: { text: string }) => x.text === "Wohnt in Köln"));
+    assert.ok(!g.frueher.some((x: { text: string }) => x.text === "Wohnt in Leipzig"), "Verlauf ist mit weg");
+  } finally { testAi.merken = null; kiAn(false); }
 });

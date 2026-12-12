@@ -197,3 +197,38 @@ test("Einsortieren, Briefe und Kennenlernen trennen Ausbildung von Arbeit", asyn
   const ask = askPrompt({ modus: "kennenlernen", displayName: null, anrede: "du", today: "2026-12-12", thema: null, schritt: 0, known: [], areas: [], actors: [], last: null });
   assert.ok(ask.system.includes(BEREICHE_TRENNEN));
 });
+
+test("Ein Bereichssystem: Pearl sieht die Grundart eigener Bereiche und ordnet nicht zu vorsichtig", () => {
+  const c = { ...ctx(), ablageOrte: [
+    { code: "B1", art: "bereich" as const, id: "b1", name: "Sport", grundart: "gesundheit" as const },
+    { code: "B2", art: "bereich" as const, id: "b2", name: "Arbeit", grundart: "arbeit" as const },
+    { code: "B3", art: "bereich" as const, id: "b3", name: "Sonstiges", grundart: null },
+  ] };
+  const p = chatPrompt(c);
+  assert.match(p.facts, /B1 \| Bereich \| Sport \(Gesundheit\)/);
+  assert.match(p.facts, /B2 \| Bereich \| Arbeit$/m, "gleicher Name, keine doppelte Klammer");
+  assert.match(p.facts, /B3 \| Bereich \| Sonstiges$/m);
+  assert.match(p.system, /auch wenn sein Name im Gespräch nicht vorkommt/);
+  assert.doesNotMatch(p.system, /Lieber keins als falsch/);
+  assert.match(p.system, /ablage\.grundart/);
+});
+
+test("Merken: höchstens drei, nichts doppelt, ersetzt nur echte Kürzel", async () => {
+  const { leseMerken, MERKEN } = await import("../src/ai.js");
+  const g = [{ code: "G1", id: "11111111-1111-4111-8111-111111111111", text: "Wohnt in Leipzig", privat: false, seit: "2026-12-01" }];
+  const m = leseMerken([
+    { text: "Wohnt in Köln", privat: false, ersetzt: "g1" },
+    { text: "wohnt in leipzig", privat: false, ersetzt: "" },
+    { text: "Hat Migräne", privat: true, ersetzt: "G9" },
+    { text: "x", privat: false, ersetzt: "" },
+    { text: "Spielt Cello", privat: false, ersetzt: "" },
+    { text: "Zu viel", privat: false, ersetzt: "" },
+  ], g);
+  assert.deepEqual(m.map((x) => x.text), ["Wohnt in Köln", "Hat Migräne"]);
+  assert.equal(m[0].ersetzt, g[0].id);
+  assert.equal(m[1].ersetzt, null, "unbekanntes Kürzel ersetzt nichts");
+  assert.equal(m[1].privat, true);
+  assert.deepEqual(leseMerken("quatsch", g), []);
+  assert.ok(chatPrompt(ctx()).system.includes(MERKEN));
+  assert.match(chatPrompt(ctx({ gedaechtnis: g })).facts, /G1 \| 2026-12-01 \| Wohnt in Leipzig/);
+});

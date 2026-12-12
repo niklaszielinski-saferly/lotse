@@ -45,3 +45,20 @@ Vier Rollen, von stark nach schwach:
 | `lotse_app` | jede Abfrage im Namen einer Person (`asUser(pool, …)`, `als(pool, …)`) | nur eigene Zeilen; bei Haushalt und Vorhaben alles, wo die Person Mitglied ist |
 
 Regel für neuen Code: Was eine Person sieht oder ändert, läuft über `asUser(pool, …)` oder `als(pool, …)`. `sys` nur, wenn es wirklich mehrere Personen betrifft, vor der Anmeldung oder Mitgliedschaft passiert, oder ein Hintergrundlauf ist. Neue Tabellen mit `user_id` bekommen in ihrer Migration RLS und eine Policy; geteilte Tabellen eine Policy über `lotse_im_haushalt`/`lotse_im_vorhaben`.
+
+## Persönliches Gedächtnis
+
+Pearl baut ihr Wissen über eine Person im Gespräch auf, egal zu welchem Thema (Tabelle `gedaechtnis`, Migration 035). Jede Erinnerung ist ein kurzer Satz mit Quelle (`gespraech` mit Verweis auf die Nachricht, `kennenlernen` oder `du`), Zeitpunkt, Bereich und `privat`. Nichts wird überschrieben: Ändert sich etwas, bekommt die alte Zeile `ersetzt_am` und `ersetzt_durch` und bleibt als Verlauf. Auch eine geänderte Kennenlern-Antwort landet so im Verlauf.
+
+Im Gespräch sieht Pearl die aktuellen Erinnerungen mit Kürzel (G1 …) und liefert in derselben Antwort `merken` (höchstens drei, mit `ersetzt`). Unter der Antwort steht „Gemerkt: …“ mit „vergessen“. Unter „Du“ zeigt „Was Pearl über dich weiß“ alles mit Quelle; die Person ergänzt, korrigiert, markiert als privat oder löscht (Löschen nimmt den Verlauf mit). Im Netz erscheint Privates nur als „Privat“. Gehört zu Export und „Pearl zurücksetzen“.
+
+## Ein Bereichssystem
+
+Lebensbereiche gibt es nur noch an einer Stelle: `life_areas`, mit freien Namen pro Person (Promotion, Kunden, Garten …). Jeder Bereich gehört zu einer von acht Grundarten (`grundart`: arbeit, lernen, geld, wohnen, gesundheit, menschen, freizeit, unterwegs, Liste in `bereiche.ts`). Die Grundart bestimmt Farbe und Regeln, die Person sieht immer ihren eigenen Namen.
+
+- Wer einen Bereich ohne Grundart anlegt, bekommt sie per Trigger aus dem Namen geraten (`bereich_art()`, Migration 036). Unbekannte Namen bleiben neutral. Legt Pearl im Gespräch einen neuen Bereich an, gibt sie die Grundart selbst mit.
+- Ziele hängen an `life_area_id` statt an der alten festen Liste. Die API nimmt die id eines eigenen Bereichs, eine Grundart (erster eigener Bereich dieser Art, sonst ein neuer) oder einen alten Schlüssel an. `ziele.bereich` wird nicht mehr geschrieben und bleibt nur für ein Zurückrollen stehen.
+- Gesundheitsziele (Art. 9 DSGVO): alles in einem Bereich der Grundart gesundheit braucht die Einwilligung, und ein Widerruf löscht genau diese Ziele.
+- Pearl sieht bei den Ablageorten die Grundart in Klammern („Sport (Gesundheit)“) und ordnet Themen auch dann zu, wenn der Bereichsname im Gespräch nicht vorkommt.
+- Die App färbt über `farben.js`: `/api/me` liefert `bereichArten` (Name → Grundart), der alte Abgleich über den Namen bleibt als Rückfall.
+- Bewusst noch fest: die Vorhaben-Typen (Umzug, Urlaub) sind Vorlagen für Projekte, keine Bereiche. Die Themen der Kennenlern-Fragen bleiben Gesprächsthemen und landen über den Namen in derselben Grundart.
