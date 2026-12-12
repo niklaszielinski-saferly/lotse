@@ -374,7 +374,7 @@ function showAuth(mode, msg = "") {
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
   }
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl erklärt deine Post, behält Fristen im Blick und hilft dir bei dem, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Post, Fristen und Vorhaben an einem ruhigen Ort."}</p>` : ""}</div></div>
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl hilft dir, den Überblick zu behalten: über das, was ansteht, und das, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Post, Fristen und Vorhaben an einem ruhigen Ort."}</p>` : ""}</div></div>
     ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
@@ -3152,7 +3152,7 @@ async function rueckmeldung() {
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
     <h1>Deine ${scrib("Rückmeldung", "var(--p-mint)")}.</h1>
     <p class="lead small-lead">Was hat geholfen, was hat gestört, was fehlt dir? Ein Satz reicht. Niklas baut Unnoise und liest jede Nachricht selbst.</p>
-    <form id="rmform" class="card" style="display:grid;gap:10px"><textarea name="t" rows="5" maxlength="2000" placeholder="Zum Beispiel: Beim Brief vom Finanzamt hat Pearl die Frist falsch gelesen." required></textarea>
+    <form id="rmform" class="card" style="display:grid;gap:10px"><textarea name="t" rows="5" maxlength="2000" placeholder="Zum Beispiel: Pearl hat mich falsch verstanden, oder mir fehlt etwas." required></textarea>
       <button class="primary">Senden</button><p class="err" id="rmerr"></p></form>`;
   document.getElementById("back").onclick = () => go(zurueck);
   const form = document.getElementById("rmform");
