@@ -37,8 +37,12 @@ function palette() {
 }
 
 export class Netz {
-  constructor(canvas, { onSelect, onGame } = {}) {
+  constructor(canvas, { onSelect, onGame, onFokus } = {}) {
     this.c = canvas;
+    this.onFokus = onFokus;
+    this.fokus = null; // Bereich, in den man eingetaucht ist
+    this.innen = null; // Ids, die im Bereich sichtbar sind
+    this.flug = null;
     this.onGame = onGame;
     this.ctx = canvas.getContext("2d");
     this.nodes = new Map();
@@ -64,7 +68,7 @@ export class Netz {
     this.raf = requestAnimationFrame(this.loop);
   }
 
-  destroy() { cancelAnimationFrame(this.raf); this.ro.disconnect(); window.removeEventListener("look", this.onTheme); clearTimeout(this.holdTimer); clearTimeout(this.spielEndeTimer); }
+  destroy() { cancelAnimationFrame(this.raf); this.ro.disconnect(); window.removeEventListener("look", this.onTheme); window.removeEventListener("keydown", this.onKey); clearTimeout(this.holdTimer); clearTimeout(this.spielEndeTimer); }
 
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -99,14 +103,16 @@ export class Netz {
     this.links = data.links.filter((l) => this.nodes.has(l.a) && this.nodes.has(l.b));
     this.deg = new Map();
     for (const l of this.links) { this.deg.set(l.a, (this.deg.get(l.a) ?? 0) + 1); this.deg.set(l.b, (this.deg.get(l.b) ?? 0) + 1); }
+    if (this.fokus) { this.fokus = this.nodes.get(this.fokus.id) ?? null; if (this.fokus) this.innen = this.inhalt(this.fokus); else { this.innen = null; this.onFokus?.(null); } }
     if (fresh) this.alpha = Math.max(this.alpha, 0.8);
     return fresh;
   }
 
   // ---------- Physik ----------
   step() {
-    if (this.game || this.alpha < 0.002) return;
-    const ns = [...this.nodes.values()];
+    if (this.game || this.flug || this.alpha < 0.002) return;
+    const ns = [...this.nodes.values()].filter((n) => this.sichtbar(n));
+    const mitte = this.fokus ?? this.nodes.get("me");
     const a = this.alpha;
     for (let i = 0; i < ns.length; i++) {
       const p = ns[i];
@@ -123,15 +129,16 @@ export class Netz {
     }
     for (const l of this.links) {
       const p = this.nodes.get(l.a), q = this.nodes.get(l.b);
+      if (!this.sichtbar(p) || !this.sichtbar(q)) continue;
       const dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z, d = Math.hypot(dx, dy, dz) || 1;
-      const rest = REST[q.type] ?? 30;
+      const rest = (REST[q.type] ?? 30) * (this.fokus ? 1.7 : 1); // im Bereich mehr Luft
       const k = 0.06 * a * (d - rest) / d;
       const bp = 1 / (1 + (this.deg.get(l.a) ?? 1) * 0.15), bq = 1 / (1 + (this.deg.get(l.b) ?? 1) * 0.15);
-      if (p.id !== "me") { p.vx += dx * k * bp; p.vy += dy * k * bp; p.vz += dz * k * bp; }
-      if (q.id !== "me") { q.vx -= dx * k * bq; q.vy -= dy * k * bq; q.vz -= dz * k * bq; }
+      if (p !== mitte) { p.vx += dx * k * bp; p.vy += dy * k * bp; p.vz += dz * k * bp; }
+      if (q !== mitte) { q.vx -= dx * k * bq; q.vy -= dy * k * bq; q.vz -= dz * k * bq; }
     }
     for (const n of ns) {
-      if (n.type === "bereich" && n !== this.drag) {
+      if (n.type === "bereich" && n !== this.drag && !this.fokus) {
         // Bereiche zieht es an ihren Platz auf der Bahn: Winkel = Farbton, also liegen Verwandte nebeneinander
         const h = bereichHue(n.label);
         if (h != null) {
@@ -139,13 +146,83 @@ export class Netz {
           n.vx += (Math.cos(w) * BAHN - n.x) * 0.05 * a; n.vy += (0 - n.y) * 0.05 * a; n.vz += (Math.sin(w) * BAHN - n.z) * 0.05 * a;
         }
       }
-      if (n.id === "me") { n.x *= 0.9; n.y *= 0.9; n.z *= 0.9; n.vx = n.vy = n.vz = 0; continue; }
+      if (n === mitte) { n.x *= 0.9; n.y *= 0.9; n.z *= 0.9; n.vx = n.vy = n.vz = 0; continue; }
       if (n === this.drag) continue;
       n.vx -= n.x * 0.004 * a; n.vy -= n.y * 0.004 * a; n.vz -= n.z * 0.004 * a;
       n.vx *= 0.82; n.vy *= 0.82; n.vz *= 0.82;
       n.x += n.vx; n.y += n.vy; n.z += n.vz;
     }
     this.alpha *= 0.985;
+  }
+
+  // ---------- Eintauchen: ein Bereich wird zum eigenen Netz ----------
+  sichtbar(n) { return !this.innen || this.innen.has(n.id); }
+
+  /** Alles, was an einem Bereich hängt: von ihm aus weiter, aber nicht zurück zu dir oder in andere Bereiche. */
+  inhalt(b) {
+    const nach = new Map();
+    for (const l of this.links) { (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
+    const set = new Set([b.id]), q = [b.id];
+    while (q.length) for (const id of nach.get(q.shift()) ?? []) {
+      const n = this.nodes.get(id);
+      if (!n || set.has(id) || n.type === "ich" || n.type === "bereich") continue;
+      set.add(id); q.push(id);
+    }
+    return set;
+  }
+
+  /** In einen Bereich hineinfliegen. Ruhig (reduzierte Bewegung, reizarmer Look): ohne Flug. */
+  eintauchen(b) {
+    if (!b || b.type !== "bereich" || this.fokus || this.game) return;
+    this.sel = null; this.onSelect?.(null);
+    if (calm()) { this.wechseln(b); return; }
+    const [px, py] = b._p, k = 2.8;
+    this.flug = { art: "rein", b, t0: performance.now(), dauer: 650, von: { ...this.view }, nach: { x: -px * k, y: -py * k, k } };
+    haptic();
+  }
+  wechseln(b) {
+    this.uebersicht = new Map([...this.nodes.values()].map((n) => [n.id, [n.x, n.y, n.z]]));
+    this.innen = this.inhalt(b);
+    // Inhalte gleichmäßig um den Bereich verteilen (Fibonacci-Kugel), dann ordnet die Physik den Rest
+    const ids = [...this.innen].filter((id) => id !== b.id), G = Math.PI * (3 - Math.sqrt(5));
+    ids.forEach((id, i) => {
+      const n = this.nodes.get(id), yy = 1 - (2 * (i + 0.5)) / ids.length, r = Math.sqrt(1 - yy * yy), w = i * G, R = 55;
+      n.x = Math.cos(w) * r * R; n.y = yy * R * 0.7; n.z = Math.sin(w) * r * R; n.vx = n.vy = n.vz = 0;
+    });
+    b.x = b.y = b.z = 0;
+    // Inhalte wachsen nacheinander aus der Mitte heraus (bei Ruhe sofort da)
+    const t0 = performance.now() + 260;
+    ids.forEach((id, i) => { this.nodes.get(id).born = t0 + i * 35; });
+    this.fokus = b;
+    this.cam = { ...KAMERA, vy: 0, vp: 0 };
+    this.alpha = Math.max(this.alpha, 0.6);
+    this.lastTouch = performance.now();
+    // Ein Bereich hat weniger Punkte als die Übersicht: näher heran, damit er den Platz füllt
+    const k = Math.max(1.2, Math.min(1.9, 2.1 - this.innen.size * 0.02));
+    this.kInnen = k;
+    // Etwas nach unten gerückt, damit oben der Pfad Platz hat
+    if (calm()) this.view = { x: 0, y: 22, k };
+    else { this.view = { x: 0, y: 22, k: k * 0.4 }; this.flug = { art: "an", t0: performance.now(), dauer: 560, von: { ...this.view }, nach: { x: 0, y: 22, k } }; }
+    this.onFokus?.({ label: b.label, anzahl: this.innen.size - 1, farbe: this.color(b) });
+  }
+  /** Zurück zur Übersicht: der Bereich schrumpft wieder an seinen Platz auf der Bahn. */
+  auftauchen() {
+    if (!this.fokus) return;
+    if (this.uebersicht) for (const n of this.nodes.values()) { const p = this.uebersicht.get(n.id); if (p) [n.x, n.y, n.z] = p; n.vx = n.vy = n.vz = 0; }
+    this.fokus = null; this.innen = null; this.uebersicht = null; this.sel = null; this.onSelect?.(null);
+    this.cam = { ...KAMERA, vy: 0, vp: 0 };
+    this.lastTouch = performance.now();
+    if (calm()) this.view = { x: 0, y: 0, k: 1 };
+    else { this.view = { x: 0, y: 0, k: 2.2 }; this.flug = { art: "raus", t0: performance.now(), dauer: 520, von: { ...this.view }, nach: { x: 0, y: 0, k: 1 } }; haptic(); }
+    this.onFokus?.(null);
+  }
+  fliegen(now) {
+    const f = this.flug; if (!f) return 1;
+    const x = Math.min(1, (now - f.t0) / f.dauer), e = x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    // Zoom logarithmisch, damit der Flug gleichmäßig wirkt
+    this.view = { x: f.von.x + (f.nach.x - f.von.x) * e, y: f.von.y + (f.nach.y - f.von.y) * e, k: f.von.k * Math.pow(f.nach.k / f.von.k, e) };
+    if (x >= 1) { this.flug = null; if (f.art === "rein") this.wechseln(f.b); }
+    return f.art === "rein" ? 1 - e : 1;
   }
 
   // ---------- Kamera ----------
@@ -173,7 +250,7 @@ export class Netz {
       c.yaw += c.vy; c.pitch = Math.max(-1.25, Math.min(1.25, c.pitch + c.vp));
       c.vy *= 0.94; c.vp *= 0.94;
     }
-    if (!ruhig && !this.flat && !this.sel && this.pointers.size === 0 && lookNetz().drehen && now - this.lastTouch > 4000 && now - this.lastTouch < 60000) c.yaw += DREH * dt;
+    if (!ruhig && !this.flat && !this.sel && !this.flug && this.pointers.size === 0 && lookNetz().drehen && now - this.lastTouch > 4000 && now - this.lastTouch < 60000) c.yaw += DREH * dt;
   }
   get bewegt() { const c = this.cam; return Math.abs(c.vy) > 1e-4 || Math.abs(c.vp) > 1e-4 || (!calm() && !this.flat && !this.sel && lookNetz().drehen && performance.now() - this.lastTouch < 60000); }
 
@@ -284,13 +361,15 @@ export class Netz {
 
   loop(now) {
     // Sparsam: steht das Netz still und niemand tippt, reichen 24 Bilder pro Sekunde (beim langsamen Drehen 30); unsichtbar gar keins
-    const ruhig = this.alpha < 0.01 && this.pointers.size === 0 && !this.game && !this.hold;
+    const ruhig = this.alpha < 0.01 && this.pointers.size === 0 && !this.game && !this.hold && !this.flug;
     const takt = this.bewegt ? 33 : 41;
     if (document.hidden || (ruhig && now - (this.last ?? 0) < takt)) { this.raf = requestAnimationFrame(this.loop); return; }
     const dt = Math.min(0.1, (now - (this.last ?? now)) / 1000);
     this.last = now;
     this.step();
     this.drehen(now, dt);
+    const aussen = this.fliegen(now); // beim Hineinfliegen verblasst, was nicht zum Bereich gehört
+    const zielInnen = this.flug?.art === "rein" ? this.inhalt(this.flug.b) : null;
     const ctx = this.ctx, P = this.pal, v = this.view, look = lookNetz();
     const t = (now - this.t0) / 1000;
     const still = calm();
@@ -313,9 +392,16 @@ export class Netz {
     /** Hinten blasser: 1 vorn, etwa 0,3 ganz hinten. */
     const nebel = (s) => this.flat ? 1 : Math.max(0.28, Math.min(1, 0.3 + (s - 0.72) * 1.25));
 
+    // Im Bereich: ein weicher Schein in seiner Farbe hinter der Mitte, damit man spürt, wo man ist
+    if (this.fokus && this.fokus._p) {
+      const col = this.color(this.fokus), [fx, fy] = this.fokus._p, R = BAHN * 1.6;
+      const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, R);
+      g.addColorStop(0, col + (P.dark ? "33" : "26")); g.addColorStop(1, col + "00");
+      ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(fx, fy, R, 0, 6.283); ctx.fill();
+    }
     // Orientierung: ein ganz leiser Ring um dich, wie die Umlaufbahn von Pearls Kugel
     if (!this.flat) {
-      const R = BAHN;
+      const R = this.fokus ? BAHN * 0.62 : BAHN;
       ctx.globalAlpha = 0.14; ctx.strokeStyle = P.quiet; ctx.lineWidth = 1 / Math.sqrt(v.k);
       ctx.beginPath();
       for (let i = 0; i <= 64; i++) { const a = (i / 64) * 6.2832, [x, y] = this.project(Math.cos(a) * R, 0, Math.sin(a) * R); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
@@ -345,7 +431,8 @@ export class Netz {
     }
     for (const l of this.game ? [] : this.links) {
       const p = this.nodes.get(l.a), q = this.nodes.get(l.b);
-      const g = Math.min(grow(p), grow(q));
+      if (!this.sichtbar(p) || !this.sichtbar(q)) continue;
+      const g = Math.min(grow(p), grow(q)) * (zielInnen && !(zielInnen.has(p.id) && zielInnen.has(q.id)) ? aussen : 1);
       if (g <= 0.02) continue;
       const [x1, y1, s1] = p._p, [x2, y2, s2] = q._p;
       const lit = near && near.has(p.id) && near.has(q.id);
@@ -360,10 +447,11 @@ export class Netz {
     const schilder = [];
     for (const n of order) {
       if (this.game && !this.spielPunkte.has(n)) continue;
-      const g = grow(n);
+      if (!this.sichtbar(n)) continue;
+      const g = grow(n) * (zielInnen && !zielInnen.has(n.id) ? aussen : 1);
       if (g <= 0.01) continue;
       const [x, y, sc] = this.game ? [n.x, n.y, 1] : n._p;
-      const st = STYLE[n.type] ?? { r: 4 };
+      const st = n === this.fokus ? { r: 18, ring: true } : STYLE[n.type] ?? { r: 4 };
       const breathe = still || this.game ? 1 : 1 + Math.sin(t * 1.4 + n.phase) * (n.type === "ich" ? 0.04 : 0.025);
       const r = st.r * sc * g * breathe * (this.sel === n ? 1.25 : 1);
       const col = this.color(n);
@@ -388,10 +476,11 @@ export class Netz {
       }
       // Beschriftung: du und die Bereiche immer, der Rest wenn gewählt, verbunden, nah vorn oder hineingezoomt
       const vorn = sc > 1.12;
-      const showLabel = this.game ? n.type === "ich" : n.type === "ich" || n.type === "bereich" || this.sel === n || (near && near.has(n.id)) || v.k * sc > 1.9 || (vorn && v.k > 1.3);
+      const innenLabel = this.fokus && (n.type !== "post" || this.innen.size <= 16);
+      const showLabel = this.game ? n.type === "ich" : n.type === "ich" || n.type === "bereich" || innenLabel || this.sel === n || (near && near.has(n.id)) || v.k * sc > 1.9 || (vorn && v.k > 1.3);
       if (showLabel && g > 0.6) {
-        const fs = (n.type === "ich" ? 13 : n.type === "bereich" ? 12 : 10.5) * Math.min(1.15, Math.max(0.85, sc)) / Math.max(1, v.k * 0.8);
-        const prio = n.type === "ich" ? 9 : this.sel === n ? 8 : (n.type === "bereich" ? 2 : 0) + sc;
+        const fs = (n.type === "ich" || n === this.fokus ? 13 : n.type === "bereich" ? 12 : 10.5) * Math.min(1.15, Math.max(0.85, sc)) / Math.max(1, v.k * 0.8);
+        const prio = n.type === "ich" || n === this.fokus ? 9 : this.sel === n ? 8 : (n.type === "bereich" ? 2 : 0) + sc;
         schilder.push({ n, x, y: y + r + 13 / Math.max(1, v.k * 0.8), fs, prio, a: (dim ? 0.2 : (n.type === "ich" || n.type === "bereich" ? 0.95 : 0.8)) * Math.max(0.45, fog) });
       }
     }
@@ -406,6 +495,9 @@ export class Netz {
       if (belegt.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
       belegt.push(box);
       ctx.globalAlpha = L.a;
+      // Feiner Rand in Hintergrundfarbe: Schrift bleibt lesbar, auch über Linien
+      ctx.lineJoin = "round"; ctx.lineWidth = 3 / Math.max(1, v.k * 0.8); ctx.strokeStyle = P.bg;
+      ctx.strokeText(label, L.x, L.y);
       ctx.fillText(label, L.x, L.y);
     }
     if (this.hold && !this.game) {
@@ -433,6 +525,7 @@ export class Netz {
     const [x, y] = this.toWorld(px, py);
     let best = null, bd = Infinity;
     for (const n of this.game ? this.spielPunkte : this.nodes.values()) {
+      if (!this.sichtbar(n)) continue;
       const [sx, sy, sc, z] = this.game || !n._p ? [n.x, n.y, 1, 0] : n._p;
       const d = Math.hypot(sx - x, sy - y) - (STYLE[n.type]?.r ?? 4) * sc + z * 0.002;
       if (d < bd) { bd = d; best = n; }
@@ -470,9 +563,9 @@ export class Netz {
       start = { x: p.x, y: p.y, node: n };
       prev = { x: p.x, y: p.y, t: performance.now() };
       if (this.game) { if (n && !this.game.done) this.drag = n; return; }
-      if (n && n.id !== "me") this.drag = n;
+      if (n && n.id !== "me" && n !== this.fokus) this.drag = n;
       // Geheim: Pearls Kugel lange halten startet „Entwirren“
-      if (n && n.id === "me") {
+      if (n && n.id === "me" && !this.fokus) {
         this.hold = performance.now();
         clearTimeout(this.holdTimer);
         this.holdTimer = setTimeout(() => { this.hold = null; start = null; this.spielStart(); }, 2600);
@@ -487,6 +580,8 @@ export class Netz {
       if (pinch && this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
         this.view.k = Math.min(3.5, Math.max(0.4, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+        // Im Bereich weit herauszoomen heißt: zurück zu dir
+        if (this.fokus && this.view.k < (this.kInnen ?? 1) * 0.55) { pinch = null; this.auftauchen(); return; }
         this.view.x = pinch.vx + (a.x + b.x) / 2 - pinch.mx;
         this.view.y = pinch.vy + (a.y + b.y) / 2 - pinch.my;
         return;
@@ -513,11 +608,17 @@ export class Netz {
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) pinch = null;
       if (this.hold) { clearTimeout(this.holdTimer); this.hold = null; }
-      if (start && !moved && !this.game) this.select(start.node);
+      if (start && !moved && !this.game && !this.flug) {
+        // Bereich antippen = hineingehen
+        if (start.node?.type === "bereich" && !this.fokus) this.eintauchen(start.node);
+        else this.select(start.node);
+      }
       if (calm() || (prev && performance.now() - prev.t > 80)) this.cam.vy = this.cam.vp = 0;
       this.drag = null;
       start = null;
     };
+    this.onKey = (e) => { if (e.key === "Escape" && this.fokus) this.auftauchen(); };
+    window.addEventListener("keydown", this.onKey);
     c.addEventListener("pointerup", up);
     c.addEventListener("pointercancel", up);
     c.addEventListener("wheel", (e) => {
@@ -528,5 +629,5 @@ export class Netz {
   }
 
   /** Alles wieder in die Mitte holen, Blickwinkel zurück auf Anfang. */
-  recenter() { if (this.game) { this.spielEnde(); return; } this.view = { x: 0, y: 0, k: 1 }; this.cam = { ...KAMERA, vy: 0, vp: 0 }; this.lastTouch = performance.now(); this.alpha = Math.max(this.alpha, 0.3); }
+  recenter() { if (this.game) { this.spielEnde(); return; } if (this.fokus) { this.auftauchen(); return; } this.view = { x: 0, y: 0, k: 1 }; this.cam = { ...KAMERA, vy: 0, vp: 0 }; this.lastTouch = performance.now(); this.alpha = Math.max(this.alpha, 0.3); }
 }

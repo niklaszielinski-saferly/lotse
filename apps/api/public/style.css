@@ -1093,3 +1093,14 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 /* Bereichsfarben bei Zielen: Punkt und gewählter Bereich */
 .bdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 6px 1px 0; vertical-align: middle; background: oklch(.72 calc(.13 * var(--kraft, 1)) var(--h)); }
 .zbereiche label.chip.bchip.on { background: oklch(var(--ab-l) calc(var(--ab-c) * var(--kraft, 1)) var(--h)); color: oklch(var(--ai-l) calc(var(--ai-c) * var(--kraft, 1)) var(--h)); border-color: oklch(.72 calc(.13 * var(--kraft, 1)) var(--h)); }
+
+/* Netz: eingetaucht in einen Bereich. Oben links steht, wo du bist. */
+.netzpfad { position: absolute; left: 16px; top: 12px; right: 64px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.netzpfad[hidden] { display: none; }
+.netzpfad > span[aria-hidden] { color: var(--quiet); }
+.netzpfad b { font-weight: 600; }
+.netzpfad .muted { font-size: 13px; }
+.netzpfad .pfadzurueck { padding: 6px 12px; min-height: 32px; border-radius: 999px; font-size: 14px; background: var(--card); }
+.netzpfad .small { padding: 6px 12px; min-height: 32px; border-radius: 999px; font-size: 13px; margin-left: auto; }
+.netzpfad .pfadpunkt { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+@media (prefers-reduced-motion: no-preference) { .netzpfad:not([hidden]) { animation: pfadrein .3s ease-out both; } @keyframes pfadrein { from { opacity: 0; transform: translateY(-4px); } } }
