@@ -1069,3 +1069,20 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 /* Freiheit: Hinweis, wenn die Stufe im Tarif noch nicht voll wirkt */
 .stufehinweis { margin: 10px 0 0; padding: 10px 12px; border-radius: 14px; background: var(--lav); }
 .stufehinweis button.link { color: inherit; padding: 0; }
+
+/* Einrichtung und Tarif-Sperren */
+.sperrkarte { background: var(--lav); }
+.einrichtpunkte { display: flex; gap: 6px; margin: 8px 0; }
+.einrichtpunkte i { flex: 1; height: 5px; border-radius: 999px; background: var(--tile-soft); }
+.einrichtpunkte i.on { background: var(--p-mint); }
+.einrichtpunkte.gross { margin: 4px 0 16px; }
+.einrichtpunkte.gross i.jetzt { outline: 2px solid var(--ink); outline-offset: 1px; }
+.einrschritt h2 { margin: 4px 0 6px; }
+.einrschritt ol { padding-left: 20px; }
+.einrform { display: grid; gap: 10px; margin-top: 10px; }
+.einrok { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.einrok .pencheck { width: 32px; height: 28px; }
+.einrichtliste .item { width: 100%; text-align: left; background: none; border: 0; }
+.einrichttarif { padding: 10px 12px; border-radius: 14px; background: var(--lav); }
+.einrichttarif button.link { color: inherit; padding: 0; }
+.einrichtjetzt { cursor: pointer; }

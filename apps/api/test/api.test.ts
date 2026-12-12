@@ -3046,3 +3046,69 @@ test("Offener Start: ohne Code nur mit Häkchen, unbekannter Code freundlich, Pa
   // Geschlossen (Standard): ohne Code weiterhin kein Konto
   assert.equal((await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zu@test.de", password: "sehr-geheimes-pw", zustimmung: true }, remoteAddress: "10.9.8.6" })).statusCode, 403);
 });
+
+test("Tarif schaltet frei: Postfach ab Lite, Bank und Geld-Radar ab Standard, Testphase und Betreiber offen; Einrichtung passt sich an", async () => {
+  const c = await register("tarif@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'tarif@test.de'")).rows[0].id;
+  const get = async (url: string) => app.inject({ method: "GET", url, headers: { cookie: c } });
+  const setz = (plan: string, probe = false) => pool.query(`UPDATE users SET is_admin = false, plan = $2, probe_bis = now() + ($3 || ' days')::interval WHERE id = $1`, [uid, plan, probe ? "5" : "-1"]);
+
+  // Testphase: alles offen, alle Schritte
+  let me = (await get("/api/me")).json();
+  assert.equal(me.freigabe.offen, true);
+  assert.deepEqual(me.freigabe.frei, ["postfach", "bank", "radar", "postservice"]);
+  assert.deepEqual(me.verbindungen, { postfach: true, bank: true });
+  let e = (await get("/api/einrichtung")).json();
+  assert.deepEqual(e.schritte.map((s: { id: string }) => s.id), ["push", "kalender", "postfach", "bank"]);
+  assert.deepEqual(e.neu, ["push", "kalender", "postfach", "bank"]);
+  assert.equal(e.testphase, true);
+
+  // Free nach der Testphase: kein Postfach, keine Bank, kein Radar – der Server sperrt mit 402
+  await setz("free");
+  me = (await get("/api/me")).json();
+  assert.deepEqual(me.freigabe.frei, []);
+  assert.deepEqual(me.freigabe.gesperrt.map((g: { id: string; ab: string }) => `${g.id}:${g.ab}`), ["postfach:lite", "bank:standard", "radar:standard", "postservice:suite"]);
+  const mail = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "x@icloud.com", appPassword: "abcd-efgh-ijkl-mnop" } });
+  assert.equal(mail.statusCode, 402);
+  assert.equal(mail.json().ab, "lite");
+  assert.match(mail.json().error, /ab Lite/);
+  for (const url of ["/api/radar", "/api/radar/check", "/api/bank/banken"]) {
+    const r = await get(url);
+    assert.equal(r.statusCode, 402, url);
+    assert.equal(r.json().ab, "standard");
+  }
+  assert.equal((await app.inject({ method: "POST", url: "/api/bank/verbinden", headers: { ...H, cookie: c }, payload: { bank: "Sparkasse" } })).statusCode, 402);
+  assert.equal((await get("/api/bank")).json().frei, false);
+  e = (await get("/api/einrichtung")).json();
+  assert.deepEqual(e.schritte.map((s: { id: string }) => s.id), ["push", "kalender"]);
+
+  // Lite: Postfach geht, Bank nicht
+  await setz("lite");
+  const ok = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "tarif@icloud.com", appPassword: "abcd-efgh-ijkl-mnop" } });
+  assert.equal(ok.statusCode, 201);
+  assert.equal((await get("/api/radar")).statusCode, 402);
+  e = (await get("/api/einrichtung")).json();
+  assert.deepEqual(e.schritte.map((s: { id: string }) => s.id), ["push", "kalender", "postfach"]);
+  assert.deepEqual(e.offen, ["push", "kalender"], "verbundenes Postfach ist erledigt");
+
+  // Gesehen merken, dann Standard buchen: nur die Bank ist neu
+  await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { einrichtungGesehen: ["push", "kalender", "postfach", "quatsch"], einrichtungLeiseBis: new Date(Date.now() + 7 * 86400000).toISOString() } });
+  await setz("standard");
+  assert.equal((await get("/api/radar")).statusCode, 200);
+  assert.equal((await get("/api/bank/banken")).statusCode, 200);
+  e = (await get("/api/einrichtung")).json();
+  assert.deepEqual(e.neu, ["bank"]);
+  assert.ok(e.leiseBis);
+  me = (await get("/api/me")).json();
+  assert.deepEqual(me.preferences.einrichtungGesehen, ["push", "kalender", "postfach"]);
+
+  // Zurück zu Free: der Postfach-Abruf im Hintergrund ruht, die Verbindung bleibt
+  await setz("free");
+  const vorher = fakeMail.lastCreds;
+  fakeMail.lastCreds = null;
+  await syncAll(serverPool, fakeMail);
+  assert.notEqual(fakeMail.lastCreds?.username, "tarif@icloud.com");
+  fakeMail.lastCreds = vorher;
+  assert.equal((await get("/api/mail-accounts")).json().length, 1);
+  assert.equal((await app.inject({ method: "POST", url: `/api/mail-accounts/${ok.json().id}/sync`, headers: { ...H, cookie: c } })).statusCode, 402);
+});
