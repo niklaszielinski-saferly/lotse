@@ -1450,6 +1450,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         if (typeof b.look !== "string" || !["still", "papier", "unnoise", "kontrast", "aurora", "magazin"].includes(b.look)) throw new HttpError(400, "Diesen Look gibt es nicht.");
         patch.look = b.look;
       }
+      if (b.netz !== undefined) {
+        if (typeof b.netz !== "string" || !["auto", "2d", "3d"].includes(b.netz)) throw new HttpError(400, "Das Netz gibt es nur in 2D oder 3D.");
+        patch.netz = b.netz;
+      }
       if (b.sprache !== undefined) {
         if (!findeSprache(b.sprache)) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
         patch.sprache = b.sprache as string;

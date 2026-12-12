@@ -1,6 +1,6 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound, calm } from "/flow.js";
-import { setzeLook, lookAuswahl, LOOKS } from "/looks.js";
+import { setzeLook, lookAuswahl, LOOKS, setzeNetz, netzWahl } from "/looks.js";
 import { Netz } from "/netz.js";
 import { bereichHue } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
@@ -1344,6 +1344,7 @@ const MIKRO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" wid
 function zugang() {
   const p = me?.preferences ?? {};
   if (typeof p.look === "string" && LOOKS[p.look] && p.look !== document.documentElement.dataset.look) setzeLook(p.look);
+  if (typeof p.netz === "string" && p.netz !== netzWahl()) setzeNetz(p.netz);
   document.documentElement.classList.toggle("gross", p.grossText === true);
   document.documentElement.classList.toggle("ruhig", p.ruhig === true);
 }
@@ -1538,6 +1539,11 @@ function wireZugang() {
     const id = setzeLook(r.value);
     document.querySelectorAll("#lookcard .lookwahl").forEach((l) => l.classList.toggle("on", l.dataset.lookid === id));
     setze({ look: id });
+  }));
+  document.querySelectorAll("#lookcard input[name=netzdim]").forEach((r) => r.addEventListener("change", () => {
+    const w = setzeNetz(r.value);
+    document.querySelectorAll("#lookcard .netzwahl label").forEach((l) => l.classList.toggle("on", l.querySelector("input").value === w));
+    setze({ netz: w });
   }));
   document.getElementById("zbegleiten")?.addEventListener("click", () => document.getElementById("begleitcard")?.scrollIntoView({ behavior: "smooth", block: "start" }));
 }
