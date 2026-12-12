@@ -619,7 +619,7 @@ async function du(thema = "") {
       pfad.hidden = !f;
       if (!f) return;
       const t = themaZuBereich(f.label);
-      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${t ? `<button class="small" data-tief="${esc(t)}">Mehr erzählen</button>` : ""}`;
+      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${t ? `<button class="small" data-tief="${esc(t)}">Mehr erzählen</button>` : ""}`;
       pfad.querySelector("[data-raus]").onclick = () => { haptic(); netz.auftauchen(); };
       const tief = pfad.querySelector("[data-tief]");
       if (tief) tief.onclick = () => { haptic(); du(tief.dataset.tief); };
