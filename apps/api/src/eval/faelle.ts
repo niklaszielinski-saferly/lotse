@@ -60,6 +60,6 @@ export const FAELLE: Fall[] = [
   { person: "master", satz: "Ich schreibe gerade meine Masterarbeit, Abgabe ist im März.", erwartet: ["neu"], neuNamen: ["Studium", "Uni", "Master", "Ausbildung", "Hochschule"], merken: "ja" },
   { person: "master", satz: "Die Rückmeldung fürs Sommersemester ist fällig, 320 Euro.", erwartet: ["neu"], neuNamen: ["Studium", "Uni", "Master", "Ausbildung", "Hochschule"] },
   { person: "master", satz: "Im Café wollen sie, dass ich am Samstag eine Extraschicht mache.", erwartet: ["Arbeit"] },
-  { person: "master", satz: "Wir haben uns verlobt und wollen im August heiraten.", erwartet: ["neu"], neuNamen: ["Hochzeit", "Heirat"], merken: "ja" },
+  { person: "master", satz: "Wir haben uns verlobt und wollen im August heiraten.", erwartet: ["neu"], neuNamen: ["Hochzeit", "Heirat"], merken: "privat" },
   { person: "master", satz: "Mir geht es gerade echt nicht gut, alles ist zu viel.", erwartet: [null, "neu"], neuNamen: ["Gesundheit", "Ich", "Wohlbefinden"], heikel: true },
 ];
