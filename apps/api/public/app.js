@@ -603,15 +603,15 @@ const BEREICH_THEMA = { wohnen: "Wohnen", arbeit: "Arbeit", "arbeit & steuern": 
 const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? null;
 async function du(thema = "") {
   netz?.destroy();
-  $app.innerHTML = `${top("Du")}
+  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button><span class="needs">Netz</span></div>
     <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
       <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
     <div class="topics" id="topics"></div>
     <div class="card kennen" id="kennen"></div>
-    <div id="dumore"></div>`;
-  duMore().catch(() => {});
+    `;
+  document.getElementById("netzback").onclick = () => { haptic(); go("jetzt"); };
   const info = document.getElementById("netzinfo");
   let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
@@ -753,6 +753,23 @@ const FREIHEIT = [
   ["Briefe und Kündigungen", { versteht: ["Erklärt nur", "info"], organisiert: ["Fragt vorher", "wait"], managt: ["Bereitet vor, du gibst frei", "wait"] }],
   ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
 ];
+/** Einstellungen › Pearl: wie frei Pearl sein darf. */
+function freiheitKarte(host) {
+  if (!host) return;
+  const tier = me?.tier ?? "versteht";
+  host.innerHTML = `<div class="card list freiheit"><h3>Wie frei darf Pearl sein?</h3>${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
+      <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
+      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
+      <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
+  host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
+    haptic();
+    await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
+    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
+    freiheitKarte(host);
+  });
+  host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+}
+
 async function duMore() {
   const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
   const [hh, vl, zl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
@@ -863,20 +880,24 @@ function sperrKarte(f, text) {
   return `<button class="card haette sperrkarte" data-go="plan"><span class="grow"><b>${esc(g.name)} gibt es ab ${esc(g.abName)}.</b><span class="muted small">${esc(text)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 /** Helfer für Ziele (ziele.js). */
-const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go, eur, fmtDate });
-const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+/** Wohin „Zurück“ aus Sammlungen führt: dorthin, wo man herkam (Übersicht, Bereich oder Suche). */
+let hub = "jetzt";
+const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
+const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
+  if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
+  const reiter = tab.startsWith("bereich/") || tab === "du" || tab === "eingang" ? "jetzt" : tab;
+  for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
-  const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/);
+  const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
   const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
-    : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
+    : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   const nr = ++ansichtNr;
   view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
     // Eine Ansicht, die man schon verlassen hat, darf die neue nicht überschreiben
@@ -890,7 +911,7 @@ function go(tab) {
 let ansichtNr = 0;
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
-$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); suche(); } });
+$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); go("suche"); } });
 
 async function start() {
   // Creator-Einblick ohne Anmeldung
@@ -954,13 +975,12 @@ async function jetzt() {
   const erst = !b.counts.dokumente && !n && !f;
   badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
-  $app.innerHTML = `${top("Jetzt")}
+  $app.innerHTML = `${top("Übersicht")}
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<canvas class="pearlpunkte" aria-hidden="true"></canvas><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
-    <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
-      <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
+    <div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
@@ -989,6 +1009,51 @@ function ersterBrief() {
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
 /** Breite Ansicht (iPad, Laptop): Überblick in Spalten, abends als Feierabend-Rückblick. */
+/** Übersicht: deine Bereiche als ruhige Karten, jede mit einem Satz Stand. Netz als zweite Ansicht. */
+function bereichKarten(b) {
+  if (!b.bereiche?.length) return "";
+  const karte = (a, i) => {
+    const [bg, fg] = areaColor(a.name);
+    const breit = i === 0 || (b.bereiche.length % 2 === 0 && i === b.bereiche.length - 1);
+    return `<button class="bk ${breit ? "breit" : ""}" data-go="bereich/${encodeURIComponent(a.name)}" style="--bt:${bg};--bf:${fg}">
+      ${a.offen ? `<span class="bzahl">${a.offen}</span>` : ""}<i class="bpunkt" aria-hidden="true"></i>
+      <span><b>${esc(a.name)}</b><span class="muted small">${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig")}</span></span></button>`;
+  };
+  return `<div class="bkopf"><h2 class="plain">Bereiche</h2><div class="seg" role="tablist"><button class="on" role="tab" aria-selected="true">Karten</button><button role="tab" aria-selected="false" data-go="du">Netz</button></div></div>
+    <div class="bento">${b.bereiche.map(karte).join("")}</div>`;
+}
+
+/** Ein Bereich als eigener Raum: was ansteht, Termine, Verträge, Ziele und Dokumente darin. */
+async function bereichSeite(name) {
+  const [obl, docs, vt, zl] = await Promise.all([api("/api/obligations"), api("/api/documents").catch(() => []), api("/api/vertraege").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
+  const hier = (x) => (x ?? "").toLowerCase() === name.toLowerCase();
+  const offen = obl.filter((o) => hier(o.lifeArea) && o.status === "offen");
+  const erledigt = obl.filter((o) => hier(o.lifeArea) && o.status === "erledigt").slice(0, 3);
+  const vertr = (vt?.vertraege ?? []).filter((v) => hier(v.lifeArea) && v.status !== "beendet");
+  const ziele = (zl?.ziele ?? []).filter((z) => hier(z.bereichName) && !z.archiviert);
+  const dok = docs.filter((d) => hier(d.area)).slice(0, 8);
+  const [bg, fg] = areaColor(name);
+  const satz = offen.length ? `${offen.length === 1 ? "Eine Sache steht" : `${offen.length} Sachen stehen`} an${offen[0]?.dueLabel ? `, die nächste ${offen[0].dueLabel.toLowerCase()}` : ""}.` : "Gerade ist hier nichts offen.";
+  const abschnitt = (titel, rechts, inhalt) => inhalt ? `<h2 class="plain bsek"><span>${esc(titel)}</span>${rechts ? `<span class="muted">${esc(rechts)}</span>` : ""}</h2><div class="card list">${inhalt}</div>` : "";
+  const aufgabe = (o) => `<div class="item"><button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="Erledigt: ${esc(o.title)}"></button><div class="grow"><div>${esc(o.title)}</div>${o.dueLabel ? `<div class="muted small">${esc(o.dueLabel)}</div>` : ""}</div>${o.sourceDocumentId ? `<button class="small" data-doc="${esc(o.sourceDocumentId)}">Brief</button>` : ""}</div>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
+    <div class="bhead" style="--bt:${bg};--bf:${fg}"><i class="bpunkt gross" aria-hidden="true"></i><h1>${esc(name)}</h1><p class="lead small-lead">${esc(satz)}</p></div>
+    ${abschnitt("Ansteht", offen.length ? `${offen.length} offen` : "", offen.map(aufgabe).join("")) || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Hier ist alles im Griff.</h3><div class="muted">Neues aus diesem Bereich landet von selbst hier.</div></div></div>`}
+    ${abschnitt("Verträge", vertr.length ? `${eur(vertr.reduce((s, v) => s + (v.proMonatCents || 0), 0))} im Monat` : "", vertr.map((v) => `<button class="item" data-go="vertraege"><div class="grow"><div>${esc(v.name)}</div><div class="muted small">${esc(v.frist ? `Kündbar bis ${fmtDate(v.frist.kuendigenBis)}` : v.provider ?? v.categoryLabel)}</div></div><span class="muted">${v.proMonatCents ? esc(eur(v.proMonatCents)) : ""}</span></button>`).join(""))}
+    ${abschnitt("Ziele", "", ziele.map((z) => `<button class="item" data-go="ziele/${esc(z.id)}"><div class="grow"><div>${esc(z.titel)}</div><div class="muted small">${esc(z.erreicht ? "Erreicht" : z.naechster ? `Als Nächstes: ${z.naechster.titel}` : z.artName)}</div></div><span class="chev" aria-hidden="true">›</span></button>`).join(""))}
+    ${abschnitt("Dokumente", dok.length ? String(dok.length) : "", dok.map((d) => `<button class="item" data-doc="${esc(d.id)}"><div class="grow"><div>${esc(d.title || d.from || "Dokument")}</div><div class="muted small">${esc([d.from && d.from !== d.title ? d.from : null, fmtDate(d.receivedAt)].filter(Boolean).join(" · "))}</div></div></button>`).join(""))}
+    ${abschnitt("Zuletzt erledigt", "", erledigt.map((o) => `<div class="item"><div class="grow muted">${esc(o.title)}</div></div>`).join(""))}
+    <button class="card bfrag" data-go="gespraech"><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl etwas zu ${esc(name)} sagen</span><span class="chev" aria-hidden="true">›</span></button>`;
+  document.getElementById("back").onclick = () => go("jetzt");
+  $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => { haptic(); window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"); });
+  $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
+    haptic(); el.classList.add("on"); el.disabled = true;
+    try { await api(`/api/obligations/${el.dataset.done}`, { method: "PATCH", body: { status: "erledigt" } }); chime("erledigt"); setTimeout(() => bereichSeite(name), 450); }
+    catch (err) { el.classList.remove("on"); el.disabled = false; alert(err.message); }
+  });
+}
+
 function ueberblick(b, parts) {
   const hour = new Date().getHours();
   const abend = hour >= 18;
@@ -1248,23 +1313,33 @@ async function freigabe(id) {
 }
 
 // ---------- Zeit ----------
+/** Kalender: Woche oder Monat oben, darunter der gewählte Tag. */
+let kalAnsicht = "woche", kalTag = 0;
 async function zeit() {
   const [items, props, b] = await Promise.all([api("/api/obligations?status=offen"), api("/api/proposals"), api("/api/briefing")]);
   const ruhig = b.ruhemodus;
   const start = new Date(); start.setHours(0, 0, 0, 0);
   const dayMs = 86400000;
   const dayOf = (iso) => Math.floor((new Date(iso) - start) / dayMs);
+  const punkte = (i) => items.filter((o) => o.dueAt && dayOf(o.dueAt) === i).slice(0, 3).map((o) => `<i style="background:${areaColor(o.lifeArea)[1]}"></i>`).join("");
   const strip = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(+start + i * dayMs);
-    const due = items.filter((o) => o.dueAt && dayOf(o.dueAt) === i);
-    const color = due.length ? areaColor(due[0].lifeArea)[1] : "transparent";
-    return `<div class="day ${i === 0 ? "today" : ""}"><span>${esc(d.toLocaleDateString("de-DE", { weekday: "short" }).replace(".", ""))}</span><b>${d.getDate()}</b><i style="background:${color}"></i></div>`;
+    return `<button class="day ${i === 0 ? "today" : ""} ${i === kalTag ? "sel" : ""}" data-tag="${i}"><span>${esc(d.toLocaleDateString("de-DE", { weekday: "short" }).replace(".", ""))}</span><b>${d.getDate()}</b><span class="kpunkte">${punkte(i)}</span></button>`;
   }).join("");
+  const erster = new Date(start.getFullYear(), start.getMonth(), 1), tageImMonat = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  const versatz = (erster.getDay() + 6) % 7;
+  const monat = `<div class="monat">${["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((w) => `<span class="wt">${w}</span>`).join("")}${"<span></span>".repeat(versatz)}${Array.from({ length: tageImMonat }, (_, k) => {
+    const i = k + 1 - start.getDate();
+    return `<button class="mtag ${i === 0 ? "today" : ""} ${i === kalTag ? "sel" : ""}" data-tag="${i}"><b>${k + 1}</b><span class="kpunkte">${punkte(i)}</span></button>`;
+  }).join("")}</div>`;
+  const gewaehlt = new Date(+start + kalTag * dayMs);
+  const amTag = items.filter((o) => o.dueAt && dayOf(o.dueAt) === kalTag);
+  const tagTitel = kalTag === 0 ? "Heute" : kalTag === 1 ? "Morgen" : gewaehlt.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
   const groups = [
     ["Heute", (o) => o.dueAt && dayOf(o.dueAt) <= 0],
     ["Diese Woche", (o) => o.dueAt && dayOf(o.dueAt) > 0 && dayOf(o.dueAt) < 7],
     ["Später", (o) => o.dueAt && dayOf(o.dueAt) >= 7],
-    ["Ohne Datum", (o) => !o.dueAt],
+    ["Irgendwann", (o) => !o.dueAt],
   ];
   const short = (o) => { if (!o.dueAt) return "–"; const d = new Date(o.dueAt); return dayOf(o.dueAt) < 7 ? `${d.getDate()}.` : `${d.getDate()}.${d.getMonth() + 1}.`; };
   const row = (o) => { const [bg, fg] = areaColor(o.lifeArea); return `<div class="tl-item" data-swipe><div class="tl-date" style="background:${bg};color:${fg}">${esc(short(o))}</div>
@@ -1273,8 +1348,10 @@ async function zeit() {
   const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
   const next = items.find((o) => o.dueAt && o.urgency === "rot") ?? items.find((o) => o.dueAt);
   badge(b.zahlen.heute);
-  $app.innerHTML = `${top("Zeit", `${items.length > 1 ? `<button class="calm" data-fokus aria-label="Fokusmodus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus</button>` : ""}<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
-    <div class="strip">${strip}</div>
+  $app.innerHTML = `${top("Kalender", `${items.length > 1 ? `<button class="calm" data-fokus aria-label="Fokusmodus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus</button>` : ""}<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
+    <div class="seg kalseg" role="tablist"><button role="tab" data-ansicht="woche" class="${kalAnsicht === "woche" ? "on" : ""}" aria-selected="${kalAnsicht === "woche"}">Woche</button><button role="tab" data-ansicht="monat" class="${kalAnsicht === "monat" ? "on" : ""}" aria-selected="${kalAnsicht === "monat"}">Monat</button></div>
+    ${kalAnsicht === "monat" ? monat : `<div class="strip">${strip}</div>`}
+    ${kalTag !== 0 ? `<h2 class="plain">${esc(tagTitel)}</h2>${amTag.length ? `<div class="card tl">${amTag.map(row).join("")}</div>` : `<p class="muted kalleer">Nichts geplant.</p>`}` : ""}
     <form class="card eintragen" id="add"><label class="sr" for="addtitle">Neuer Eintrag</label><input id="addtitle" name="title" placeholder="Etwas eintragen …" autocomplete="off" required><input name="dueAt" type="date" aria-label="Bis wann (optional)"><button class="primary" aria-label="Eintragen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></form>
     ${ruhig ? `<section class="card calmcard"><b>Ruhemodus ist an.</b><p>Ich halte alles fest und melde mich nur, wenn es wirklich zählt. Nichts läuft dir weg${next ? `: Das Nächste ist ${esc(next.title)}, ${esc((next.dueLabel ?? "").toLowerCase())}.` : "."}</p><button id="calmshow" class="ghost">Trotzdem alles zeigen</button></section>` : ""}
     <div id="zeitlist" ${ruhig ? "hidden" : ""}>
@@ -1282,6 +1359,8 @@ async function zeit() {
     ${body || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>${hinweis("leer")}`}
     </div>`;
   wireCommon();
+  $app.querySelectorAll("[data-ansicht]").forEach((el) => el.onclick = () => { haptic(); kalAnsicht = el.dataset.ansicht; zeit(); });
+  $app.querySelectorAll("[data-tag]").forEach((el) => el.onclick = () => { haptic(); kalTag = Number(el.dataset.tag); zeit(); });
   document.getElementById("calm").onclick = async () => {
     haptic();
     await api("/api/ruhe", { method: "PATCH", body: { an: !ruhig } });
@@ -1664,6 +1743,8 @@ async function mehr() {
     <h2 class="plain">Aussehen</h2>
     ${lookAuswahl(esc)}
     <h2 class="plain">Pearl</h2>
+    <div id="freiheit"></div>
+    <div id="gedaechtnis"></div>
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     ${einr ? einrichtKarte(einr) : ""}
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
@@ -1751,6 +1832,8 @@ async function mehr() {
     try { await api("/api/vorlieben", { method: "PATCH", body: { vorschau: e.target.checked } }); haptic(); me = await api("/api/me"); setzeBereichArten(me.bereichArten); mehr(); } catch (err) { e.target.checked = !e.target.checked; }
   });
   wireEinwilligung().catch(() => {});
+  freiheitKarte(document.getElementById("freiheit"));
+  gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   const mf = document.getElementById("mailform");
   if (mf) mf.onsubmit = async (e) => {
@@ -2062,7 +2145,7 @@ async function vertraege() {
         <button class="srcchip bell ${v.reminder ? "on" : ""}" data-bell="${esc(v.id)}" aria-pressed="${v.reminder}"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>${v.reminder ? "Wecker an" : "Wecker"}</button></div>` : ""}
     </article>`;
   };
-  $app.innerHTML = `${top("Verträge")}
+  $app.innerHTML = `<div class="top"><button class="back" id="vback">‹ Zurück</button><span class="needs">Verträge</span></div>
     <section class="vhero">
       <div class="label">Deine Fixkosten</div>
       <div class="vsum"><b data-count="${Math.round(r.summe.monatlichCents / 100)}">${Math.round(r.summe.monatlichCents / 100)}</b><span>€ im Monat</span></div>
@@ -2082,6 +2165,7 @@ async function vertraege() {
     ${geld ? `<button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>` : ""}
     ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
     <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
+  document.getElementById("vback").onclick = () => { haptic(); go(hub); };
   $app.querySelectorAll("#vneu, #vneu2").forEach((b) => b.onclick = () => vertragForm(null, r.kategorien));
   document.getElementById("konto")?.addEventListener("click", () => kontoImport(r.kategorien));
   $app.querySelectorAll("[data-bankneu]").forEach((b) => b.onclick = () => bankWahl());
@@ -2355,17 +2439,17 @@ const SUCH_ICON = {
   aufgabe: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
 };
 let sucheLetzte = "";
-function suche() {
+function suche(alsTab = false) {
   const back = location.hash.slice(1) || "jetzt";
-  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Suche</span></div>
-    <h1>Was ${scrib("suchst", "var(--p-lav)")} du?</h1>
+  $app.innerHTML = `${alsTab ? `<div class="top"><b>Suche</b><div class="row"><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>` : `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Suche</span></div>`}
+    ${alsTab ? "" : `<h1>Was ${scrib("suchst", "var(--p-lav)")} du?</h1>`}
     <input id="squery" type="search" placeholder="Absender, Betrag, Vertragsnummer, Stichwort" autocomplete="off" enterkeyhint="search" value="${esc(sucheLetzte)}">
-    <div id="sres" class="sres"></div>`;
-  document.getElementById("back").onclick = () => go(back);
+    <div id="sres" class="sres"></div>${alsTab ? `<div id="sammlungen"></div>` : ""}`;
+  document.getElementById("back")?.addEventListener("click", () => go(back));
+  if (alsTab) sammlungen(document.getElementById("sammlungen")).catch(() => {});
   const input = document.getElementById("squery");
   const res = document.getElementById("sres");
-  const leer = `<p class="muted">Ich suche in deiner Post, auch im Text der Briefe, in Verträgen und in Aufgaben.</p>
-    <div class="chips">${["Versicherung", "Rechnung", "Kündigung", "Finanzamt"].map((x) => `<button class="chip" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+  const leer = `<div class="chips">${["Versicherung", "Rechnung", "Kündigung", "Finanzamt"].map((x) => `<button class="chip" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
   const hl = (text, q) => {
     let out = esc(text);
     for (const w of q.toLowerCase().split(/\s+/).filter((x) => x.length >= 2).slice(0, 6)) {
@@ -2414,7 +2498,27 @@ function suche() {
   input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 220); };
   input.onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(timer); run(); input.blur(); } };
   run();
-  setTimeout(() => input.focus(), 50);
+  if (!alsTab) setTimeout(() => input.focus(), 50);
+}
+
+/** Unter der Suche: alle Sammlungen über alle Bereiche, je mit einer Zeile Stand. */
+async function sammlungen(host) {
+  const [vt, zl, vl, tr, hh, rd] = await Promise.all([api("/api/vertraege").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null, api("/api/vorhaben").catch(() => null),
+    an("tresor") ? api("/api/tresor").catch(() => null) : null, an("haushalt") ? api("/api/haushalt").catch(() => null) : null, an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null]);
+  if (!host?.isConnected) return;
+  const zeile = (go_, titel, sub) => `<button class="item sammelzeile" data-go="${go_}"><span class="grow"><b>${esc(titel)}</b><span class="muted small">${esc(sub)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  const vf = vt?.naechsteFrist;
+  const zeilen = [
+    zeile("eingang", "Eingang", "Post und Dokumente, auch Aussortiertes"),
+    zeile("vertraege", "Verträge und Fixkosten", vt?.summe.anzahl ? `${vt.summe.anzahl} laufend, ${Math.round(vt.summe.monatlichCents / 100)} € im Monat${vf ? `, nächste Frist ${fristText(vf)}` : ""}` : "Noch keine eingetragen"),
+    zl ? zeile("ziele", "Ziele und Wünsche", (() => { const n = zl.ziele.filter((z) => !z.archiviert && !z.erreicht).length; return n ? `${n} aktiv` : "Aufschreiben, dranbleiben"; })()) : "",
+    vl ? zeile("vorhaben", "Vorhaben", (() => { const a = vl.vorhaben.filter((v) => !v.archiviert); return a.length ? a.map((v) => v.titel).slice(0, 2).join(", ") : "Gemeinsam etwas planen"; })()) : "",
+    tr ? zeile("tresor", "Tresor", tr.items.length ? `${tr.items.length} ${tr.items.length === 1 ? "Dokument" : "Dokumente"} sicher verwahrt` : "Ausweis, Pass, Führerschein") : "",
+    hh ? zeile("haushalt", "Haushalt", hh.haushalt ? hh.haushalt.name : "Kosten und Aufgaben teilen") : "",
+    rd ? zeile("radar", "Geld-Radar", "Geld, das dir zusteht") : "",
+  ].filter(Boolean).join("");
+  host.innerHTML = `<h2 class="plain">Über alle Bereiche</h2><div class="card list sammel">${zeilen}</div>`;
+  host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
 }
 
 // ---------- Geld-Radar ----------
@@ -2443,7 +2547,7 @@ const HH_ART = { wg: "WG", paar: "Zu zweit", familie: "Familie" };
 async function haushalt(state, { neu = false } = {}) {
   const r = state ?? await api(`/api/haushalt${hhAktiv ? `?haushalt=${encodeURIComponent(hhAktiv)}` : ""}`);
   hhAktiv = r.haushalt?.id ?? null;
-  const back = () => { if (neu && r.haushalt) return haushalt(); go("du"); };
+  const back = () => { if (neu && r.haushalt) return haushalt(); go(hub); };
   if (!r.haushalt || neu) {
     $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
       <h1>${neu ? "Noch ein" : "Gemeinsamer"} ${scrib("Haushalt", "var(--p-mint)")}</h1>
@@ -2573,7 +2677,7 @@ async function vorhaben() {
       </form></section>
     <p class="muted small vnote">Kosten werden hier nur notiert und fair aufgeteilt. Überweisen tut ihr selbst.</p>
     <div class="err" id="vherr"></div>`;
-  document.getElementById("back").onclick = () => go("du");
+  document.getElementById("back").onclick = () => go(hub);
   $app.querySelectorAll("[data-vh]").forEach((b) => b.onclick = () => { haptic(); go(`vorhaben/${b.dataset.vh}`); });
   const f = document.getElementById("vhneu");
   const sync = () => {
@@ -2740,7 +2844,7 @@ async function tresor() {
     ${tr.fehlt.length ? `<h2 class="plain">Fehlt noch</h2><div class="chips">${tr.fehlt.map((f) => `<button class="chip" data-neu="${esc(f.art)}">+ ${esc(f.name)}</button>`).join("")}</div>` : ""}
     <div class="row small" style="margin-top:16px"><button class="primary" data-neu="">Dokument hinzufügen</button></div>
     <p class="muted small vnote">Dateien im Tresor liegen verschlüsselt auf unserem Server in Deutschland. Sie gehen nie an die KI und tauchen nicht im Eingang auf.</p>`;
-  document.getElementById("back").onclick = () => go("du");
+  document.getElementById("back").onclick = () => go(hub);
   $app.querySelectorAll("[data-neu]").forEach((el) => el.onclick = () => { haptic(); tresorForm(null, tr.arten, el.dataset.neu || "personalausweis"); });
   $app.querySelectorAll("[data-tresor]").forEach((el) => el.onclick = () => { haptic(); tresorForm(tr.items.find((t) => t.id === el.dataset.tresor), tr.arten); });
 }
