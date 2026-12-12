@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeProvider, createAiProvider, messagesBody, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
+import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { pruefeAntwort } from "../src/pearl.js";
 
@@ -161,4 +161,17 @@ test("Prototyp über die Anthropic-API: nur auf Staging, nur mit Schlüssel, son
   assert.ok(!createAiProvider({ NODE_ENV: "staging", AWS_BEARER_TOKEN_BEDROCK: "t" }, l).testbetrieb);
   // Der Schlüssel steht in keinem Log
   assert.ok(!log.join("\n").includes("sk-ant"));
+});
+
+test("Abbrüche werden mit Grund und Kategorie gemeldet, ohne Inhalte", () => {
+  const log: string[] = [];
+  const text = [{ type: "text", text: "Geheimer Inhalt Migräne" }];
+  const r = rohantwort({ content: text, stop_reason: "refusal", model: "m", usage: { output_tokens: 7 }, stop_details: { category: "general_harms" } }, "eu.anthropic.claude-sonnet-5-5", (m) => log.push(m));
+  assert.equal(r.abbruch, "refusal:general_harms");
+  assert.equal(r.stop, "refusal");
+  assert.equal(rohantwort({ content: text, stop_reason: "max_tokens", model: "m" }, "x", (m) => log.push(m)).abbruch, "max_tokens");
+  assert.equal(rohantwort({ content: text, stop_reason: "end_turn", model: "m" }, "x", (m) => log.push(m)).abbruch, null);
+  assert.equal(log.length, 2);
+  assert.ok(log[0].includes("general_harms") && log[0].includes("7"));
+  for (const l of log) assert.ok(!l.includes("Migräne"));
 });

@@ -222,7 +222,7 @@ export interface KiAnfrage {
   schema?: Record<string, unknown>;
   effort?: "low" | "medium" | "high";
 }
-export interface KiRohantwort { text: string; stop: string | null; model: string; usage?: KiVerbrauch | null }
+export interface KiRohantwort { text: string; stop: string | null; model: string; usage?: KiVerbrauch | null; abbruch?: string | null }
 
 /** Wo Claude läuft: Bedrock in der EU, oder ein Mock für Tests. Einen direkten Weg zu Anthropic gibt es bewusst nicht. */
 export interface KiTransport {
@@ -236,6 +236,18 @@ const textAus = (content: { type: string; text?: string }[]) => content.map((b) 
 /** Ältere Modelle (bis Claude 4.5) kennen den effort-Parameter nicht und lehnen die Anfrage sonst ab. */
 export function kannEffort(modell: string): boolean {
   return !/claude-(?:haiku|sonnet|opus)-(?:3|4)(?:-[0-5])?(?:-\d{8}|-v\d|:|$)/.test(modell);
+}
+
+/**
+ * Abbrüche sichtbar machen: Neuere Modelle lehnen manchmal ab (refusal, mit Kategorie) oder denken so lange,
+ * dass max_tokens nicht reicht. Beides endet für die Person still im Platzhalter. Geloggt werden nur
+ * Modell, Grund, Kategorie und Tokenzahl, nie Inhalte.
+ */
+export function rohantwort(r: { content: unknown; stop_reason: string | null; model: string; usage?: unknown; stop_details?: { category?: string | null } | null }, modell: string, log: (m: string) => void = console.warn): KiRohantwort {
+  const usage = (r.usage ?? null) as KiVerbrauch | null;
+  const abbruch = r.stop_reason === "refusal" ? `refusal:${r.stop_details?.category ?? "ohne_kategorie"}` : r.stop_reason === "max_tokens" ? "max_tokens" : null;
+  if (abbruch) log(`KI-Abbruch (${modell}): ${abbruch}, ${usage?.output_tokens ?? "?"} Ausgabe-Tokens`);
+  return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage, abbruch };
 }
 
 /** Baut den Request-Body. Exportiert für Tests: so sieht genau das aus, was nach Frankfurt geht. */
@@ -270,7 +282,7 @@ export class BedrockTransport implements KiTransport {
   async create(a: KiAnfrage): Promise<KiRohantwort> {
     const r = await this.client.messages.create(messagesBody(a, this.modell) as any);
     await verbuche(r.usage as KiVerbrauch, this.modell);
-    return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage: r.usage as KiVerbrauch };
+    return rohantwort(r as any, this.modell);
   }
 }
 
@@ -290,7 +302,7 @@ export class AnthropicTransport implements KiTransport {
   async create(a: KiAnfrage): Promise<KiRohantwort> {
     const r = await this.client.messages.create(messagesBody(a, this.modell) as any);
     await verbuche(r.usage as KiVerbrauch, this.modell);
-    return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage: r.usage as KiVerbrauch };
+    return rohantwort(r as any, this.modell);
   }
 }
 
