@@ -243,8 +243,10 @@ export function kannEffort(modell: string): boolean {
  * dass max_tokens nicht reicht. Beides endet für die Person still im Platzhalter. Geloggt werden nur
  * Modell, Grund, Kategorie und Tokenzahl, nie Inhalte.
  */
-export function rohantwort(r: { content: unknown; stop_reason: string | null; model: string; usage?: unknown; stop_details?: { category?: string | null } | null }, modell: string, log: (m: string) => void = console.warn): KiRohantwort {
+export function rohantwort(r: { content: unknown; stop_reason: string | null; model: string; usage?: unknown; stop_details?: { category?: string | null } | null }, modell: string, log: (m: string) => void = console.warn, ms?: number): KiRohantwort {
   const usage = (r.usage ?? null) as KiVerbrauch | null;
+  // Protokoll je Aufruf, ohne Inhalte: Grundlage, um Änderungen an Modell, Prompt oder Caching zu messen
+  if (ms !== undefined) console.info(`KI-Aufruf ${modell}: ${ms} ms, stop=${r.stop_reason ?? "?"}, ein=${usage?.input_tokens ?? "?"}, aus=${usage?.output_tokens ?? "?"}, cache=${usage?.cache_read_input_tokens ?? 0}`);
   const abbruch = r.stop_reason === "refusal" ? `refusal:${r.stop_details?.category ?? "ohne_kategorie"}` : r.stop_reason === "max_tokens" ? "max_tokens" : null;
   if (abbruch) log(`KI-Abbruch (${modell}): ${abbruch}, ${usage?.output_tokens ?? "?"} Ausgabe-Tokens`);
   return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage, abbruch };
@@ -280,9 +282,10 @@ export class BedrockTransport implements KiTransport {
     this.client = new AnthropicBedrock({ awsRegion: region });
   }
   async create(a: KiAnfrage): Promise<KiRohantwort> {
+    const t0 = Date.now();
     const r = await this.client.messages.create(messagesBody(a, this.modell) as any);
     await verbuche(r.usage as KiVerbrauch, this.modell);
-    return rohantwort(r as any, this.modell);
+    return rohantwort(r as any, this.modell, console.warn, Date.now() - t0);
   }
 }
 
@@ -300,9 +303,10 @@ export class AnthropicTransport implements KiTransport {
     this.client = new Anthropic({ apiKey: o.apiKey });
   }
   async create(a: KiAnfrage): Promise<KiRohantwort> {
+    const t0 = Date.now();
     const r = await this.client.messages.create(messagesBody(a, this.modell) as any);
     await verbuche(r.usage as KiVerbrauch, this.modell);
-    return rohantwort(r as any, this.modell);
+    return rohantwort(r as any, this.modell, console.warn, Date.now() - t0);
   }
 }
 

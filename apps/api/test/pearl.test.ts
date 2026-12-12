@@ -37,7 +37,9 @@ test("Nur Bedrock in der EU: ohne Zugang, außerhalb der EU oder mit Anthropic-S
   assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t", BEDROCK_MODEL: "global.anthropic.claude-sonnet-5-5" }, still).name, "platzhalter");
   assert.equal(euKonfig("eu-west-1", "eu.anthropic.claude-haiku-5-5"), true);
   // Der direkte Weg zu Anthropic steckt nur in ai.ts, hinter der Staging-Sperre (eigener Test unten)
-  for (const f of fs.readdirSync(path.join(here, "../src"))) {
+  // rekursiv, damit auch Unterordner (z. B. src/eval) geprüft werden
+  for (const f of fs.readdirSync(path.join(here, "../src"), { recursive: true }) as string[]) {
+    if (!f.endsWith(".ts")) continue;
     const src = fs.readFileSync(path.join(here, "../src", f), "utf8");
     if (f === "ai.ts") { assert.ok(/env\.NODE_ENV !== "staging"/.test(src)); continue; }
     assert.ok(!/from "@anthropic-ai\/sdk"/.test(src), `${f} importiert die direkte Anthropic-API`);
