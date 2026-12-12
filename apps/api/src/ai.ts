@@ -5,6 +5,7 @@ import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWe
 import { PLAN_REGELN, PLAN_SCHEMA, parsePlan, planText, type PlanInput, type ZielPlan } from "./ziele.js";
 import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
 import { verbuche, type KiVerbrauch } from "./ki-kosten.js";
+import { WERKZEUGE, WERKZEUG_REGELN, type WerkzeugAusfuehrer } from "./werkzeuge.js";
 
 /** Ein Beleg, auf den sich eine Antwort stützt. */
 export interface Source {
@@ -35,6 +36,8 @@ export interface ChatContext {
   message: string;
   /** Gewählte Sprache (z. B. tr, ar, einfach). Leer = Deutsch */
   sprache?: string | null;
+  /** true: Pearl hat Werkzeuge (suchen, dokument_lesen …) und bekommt die Regeln dafür */
+  werkzeuge?: boolean;
 }
 
 export interface ChatReply {
@@ -45,6 +48,10 @@ export interface ChatReply {
   ablage?: AblageVorschlag | null;
   /** Was Pearl sich aus dieser Nachricht merken will. ersetzt = id einer älteren Erinnerung, die damit veraltet ist */
   merken?: Merken[];
+  /** Welche Werkzeuge Pearl für diese Antwort benutzt hat, in Reihenfolge. Für Protokoll und Anzeige, ohne Inhalte */
+  werkzeuge?: { name: string; ok: boolean }[];
+  /** Vorschläge, die Pearl dabei angelegt hat und die auf ein Ja warten */
+  vorschlaege?: { id: string; titel: string }[];
 }
 
 export interface Merken { text: string; privat: boolean; ersetzt: string | null }
@@ -74,7 +81,8 @@ export interface AiProvider {
   readonly name: "claude" | "platzhalter";
   /** true = Testbetrieb über die Anthropic-API außerhalb der EU. Nur Staging, nur für den Betreiber. */
   readonly testbetrieb?: boolean;
-  chat(ctx: ChatContext): Promise<ChatReply>;
+  /** werkzeug: führt Pearls Werkzeuge für genau diese Person aus. Ohne: Antwort nur aus dem Kontext. */
+  chat(ctx: ChatContext, werkzeug?: WerkzeugAusfuehrer): Promise<ChatReply>;
   /** Nächster Gesprächsschritt beim Kennenlernen. null = keine KI, der Fragebaum übernimmt. */
   ask(ctx: AskContext): Promise<AskTurn | null>;
   /** Liest einen Brief, ein PDF, ein Foto oder eine Mail. null = keine KI, das Dokument wartet. */
@@ -232,8 +240,11 @@ export interface KiAnfrage {
   /** JSON-Schema für strukturierte Antworten */
   schema?: Record<string, unknown>;
   effort?: "low" | "medium" | "high";
+  /** Werkzeuge (Tool Use). toolChoice none: Werkzeuge bleiben bekannt, Pearl muss jetzt aber antworten */
+  tools?: unknown[];
+  toolChoice?: "auto" | "none";
 }
-export interface KiRohantwort { text: string; stop: string | null; model: string; usage?: KiVerbrauch | null; abbruch?: string | null }
+export interface KiRohantwort { text: string; stop: string | null; model: string; usage?: KiVerbrauch | null; abbruch?: string | null; content?: unknown[] }
 
 /** Wo Claude läuft: Bedrock in der EU, oder ein Mock für Tests. Einen direkten Weg zu Anthropic gibt es bewusst nicht. */
 export interface KiTransport {
@@ -260,7 +271,7 @@ export function rohantwort(r: { content: unknown; stop_reason: string | null; mo
   if (ms !== undefined) console.info(`KI-Aufruf ${modell}: ${ms} ms, stop=${r.stop_reason ?? "?"}, ein=${usage?.input_tokens ?? "?"}, aus=${usage?.output_tokens ?? "?"}, cache=${usage?.cache_read_input_tokens ?? 0}`);
   const abbruch = r.stop_reason === "refusal" ? `refusal:${r.stop_details?.category ?? "ohne_kategorie"}` : r.stop_reason === "max_tokens" ? "max_tokens" : null;
   if (abbruch) log(`KI-Abbruch (${modell}): ${abbruch}, ${usage?.output_tokens ?? "?"} Ausgabe-Tokens`);
-  return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage, abbruch };
+  return { text: textAus(r.content as any), stop: r.stop_reason, model: r.model, usage, abbruch, content: Array.isArray(r.content) ? r.content : [] };
 }
 
 /** Baut den Request-Body. Exportiert für Tests: so sieht genau das aus, was nach Frankfurt geht. */
@@ -272,6 +283,7 @@ export function messagesBody(a: KiAnfrage, modell: string) {
     max_tokens: a.maxTokens,
     system,
     messages: a.messages,
+    ...(a.tools?.length ? { tools: a.tools, tool_choice: { type: a.toolChoice ?? "auto" } } : {}),
     ...(kannEffort(modell) || a.schema
       ? { output_config: { ...(kannEffort(modell) ? { effort: a.effort ?? "low" } : {}), ...(a.schema ? { format: { type: "json_schema" as const, schema: a.schema } } : {}) } }
       : {}),
@@ -322,6 +334,9 @@ export class AnthropicTransport implements KiTransport {
   }
 }
 
+/** Höchstens so viele Runden mit Werkzeugen, danach muss Pearl antworten. Hält Zeit, Kosten und Drosselung im Rahmen. */
+export const MAX_WERKZEUG_RUNDEN = 3;
+
 const NICHTS_SAGEN = "Dazu kann ich leider nichts sagen. Wenn es wichtig ist, frag am besten eine Beratungsstelle.";
 
 const dateiBlock = (file: ReadInput["file"]): unknown[] =>
@@ -341,13 +356,52 @@ export class ClaudeProvider implements AiProvider {
     try { return JSON.parse(r.text); } catch { return null; }
   }
 
-  async chat(ctx: ChatContext): Promise<ChatReply> {
-    const { system, facts } = chatPrompt(ctx);
-    const r = await this.transport.create({ system, kontext: facts, maxTokens: 2500, schema: CHAT_SCHEMA as unknown as Record<string, unknown>,
-      messages: [...ctx.history, { role: "user", content: ctx.message }] });
-    if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null, merken: [] };
-    const { text, sources, ablage, merken } = parseChat(r.text, ctx);
-    return { text: pruefeAntwort(text).text, sources, provider: "claude", ablage, merken };
+  async chat(ctx: ChatContext, werkzeug?: WerkzeugAusfuehrer): Promise<ChatReply> {
+    const mitWerkzeug = !!werkzeug;
+    const { system, facts } = chatPrompt({ ...ctx, werkzeuge: mitWerkzeug });
+    const messages: KiAnfrage["messages"] = [...ctx.history, { role: "user", content: ctx.message }];
+    const benutzt: { name: string; ok: boolean }[] = [];
+    const vorschlaege: { id: string; titel: string }[] = [];
+    // Was Pearl über Werkzeuge gefunden hat, darf sie belegen, auch wenn es nicht vorab im Kontext stand
+    const gefunden = { obligations: [...ctx.obligations], documents: [...ctx.documents] };
+    let r: KiRohantwort | null = null;
+    for (let runde = 0; ; runde++) {
+      // Letzte Runde: Werkzeuge bleiben bekannt (sie stehen im Verlauf), aber Pearl muss jetzt antworten
+      const schluss = runde >= MAX_WERKZEUG_RUNDEN;
+      try {
+        r = await this.transport.create({ system, kontext: facts, maxTokens: 2500, schema: CHAT_SCHEMA as unknown as Record<string, unknown>, messages,
+          ...(mitWerkzeug ? { tools: WERKZEUGE, toolChoice: schluss ? "none" as const : "auto" as const } : {}) });
+      } catch (err) {
+        // Lehnt das Modell oder die Region Werkzeuge ab (400), antwortet Pearl wie bisher ohne. Das Gespräch geht nie kaputt.
+        if (mitWerkzeug && runde === 0 && (err as { status?: number }).status === 400) {
+          console.warn(`Werkzeuge abgelehnt (${(err as Error).message.slice(0, 160)}), Antwort ohne Werkzeuge`);
+          return this.chat(ctx);
+        }
+        throw err;
+      }
+      const aufrufe = (r.content ?? []).filter((b): b is { type: "tool_use"; id: string; name: string; input: unknown } => (b as { type?: string }).type === "tool_use");
+      if (!mitWerkzeug || r.stop !== "tool_use" || !aufrufe.length || schluss) break;
+      const ergebnisse: unknown[] = [];
+      for (const a of aufrufe.slice(0, 3)) {
+        let e;
+        try { e = await werkzeug!(a.name, a.input); }
+        catch { e = { text: "Das hat gerade nicht geklappt. Antworte mit dem, was du schon weißt.", belege: [], fehler: true }; }
+        benutzt.push({ name: a.name, ok: !e.fehler });
+        if (e.vorschlag) vorschlaege.push(e.vorschlag);
+        for (const b of e.belege) {
+          if (b.kind === "dokument" && !gefunden.documents.some((d) => d.id === b.id)) gefunden.documents.push({ id: b.id, title: b.title, summary: null, received_at: "", from: null, area: null });
+          if (b.kind === "frist" && !gefunden.obligations.some((o) => o.id === b.id)) gefunden.obligations.push({ id: b.id, title: b.title } as ChatContext["obligations"][number]);
+        }
+        ergebnisse.push({ type: "tool_result", tool_use_id: a.id, content: e.text.slice(0, 12000), ...(e.fehler ? { is_error: true } : {}) });
+      }
+      // Mehr als drei parallele Aufrufe: der Rest bekommt eine kurze Absage, damit der Verlauf gültig bleibt
+      for (const a of aufrufe.slice(3)) ergebnisse.push({ type: "tool_result", tool_use_id: a.id, content: "Höchstens drei Werkzeuge auf einmal.", is_error: true });
+      messages.push({ role: "assistant", content: r.content! }, { role: "user", content: ergebnisse });
+    }
+    const extra = { ...(benutzt.length ? { werkzeuge: benutzt } : {}), ...(vorschlaege.length ? { vorschlaege } : {}) };
+    if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null, merken: [], ...extra };
+    const { text, sources, ablage, merken } = parseChat(r.text, { ...ctx, ...gefunden });
+    return { text: pruefeAntwort(text).text, sources, provider: "claude", ablage, merken, ...extra };
   }
 
   async ask(ctx: AskContext): Promise<AskTurn | null> {
@@ -660,12 +714,15 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     GEDAECHTNIS,
     LEITPLANKEN,
     FACHSTELLEN,
-    "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten. Wenn dort etwas fehlt, sag es.",
+    ctx.werkzeuge
+      ? "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten und auf das, was du mit deinen Werkzeugen findest. Findest du nichts, sag es."
+      : "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten. Wenn dort etwas fehlt, sag es.",
+    ctx.werkzeuge ? WERKZEUG_REGELN : "",
     "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer.",
     ABLAGE,
     MERKEN,
     TON_BEISPIELE,
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
   const facts = [
     "Persönlich – was nur diese Person betrifft:",
     `Heute ist ${ctx.today}. Du sprichst mit ${ctx.displayName ?? "jemandem, dessen Namen du noch nicht kennst"}.`,

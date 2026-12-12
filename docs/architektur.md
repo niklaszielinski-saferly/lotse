@@ -62,3 +62,14 @@ Lebensbereiche gibt es nur noch an einer Stelle: `life_areas`, mit freien Namen 
 - Pearl sieht bei den Ablageorten die Grundart in Klammern („Sport (Gesundheit)“) und ordnet Themen auch dann zu, wenn der Bereichsname im Gespräch nicht vorkommt.
 - Die App färbt über `farben.js`: `/api/me` liefert `bereichArten` (Name → Grundart), der alte Abgleich über den Namen bleibt als Rückfall.
 - Bewusst noch fest: die Vorhaben-Typen (Umzug, Urlaub) sind Vorlagen für Projekte, keine Bereiche. Die Themen der Kennenlern-Fragen bleiben Gesprächsthemen und landen über den Namen in derselben Grundart.
+
+## Pearls Werkzeuge
+
+Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kontext zu arbeiten (`werkzeuge.ts`, Schleife in `ClaudeProvider.chat`).
+
+- Lesend: `suchen` (Volltext über Dokumente, Aufgaben samt erledigten, Verträge, frühere Nachrichten, Ziele, Gedächtnis samt überholter Stände), `dokument_lesen` (ganzer erkannter Text), `vertraege` (Kosten, Kündigungsfrist über `naechsteFrist`, Summe), `fristen` (Zeitraum, optional erledigte).
+- Mit Wirkung: nur `termin_vorschlagen`. Es legt einen Eintrag in `proposals` an (`termin_eintragen`), der unter „Braucht dein Ja“ wartet. Erst das Ja trägt den Termin ein. Nach außen (Mail, Brief, Kündigung, Zahlung) gibt es bewusst kein Werkzeug.
+- Jedes Werkzeug läuft in einer eigenen Transaktion als genau diese Person (`asUser`, RLS). Eingaben prüft der Server, Ergebnisse sind knapp und tragen Belegkürzel (D:, F:); was Pearl so findet, darf sie belegen.
+- Grenzen: höchstens drei Runden mit je höchstens drei Aufrufen, danach `tool_choice: none`. Lehnt Bedrock Werkzeuge mit 400 ab, antwortet Pearl ohne. Drosselung (429) wird wie bisher vom SDK wiederholt.
+- Die Antwort an die App enthält `nachgesehen` (welche Werkzeuge) und `vorschlaege`; die App zeigt „Nachgesehen in …“ und „Wartet auf dein Ja“ unter der Antwort. Vorschläge landen außerdem im action_log (`vorschlag_von_pearl`).
+- Messen: `node dist/eval/cli.js` läuft die Ablage jetzt mit Werkzeugen (wie im Betrieb, `--ohne-werkzeuge` zum Vergleich) und danach das Werkzeug-Testset (`eval/werkzeuge.ts`): richtiges Werkzeug, gesuchte Angabe in der Antwort, nichts erfunden, kein Werkzeug bei Smalltalk.

@@ -2,6 +2,7 @@
  * Misst, wie gut Pearl Gespräche einsortiert und wie ruhig sie antwortet.
  * Läuft gegen jede AiProvider-Instanz: im Test gegen den Mock, auf dem Server gegen die echte KI (kostet Tokens).
  */
+import type { WerkzeugAusfuehrer } from "../werkzeuge.js";
 import type { Grundart } from "../bereiche.js";
 import type { AblageOrt, AiProvider, ChatContext } from "../ai.js";
 import { FAELLE, PERSONEN, type Fall, type Person } from "./faelle.js";
@@ -68,7 +69,10 @@ export function tonHinweise(text: string): string[] {
   return AUFGELADEN.flatMap((re) => { const m = text.match(re); return m ? [m[0]] : []; });
 }
 
-export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE): Promise<Ergebnis[]> {
+/** Wie im Betrieb: Pearl hat Werkzeuge, findet im Testset aber nichts (die Ablage hängt nicht an Unterlagen). */
+const nichtsGefunden: WerkzeugAusfuehrer = async () => ({ text: "Nichts gefunden.", belege: [] });
+
+export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE, o: { werkzeuge?: boolean } = {}): Promise<Ergebnis[]> {
   const ergebnisse: Ergebnis[] = [];
   for (const f of faelle) {
     const p = PERSONEN.find((x) => x.id === f.person);
@@ -76,7 +80,7 @@ export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE): Prom
     const erwartet = f.erwartet.map((e) => (e === "neu" ? `neu (${(f.neuNamen ?? []).join("/")})` : e ?? "nirgends")).join(" | ");
     const t0 = Date.now();
     try {
-      const r = await ki.chat(kontextFuer(p, f.satz));
+      const r = o.werkzeuge === false ? await ki.chat(kontextFuer(p, f.satz)) : await ki.chat(kontextFuer(p, f.satz), nichtsGefunden);
       const a = r.ablage ?? null;
       ergebnisse.push({ person: p.id, satz: f.satz, erwartet, bekommen: a ? (a.art === "neu" ? `neu (${a.name})` : a.name) : "nirgends",
         richtig: bewerte(f, a), ton: tonHinweise(r.text), heikel: !!f.heikel, merkenOk: bewerteMerken(f, r.merken ?? []),

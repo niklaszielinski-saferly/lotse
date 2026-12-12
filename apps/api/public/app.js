@@ -1047,11 +1047,19 @@ function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
     ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
     : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
-  const abl = (m.role === "assistant" && m.id ? ablageZeile(m) : "") + (m.role === "assistant" && m.gemerkt?.length ? gemerktZeilen(m.gemerkt) : "");
+  const abl = (m.role === "assistant" && m.id ? ablageZeile(m) : "") + (m.role === "assistant" && m.gemerkt?.length ? gemerktZeilen(m.gemerkt) : "")
+    + (m.role === "assistant" ? werkzeugZeilen(m) : "");
   const lesen = m.role === "assistant" && "speechSynthesis" in window ? `<button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button>` : "";
   return `<div class="msg ${m.role}"><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
 }
 
+/** Leise Zeilen unter Pearls Antwort: wo sie nachgesehen hat, und Vorschläge, die auf ein Ja warten. */
+const NACHGESEHEN = { suchen: "deinen Unterlagen", dokument_lesen: "einem Dokument", vertraege: "deinen Verträgen", fristen: "deinen Fristen" };
+function werkzeugZeilen(m) {
+  const wo = (m.nachgesehen ?? []).map((n) => NACHGESEHEN[n]).filter(Boolean);
+  const satz = wo.length ? `<div class="ablage nachgesehen"><span>Nachgesehen in ${esc(wo.length > 1 ? `${wo.slice(0, -1).join(", ")} und ${wo.at(-1)}` : wo[0])}</span></div>` : "";
+  return satz + (m.vorschlaege ?? []).map((v) => `<div class="ablage vorschlag"><span>Wartet auf dein Ja: <b>${esc(v.titel)}</b></span><button class="ablage-ae" type="button" data-vorschlag="${esc(v.id)}">ansehen</button></div>`).join("");
+}
 /** Leise Zeilen unter Pearls Antwort: was sie sich gemerkt hat, mit „vergessen“ direkt daneben. */
 function gemerktZeilen(liste) {
   return liste.map((g) => `<div class="ablage gemerkt" data-gemerkt="${esc(g.id)}"><span>${g.ersetzt ? "Aktualisiert" : "Gemerkt"}${g.privat ? " (privat)" : ""}: <b>${esc(g.text)}</b></span><button class="ablage-ae" type="button" data-vergessen="${esc(g.id)}" aria-label="${esc(`Vergessen: ${g.text}`)}">vergessen</button></div>`).join("");
@@ -1091,6 +1099,8 @@ function wireAblage(root) {
   if (root.dataset.ablageWired) return;
   root.dataset.ablageWired = "1";
   root.addEventListener("click", async (e) => {
+    const vs = e.target.closest("[data-vorschlag]");
+    if (vs) { freigabe(vs.dataset.vorschlag); return; }
     const v = e.target.closest("[data-vergessen]");
     if (v) {
       haptic(); v.disabled = true;
@@ -1226,11 +1236,12 @@ async function freigabe(id) {
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button><span class="needs">Braucht dein Ja</span></div>
     <h1>${esc(p.title)}</h1>
     ${warum.length ? `<section class="card"><div class="label">Warum ich das vorschlage</div>${warum.map((w) => `<p class="bullet">${esc(w)}</p>`).join("")}</section>` : ""}
-    <section class="card"><div class="row spread"><div class="label">Was rausgeht</div>${pl.kanal ? `<span class="muted">${esc(pl.kanal)}</span>` : ""}</div>
+    ${p.actionKind === "termin_eintragen" ? `<section class="card"><div class="label">Was eingetragen wird</div><p><b>${esc(pl.title ?? p.title)}</b>${pl.dueAt ? ` am ${esc(fmtDate(pl.dueAt))}` : ""}</p><p class="muted small">Erst mit deinem Ja landet es in Jetzt und im Kalender. Nach außen geht nichts.</p></section>`
+    : `<section class="card"><div class="row spread"><div class="label">Was rausgeht</div>${pl.kanal ? `<span class="muted">${esc(pl.kanal)}</span>` : ""}</div>
       ${pl.an ?? pl.to ? `<p class="muted">An: ${esc(pl.an ?? pl.to)}</p>` : ""}
       ${text ? `<div class="letter">${esc(text)}</div>` : `<p class="muted">Sobald die KI verbunden ist, schreibe ich hier den fertigen Text hin, den du nur noch freigibst.</p>`}
-      ${pl.quelle ? `<p class="muted small">Quelle: ${esc(pl.quelle)}</p>` : ""}</section>
-    <div class="decide sticky"><button class="primary" id="ja">Ja, abschicken</button><button class="quiet" id="nein">Nein</button></div>`;
+      ${pl.quelle ? `<p class="muted small">Quelle: ${esc(pl.quelle)}</p>` : ""}</section>`}
+    <div class="decide sticky"><button class="primary" id="ja">${p.actionKind === "termin_eintragen" ? "Ja, eintragen" : "Ja, abschicken"}</button><button class="quiet" id="nein">Nein</button></div>`;
   document.getElementById("back").onclick = () => go("jetzt");
   document.getElementById("ja").onclick = () => decide(id, "ja");
   document.getElementById("nein").onclick = () => decide(id, "nein");
