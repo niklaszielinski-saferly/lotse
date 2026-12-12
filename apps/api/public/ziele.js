@@ -1,5 +1,7 @@
 // Ziele und Wünsche. Ruhig, für alle gleich: kein Punktestand, keine Serien, die reißen.
 // Bekommt die Helfer der App über ctx: { $app, api, esc, scrib, haptic, chime, reward, go, eur, fmtDate }.
+import { bereichHue } from "/farben.js";
+const bdot = (name) => { const h = bereichHue(name); return h == null ? "" : `<span class="bdot" style="--h:${h}" aria-hidden="true"></span>`; };
 
 export const ZIEL_ICON = `<svg class="tresoricon zicon" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="10" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="3.2" fill="currentColor"/><path d="M24 24 38 10M33 9.5h5.5V15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ART_ICON = { wunsch: "✦", sparen: "€", gewohnheit: "↻", zahl: "#", meilenstein: "⚑" };
@@ -67,9 +69,9 @@ export async function zieleAnsicht(c) {
   const dran = offen.filter((z) => z.art !== "wunsch" && !z.erreicht), wuensche = offen.filter((z) => z.art === "wunsch");
   const fertig = zl.ziele.filter((z) => z.erreicht || z.archiviert);
   const karte = (z) => `<button class="card zkarte ${z.erreicht ? "erreicht" : ""}" data-z="${esc(z.id)}"><span class="ztyp" aria-hidden="true">${ART_ICON[z.art]}</span>
-      <span class="grow"><b>${esc(z.titel)}</b>${fortschritt(c, z)}<span class="muted small">${esc([z.bereichName, z.naechster && !z.erreicht ? `Als Nächstes: ${z.naechster.titel}` : z.stand.zusatz].filter(Boolean).join(" · "))}</span></span>
+      <span class="grow"><b>${esc(z.titel)}</b>${fortschritt(c, z)}<span class="muted small">${z.bereichName ? bdot(z.bereichName) : ""}${esc([z.bereichName, z.naechster && !z.erreicht ? `Als Nächstes: ${z.naechster.titel}` : z.stand.zusatz].filter(Boolean).join(" · "))}</span></span>
       <span class="chev" aria-hidden="true">›</span></button>`;
-  const wunsch = (z) => `<div class="item zwunsch"><span class="ztyp" aria-hidden="true">✦</span><div class="grow"><b>${esc(z.titel)}</b>${z.bereichName ? `<div class="muted small">${esc(z.bereichName)}</div>` : ""}</div>
+  const wunsch = (z) => `<div class="item zwunsch"><span class="ztyp" aria-hidden="true">✦</span><div class="grow"><b>${esc(z.titel)}</b>${z.bereichName ? `<div class="muted small">${bdot(z.bereichName)}${esc(z.bereichName)}</div>` : ""}</div>
       <button class="chip small" data-weg="${esc(z.id)}">Weg zeigen</button></div>`;
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
     <h1>Ziele und ${scrib("Wünsche", "var(--p-mint)")}</h1>
@@ -80,7 +82,7 @@ export async function zieleAnsicht(c) {
       ${wuensche.map(wunsch).join("") || `<p class="muted">Noch leer. Was wolltest du schon lange mal machen?</p>`}
       <form id="wneu" class="vform zneu">
         <input name="titel" maxlength="120" placeholder="z. B. ${esc(BEISPIELE[Math.floor(Math.random() * BEISPIELE.length)])}" aria-label="Neuer Wunsch" required>
-        <div class="chips zbereiche">${zl.bereiche.map((b) => `<label class="chip small"><input type="radio" name="bereich" value="${esc(b.bereich)}" hidden>${esc(b.name)}</label>`).join("")}</div>
+        <div class="chips zbereiche">${zl.bereiche.map((b) => `<label class="chip small bchip" style="--h:${bereichHue(b.name) ?? 260}"><input type="radio" name="bereich" value="${esc(b.bereich)}" hidden>${esc(b.name)}</label>`).join("")}</div>
         <div id="wew"></div>
         <button class="primary">Auf die Liste</button>
       </form></section>
@@ -146,7 +148,7 @@ function zielForm(c, zl, z = null) {
       <label id="zeinheitl">Einheit<input name="einheit" maxlength="20" placeholder="km, Bücher …" value="${esc(z?.einheit ?? "")}"></label>
       <label id="zbisl">Bis wann?<input type="date" name="bis" value="${esc(z?.bis ?? "")}"></label></div>
     ${z ? "" : `<label>Warum ist es dir wichtig? <span class="muted small">optional</span><input name="warum" maxlength="300"></label>
-    <div class="chips zbereiche">${zl.bereiche.map((b) => `<label class="chip small"><input type="radio" name="bereich" value="${esc(b.bereich)}" hidden>${esc(b.name)}</label>`).join("")}</div><div id="zew"></div>`}
+    <div class="chips zbereiche">${zl.bereiche.map((b) => `<label class="chip small bchip" style="--h:${bereichHue(b.name) ?? 260}"><input type="radio" name="bereich" value="${esc(b.bereich)}" hidden>${esc(b.name)}</label>`).join("")}</div><div id="zew"></div>`}
     <button class="primary">${z ? "Speichern" : "Ziel anlegen"}</button></form>`;
 }
 
