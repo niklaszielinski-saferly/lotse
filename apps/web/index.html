@@ -606,6 +606,16 @@ html{scroll-padding-top:84px}
 .cglow{position:fixed;left:0;top:0;width:520px;height:520px;margin:-260px 0 0 -260px;border-radius:50%;pointer-events:none;z-index:-1;background:radial-gradient(circle,light-dark(rgba(177,145,234,.22),rgba(140,150,255,.1)),transparent 65%);transition:opacity .4s;opacity:0}
 @media(hover:hover) and (pointer:fine){.cglow{opacity:1}}
 .sh-t span span{display:inline;font:inherit;color:inherit}
+/* Aus der Forschung */
+.wk-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:860px){.wk-grid{grid-template-columns:minmax(0,1fr)}}
+.wk-card{display:flex;flex-direction:column;gap:10px;padding:28px}
+.wk-n{font-family:var(--serif);font-size:clamp(48px,5vw,64px);line-height:1;color:var(--ink)}
+.wk-card h3{margin:6px 0 0}
+.wk-card p{margin:0}
+.wk-q{margin-top:auto;padding-top:10px;font-size:13px;color:var(--soft);text-underline-offset:3px}
+.wk-q:hover{color:var(--ink)}
+.wk-foot{text-align:center;margin-top:20px}
 </style>
 </head>
 <body>
@@ -747,6 +757,18 @@ html{scroll-padding-top:84px}
       <p class="fy-lede">Privat bleibt privat. Geteilt wird nur, was du teilst.</p>
       <div class="ctas"><a class="btn" href="https://app.unnoise.app/#start">Kostenlos starten</a></div>
     </div></div>
+  </div>
+</section>
+
+<section class="band" id="warum" aria-labelledby="wk-h">
+  <div class="wrap">
+    <div class="head rv"><p class="kick">Aus der Forschung</p><h2 id="wk-h">Warum Ordnung den Kopf <em>frei macht.</em></h2></div>
+    <div class="wk-grid">
+      <article class="tw wk-card rv" style="background:var(--blue)"><span class="wk-n">01</span><h3>Der Kopf hält nur wenig gleichzeitig.</h3><p>Das Arbeitsgedächtnis fasst meist etwa vier Dinge auf einmal. Was darüber hinausgeht, muss ständig aufgefrischt werden oder rutscht weg.</p><a class="wk-q" href="https://pubmed.ncbi.nlm.nih.gov/11515286/" target="_blank" rel="noopener">Cowan (2001), Behavioral and Brain Sciences</a></article>
+      <article class="tw wk-card rv" style="background:var(--lav)"><span class="wk-n">02</span><h3>Aufgeschrieben heißt losgelassen.</h3><p>Was außerhalb des Kopfes sicher liegt, muss das Gedächtnis nicht mehr festhalten. Die Forschung nennt das kognitives Auslagern.</p><a class="wk-q" href="https://pubmed.ncbi.nlm.nih.gov/27542527/" target="_blank" rel="noopener">Risko &amp; Gilbert (2016), Trends in Cognitive Sciences</a></article>
+      <article class="tw wk-card rv" style="background:var(--mint)"><span class="wk-n">03</span><h3>Jeder Wechsel kostet.</h3><p>Zwischen Aufgaben hin und her zu springen braucht Zeit und macht fehleranfälliger, auch wenn es sich schnell anfühlt.</p><a class="wk-q" href="https://pubmed.ncbi.nlm.nih.gov/12639695/" target="_blank" rel="noopener">Monsell (2003), Trends in Cognitive Sciences</a></article>
+    </div>
+    <p class="note wk-foot rv">Allgemeine Forschung über Aufmerksamkeit und Gedächtnis. Kein medizinischer Rat.</p>
   </div>
 </section>
 
