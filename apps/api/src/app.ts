@@ -1,3 +1,4 @@
+import { type Grundart } from "./bereiche.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -565,7 +566,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const plan = await planStand(sys, req.userId!);
       const features = [...KERN, ...BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id)];
       const partner = await partnerStand(req.userId!);
-      return { partner, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
+      // Ein Bereichssystem: eigene Namen mit ihrer Grundart, damit die App jeden Bereich gleich einfärbt
+      const bereichArten = Object.fromEntries((await als(pool, req.userId!).query("SELECT name, grundart FROM life_areas WHERE grundart IS NOT NULL")).rows.map((r) => [r.name, r.grundart]));
+      return { partner, bereichArten, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, freigabe: await freigabeFuer(sys, req.userId!), verbindungen: { postfach: !!opts.mail, bank: !!opts.bank },
         plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
@@ -1821,17 +1824,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     /** Alle Orte, an denen Gespräche liegen können: eigene Bereiche und Vorhaben, bei denen die Person mitmacht. */
     async function ablageOrte(userId: string) {
       const bereiche = await asUser(pool, userId, async (c) =>
-        (await c.query("SELECT id, name FROM life_areas WHERE state NOT IN ('ausgeblendet','abgeschlossen') ORDER BY name")).rows);
+        (await c.query("SELECT id, name, grundart FROM life_areas WHERE state NOT IN ('ausgeblendet','abgeschlossen') ORDER BY name")).rows);
       const vorhaben = (await als(pool, userId).query(
         `SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
           WHERE v.archiviert_at IS NULL ORDER BY v.start_am NULLS LAST, v.created_at LIMIT 12`, [userId])).rows;
       return [
-        ...vorhaben.map((v, i) => ({ code: `V${i + 1}`, art: "vorhaben" as const, id: v.id as string, name: v.titel as string })),
-        ...bereiche.map((b, i) => ({ code: `B${i + 1}`, art: "bereich" as const, id: b.id as string, name: b.name as string })),
+        ...vorhaben.map((v, i) => ({ code: `V${i + 1}`, art: "vorhaben" as const, id: v.id as string, name: v.titel as string, grundart: null })),
+        ...bereiche.map((b, i) => ({ code: `B${i + 1}`, art: "bereich" as const, id: b.id as string, name: b.name as string, grundart: (b.grundart ?? null) as Grundart | null })),
       ];
     }
 
-    priv.get("/api/ablage-orte", async (req) => (await ablageOrte(req.userId!)).map(({ art, id, name }) => ({ art, id, name })));
+    priv.get("/api/ablage-orte", async (req) => (await ablageOrte(req.userId!)).map(({ art, id, name, grundart }) => ({ art, id, name, grundart: grundart ?? null })));
 
     // Gespräch umsortieren: die Antwort und die daraus notierten Aufgaben ziehen mit
     priv.patch("/api/chat/:id/ablage", async (req) => {
@@ -1954,7 +1957,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         else if (vorschlag?.art === "neu") {
           const da = (await c.query("SELECT id, name FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [vorschlag.name])).rows[0];
           if (da) { bid = da.id; name = da.name; }
-          else { bid = (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, 'jarvis') RETURNING id", [req.userId, vorschlag.name])).rows[0].id; name = vorschlag.name; neu = true; }
+          else { bid = (await c.query("INSERT INTO life_areas (user_id, name, grundart, created_by) VALUES ($1, $2, $3, 'jarvis') RETURNING id", [req.userId, vorschlag.name, vorschlag.grundart ?? null])).rows[0].id; name = vorschlag.name; neu = true; }
         }
         const row = (await c.query(
           "INSERT INTO chat_messages (user_id, role, content, sources, ablage_vorhaben, ablage_bereich) VALUES ($1, 'assistant', $2, $3, $4, $5) RETURNING id, created_at",
@@ -1979,7 +1982,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           const ersetzt = m.ersetzt ? !!(await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1 AND ersetzt_am IS NULL", [m.ersetzt, id])).rowCount : false;
           gemerkt.push({ id, text: m.text, privat: m.privat, ersetzt });
         }
-        return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, aufgaben: obl.length } : null, obl, vid, gemerkt };
+        const grundart = bid ? ((await c.query("SELECT grundart FROM life_areas WHERE id = $1", [bid])).rows[0]?.grundart ?? null) as Grundart | null : null;
+        return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, grundart, aufgaben: obl.length } : null, obl, vid, gemerkt };
       });
       // Private Verknüpfung erst nach dem Commit. In geteilte Schritte schreibt Pearl nie.
       if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
@@ -3325,7 +3329,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/netz", async (req) => {
       return asUser(pool, req.userId!, async (c) => {
         const me = (await c.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
-        const areas = (await c.query("SELECT id, name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at")).rows;
+        const areas = (await c.query("SELECT id, name, grundart FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at")).rows;
         const actors = (await c.query("SELECT id, name, kind, life_area_id FROM actors ORDER BY created_at LIMIT 150")).rows;
         const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
         const docs = (await c.query("SELECT id, title, life_area_id, sender_id, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 60")).rows;
@@ -3334,12 +3338,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         )).rows;
         const gemerkt = (await c.query("SELECT id, text, privat, life_area_id FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
         const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
-        const nodes: { id: string; type: string; label: string; group?: string; urgency?: string }[] = [
+        const nodes: { id: string; type: string; label: string; group?: string; urgency?: string; grundart?: string | null }[] = [
           { id: "me", type: "ich", label: me.display_name || "Ich" },
         ];
         const links: { a: string; b: string }[] = [];
         const areaKey = (id: string | null) => (id && areas.some((a) => a.id === id) ? `a:${id}` : "me");
-        for (const a of areas) { nodes.push({ id: `a:${a.id}`, type: "bereich", label: a.name }); links.push({ a: "me", b: `a:${a.id}` }); }
+        for (const a of areas) { nodes.push({ id: `a:${a.id}`, type: "bereich", label: a.name, grundart: a.grundart ?? null }); links.push({ a: "me", b: `a:${a.id}` }); }
         for (const x of actors) { nodes.push({ id: `p:${x.id}`, type: x.kind === "person" ? "person" : "organisation", label: x.name }); links.push({ a: areaKey(x.life_area_id), b: `p:${x.id}` }); }
         const now = new Date();
         for (const o of obs) {

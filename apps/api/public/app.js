@@ -2,7 +2,7 @@
 import { Chat, haptic, chime, sound, calm } from "/flow.js";
 import { setzeLook, lookAuswahl, LOOKS, setzeNetz, netzWahl } from "/looks.js";
 import { Netz } from "/netz.js";
-import { bereichHue } from "/farben.js";
+import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -534,7 +534,7 @@ async function onboarding() {
   document.querySelector(".intro")?.classList.add("done");
   await chat.say(`Fertig. ${r.areas ? `Ich habe ${r.areas} Lebensbereich${r.areas === 1 ? "" : "e"} angelegt` : "Wir starten ganz leicht"}${r.tasks ? ` und ${r.tasks} Aufgabe${r.tasks === 1 ? "" : "n"} notiert` : ""}.`);
   await chat.say("Unter „Du“ wächst ab jetzt dein Netz. Jede Antwort, jeder Brief macht es dichter.");
-  me = await api("/api/me");
+  me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const wartet = location.hash.match(/^#(vorhaben\/[0-9a-f-]{36})$/)?.[1];
   let go2;
   if (!wartet && !again) {
@@ -774,7 +774,7 @@ async function duMore() {
   host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
     haptic();
     await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
-    me = await api("/api/me");
+    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
     duMore();
   });
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
@@ -895,7 +895,7 @@ async function start() {
   // Creator-Link #code/LENA: merken, bis jemand ein Konto hat oder bucht
   const cl = location.hash.match(/^#code\/([A-Za-z0-9]{3,20})$/);
   if (cl) { try { localStorage.setItem("creatorCode", cl[1].toUpperCase()); } catch {} history.replaceState(null, "", location.pathname + location.search); }
-  try { me = await api("/api/me"); } catch { return; }
+  try { me = await api("/api/me"); setzeBereichArten(me.bereichArten); } catch { return; }
   await creatorCodeUebernehmen();
   sound.on = me.preferences?.toene !== false;
   zugang();
@@ -1047,6 +1047,7 @@ function gemerktZeilen(liste) {
 /** Leise Zeile unter Pearls Antwort: wo das Gespräch liegt, und dass man es ändern kann. */
 function ablageZeile(m) {
   const a = m.ablage;
+  if (a?.grundart) setzeBereichArten({ [a.name]: a.grundart });
   const auf = a?.aufgaben ? ` · ${a.aufgaben} ${a.aufgaben === 1 ? "Aufgabe" : "Aufgaben"} notiert` : "";
   const text = a ? `${a.neu ? "Neu angelegt: " : "In "}<b>${esc(a.name)}</b>${a.neu ? "" : " abgelegt"}${auf}` : "";
   return `<div class="ablage${a ? "" : " leer"}" data-ablage="${esc(m.id)}"><span>${text}</span><button class="ablage-ae" type="button" aria-label="${a ? `Ablage ändern, liegt in ${esc(a.name)}` : "Gespräch einsortieren"}">${a ? "ändern" : "einsortieren"}</button></div>`;
@@ -1614,7 +1615,7 @@ function baldKarte() {
     ${me.isAdmin ? `<label class="row small vorschaurow"><input type="checkbox" id="vorschau" ${me.preferences?.vorschau ? "checked" : ""}> Vorschau: fertige Bald-Funktionen für mich einschalten</label>` : ""}</div>`;
 }
 async function mehr() {
-  me = await api("/api/me");
+  me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const accounts = await api("/api/mail-accounts");
   const backup = me.isAdmin ? await api("/api/backup") : null;
   const platzStand = me.isAdmin ? await api("/api/admin/platz").catch(() => null) : null;
@@ -1700,7 +1701,7 @@ async function mehr() {
       const ok = document.getElementById("kuendigok");
       ok.textContent = `Deine Kündigung ist am ${new Date(r.eingang).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })} eingegangen. Dein Tarif läuft ${r.bis ? `bis ${fmtDate(r.bis)}` : "bis zum Ende der bezahlten Zeit"}, danach Free. ${r.mail ? `Die Bestätigung geht auch per Mail an ${r.email}.` : "Bitte speichere diese Bestätigung, zum Beispiel als Bildschirmfoto."}`;
       ok.hidden = false; document.getElementById("kuendigbox").hidden = true;
-      me = await api("/api/me");
+      me = await api("/api/me"); setzeBereichArten(me.bereichArten);
     } catch (err) { kGo.disabled = false; document.getElementById("abomsg").textContent = err.message; }
   };
   const portalBtn = document.getElementById("aboportal");
@@ -1715,7 +1716,7 @@ async function mehr() {
     catch (err) { msg.textContent = err.message; }
   });
   document.getElementById("vorschau")?.addEventListener("change", async (e) => {
-    try { await api("/api/vorlieben", { method: "PATCH", body: { vorschau: e.target.checked } }); haptic(); me = await api("/api/me"); mehr(); } catch (err) { e.target.checked = !e.target.checked; }
+    try { await api("/api/vorlieben", { method: "PATCH", body: { vorschau: e.target.checked } }); haptic(); me = await api("/api/me"); setzeBereichArten(me.bereichArten); mehr(); } catch (err) { e.target.checked = !e.target.checked; }
   });
   wireEinwilligung().catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;

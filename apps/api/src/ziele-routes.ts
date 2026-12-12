@@ -10,7 +10,8 @@ import { takeAi } from "./budget.js";
 import { pearlWach } from "./plan.js";
 import { heute } from "./vertraege.js";
 import { EINWILLIGUNG_GESUNDHEIT } from "./kennenlernen.js";
-import { ARTEN, BEREICHE, fuerPearl, isArt, isBereich, stand, zielwertAus, type Art, type Bereich, type ZielPlan } from "./ziele.js";
+import { ALTE_BEREICHE, ARTEN, fuerPearl, isArt, stand, zielwertAus, type Art, type ZielPlan } from "./ziele.js";
+import { GRUNDARTEN, isGrundart, type Grundart } from "./bereiche.js";
 
 export interface ZieleDeps {
   pool: pg.Pool;
@@ -55,17 +56,33 @@ async function koerperErlaubt(c: pg.PoolClient): Promise<boolean> {
   const r = (await c.query("SELECT widerrufen_at, fassung FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
   return !!r && r.widerrufen_at === null && r.fassung === EINWILLIGUNG_GESUNDHEIT.fassung;
 }
-function bereichAus(v: unknown): Bereich | null | undefined {
+/**
+ * Ein Bereichssystem: Ziele hängen an den eigenen Lebensbereichen. Angenommen wird die id eines eigenen Bereichs,
+ * eine Grundart (dann der erste eigene Bereich dieser Art, sonst ein neuer) oder ein alter Schlüssel.
+ */
+async function bereichAus(c: pg.PoolClient, userId: string, v: unknown): Promise<{ id: string; grundart: Grundart | null } | null | undefined> {
   if (v === undefined) return undefined;
   if (v === null || v === "") return null;
-  if (!isBereich(v)) throw fehler(400, "Den Bereich kenne ich nicht.");
-  return v;
+  if (typeof v !== "string") throw fehler(400, "Den Bereich kenne ich nicht.");
+  if (UUID.test(v)) {
+    const r = (await c.query("SELECT id, grundart FROM life_areas WHERE id = $1", [v])).rows[0];
+    if (!r) throw fehler(400, "Den Bereich kenne ich nicht.");
+    return { id: r.id, grundart: r.grundart };
+  }
+  const g = isGrundart(v) ? v : ALTE_BEREICHE[v];
+  if (!g) throw fehler(400, "Den Bereich kenne ich nicht.");
+  const da = (await c.query("SELECT id FROM life_areas WHERE grundart = $1 AND state <> 'ausgeblendet' ORDER BY created_at LIMIT 1", [g])).rows[0];
+  if (da) return { id: da.id, grundart: g };
+  const neu = (await c.query("INSERT INTO life_areas (user_id, name, grundart, created_by) VALUES ($1, $2, $3, 'nutzer') RETURNING id", [userId, GRUNDARTEN[g], g])).rows[0];
+  return { id: neu.id, grundart: g };
 }
+/** Gesundheitsdaten (Art. 9 DSGVO): Ziele in einem Bereich der Grundart Gesundheit, oder alte Ziele mit 'koerper'. */
+const GESUNDHEIT_SQL = "(z.bereich = 'koerper' OR z.life_area_id IN (SELECT id FROM life_areas WHERE grundart = 'gesundheit'))";
 /** Beim Widerruf der Einwilligung: Ziele zu Fitness, Ernährung und Gesundheit samt Erinnerungen löschen. */
 export async function zieleKoerperLoeschen(c: pg.PoolClient): Promise<number> {
   await c.query(`UPDATE obligations SET status = 'verworfen' WHERE status = 'offen' AND id IN
-    (SELECT s.obligation_id FROM ziel_schritte s JOIN ziele z ON z.id = s.ziel_id WHERE z.bereich = 'koerper' AND s.obligation_id IS NOT NULL)`);
-  return (await c.query("DELETE FROM ziele WHERE bereich = 'koerper'")).rowCount ?? 0;
+    (SELECT s.obligation_id FROM ziel_schritte s JOIN ziele z ON z.id = s.ziel_id WHERE ${GESUNDHEIT_SQL} AND s.obligation_id IS NOT NULL)`);
+  return (await c.query(`DELETE FROM ziele z WHERE ${GESUNDHEIT_SQL}`)).rowCount ?? 0;
 }
 
 export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
@@ -74,7 +91,10 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
 
   /** Alles laden und ausrechnen. Ein Schritt gilt auch als erledigt, wenn seine Aufgabe in Jetzt abgehakt wurde. */
   async function laden(c: pg.PoolClient, userId: string, nurAktiv = false) {
-    const ziele = (await c.query(`SELECT * FROM ziele ${nurAktiv ? "WHERE archiviert_at IS NULL" : ""} ORDER BY archiviert_at NULLS FIRST, erreicht_at NULLS FIRST, created_at`)).rows;
+    const ziele = (await c.query(`SELECT z.*, a.name AS bereich_name, a.grundart AS bereich_grundart FROM ziele z LEFT JOIN life_areas a ON a.id = z.life_area_id
+      ${nurAktiv ? "WHERE z.archiviert_at IS NULL" : ""} ORDER BY z.archiviert_at NULLS FIRST, z.erreicht_at NULLS FIRST, z.created_at`)).rows;
+    // Zur Auswahl: die eigenen Bereiche, dazu die Grundarten, für die es noch keinen eigenen Bereich gibt
+    const eigene = (await c.query("SELECT id, name, grundart FROM life_areas WHERE state NOT IN ('ausgeblendet','abgeschlossen') ORDER BY created_at")).rows;
     const ids = ziele.map((z) => z.id);
     const schritte = ids.length ? (await c.query(
       `SELECT s.*, o.status AS o_status FROM ziel_schritte s LEFT JOIN obligations o ON o.id = s.obligation_id
@@ -86,7 +106,11 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
         WHERE f.status = 'erledigt' AND f.gespart_cents > 0
           AND NOT EXISTS (SELECT 1 FROM ziel_eintraege e WHERE e.quelle = 'radar' AND e.quelle_id = f.id)
         ORDER BY f.erledigt_at DESC LIMIT 10`)).rows;
-    return { ziele, schritte, eintraege, radar };
+    const bereiche = [
+      ...eigene.map((a) => ({ bereich: a.id as string, name: a.name as string, grundart: (a.grundart ?? null) as Grundart | null })),
+      ...(Object.keys(GRUNDARTEN) as Grundart[]).filter((g) => !eigene.some((a) => a.grundart === g)).map((g) => ({ bereich: g as string, name: GRUNDARTEN[g] as string, grundart: g as Grundart | null })),
+    ];
+    return { ziele, schritte, eintraege, radar, bereiche };
   }
 
   function abbilden(z: Zeile, alle: { schritte: Zeile[]; eintraege: Zeile[]; radar: Zeile[] }, today: string) {
@@ -99,7 +123,7 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
     }));
     const naechster = schritte.find((x) => !x.erledigt) ?? null;
     return {
-      id: z.id as string, art: z.art as Art, artName: ARTEN[z.art as Art].name, bereich: z.bereich as Bereich | null, bereichName: z.bereich ? BEREICHE[z.bereich as Bereich] : null, titel: z.titel as string, warum: z.warum as string | null,
+      id: z.id as string, art: z.art as Art, artName: ARTEN[z.art as Art].name, bereich: (z.life_area_id ?? null) as string | null, bereichName: (z.bereich_name ?? null) as string | null, bereichArt: (z.bereich_grundart ?? null) as Grundart | null, titel: z.titel as string, warum: z.warum as string | null,
       zielwert: z.zielwert === null ? null : Number(z.zielwert), einheit: z.einheit as string | null, bis: z.bis ? isoDay(z.bis) : null,
       pearlNotiz: z.pearl_notiz as string | null, erreicht: !!z.erreicht_at, archiviert: !!z.archiviert_at, start,
       stand: s, schritte, naechster, eintraege: e.slice(0, 20),
@@ -118,7 +142,7 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
     return {
       ziele,
       arten: Object.entries(ARTEN).map(([k, v]) => ({ art: k, ...v })),
-      bereiche: Object.entries(BEREICHE).map(([k, name]) => ({ bereich: k, name })),
+      bereiche: alle.bereiche,
       einwilligung: { koerper, text: EINWILLIGUNG_GESUNDHEIT.text },
       woche: { eintraege: alle.eintraege.filter((x) => isoDay(x.am) > vor7).length, erreicht: alle.ziele.filter((z) => z.erreicht_at && new Date(z.erreicht_at) > new Date(Date.now() - 7 * 86_400_000)).length },
     };
@@ -153,13 +177,13 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
     if ((art === "sparen" || art === "zahl") && !zw) throw fehler(400, art === "sparen" ? "Wie viel willst du zusammenbekommen?" : "Welche Zahl willst du erreichen?");
     const einheit = art === "zahl" ? text(b, "einheit", 20) ?? null : null;
     const bis = datum(b, "bis") ?? null;
-    const bereich = bereichAus(b.bereich) ?? null;
     const id = await asUser(pool, req.userId!, async (c) => {
-      if (bereich === "koerper" && !(await koerperErlaubt(c))) throw fehler(403, "Für Ziele zu Fitness, Ernährung und Gesundheit brauche ich erst dein ausdrückliches Okay.");
+      const bereich = (await bereichAus(c, req.userId!, b.bereich)) ?? null;
+      if (bereich?.grundart === "gesundheit" && !(await koerperErlaubt(c))) throw fehler(403, "Für Ziele zu Fitness, Ernährung und Gesundheit brauche ich erst dein ausdrückliches Okay.");
       const n = Number((await c.query("SELECT count(*) FROM ziele WHERE archiviert_at IS NULL")).rows[0].count);
       if (n >= 30) throw fehler(400, "Du hast schon 30 offene Ziele und Wünsche. Schließ erst ein paar ab.");
-      return (await c.query("INSERT INTO ziele (user_id, art, bereich, titel, warum, zielwert, einheit, bis) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
-        [req.userId, art, bereich, titel, warum, zw, einheit, bis])).rows[0].id as string;
+      return (await c.query("INSERT INTO ziele (user_id, art, life_area_id, titel, warum, zielwert, einheit, bis) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+        [req.userId, art, bereich?.id ?? null, titel, warum, zw, einheit, bis])).rows[0].id as string;
     });
     await d.log(req.userId!, null, art === "wunsch" ? "wunsch_angelegt" : "ziel_angelegt", { art }, "ok");
     return reply.status(201).send({ id, ...(await antwort(req.userId!)) });
@@ -176,13 +200,15 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
       const zielwert = b.zielwert !== undefined ? wert(art, b.zielwert) : art === z.art ? z.zielwert : wert(art, null);
       const einheit = art !== "zahl" ? null : b.einheit !== undefined ? text(b, "einheit", 20) ?? null : z.einheit;
       const bis = b.bis !== undefined ? datum(b, "bis") ?? null : z.bis;
-      const bereich = b.bereich !== undefined ? bereichAus(b.bereich) ?? null : z.bereich;
+      const neuerBereich = await bereichAus(c, req.userId!, b.bereich);
+      const bereichId: string | null = neuerBereich === undefined ? z.life_area_id : neuerBereich?.id ?? null;
       if ((art === "sparen" || art === "zahl") && !zielwert) throw fehler(400, art === "sparen" ? "Wie viel willst du zusammenbekommen?" : "Welche Zahl willst du erreichen?");
-      if (bereich === "koerper" && z.bereich !== "koerper" && !(await koerperErlaubt(c))) throw fehler(403, "Für Ziele zu Fitness, Ernährung und Gesundheit brauche ich erst dein ausdrückliches Okay.");
+      const warGesundheit = z.bereich === "koerper" || (z.life_area_id && (await c.query("SELECT 1 FROM life_areas WHERE id = $1 AND grundart = 'gesundheit'", [z.life_area_id])).rowCount);
+      if (neuerBereich?.grundart === "gesundheit" && !warGesundheit && !(await koerperErlaubt(c))) throw fehler(403, "Für Ziele zu Fitness, Ernährung und Gesundheit brauche ich erst dein ausdrückliches Okay.");
       const erreicht = typeof b.erreicht === "boolean" ? (b.erreicht ? z.erreicht_at ?? new Date() : null) : z.erreicht_at;
       const archiviert = typeof b.archiviert === "boolean" ? (b.archiviert ? z.archiviert_at ?? new Date() : null) : z.archiviert_at;
-      await c.query("UPDATE ziele SET art = $2, titel = $3, warum = $4, zielwert = $5, einheit = $6, bis = $7, erreicht_at = $8, archiviert_at = $9, bereich = $10, updated_at = now() WHERE id = $1",
-        [id, art, titel, warum, zielwert, einheit, bis, erreicht, archiviert, bereich]);
+      await c.query("UPDATE ziele SET art = $2, titel = $3, warum = $4, zielwert = $5, einheit = $6, bis = $7, erreicht_at = $8, archiviert_at = $9, life_area_id = $10, bereich = CASE WHEN $10::uuid IS NOT DISTINCT FROM life_area_id THEN bereich END, updated_at = now() WHERE id = $1",
+        [id, art, titel, warum, zielwert, einheit, bis, erreicht, archiviert, bereichId]);
       // Abgeschlossen: offene Erinnerungen räumen wir weg, damit nichts mehr drängelt
       if (archiviert || erreicht) await offeneAufgabenWeg(c, "ziel_id", id);
     });
@@ -342,7 +368,8 @@ export function zieleRoutes(priv: FastifyInstance, d: ZieleDeps) {
 export async function zieleFuerPearl(pool: pg.Pool, userId: string): Promise<string[]> {
   const today = heute();
   return asUser(pool, userId, async (c) => {
-    const ziele = (await c.query("SELECT * FROM ziele WHERE archiviert_at IS NULL ORDER BY erreicht_at NULLS FIRST, created_at LIMIT 12")).rows;
+    const ziele = (await c.query(`SELECT z.*, a.name AS bereich_name FROM ziele z LEFT JOIN life_areas a ON a.id = z.life_area_id
+      WHERE z.archiviert_at IS NULL ORDER BY z.erreicht_at NULLS FIRST, z.created_at LIMIT 12`)).rows;
     if (!ziele.length) return [];
     const ids = ziele.map((z) => z.id);
     const e = (await c.query("SELECT ziel_id, wert, am FROM ziel_eintraege WHERE ziel_id = ANY($1)", [ids])).rows;
@@ -352,7 +379,7 @@ export async function zieleFuerPearl(pool: pg.Pool, userId: string): Promise<str
     return ziele.map((z) => {
       const st = stand({ art: z.art, zielwert: z.zielwert === null ? null : Number(z.zielwert), bis: z.bis ? isoDay(z.bis) : null, start: isoDay(new Date(z.created_at)), erreicht: !!z.erreicht_at },
         e.filter((x) => x.ziel_id === z.id).map((x) => ({ wert: Number(x.wert), am: isoDay(x.am) })), today, z.einheit);
-      return fuerPearl({ titel: z.titel, art: z.art, bereich: z.bereich, warum: z.warum, bis: z.bis ? isoDay(z.bis) : null }, st, s.find((x) => x.ziel_id === z.id)?.titel ?? null);
+      return fuerPearl({ titel: z.titel, art: z.art, bereich: z.bereich_name ?? null, warum: z.warum, bis: z.bis ? isoDay(z.bis) : null }, st, s.find((x) => x.ziel_id === z.id)?.titel ?? null);
     });
   });
 }

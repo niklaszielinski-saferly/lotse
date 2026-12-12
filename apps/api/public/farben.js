@@ -5,27 +5,35 @@
 //    Freizeit und Ziele verbinden beide Hälften.
 // 3. Alle Bereiche sind gleich hell und gleich kräftig (OKLCH). Es ändert sich nur der Farbton.
 //    Jede Farbe gibt es in drei Stufen: Fläche (Kacheln), Schrift (Text auf der Fläche) und Punkt (Netz, Linien, Badges).
-export const BEREICH_HUE = { Arbeit: 255, Unterwegs: 215, Geld: 165, Freizeit: 120, Wohnen: 75, Gesundheit: 30, Menschen: 350, Ziele: 300 };
+export const BEREICH_HUE = { Arbeit: 255, Unterwegs: 215, Geld: 165, Freizeit: 120, Wohnen: 75, Gesundheit: 30, Menschen: 350, Lernen: 300, Ziele: 300 };
+// Ein Bereichssystem: Jeder eigene Bereich (Promotion, Kunden, Garten …) gehört auf dem Server zu einer Grundart.
+const GRUNDART = { arbeit: "Arbeit", lernen: "Lernen", geld: "Geld", wohnen: "Wohnen", gesundheit: "Gesundheit", menschen: "Menschen", freizeit: "Freizeit", unterwegs: "Unterwegs" };
+let eigene = {};
+/** Name → Grundart der eigenen Bereiche (aus /api/me). Hat Vorrang vor dem Raten aus dem Namen. */
+export function setzeBereichArten(map) { if (map && typeof map === "object") eigene = { ...eigene, ...Object.fromEntries(Object.entries(map).map(([k, v]) => [k.trim().toLowerCase(), v])) }; }
 
 /** Freie Namen auf die acht Bereiche abbilden. Unbekanntes bleibt neutral. */
 const ALIAS = {
-  arbeit: "Arbeit", "arbeit & steuern": "Arbeit", steuern: "Arbeit", ausbildung: "Arbeit", karriere: "Arbeit", rente: "Arbeit", uni: "Arbeit", studium: "Arbeit", schule: "Arbeit",
+  arbeit: "Arbeit", "arbeit & steuern": "Arbeit", steuern: "Geld", karriere: "Arbeit", kunden: "Arbeit",
+  ausbildung: "Lernen", uni: "Lernen", studium: "Lernen", schule: "Lernen", promotion: "Lernen", lernen: "Lernen", rente: "Geld",
   unterwegs: "Unterwegs", mobilität: "Unterwegs", auto: "Unterwegs", reisen: "Unterwegs", dokumente: "Unterwegs",
   geld: "Geld", finanzen: "Geld", sparen: "Geld", versicherung: "Geld", versicherungen: "Geld", kredit: "Geld",
   freizeit: "Freizeit", hobby: "Freizeit", haustier: "Freizeit", urlaub: "Freizeit",
   wohnen: "Wohnen", haushalt: "Wohnen", miete: "Wohnen", energie: "Wohnen",
   gesundheit: "Gesundheit", sport: "Gesundheit", fitness: "Gesundheit", ernährung: "Gesundheit", vorsorge: "Gesundheit",
   menschen: "Menschen", familie: "Menschen", pflege: "Menschen", freunde: "Menschen", eltern: "Menschen",
-  ziele: "Ziele", lernen: "Ziele",
+  ziele: "Ziele",
   // Bereiche der Ziele
   "fitness & gesundheit": "Gesundheit", "arbeit & karriere": "Arbeit", zuhause: "Wohnen", "reisen & erleben": "Freizeit", erleben: "Freizeit",
 };
-export function bereichVon(name) {
+export function bereichVon(name, grundart) {
+  if (grundart && GRUNDART[grundart]) return GRUNDART[grundart];
   if (!name) return null;
   const k = String(name).trim().toLowerCase();
+  if (GRUNDART[eigene[k]]) return GRUNDART[eigene[k]];
   return ALIAS[k] ?? (BEREICH_HUE[name] != null ? name : null);
 }
-export const bereichHue = (name) => { const b = bereichVon(name); return b ? BEREICH_HUE[b] : null; };
+export const bereichHue = (name, grundart) => { const b = bereichVon(name, grundart); return b ? BEREICH_HUE[b] : null; };
 
 /** OKLCH nach Hex, damit auch Canvas (Netz) dieselben Farben zeichnet. */
 export function oklchHex(L, C, H) {

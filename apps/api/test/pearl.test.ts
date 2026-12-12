@@ -198,6 +198,21 @@ test("Einsortieren, Briefe und Kennenlernen trennen Ausbildung von Arbeit", asyn
   assert.ok(ask.system.includes(BEREICHE_TRENNEN));
 });
 
+test("Ein Bereichssystem: Pearl sieht die Grundart eigener Bereiche und ordnet nicht zu vorsichtig", () => {
+  const c = { ...ctx(), ablageOrte: [
+    { code: "B1", art: "bereich" as const, id: "b1", name: "Sport", grundart: "gesundheit" as const },
+    { code: "B2", art: "bereich" as const, id: "b2", name: "Arbeit", grundart: "arbeit" as const },
+    { code: "B3", art: "bereich" as const, id: "b3", name: "Sonstiges", grundart: null },
+  ] };
+  const p = chatPrompt(c);
+  assert.match(p.facts, /B1 \| Bereich \| Sport \(Gesundheit\)/);
+  assert.match(p.facts, /B2 \| Bereich \| Arbeit$/m, "gleicher Name, keine doppelte Klammer");
+  assert.match(p.facts, /B3 \| Bereich \| Sonstiges$/m);
+  assert.match(p.system, /auch wenn sein Name im Gespräch nicht vorkommt/);
+  assert.doesNotMatch(p.system, /Lieber keins als falsch/);
+  assert.match(p.system, /ablage\.grundart/);
+});
+
 test("Merken: höchstens drei, nichts doppelt, ersetzt nur echte Kürzel", async () => {
   const { leseMerken, MERKEN } = await import("../src/ai.js");
   const g = [{ code: "G1", id: "11111111-1111-4111-8111-111111111111", text: "Wohnt in Leipzig", privat: false, seit: "2026-12-01" }];
