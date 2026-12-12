@@ -312,3 +312,11 @@ test("Werkzeug-Kreislauf: lehnt Bedrock Werkzeuge ab (400), antwortet Pearl ohne
   t2.dann(() => { throw Object.assign(new Error("Too many requests"), { status: 429 }); });
   await assert.rejects(new ClaudeProvider(t2).chat(ctx(), async () => ({ text: "x", belege: [] })), /Too many/);
 });
+
+test("Werkzeuge nur bei Fragen und Bitten, nicht wenn die Person nur erzählt", async () => {
+  const { brauchtWerkzeuge } = await import("../src/werkzeuge.js");
+  for (const s of ["Wie viel Kaution hatte ich bezahlt?", "Zeig mir meine Verträge", "Trag mir bitte ein, dass ich am 20. Januar anrufe.", "Okay. Such mal nach dem Brief vom Finanzamt"])
+    assert.equal(brauchtWerkzeuge(s), true, s);
+  for (const s of ["Der neue Rentenbescheid ist gekommen.", "Am 14. ist Elternabend in der Kita.", "Danke dir!", "Mein Vermieter will die Kaution noch mal sehen.", "ok"])
+    assert.equal(brauchtWerkzeuge(s), false, s);
+});

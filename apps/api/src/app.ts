@@ -1,4 +1,4 @@
-import { fuehreAus } from "./werkzeuge.js";
+import { brauchtWerkzeuge, fuehreAus } from "./werkzeuge.js";
 import { type Grundart } from "./bereiche.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -1945,7 +1945,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
           const werkzeug = async (name: string, input: unknown) =>
             asUser(pool, req.userId!, (c) => fuehreAus(c, req.userId!, name, input, heute()));
-          reply = await ai.chat(chatCtx, werkzeug);
+          reply = await ai.chat(chatCtx, brauchtWerkzeuge(message) ? werkzeug : undefined);
         } catch (err) {
           app.log.warn({ err: (err as Error).message }, "Gespräch: KI nicht erreichbar");
           reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };

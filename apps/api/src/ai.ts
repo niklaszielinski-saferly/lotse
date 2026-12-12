@@ -773,7 +773,7 @@ export const MERKEN = [
   "merken: Dinge, die die Person in ihrer letzten Nachricht über sich selbst sagt und die länger gelten (was sie macht, wo sie lebt, wer ihr wichtig ist, woran sie arbeitet, was sie mag oder nicht mag, wie sie es gern hätte). Höchstens drei, je ein kurzer Satz in der dritten Person ohne Namen, z. B. 'Promoviert in Biologie, Betreuerin ist Prof. Lang' oder 'Hat zwei Kinder, 4 und 9'. Meistens ist die Liste leer.",
   "Nicht merken: Aufgaben und Termine (die gehören in ablage.aufgaben), Stimmungen des Moments, Vermutungen, was andere über die Person sagen, und alles, was schon genauso im Gedächtnis steht.",
   "merken.ersetzt: Wenn etwas Neues eine Erinnerung im Gedächtnis überholt (z. B. umgezogen, neuer Job, Studium beendet), steht hier deren Kürzel (G3), sonst leer. So bleibt das Alte als Verlauf erhalten.",
-  "merken.privat: true bei Gesundheit, Gefühlen, Beziehungen, Geldsorgen und allem Intimen. Private Erinnerungen sprichst du nur an, wenn die Person selbst davon anfängt.",
+  "merken.privat: true bei Gesundheit, Gefühlen, Beziehungen und Partnerschaft (auch Verlobung, Hochzeitspläne, Trennung, Schwangerschaft), Geldsorgen und allem Intimen. Private Erinnerungen sprichst du nur an, wenn die Person selbst davon anfängt.",
   "Erwähne das Merken in deiner Antwort nicht, die App zeigt es selbst an. Nutze das Gedächtnis ruhig und natürlich, ohne aufzuzählen, was du alles weißt.",
 ].join("\n");
 

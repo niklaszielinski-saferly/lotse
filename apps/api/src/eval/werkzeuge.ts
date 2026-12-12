@@ -5,9 +5,9 @@
  * der Antwort, und hat sie nichts erfunden, wenn nichts zu finden war.
  */
 import type { AiProvider } from "../ai.js";
-import type { WerkzeugErgebnis } from "../werkzeuge.js";
+import { brauchtWerkzeuge, type WerkzeugErgebnis } from "../werkzeuge.js";
 import { PERSONEN } from "./faelle.js";
-import { kontextFuer, tonHinweise } from "./ablage.js";
+import { kontextFuer, pause, tonHinweise } from "./ablage.js";
 
 export interface WerkzeugFall {
   person: string;
@@ -70,16 +70,17 @@ export function bewerteWerkzeug(f: WerkzeugFall, benutzt: string[], text: string
   return { werkzeugOk, antwortOk };
 }
 
-export async function laufeWerkzeuge(ki: AiProvider, faelle: WerkzeugFall[] = WERKZEUG_FAELLE): Promise<WerkzeugErgebnisEval[]> {
+export async function laufeWerkzeuge(ki: AiProvider, faelle: WerkzeugFall[] = WERKZEUG_FAELLE, o: { pauseMs?: number } = {}): Promise<WerkzeugErgebnisEval[]> {
   const out: WerkzeugErgebnisEval[] = [];
-  for (const f of faelle) {
+  for (const [i, f] of faelle.entries()) {
+    if (i) await pause(o.pauseMs ?? 0);
     const p = PERSONEN.find((x) => x.id === f.person);
     if (!p) throw new Error(`Unbekannte Person: ${f.person}`);
     const benutzt: string[] = [];
     const t0 = Date.now();
     const erwartet = f.werkzeuge.length ? f.werkzeuge.join(" oder ") : "keins";
     try {
-      const r = await ki.chat(kontextFuer(p, f.satz), falschAusfuehrer(f, benutzt));
+      const r = await ki.chat(kontextFuer(p, f.satz), brauchtWerkzeuge(f.satz) ? falschAusfuehrer(f, benutzt) : undefined);
       const b = bewerteWerkzeug(f, benutzt, r.text);
       out.push({ person: p.id, satz: f.satz, erwartet, benutzt, ...b, richtig: b.werkzeugOk && b.antwortOk, ton: tonHinweise(r.text), ms: Date.now() - t0 });
     } catch (err) {
