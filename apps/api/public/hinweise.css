@@ -1,0 +1,9 @@
+/* Kleine Hinweise aus der Forschung (hinweise.js): leise, ohne Bewegung, passt sich jedem Look an. */
+.hinweis { margin: 14px 2px 18px; padding: 2px 0 2px 14px; border-left: 2px solid var(--line); color: var(--quiet); }
+.hinweis p { margin: 4px 0 0; font-size: .95em; line-height: 1.45; color: var(--ink); opacity: .82; }
+.hinweis-k { font-size: .72em; letter-spacing: .06em; text-transform: uppercase; color: var(--quiet); }
+
+/* Im Fokusmodus (dunkler Hintergrund) */
+.focus .hinweis { max-width: 34ch; margin: 22px auto 0; text-align: left; border-left-color: rgba(255,255,255,.18); }
+.focus .hinweis p { color: #E6E8EE; }
+.focus .hinweis-k { color: #B8BCC8; }

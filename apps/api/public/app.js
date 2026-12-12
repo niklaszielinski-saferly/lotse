@@ -5,6 +5,7 @@ import { pearlPunkte, entrausche } from "/partikel.js";
 import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
+import { hinweisFuer, hinweisHtml } from "/hinweise.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
   "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
@@ -17,6 +18,8 @@ const $app = document.getElementById("app");
 const $tabs = document.getElementById("tabs");
 const $file = document.getElementById("filepick");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/** Hinweis aus der Forschung für eine ruhige Stelle (höchstens einer am Tag, abschaltbar unter Einstellungen). */
+const hinweis = (ort) => hinweisHtml(hinweisFuer(ort, { aus: me?.preferences?.hinweise === false }), esc);
 
 async function api(path, { method = "GET", body, form } = {}) {
   const opts = { method, headers: { "x-lotse": "1" }, credentials: "same-origin" };
@@ -167,7 +170,7 @@ async function fokus() {
       el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
         <p class="reward-title">${done ? `${done} ${done === 1 ? "Sache" : "Sachen"} geschafft.` : "Alles durchgesehen."}</p>
         <p class="reward-sub">${done ? "Gönn dir eine Pause. Der Rest wartet in Ruhe." : "Nichts davon musste jetzt sein. Auch gut."}</p>
-        <button class="primary big" data-x>Fertig</button></div>`;
+        <button class="primary big" data-x>Fertig</button>${done ? hinweis("fokus") : ""}</div>`;
       el.querySelector("[data-x]").onclick = close;
       return;
     }
@@ -1264,7 +1267,7 @@ async function zeit() {
     ${ruhig ? `<section class="card calmcard"><b>Ruhemodus ist an.</b><p>Ich halte alles fest und melde mich nur, wenn es wirklich zählt. Nichts läuft dir weg${next ? `: Das Nächste ist ${esc(next.title)}, ${esc((next.dueLabel ?? "").toLowerCase())}.` : "."}</p><button id="calmshow" class="ghost">Trotzdem alles zeigen</button></section>` : ""}
     <div id="zeitlist" ${ruhig ? "hidden" : ""}>
     ${props.length ? `<h2 class="plain">Braucht dein Ja</h2>${props.map((p) => `<div class="card freigabe-card"><h3>${esc(p.title)}</h3><p class="muted">${esc(p.reason ?? "")}</p><div class="decide"><button class="primary" data-fja="${esc(p.id)}">Ja</button><button data-fopen="${esc(p.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(p.id)}">Nein</button></div></div>`).join("")}` : ""}
-    ${body || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>`}
+    ${body || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>${hinweis("leer")}`}
     <h2 class="plain">Selbst eintragen</h2><form class="card" id="add"><div style="display:grid;gap:10px"><input name="title" placeholder="Was ist zu tun?" required><label class="feldlabel">Bis wann? (optional)<input name="dueAt" type="date"></label><button class="primary">Eintragen</button></div></form>
     </div>`;
   wireCommon();
@@ -1333,7 +1336,8 @@ async function eingang(arg) {
       <span><b>Brief fotografieren</b><span class="muted small">Oder ein PDF hochladen</span></span></button>
     <div class="filters" role="tablist" aria-label="Filter">${tabs.map(([id, l]) => `<button role="tab" aria-selected="${id === f}" class="filter ${id === f ? "on" : ""}" data-f="${id}">${esc(l)}</button>`).join("")}</div>
     ${f === "aus" ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>` : ""}
-    ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}`;
+    ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}
+    ${docs.length && !need && !unread && f !== "aus" ? hinweis("eingang") : ""}`;
   document.getElementById("up").onclick = () => $file.click();
   $app.querySelectorAll("[data-f]").forEach((el) => el.onclick = () => { haptic(); eingangFilter = el.dataset.f; eingang(); });
   $app.querySelectorAll("[data-cat]").forEach((el) => el.onclick = async () => {
@@ -1589,6 +1593,7 @@ function zugangKarte() {
     ${box("zgross", p.grossText, "Großer Text", "Alles etwas größer und leichter zu lesen.")}
     ${"speechSynthesis" in window ? box("zvorlesen", p.vorlesen, "Antworten vorlesen", "Pearl liest ihre Antworten und Erklärungen von selbst vor.") : ""}
     ${box("zruhig", p.ruhig, "Weniger Bewegung", "Keine Animationen, der Hintergrund steht still.")}
+    ${box("zhinweise", p.hinweise !== false, "Gut zu wissen", "Ab und zu ein kleiner Satz aus der Forschung, der gut tut. Höchstens einer am Tag.")}
     <p class="muted small">Im Eingang erklärt dir Pearl jeden Brief mit „Erklären“, auf Wunsch in deiner Sprache. Verbindlich ist immer das deutsche Original.</p>
     ${an("begleiten") ? `<button class="srcchip" id="zbegleiten">${HERZ}Jemand soll dir helfen? Begleiten einrichten</button>` : ""}</div>`;
 }
@@ -1603,6 +1608,7 @@ function wireZugang() {
   document.getElementById("zgross")?.addEventListener("change", (e) => setze({ grossText: e.target.checked }));
   document.getElementById("zvorlesen")?.addEventListener("change", (e) => { setze({ vorlesen: e.target.checked }); if (e.target.checked && ["de", "einfach"].includes(sel?.value ?? "de")) vorlesen("Ab jetzt lese ich dir vor.", "de-DE"); });
   document.getElementById("zruhig")?.addEventListener("change", (e) => setze({ ruhig: e.target.checked }));
+  document.getElementById("zhinweise")?.addEventListener("change", (e) => setze({ hinweise: e.target.checked }));
   // Aussehen: sofort umschalten, dann fürs Konto merken (gilt so auch auf anderen Geräten)
   document.querySelectorAll("#lookcard input[name=look]").forEach((r) => r.addEventListener("change", () => {
     const id = setzeLook(r.value);

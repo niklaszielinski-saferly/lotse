@@ -867,6 +867,7 @@ test("Wochenrückblick und Vorlieben", async () => {
   assert.equal(r.naechsteWoche[0].title, "Arzt anrufen");
   assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { boese: true } })).statusCode, 400);
   assert.deepEqual((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { toene: false } })).json(), { toene: false });
+  assert.deepEqual((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { hinweise: false } })).json(), { hinweise: false });
   assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json().preferences.toene, false);
   // Andere sehen nichts davon
   const other = await register("vera@test.de");
