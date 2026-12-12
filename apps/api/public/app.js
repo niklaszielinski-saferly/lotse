@@ -507,14 +507,16 @@ async function onboarding() {
     if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
 
-  await chat.say("Wie viel darf ich für dich tun?");
+  // Freiheit wählen gibt es ab Lite (und in der Testphase); im Free-Tarif bleibt es ruhig bei Verstehen
+  const mitPearl = (me.freigabe?.rang ?? 0) >= 1;
+  if (mitPearl) await chat.say("Wie viel darf ich für dich tun?");
   const ab = (t) => { const h = stufeHinweis(t); return h ? ` ${h}` : ""; };
-  body.tier = await chat.ask({ type: "cards", options: [
+  if (mitPearl) body.tier = await chat.ask({ type: "cards", options: [
     { value: "versteht", label: "Verstehen", hint: "Ich lese mit, erkläre Post in einfachen Worten und erinnere an Fristen." },
     { value: "organisiert", label: "Organisieren", hint: `Dazu lege ich ab, trage Termine ein und schlage Antworten vor.${ab("organisiert")}` },
     { value: "managt", label: "Erledigen", hint: `Dazu bereite ich Kündigungen und Widersprüche fertig vor, du gibst nur noch frei. Geld bewegst immer du.${ab("managt")}` },
   ] });
-  if (stufeHinweis(body.tier)) await chat.say("Gute Wahl. Deine Stufe ist gespeichert und gilt voll, sobald dein Tarif das hergibt. Unter Mehr findest du die Tarife.");
+  if (mitPearl && stufeHinweis(body.tier)) await chat.say("Gute Wahl. Deine Stufe ist gespeichert und gilt voll, sobald dein Tarif das hergibt. Unter Mehr findest du die Tarife.");
   await chat.say("Und wie oft soll ich mich melden?");
   body.ruhe = await chat.ask({ type: "choice", options: [{ value: "wenig", label: "Nur wenn es zählt" }, { value: "normal", label: "Normal" }, { value: "viel", label: "Gern öfter" }] });
 
@@ -525,7 +527,15 @@ async function onboarding() {
   await chat.say("Unter „Du“ wächst ab jetzt dein Netz. Jede Antwort, jeder Brief macht es dichter.");
   me = await api("/api/me");
   const wartet = location.hash.match(/^#(vorhaben\/[0-9a-f-]{36})$/)?.[1];
-  const go2 = await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
+  let go2;
+  if (!wartet && !again) {
+    const e = await api("/api/einrichtung").catch(() => null);
+    if (e?.offen.length) {
+      await chat.say(`Noch kurz verbinden: ${listeUnd(e.offen.map((id) => SCHRITT[id].kurz))}. Dann arbeite ich im Hintergrund für dich. Jeden Schritt kannst du auf später schieben.`);
+      go2 = await chat.ask({ type: "choice", options: [{ value: "einrichtung", label: "Jetzt verbinden" }, { value: "jetzt", label: "Später" }] });
+    }
+  }
+  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
   $tabs.hidden = false;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
@@ -718,7 +728,7 @@ const FREIHEIT = [
   ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
 ];
 async function duMore() {
-  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
+  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
   const [hh, vl, zl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
   const host = document.getElementById("dumore");
   if (!host) return;
@@ -774,9 +784,18 @@ async function treeLoop(chat, state, thema, onTurn) {
 let me = null;
 /** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
 const an = (f) => !!me?.features?.includes(f);
+/** Tarif: schaltet der gebuchte Tarif (oder die Testphase) die Funktion frei? Ohne Angabe vom Server gilt: offen. */
+const frei = (f) => !me?.freigabe || me.freigabe.frei.includes(f);
+const sperre = (f) => me?.freigabe?.gesperrt?.find((g) => g.id === f);
+/** Gesperrte Funktion: ruhig sagen, ab welchem Tarif es sie gibt, mit Weg zu den Tarifen. */
+function sperrKarte(f, text) {
+  const g = sperre(f);
+  if (!g) return "";
+  return `<button class="card haette sperrkarte" data-go="plan"><span class="grow"><b>${esc(g.name)} gibt es ab ${esc(g.abName)}.</b><span class="muted small">${esc(text)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
 /** Helfer für Ziele (ziele.js). */
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go, eur, fmtDate });
-const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -785,7 +804,8 @@ function go(tab) {
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
-  const view = gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
+  const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
+    : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   const nr = ++ansichtNr;
@@ -869,7 +889,7 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Fang mit einem Brief an, den Rest mache ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}<div id="zielejetzt"></div>${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}<div id="zielejetzt"></div>${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
     <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
       <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
     <div class="askdock">${askBar()}</div>`;
@@ -878,6 +898,7 @@ async function jetzt() {
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
   if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
+  einrichtungJetzt();
   betaKarte();
 }
 
@@ -1508,6 +1529,7 @@ async function mehr() {
   const cal = await api("/api/calendar");
   const push = await api("/api/push");
   const nutzung = await api("/api/ki-nutzung").catch(() => null);
+  const einr = await api("/api/einrichtung").catch(() => null);
   const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const sub = canPush ? await Promise.race([
     navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()),
@@ -1519,13 +1541,14 @@ async function mehr() {
     <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
     ${zugangKarte()}
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
-    <div class="card"><h3>Postfach</h3>
+    ${einr ? einrichtKarte(einr) : ""}
+    ${!frei("postfach") ? `<div class="card"><h3>Postfach</h3>${accounts.length ? `<p class="muted">${accounts.map((a) => esc(a.email)).join(", ")}: Der Abruf ruht, solange dein Tarif kein Postfach enthält. Die Verbindung bleibt.</p><div class="row small">${accounts.map((a) => `<button data-unlink="${esc(a.id)}">${esc(a.email)} trennen</button>`).join("")}</div>` : ""}${sperrKarte("postfach", "Pearl liest dein iCloud-Postfach mit, findet Rechnungen und Fristen und sortiert Werbung aus.")}</div>` : `<div class="card"><h3>Postfach</h3>
       ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Pearl liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
       <details ${accounts.length ? "" : "open"}><summary class="muted">${accounts.length ? "Weiteres Postfach verbinden" : "So geht's"}</summary>
         <ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Pearl“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
         <form id="mailform" style="display:grid;gap:10px"><input name="email" type="email" placeholder="deine@icloud.com" required><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button><div class="err" id="mailerr"></div></form>
       </details>
-    </div>
+    </div>`}
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
@@ -1603,7 +1626,8 @@ async function mehr() {
   });
   wireEinwilligung().catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
-  document.getElementById("mailform").onsubmit = async (e) => {
+  const mf = document.getElementById("mailform");
+  if (mf) mf.onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Verbinde …";
     try { await api("/api/mail-accounts", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); mehr(); }
@@ -1620,6 +1644,7 @@ async function mehr() {
   });
   wireBackup();
   wirePush(push, sub);
+  document.getElementById("einrichtung")?.addEventListener("click", () => { haptic(); go("einrichtung"); });
   document.getElementById("relife").onclick = onboarding;
   document.getElementById("toene").onchange = async (e) => { sound.on = e.target.checked; await api("/api/vorlieben", { method: "PATCH", body: { toene: sound.on } }); if (sound.on) chime("erledigt"); };
   const cn = document.getElementById("calnew");
@@ -1661,9 +1686,152 @@ async function mehr() {
   };
 }
 
+// ---------- Einrichtung: alles verbinden, Schritt für Schritt, zugeschnitten auf den Tarif ----------
+const SCHRITT = {
+  push: { titel: "Mitteilungen", kurz: "Mitteilungen", warum: "Ich sage dir Bescheid, wenn eine Frist näher rückt oder wichtige Post kommt. An ruhigen Tagen bleibt es still." },
+  kalender: { titel: "Kalender", kurz: "Kalender", warum: "Deine Fristen und Termine erscheinen in Apple oder Google Kalender, mit Erinnerung am Vortag. Erledigtes verschwindet von selbst." },
+  postfach: { titel: "Postfach", kurz: "Postfach", warum: "Ich lese dein iCloud-Postfach mit, finde Rechnungen und Fristen und sortiere Werbung aus. Ich markiere nichts als gelesen und verschicke nichts ohne dein Ja." },
+  bank: { titel: "Bank", kurz: "Bank", warum: "Ich finde Abos und Fixkosten und schaue nach doppelten Abbuchungen und Preiserhöhungen. Ich lese nur, überweisen kann ich nichts." },
+};
+/** Was der nächste Tarif dazubringt, als leiser Satz am Ende (Rang 0 = Free). */
+const MEHR_AB = ["Ab Lite liest Pearl auch dein Postfach mit und denkt mit dir mit.", "Ab Standard kommen Bank und Geld-Radar dazu.", "Ab Suite kommt der Post-Service dazu, sobald er da ist."];
+const listeUnd = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} und ${xs.at(-1)}`;
+
+/** Karte unter „Mehr“: wie weit die Einrichtung ist. */
+function einrichtKarte(e) {
+  const da = e.schritte.filter((x) => x.verfuegbar);
+  const fertig = da.filter((x) => x.erledigt).length;
+  return `<div class="card einrichtkarte"><h3>Einrichtung</h3>
+    <div class="einrichtpunkte" aria-hidden="true">${da.map((x) => `<i class="${x.erledigt ? "on" : ""}"></i>`).join("")}</div>
+    <p class="muted">${e.offen.length ? `${fertig} von ${da.length} verbunden. Noch offen: ${esc(listeUnd(e.offen.map((id) => SCHRITT[id].kurz)))}.` : "Alles verbunden, was dein Tarif hergibt."}</p>
+    <button class="${e.offen.length ? "primary" : ""}" id="einrichtung">${e.offen.length ? "Weiter einrichten" : "Einrichtung ansehen"}</button></div>`;
+}
+
+/** Jetzt: neu freigeschaltete oder offene Verbindungen, dezent und mit „Später“. */
+async function einrichtungJetzt() {
+  const host = document.getElementById("einrichtjetzt");
+  if (!host) return;
+  const e = await api("/api/einrichtung").catch(() => null);
+  if (!e || !document.body.contains(host)) return;
+  const kannte = Array.isArray(me?.preferences?.einrichtungGesehen);
+  const leise = e.leiseBis && new Date(e.leiseBis) > new Date();
+  let titel = null;
+  if (e.neu.length && kannte) titel = `Neu für dich: ${listeUnd(e.neu.map((id) => SCHRITT[id].kurz))} verbinden`;
+  else if (e.neu.length) titel = `Richte Unnoise fertig ein: ${listeUnd(e.neu.map((id) => SCHRITT[id].kurz))}`;
+  else if (e.offen.length && !leise) titel = `Noch offen: ${listeUnd(e.offen.map((id) => SCHRITT[id].kurz))}`;
+  if (!titel) { host.innerHTML = ""; return; }
+  host.innerHTML = `<div class="card haette einrichtjetzt" role="button" tabindex="0"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>${esc(titel)}</b><span class="muted small">Ein paar Handgriffe, dann arbeite ich im Hintergrund für dich.</span></span>
+    <button class="quiet small" data-einrspaeter>Später</button></div>`;
+  const karte = host.firstElementChild;
+  karte.onclick = (ev) => { if (ev.target.closest("[data-einrspaeter]")) return; haptic(); go("einrichtung"); };
+  host.querySelector("[data-einrspaeter]").onclick = async () => {
+    haptic(); host.innerHTML = "";
+    const gesehen = [...new Set([...(me.preferences?.einrichtungGesehen ?? []), ...e.offen])];
+    await api("/api/vorlieben", { method: "PATCH", body: { einrichtungGesehen: gesehen, einrichtungLeiseBis: new Date(Date.now() + 7 * 86400000).toISOString() } }).catch(() => {});
+    me.preferences = { ...me.preferences, einrichtungGesehen: gesehen };
+  };
+}
+
+/** Die Einrichtung selbst: ein Schritt pro Bildschirm, jeder mit „Später“. Am Ende kurz, was ein höherer Tarif dazubringt. */
+async function einrichtung(i = null) {
+  $tabs.hidden = false;
+  const e = await api("/api/einrichtung");
+  const schritte = e.schritte;
+  // Alles, was hier angeboten wird, gilt als gesehen (für „Neu für dich“ nach einem Tarifwechsel)
+  const gesehen = [...new Set([...(me.preferences?.einrichtungGesehen ?? []), ...schritte.map((x) => x.id)])];
+  if (gesehen.length !== (me.preferences?.einrichtungGesehen ?? []).length) {
+    api("/api/vorlieben", { method: "PATCH", body: { einrichtungGesehen: gesehen } }).catch(() => {});
+    me.preferences = { ...me.preferences, einrichtungGesehen: gesehen };
+  }
+  if (i === null) { i = schritte.findIndex((x) => x.verfuegbar && !x.erledigt); if (i < 0) i = schritte.length; }
+  const weiter = () => { haptic(); einrichtung(i + 1); };
+  const kopf = `<div class="top"><button class="back" id="einrzurueck" aria-label="Zurück">‹ ${i > 0 ? "Zurück" : "Mehr"}</button><b>Einrichtung</b><span></span></div>
+    <div class="einrichtpunkte gross" aria-label="Schritt ${Math.min(i + 1, schritte.length)} von ${schritte.length}">${schritte.map((x, k) => `<i class="${x.erledigt ? "on" : ""} ${k === i ? "jetzt" : ""}"></i>`).join("")}</div>`;
+
+  // Ende: Überblick und ein leiser Satz zum Tarif
+  if (i >= schritte.length) {
+    const rang = me?.freigabe?.rang ?? 0;
+    const tarif = me?.isAdmin ? "" : e.testphase
+      ? "Gerade ist alles offen, weil du Pearl testest. Mitteilungen und Kalender bleiben danach in jedem Tarif, das Postfach gibt es ab Lite, die Bank ab Standard."
+      : MEHR_AB[rang] ?? "";
+    $app.innerHTML = `${kopf}<div class="intro-orb">${orb()}</div>
+      <h1>${e.offen.length ? "Fürs Erste fertig." : "Alles verbunden."}</h1>
+      <div class="card list einrichtliste">${schritte.map((x) => `<button class="item" data-schritt="${schritte.indexOf(x)}"><span class="grow"><b>${esc(SCHRITT[x.id].titel)}</b></span>
+        <span class="zpill ${x.erledigt ? "done" : "wait"}">${x.erledigt ? "Verbunden" : x.verfuegbar ? "Später" : "Kommt bald"}</span></button>`).join("")}</div>
+      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit unter Mehr bei „Einrichtung“.</p>` : ""}
+      ${tarif ? `<p class="small einrichttarif">${esc(tarif)} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
+      <div class="actions"><button class="primary" id="einrfertig">Los geht's</button></div>`;
+    $app.querySelectorAll("[data-schritt]").forEach((b) => b.onclick = () => einrichtung(Number(b.dataset.schritt)));
+    $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
+    document.getElementById("einrfertig").onclick = () => { haptic(); go("jetzt"); };
+    document.getElementById("einrzurueck").onclick = () => einrichtung(i - 1);
+    return;
+  }
+
+  const x = schritte[i], t = SCHRITT[x.id];
+  let inhalt = "";
+  if (!x.verfuegbar) inhalt = `<p class="muted">Das Verbinden kommt bald. Du musst dafür nichts tun, ich sage dir Bescheid.</p>
+      ${x.id === "bank" && frei("radar") ? `<p class="muted">Bis dahin kannst du einen Kontoauszug als CSV einlesen. Ich finde darin Abos und Fixkosten, gespeichert wird der Auszug nicht.</p><button id="einrkonto">Kontoauszug einlesen</button>` : ""}`;
+  else if (x.erledigt) inhalt = `<p class="einrok">${PENCHECK}<span>Ist verbunden.</span></p>`;
+  else if (x.id === "push") inhalt = kannPush()
+    ? `<button class="primary" id="einraktion">Mitteilungen einschalten</button>`
+    : `<p class="muted">Auf dem iPhone und iPad gehen Mitteilungen nur, wenn Unnoise auf dem Home-Bildschirm liegt:</p>
+       <ol class="muted"><li>In Safari unten auf „Teilen“ tippen.</li><li>„Zum Home-Bildschirm“ wählen.</li><li>Unnoise von dort öffnen und hier weitermachen.</li></ol>`;
+  else if (x.id === "kalender") inhalt = `<button class="primary" id="einraktion">Kalender verbinden</button><div id="einrbox"></div>`;
+  else if (x.id === "postfach") inhalt = `<ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Pearl“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
+      <form id="einrmail" class="einrform"><input name="email" type="email" placeholder="deine@icloud.com" required autocomplete="email"><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button></form>`;
+  else if (x.id === "bank") inhalt = `<p class="muted">Du meldest dich direkt bei deiner Bank an. Danach geht es bei deinen Verträgen weiter.</p><button class="primary" id="einraktion">Bank auswählen</button>`;
+
+  $app.innerHTML = `${kopf}
+    <section class="card einrschritt"><span class="label">Schritt ${i + 1} von ${schritte.length}</span><h2 class="plain">${esc(t.titel)}</h2><p>${esc(t.warum)}</p>${inhalt}<p class="err" id="einrerr"></p></section>
+    <div class="actions"><button class="${x.erledigt || !x.verfuegbar ? "primary" : "quiet"}" id="einrweiter">${x.erledigt || !x.verfuegbar ? "Weiter" : "Später"}</button></div>`;
+  const err = (m) => { document.getElementById("einrerr").textContent = m; };
+  document.getElementById("einrzurueck").onclick = () => i > 0 ? einrichtung(i - 1) : go("mehr");
+  document.getElementById("einrweiter").onclick = weiter;
+  const aktion = document.getElementById("einraktion");
+  document.getElementById("einrkonto")?.addEventListener("click", async () => kontoImport((await api("/api/vertraege")).kategorien));
+  if (x.id === "push" && aktion) aktion.onclick = async () => {
+    aktion.disabled = true;
+    try {
+      const { publicKey } = await api("/api/push");
+      if (!await pushAbonnieren(publicKey)) { aktion.disabled = false; return err("Mitteilungen sind für Unnoise in den Einstellungen des Geräts ausgeschaltet."); }
+      chime("fertig"); einrichtung(i + 1);
+    } catch (e2) { aktion.disabled = false; err(e2.message); }
+  };
+  if (x.id === "kalender" && aktion) aktion.onclick = async () => {
+    aktion.disabled = true;
+    try {
+      const r = await api("/api/calendar/token", { method: "POST" });
+      aktion.hidden = true;
+      document.getElementById("einrbox").innerHTML = `<p><a class="button primary" href="${esc(r.webcal)}">In Apple Kalender abonnieren</a></p>
+        <p class="muted small">Für Google Kalender: „Andere Kalender“, „Per URL“ und diesen Link einfügen. Halte ihn geheim, wer ihn hat, sieht deine Fristen.</p><p><code class="secret">${esc(r.url)}</code></p>`;
+      const w = document.getElementById("einrweiter"); w.textContent = "Weiter"; w.className = "primary";
+    } catch (e2) { aktion.disabled = false; err(e2.message); }
+  };
+  if (x.id === "bank" && aktion) aktion.onclick = () => bankWahl();
+  const mf = document.getElementById("einrmail");
+  if (mf) mf.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const b = mf.querySelector("button"); b.disabled = true; b.textContent = "Verbinde …";
+    try { await api("/api/mail-accounts", { method: "POST", body: Object.fromEntries(new FormData(mf)) }); chime("fertig"); einrichtung(i + 1); }
+    catch (e2) { b.disabled = false; b.textContent = "Verbinden"; err(e2.message); }
+  };
+}
+
 function b64ToBytes(b64) {
   const s = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+const kannPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+/** Mitteilungen auf diesem Gerät einschalten. false, wenn die Erlaubnis fehlt. */
+async function pushAbonnieren(publicKey) {
+  if (await Notification.requestPermission() !== "granted") return false;
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  const reg = await navigator.serviceWorker.ready;
+  const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  await api("/api/push/subscribe", { method: "POST", body: s.toJSON() });
+  return true;
 }
 
 function wirePush(push, sub) {
@@ -1672,10 +1840,7 @@ function wirePush(push, sub) {
   if (on) on.onclick = async () => {
     on.disabled = true;
     try {
-      if (await Notification.requestPermission() !== "granted") { err("Mitteilungen sind in den Einstellungen des iPhones für Unnoise ausgeschaltet."); on.disabled = false; return; }
-      const reg = await navigator.serviceWorker.ready;
-      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(push.publicKey) });
-      await api("/api/push/subscribe", { method: "POST", body: s.toJSON() });
+      if (!await pushAbonnieren(push.publicKey)) { err("Mitteilungen sind in den Einstellungen des iPhones für Unnoise ausgeschaltet."); on.disabled = false; return; }
       mehr();
     } catch (e) { err(e.message); on.disabled = false; }
   };
@@ -1749,7 +1914,8 @@ const fristText = (f) => f.tage === 0 ? "heute" : f.tage === 1 ? "morgen" : `in 
 const BILLING = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
 
 async function vertraege() {
-  const [r, bk, rd] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] })), an("radar") ? api("/api/radar").catch(() => null) : null]);
+  const [r, bk, rd] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] })), an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null]);
+  const geld = an("radar") && frei("radar");
   const aktiv = r.vertraege.filter((v) => v.status === "aktiv");
   const rest = r.vertraege.filter((v) => v.status !== "aktiv");
   const nf = r.naechsteFrist;
@@ -1784,9 +1950,10 @@ async function vertraege() {
     ${aktiv.map(card).join("") || `<button class="snap" id="vneu2"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Ersten Vertrag eintragen</b><span class="muted small">Handy, Strom, Fitness, Streaming …</span></span></button>`}
     ${!an("radar") ? "" : bk.links.map((l) => `<section class="card banklink"><div class="row nowrap"><span class="initial bankicon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span>
         <div class="grow"><div class="post-from">${esc(l.bank)}</div><div class="muted small">${esc(l.konten.map((k) => k.iban ?? k.name).filter(Boolean).join(", ") || "verbunden")}${l.abgelaufen ? " · Freigabe abgelaufen" : l.lastSyncAt ? ` · zuletzt ${esc(new Date(l.lastSyncAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" }))}` : ""}</div></div></div>
-        <div class="row small">${l.abgelaufen ? `<button class="srcchip" data-bankneu>Neu verbinden</button>` : `<button class="srcchip primarychip" data-sync="${esc(l.id)}">Abos abgleichen</button>`}<button class="srcchip" data-trenn="${esc(l.id)}">Trennen</button></div></section>`).join("")}
-    ${an("radar") && bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Pearl liest nur, überweisen kann es nichts.</span></span></button>` : ""}
-    ${an("radar") ? `<button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>` : ""}
+        <div class="row small">${!geld ? "" : l.abgelaufen ? `<button class="srcchip" data-bankneu>Neu verbinden</button>` : `<button class="srcchip primarychip" data-sync="${esc(l.id)}">Abos abgleichen</button>`}<button class="srcchip" data-trenn="${esc(l.id)}">Trennen</button></div></section>`).join("")}
+    ${an("radar") && !frei("radar") ? sperrKarte("radar", "Bank verbinden, Kontoauszug einlesen und das Geld-Radar: Abos finden, doppelte Abbuchungen und Preiserhöhungen sehen.") : ""}
+    ${geld && bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Pearl liest nur, überweisen kann es nichts.</span></span></button>` : ""}
+    ${geld ? `<button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>` : ""}
     ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
     <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
   $app.querySelectorAll("#vneu, #vneu2").forEach((b) => b.onclick = () => vertragForm(null, r.kategorien));
@@ -1804,7 +1971,7 @@ async function vertraege() {
   if (pendingBank) {
     const st = pendingBank; pendingBank = null;
     if (st === "ok") { const l = bk.links.at(-1); reward("Bank verbunden.", "Ich schaue gleich nach Abos und Fixkosten.", { after: async () => { if (l) vorschlaegeZeigen(await api(`/api/bank/${l.id}/abgleich`, { method: "POST" }).catch((e) => { alert(e.message); return null; }), r.kategorien, "Bankabgleich"); } }); }
-    else alert(st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
+    else alert(st === "tarif" ? "Bank verbinden gibt es ab Standard. Unter Mehr findest du die Tarife." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
   }
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
   if (pendingVertrag) { const id = pendingVertrag; pendingVertrag = null; const v = r.vertraege.find((x) => x.id === id); if (v) vertragForm(v, r.kategorien); }

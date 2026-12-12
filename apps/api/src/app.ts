@@ -14,7 +14,7 @@ import { takeAi, usageToday, ausgaben } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe } from "./plan.js";
+import { PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -76,6 +76,8 @@ export const BALD: { id: string; name: string; text: string; gebaut: boolean }[]
 ];
 /** Früher unter „Bald“, jetzt für alle da: Begleiten (Eltern, Betreuer, Vertraute) gehört zur Barrierefreiheit. */
 export const KERN = ["begleiten"];
+/** Schritte der Einrichtung (Verbindungen), in dieser Reihenfolge. Welche jemand sieht, bestimmt der Tarif. */
+export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
 
 /**
  * Was „Pearl zurücksetzen“ löscht: alles, was Pearl gelernt, gelesen und geordnet hat.
@@ -161,6 +163,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // Alles, was nicht im Namen genau einer Person läuft (Anmeldung, Stripe, Betreiber, Beitreten per Code,
   // Mitteilungen an andere), geht ausdrücklich über sys. pool allein nur über asUser/als.
   const sys = opts.server ?? pool;
+  /** Tarif-Sperre auf dem Server: Fehlt die Funktion im Tarif, antwortet die Anfrage mit 402 und „ab Tarif“. */
+  async function brauche(userId: string, f: Funktion) {
+    if (!(await freigabeFuer(sys, userId)).frei.includes(f)) throw new TarifSperre(f);
+  }
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024, trustProxy: true });
   app.decorate("leser", new Leser(sys, ai, opts.filesDir, (m) => app.log.info(m), opts.push));
   await app.register(cookie);
@@ -171,6 +177,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof TarifSperre) return reply.status(402).send({ error: err.message, tarif: true, funktion: err.funktion, ab: err.ab });
     if (err.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.message });
     app.log.error(err);
     return reply.status(500).send({ error: "Da ist etwas schiefgelaufen." });
@@ -559,7 +566,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const features = [...KERN, ...BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id)];
       const partner = await partnerStand(req.userId!);
       return { partner, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
-        plan, plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+        plan, freigabe: await freigabeFuer(sys, req.userId!), verbindungen: { postfach: !!opts.mail, bank: !!opts.bank },
+        plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -1016,6 +1024,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/radar", async (req) => {
+      await brauche(req.userId!, "radar");
       const today = heute();
       const rows = await asUser(pool, req.userId!, async (c) => {
         const vs = (await c.query(`${VERTRAG_SQL} WHERE k.status = 'aktiv'`)).rows.map(mapVertrag);
@@ -1042,11 +1051,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // Kurzer Check: ein paar Ja-Nein-Fragen zu Dingen, die weder Konto noch Kennenlernen zeigen
     priv.get("/api/radar/check", async (req) => {
+      await brauche(req.userId!, "radar");
       const antworten = await asUser(pool, req.userId!, async (c) =>
         Object.fromEntries((await c.query("SELECT question_id, answer FROM profile_answers")).rows.map((r) => [r.question_id, r.answer])));
       return { fragen: checkFragen(antworten).map((q) => ({ id: q.id, frage: q.frage, antwort: antworten[q.id] ?? null })) };
     });
     priv.post("/api/radar/check", async (req) => {
+      await brauche(req.userId!, "radar");
       const b = ((req.body ?? {}) as { antworten?: Record<string, unknown> }).antworten ?? {};
       const fragen = new Map(CHECK_FRAGEN.map((q) => [q.id, q]));
       const eintraege = Object.entries(b).filter(([id]) => fragen.has(id));
@@ -1062,6 +1073,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.patch("/api/radar/:id", async (req) => {
+      await brauche(req.userId!, "radar");
       const id = uuidParam((req.params as { id: string }).id);
       const b = (req.body ?? {}) as Record<string, unknown>;
       if (!["offen", "erledigt", "verworfen"].includes(String(b.status))) throw new HttpError(400, "Unbekannter Status");
@@ -1076,6 +1088,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/radar/:id/brief", async (req) => {
+      await brauche(req.userId!, "radar");
       const id = uuidParam((req.params as { id: string }).id);
       const { f, v, me } = await asUser(pool, req.userId!, async (c) => {
         const f = (await c.query("SELECT * FROM geld_funde WHERE id = $1", [id])).rows[0];
@@ -1162,12 +1175,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.get("/api/bank", async (req) => {
       const rows = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT * FROM bank_links ORDER BY created_at")).rows);
-      return { verfuegbar: !!bank, links: rows.map(mapLink) };
+      return { verfuegbar: !!bank, frei: (await freigabeFuer(sys, req.userId!)).frei.includes("bank"), links: rows.map(mapLink) };
     });
 
     const AUSLAND_LAENDER = ["LT", "NL", "IE", "AT", "BE", "ES", "FR"];
     const DIGITALBANK = /\b(revolut|bunq|n26|wise|vivid|trade republic|openbank|klarna|c24|tomorrow)\b/i;
     priv.get("/api/bank/banken", async (req) => {
+      await brauche(req.userId!, "bank");
       const land = ((req.query as Record<string, string>).land ?? "DE").toUpperCase();
       if (!/^[A-Z]{2}$/.test(land)) throw new HttpError(400, "Unbekanntes Land.");
       try {
@@ -1184,6 +1198,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/bank/verbinden", async (req) => {
+      await brauche(req.userId!, "bank");
       const p = needBank();
       const name = str(req.body, "bank", { max: 200 })!;
       const country = (str(req.body, "land", { optional: true, max: 2 }) ?? "DE").toUpperCase();
@@ -1198,6 +1213,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/bank/callback", async (req, reply) => {
       const q = req.query as Record<string, string>;
       const back = (status: string) => reply.redirect(`/#vertraege?bank=${status}`);
+      if (!(await freigabeFuer(sys, req.userId!)).frei.includes("bank")) return back("tarif");
       const st = bank && q.state ? checkBankState(bankKey(), q.state, req.userId!) : null;
       if (!bank || !st) return back("abgelaufen");
       if (q.error || !q.code) return back("abgebrochen");
@@ -1216,6 +1232,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/bank/:id/abgleich", async (req) => {
+      await brauche(req.userId!, "bank");
       const p = needBank();
       const id = uuidParam((req.params as { id: string }).id);
       const { link, bekannt } = await asUser(pool, req.userId!, async (c) => ({
@@ -1252,6 +1269,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // Kontoauszug: nur im Speicher auswerten, nichts davon wird gespeichert
     priv.post("/api/konto/import", async (req) => {
+      await brauche(req.userId!, "radar");
       const file = await req.file();
       if (!file) throw new HttpError(400, "Keine Datei erhalten.");
       const data = await file.toBuffer();
@@ -1418,8 +1436,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Kleine Vorlieben (z. B. Töne an/aus)
     priv.patch("/api/vorlieben", async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const patch: Record<string, boolean | string> = {};
+      const patch: Record<string, boolean | string | string[]> = {};
       for (const k of ["toene", "haptik", "grossText", "vorlesen", "ruhig"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      // Einrichtung: welche Schritte schon angeboten wurden und bis wann die Erinnerung ruht
+      if (Array.isArray(b.einrichtungGesehen)) patch.einrichtungGesehen = [...new Set(b.einrichtungGesehen.filter((x): x is string => typeof x === "string" && (EINRICHTUNG as readonly string[]).includes(x)))];
+      if (typeof b.einrichtungLeiseBis === "string") {
+        const d = new Date(b.einrichtungLeiseBis);
+        if (isNaN(d.getTime())) throw new HttpError(400, "Ungültiges Datum.");
+        patch.einrichtungLeiseBis = d.toISOString();
+      }
       if (b.sprache !== undefined) {
         if (!findeSprache(b.sprache)) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
         patch.sprache = b.sprache as string;
@@ -2238,6 +2263,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/mail-accounts", async (req, reply) => {
+      await brauche(req.userId!, "postfach");
       if (!opts.mail) throw new HttpError(503, "Postfächer sind gerade nicht verfügbar.");
       const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
       if (!/^[^@\s]+@(icloud|me|mac)\.com$/.test(email)) throw new HttpError(400, "Bitte eine iCloud-Adresse (@icloud.com, @me.com oder @mac.com) angeben.");
@@ -2264,6 +2290,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/mail-accounts/:id/sync", async (req) => {
+      await brauche(req.userId!, "postfach");
       if (!opts.mail) throw new HttpError(503, "Postfächer sind gerade nicht verfügbar.");
       const id = uuidParam((req.params as { id: string }).id);
       const exists = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT 1 FROM mail_accounts WHERE id = $1", [id])).rowCount);
@@ -3261,6 +3288,33 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const ids = new Set(nodes.map((n) => n.id));
         return { nodes, links: links.filter((l) => ids.has(l.a) && ids.has(l.b)) };
       });
+    });
+
+    // ---------- Einrichtung: was zu verbinden ist, zugeschnitten auf den Tarif ----------
+    priv.get("/api/einrichtung", async (req) => {
+      const fg = await freigabeFuer(sys, req.userId!);
+      const st = await asUser(pool, req.userId!, async (c) => ({
+        push: (await c.query("SELECT count(*)::int AS n FROM push_subscriptions")).rows[0].n > 0,
+        postfach: (await c.query("SELECT count(*)::int AS n FROM mail_accounts")).rows[0].n > 0,
+        bank: (await c.query("SELECT count(*)::int AS n FROM bank_links")).rows[0].n > 0,
+        u: (await c.query("SELECT calendar_token_hash IS NOT NULL AS kalender, preferences FROM users WHERE id = $1", [req.userId])).rows[0],
+      }));
+      const schritte = [
+        { id: "push", verfuegbar: true, erledigt: st.push },
+        { id: "kalender", verfuegbar: true, erledigt: !!st.u.kalender },
+        ...(fg.frei.includes("postfach") ? [{ id: "postfach", verfuegbar: !!opts.mail, erledigt: st.postfach }] : []),
+        ...(fg.frei.includes("bank") ? [{ id: "bank", verfuegbar: !!opts.bank, erledigt: st.bank }] : []),
+      ];
+      const prefs = st.u.preferences ?? {};
+      const gesehen: string[] = Array.isArray(prefs.einrichtungGesehen) ? prefs.einrichtungGesehen : [];
+      const offen = schritte.filter((x) => x.verfuegbar && !x.erledigt).map((x) => x.id);
+      return {
+        schritte, offen,
+        // Neu freigeschaltet (z. B. nach einem Tarifwechsel) und noch nie angeboten
+        neu: offen.filter((id) => !gesehen.includes(id)),
+        leiseBis: typeof prefs.einrichtungLeiseBis === "string" ? prefs.einrichtungLeiseBis : null,
+        gesperrt: fg.gesperrt, testphase: fg.offen,
+      };
     });
 
     priv.get("/api/calendar", async (req) => {
