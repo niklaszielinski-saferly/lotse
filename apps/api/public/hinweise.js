@@ -26,7 +26,7 @@ export const HINWEISE = [
     mehr: "Notizen, Listen und Erinnerungen übernehmen einen Teil der Gedächtnisarbeit. Menschen nutzen das ganz von selbst, vor allem wenn viel gleichzeitig ansteht.",
     quelle: "Risko & Gilbert (2016), Trends in Cognitive Sciences", url: "https://pubmed.ncbi.nlm.nih.gov/27542527/" },
   { id: "speichern", beleg: "erste",
-    text: "In Experimenten merkten sich Menschen Neues besser, wenn sie das Vorherige vorher sicher abgespeichert hatten.",
+    text: "In Experimenten merkten sich Menschen Neues besser, wenn das Vorherige schon sicher abgespeichert war.",
     mehr: "Wer wusste, dass eine Datei gespeichert war, behielt die nächste Liste besser. Die Idee dahinter: Das Gedächtnis gibt frei, was anderswo sicher liegt. Nachfolgestudien fanden den Effekt nicht immer gleich stark.",
     quelle: "Storm & Stone (2015), Psychological Science", url: "https://www.psychologicalscience.org/news/releases/saving-old-information-can-boost-memory-for-new-information.html" },
   { id: "unterbrochen", beleg: "gut",
