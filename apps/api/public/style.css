@@ -1104,3 +1104,10 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 .netzpfad .small { padding: 6px 12px; min-height: 32px; border-radius: 999px; font-size: 13px; margin-left: auto; }
 .netzpfad .pfadpunkt { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 @media (prefers-reduced-motion: no-preference) { .netzpfad:not([hidden]) { animation: pfadrein .3s ease-out both; } @keyframes pfadrein { from { opacity: 0; transform: translateY(-4px); } } }
+
+/* Gedächtnis: was Pearl über dich weiß */
+.gedaechtnis .gzeile { align-items: flex-start; gap: 8px; }
+.gedaechtnis .gzeile .grow { display: grid; gap: 2px; }
+.gedaechtnis #gneu { margin-top: 10px; }
+.gedaechtnis details { margin-top: 10px; }
+.ablage.gemerkt::before { background: var(--quiet); }

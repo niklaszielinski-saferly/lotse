@@ -15,8 +15,8 @@ if (ki.name !== "claude") {
 }
 const e = await mitKiKontext(() => laufeAblage(ki));
 for (const x of e) {
-  console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.person}] ${x.satz}\n       erwartet: ${x.erwartet}  bekommen: ${x.bekommen}${x.ton.length ? `  Ton: ${x.ton.join(", ")}` : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}`);
+  console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.person}] ${x.satz}\n       erwartet: ${x.erwartet}  bekommen: ${x.bekommen}${x.ton.length ? `  Ton: ${x.ton.join(", ")}` : ""}${x.gemerkt.length ? `  gemerkt: ${x.gemerkt.join("; ")}` : ""}${x.merkenOk === false ? "  MERKEN FALSCH" : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}`);
 }
 const s = zusammenfassung(e);
-console.log(`\nAblage: ${s.richtig}/${s.faelle} richtig (${s.quote} %). Ton auffällig: ${s.tonAuffaellig}. Im Schnitt ${s.msSchnitt} ms je Antwort.`);
+console.log(`\nAblage: ${s.richtig}/${s.faelle} richtig (${s.quote} %). Merken: ${s.merkenRichtig}/${s.merkenGeprueft}. Ton auffällig: ${s.tonAuffaellig}. Im Schnitt ${s.msSchnitt} ms je Antwort.`);
 if (process.argv.includes("--json")) console.log(JSON.stringify({ zusammenfassung: s, ergebnisse: e }, null, 2));
