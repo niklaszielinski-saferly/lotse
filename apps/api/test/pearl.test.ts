@@ -185,3 +185,15 @@ test("Pearl ist für alle Leben da und behandelt Themen neutral", () => {
   // Die Selbstbeschreibung stellt nicht mehr ein Thema (Post) an den Anfang
   assert.ok(!system.includes("Gedächtnis für Post, Fristen, Verträge und Geld"));
 });
+
+test("Einsortieren, Briefe und Kennenlernen trennen Ausbildung von Arbeit", async () => {
+  const { askPrompt, BEREICHE_TRENNEN } = await import("../src/ai.js");
+  assert.match(BEREICHE_TRENNEN, /Uni/);
+  assert.match(BEREICHE_TRENNEN, /nicht zu Arbeit/);
+  assert.ok(chatPrompt(ctx()).system.includes(BEREICHE_TRENNEN));
+  assert.match(chatPrompt(ctx()).system, /'neu' mit einem passenden Namen \(z\. B\. Studium\)/);
+  const doc: ReadInput = { today: "2026-12-12", displayName: null, title: null, from: null, receivedAt: "2026-12-12", file: null, text: "Prüfungsamt", areas: ["Arbeit"], actors: [] };
+  assert.ok(readPrompt(doc).system.includes(BEREICHE_TRENNEN));
+  const ask = askPrompt({ modus: "kennenlernen", displayName: null, anrede: "du", today: "2026-12-12", thema: null, schritt: 0, known: [], areas: [], actors: [], last: null });
+  assert.ok(ask.system.includes(BEREICHE_TRENNEN));
+});
