@@ -1,0 +1,108 @@
+/* ---------- Unnoise neu: ruhig, hochwertig, „Rauschen wird Ordnung“ ----------
+   Gilt für den Look „Unnoise“ (Standard). Die anderen Looks bleiben, wie sie sind.
+   Qualität kommt aus Schrift, Abständen und Glas, nicht aus Effekten. Keine Emojis. */
+
+/* Teile, die für alle Looks gelten */
+.pearlpunkte { display: none; }
+.schloss svg, .dateihinweis svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -2px; }
+.dateihinweis { display: inline-flex; align-items: center; gap: 4px; }
+.rauschen { opacity: .38; }
+.card.danach { padding: 4px 18px; }
+.danachzeile { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 0; background: none; padding: 14px 0; text-align: left; color: var(--ink); }
+.danachzeile .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.danachzeile .when { font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.danachzeile .weiter { width: 14px; height: 14px; opacity: .35; flex: none; }
+
+/* ===== Look Unnoise ===== */
+:root[data-look="unnoise"] {
+  --bg: #F4F3EF; --bg2: #FFFFFF; --card: rgba(255,255,255,.62); --ink: #14151A; --quiet: #5C5E66; --line: rgba(20,21,26,.075);
+  --edge: rgba(255,255,255,.9); --glass-hi: rgba(255,255,255,.85); --glass2: rgba(255,255,255,.92);
+  --grid: transparent;
+  --radius: 26px; --shadow: 0 1px 2px rgba(20,21,26,.04), 0 24px 48px -16px rgba(40,40,70,.18);
+}
+@media (prefers-color-scheme: dark) { :root[data-look="unnoise"] {
+  --bg: #06070B; --bg2: #0D0F17; --card: rgba(255,255,255,.055); --ink: #F1F2F6; --quiet: #9EA0A8; --line: rgba(255,255,255,.09);
+  --edge: rgba(255,255,255,.07); --glass-hi: rgba(255,255,255,.075); --glass2: rgba(255,255,255,.1);
+  --shadow: 0 1px 0 rgba(255,255,255,.03), 0 28px 60px -12px rgba(0,0,0,.6);
+} }
+:root[data-look="unnoise"] .atmo { display: none; }
+:root[data-look="unnoise"] body { background: radial-gradient(120% 60% at 85% 0%, var(--bg2), var(--bg) 60%) fixed; font-feature-settings: "cv11" 1; }
+:root[data-look="unnoise"] ::selection { background: color-mix(in srgb, var(--ink) 18%, transparent); }
+:root[data-look="unnoise"] h1, :root[data-look="unnoise"] h2, :root[data-look="unnoise"] h3 { text-wrap: balance; }
+:root[data-look="unnoise"] p { text-wrap: pretty; }
+
+/* Glas mit feiner Lichtkante */
+:root[data-look="unnoise"] .card {
+  background: linear-gradient(180deg, var(--glass-hi), var(--card) 40%);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
+}
+:root[data-look="unnoise"] .card h3 { font-size: 30px; line-height: 1.06; letter-spacing: -.02em; }
+
+/* Knöpfe: Hauptknopf in Tinte mit leisem Glanz */
+:root[data-look="unnoise"] button.primary, :root[data-look="unnoise"] a.button.primary {
+  background: linear-gradient(180deg, var(--ink), color-mix(in srgb, var(--ink) 88%, var(--bg)));
+  border-color: transparent; color: var(--bg);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 6px 18px -6px rgba(0,0,0,.3);
+}
+:root[data-look="unnoise"] button:active { transform: scale(.98); }
+:root[data-look="unnoise"] button { transition: transform .18s cubic-bezier(.3,1.4,.5,1), background-color .2s, opacity .2s; }
+
+/* Kopf und Überschriften */
+:root[data-look="unnoise"] .date, :root[data-look="unnoise"] h2:not(.plain) { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); }
+:root[data-look="unnoise"] h2::before { display: none; }
+:root[data-look="unnoise"] h2.plain.naechstlabel, :root[data-look="unnoise"] h2.plain.danachlabel {
+  font-family: inherit; font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); margin: 28px 0 10px;
+}
+
+/* Start: Pearl aus Punkten, große Begrüßung */
+:root[data-look="unnoise"] .hero { position: relative; display: block; padding-top: 170px; margin-bottom: 8px; }
+:root[data-look="unnoise"] .hero .dayring { display: none; }
+:root[data-look="unnoise"] .hero .pearlpunkte { display: block; position: absolute; right: -14px; top: -18px; width: 220px; height: 220px; pointer-events: none; }
+:root[data-look="unnoise"] .hero h1 { font-size: 60px; line-height: .96; letter-spacing: -.03em; margin: 8px 0 14px; position: relative; }
+:root[data-look="unnoise"] .hero h1 .scrib { display: none; }
+:root[data-look="unnoise"] .hero h1 em.sc { font-style: normal; }
+:root[data-look="unnoise"] .hero .lead { font-size: 17px; line-height: 1.45; color: var(--quiet); max-width: 34ch; position: relative; }
+:root[data-look="unnoise"] .tiles { display: none; }
+:root[data-look="unnoise"] nav#tabs button.on::after { display: none; }
+:root[data-look="unnoise"] .task-card { padding: 22px; border-radius: 30px; }
+:root[data-look="unnoise"] .task-card h3 { font-size: 34px; line-height: 1.04; margin: 16px 0 10px; }
+:root[data-look="unnoise"] .task-card .decide button { min-height: 48px; }
+:root[data-look="unnoise"] .card.danach { padding: 2px 18px; }
+:root[data-look="unnoise"] .danachzeile { border-bottom: 1px solid var(--line); min-height: 54px; }
+:root[data-look="unnoise"] .danachzeile:last-child { border-bottom: 0; }
+:root[data-look="unnoise"] .danachzeile:active { opacity: .6; transform: none; }
+
+/* Gespräch: Pearl antwortet in Serifenschrift, ohne Blase */
+:root[data-look="unnoise"] .msg.assistant { background: none; border: 0; box-shadow: none; padding: 4px 0; max-width: 100%;
+  font-family: var(--serif); font-size: 22px; line-height: 1.3; letter-spacing: -.01em; }
+:root[data-look="unnoise"] .msg.assistant.typing { font-family: inherit; }
+:root[data-look="unnoise"] .msg.assistant .rauschen { font-family: inherit; }
+:root[data-look="unnoise"] .msg.user { background: var(--ink); color: var(--bg); border: 0; border-radius: 20px; border-bottom-right-radius: 6px; }
+:root[data-look="unnoise"] .ask input, :root[data-look="unnoise"] .composer input, :root[data-look="unnoise"] .composer textarea {
+  border-radius: 27px; background: linear-gradient(180deg, var(--glass-hi), var(--card) 40%); box-shadow: inset 0 1px 0 var(--edge);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
+}
+:root[data-look="unnoise"] .ask input:focus, :root[data-look="unnoise"] .composer input:focus { border-color: color-mix(in srgb, var(--ink) 30%, transparent); box-shadow: inset 0 1px 0 var(--edge), 0 0 0 3px color-mix(in srgb, var(--ink) 8%, transparent); }
+
+/* Navigation: schwebendes Glas-Dock auf dem Handy */
+@media (max-width: 899px) {
+  :root[data-look="unnoise"] main { padding-bottom: 140px; }
+  :root[data-look="unnoise"] nav#tabs {
+    left: 16px; right: 16px; bottom: calc(14px + env(safe-area-inset-bottom)); padding: 6px; border-radius: 34px;
+    border: 1px solid var(--line); background: linear-gradient(180deg, var(--glass-hi), var(--card) 45%);
+    box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
+    -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
+    justify-content: space-between;
+  }
+  :root[data-look="unnoise"] nav#tabs button { flex: 1; min-height: 54px; justify-content: center; border-radius: 28px; font-size: 11px; font-weight: 500; padding: 4px 2px; transition: background-color .35s cubic-bezier(.4,0,.2,1), color .35s; }
+  :root[data-look="unnoise"] nav#tabs button.on { background: var(--glass2); color: var(--ink); font-weight: 600; box-shadow: inset 0 1px 0 var(--edge), 0 0 0 1px var(--line); }
+  :root[data-look="unnoise"] nav#tabs button.on svg { stroke: currentColor; }
+  :root[data-look="unnoise"] .composer { bottom: calc(96px + env(safe-area-inset-bottom)); background: transparent; }
+}
+@media (min-width: 900px) {
+  :root[data-look="unnoise"] nav#tabs { background: transparent; border-right: 1px solid var(--line); }
+  :root[data-look="unnoise"] nav#tabs button.on { background: linear-gradient(180deg, var(--glass-hi), var(--card) 45%); box-shadow: inset 0 1px 0 var(--edge), 0 0 0 1px var(--line); }
+  :root[data-look="unnoise"] nav#tabs button.on svg { stroke: currentColor; }
+}
