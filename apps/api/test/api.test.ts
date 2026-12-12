@@ -3263,6 +3263,10 @@ test("Werkzeuge: Pearl sucht, liest und schlägt vor, nur in eigenen Daten; Vors
     const d = await A("POST", `/api/proposals/${vor.vorschlag!.id}/decision`, { decision: "ja" });
     assert.equal(d.json().status, "ausgefuehrt");
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1 AND title = 'Kaution nachfragen'", [uid])).rows[0].n, 1);
+    // Erzählt die Person nur etwas, bekommt Pearl keine Werkzeuge (ein Aufruf, wie früher)
+    const ohne = (await A("POST", "/api/chat", { message: "Der Rentenbescheid ist gekommen." })).json();
+    assert.equal(ohne.nachgesehen.length, 0);
+    assert.notEqual(ohne.content, "Hab nachgesehen.", "ohne Frage kein Werkzeug-Ausführer");
   } finally {
     testAi.werkzeugAufrufe = null;
     kiAn(false);
