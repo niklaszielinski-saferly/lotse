@@ -31,6 +31,18 @@ const KEY = "unnoise-look";
 export const aktuellerLook = () => { const id = document.documentElement.dataset.look; return LOOKS[id] ? id : STANDARD; };
 export const lookNetz = () => LOOKS[aktuellerLook()].netz;
 
+/** Netz flach oder räumlich. „auto“: reizarme Looks flach, alle anderen in 3D. */
+const NETZKEY = "unnoise-netz";
+export const NETZ_WAHL = [["auto", "Automatisch"], ["2d", "2D"], ["3d", "3D"]];
+export const netzWahl = () => { try { const v = localStorage.getItem(NETZKEY); return ["2d", "3d"].includes(v) ? v : "auto"; } catch { return "auto"; } };
+export const netzDim = () => { const w = netzWahl(); return w !== "auto" ? w : LOOKS[aktuellerLook()].ruhig ? "2d" : "3d"; };
+export function setzeNetz(w) {
+  if (!NETZ_WAHL.some(([id]) => id === w)) w = "auto";
+  try { localStorage.setItem(NETZKEY, w); } catch { /* privates Fenster */ }
+  window.dispatchEvent(new CustomEvent("look", { detail: { netz: w } }));
+  return w;
+}
+
 /** Look sofort anwenden. Merkt ihn sich auf dem Gerät, damit beim nächsten Start nichts aufblitzt. */
 export function setzeLook(id) {
   if (!LOOKS[id]) id = STANDARD;
@@ -60,6 +72,9 @@ export function lookAuswahl(esc) {
       <b>${esc(L.name)}</b><span class="muted small">${esc(L.text)}</span></label>`;
   };
   return `<div class="card lookcard" id="lookcard"><h3>Aussehen</h3><p class="muted small">Such dir aus, wie Unnoise für dich aussieht. Hell und dunkel richten sich weiter nach deinem Gerät.</p>
+    <div class="lookkat"><div class="label">Netz <span class="muted">· Wie „Du“ dein Netz zeigt</span></div>
+      <div class="netzwahl" role="radiogroup" aria-label="Netz">${NETZ_WAHL.map(([id, name]) => `<label class="${id === netzWahl() ? "on" : ""}"><input type="radio" name="netzdim" value="${id}" ${id === netzWahl() ? "checked" : ""}>${name}</label>`).join("")}</div>
+      <p class="muted small netzwahltext">Automatisch heißt: 3D, bei reizarmen Looks flach.</p></div>
     ${KATEGORIEN.map((k) => `<div class="lookkat"><div class="label">${esc(k.name)} <span class="muted">· ${esc(k.text)}</span></div><div class="lookreihe">${Object.entries(LOOKS).filter(([, L]) => L.kat === k.id).map(([id, L]) => kachel(id, L)).join("")}</div></div>`).join("")}
   </div>`;
 }

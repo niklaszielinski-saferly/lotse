@@ -1,5 +1,5 @@
 import { bereichPunkt, bereichHue } from "/farben.js";
-import { lookNetz } from "/looks.js";
+import { lookNetz, netzDim } from "/looks.js";
 // Das Netz des Lebens in 3D: kräftebasiertes Layout im Raum, auf Canvas 2D projiziert (kein WebGL, läuft auf jedem Handy).
 // Ein Finger dreht, zwei Finger zoomen und verschieben, Punkte lassen sich ziehen. Hinten wird es blasser und kleiner.
 // Dreht sich langsam von selbst, außer bei reduzierter Bewegung oder einem reizarmen Look.
@@ -49,7 +49,8 @@ export class Netz {
     this.links = [];
     this.view = { x: 0, y: 0, k: 1 };
     this.cam = { ...KAMERA, vy: 0, vp: 0 };
-    this.flat = false;
+    this.flat = false; // im Spiel flach
+    this.zweiD = netzDim() === "2d"; // Einstellung: flaches Netz
     this.lastTouch = performance.now();
     this.alpha = 1;
     this.sel = null;
@@ -60,7 +61,7 @@ export class Netz {
     this.resize();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
-    this.onTheme = () => { this.pal = palette(); };
+    this.onTheme = () => { this.pal = palette(); this.setzeDim(netzDim()); };
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", this.onTheme);
     window.addEventListener("look", this.onTheme);
     this.bind();
@@ -96,7 +97,8 @@ export class Netz {
       let y = me ? 0 : (p ? p.y : 0) + Math.sin(a) * rr * 8;
       let z = me ? 0 : (p ? p.z : 0) + u * 8;
       const h = n.type === "bereich" ? bereichHue(n.label) : null;
-      if (h != null) { const w = (h * Math.PI) / 180; x = Math.cos(w) * BAHN * 0.3; y = 0; z = Math.sin(w) * BAHN * 0.3; }
+      if (h != null) [x, y, z] = this.bahn((h * Math.PI) / 180, BAHN * 0.3);
+      if (this.zweiD) z = 0;
       this.nodes.set(n.id, { ...n, x, y, z, vx: 0, vy: 0, vz: 0, born: performance.now() + fresh * 45, phase: Math.random() * 6.28 });
       fresh++;
     }
@@ -143,7 +145,8 @@ export class Netz {
         const h = bereichHue(n.label);
         if (h != null) {
           const w = (h * Math.PI) / 180;
-          n.vx += (Math.cos(w) * BAHN - n.x) * 0.05 * a; n.vy += (0 - n.y) * 0.05 * a; n.vz += (Math.sin(w) * BAHN - n.z) * 0.05 * a;
+          const [bx, by, bz] = this.bahn(w);
+          n.vx += (bx - n.x) * 0.05 * a; n.vy += (by - n.y) * 0.05 * a; n.vz += (bz - n.z) * 0.05 * a;
         }
       }
       if (n === mitte) { n.x *= 0.9; n.y *= 0.9; n.z *= 0.9; n.vx = n.vy = n.vz = 0; continue; }
@@ -151,8 +154,26 @@ export class Netz {
       n.vx -= n.x * 0.004 * a; n.vy -= n.y * 0.004 * a; n.vz -= n.z * 0.004 * a;
       n.vx *= 0.82; n.vy *= 0.82; n.vz *= 0.82;
       n.x += n.vx; n.y += n.vy; n.z += n.vz;
+      if (this.zweiD) { n.z = 0; n.vz = 0; }
     }
     this.alpha *= 0.985;
+  }
+
+  /** Platz eines Bereichs auf der Bahn: im Raum waagerecht um dich, flach als Kreis (beides der Farbkreis). */
+  bahn(w, R = BAHN) { return this.zweiD ? [Math.cos(w) * R, Math.sin(w) * R, 0] : [Math.cos(w) * R, 0, Math.sin(w) * R]; }
+  get eben() { return this.flat || this.zweiD; }
+
+  /** Zwischen 2D und 3D wechseln, ohne dass etwas verloren geht: die Physik ordnet neu. */
+  setzeDim(d) {
+    const zwei = d === "2d";
+    if (zwei === this.zweiD) return;
+    this.zweiD = zwei;
+    for (const n of this.nodes.values()) {
+      if (zwei) n.z = 0; else if (n.id !== "me" && n !== this.fokus) n.z = (Math.random() - 0.5) * 40;
+      n.vx = n.vy = n.vz = 0;
+    }
+    this.cam = { ...KAMERA, vy: 0, vp: 0 };
+    this.alpha = Math.max(this.alpha, 0.8);
   }
 
   // ---------- Eintauchen: ein Bereich wird zum eigenen Netz ----------
@@ -187,7 +208,9 @@ export class Netz {
     const ids = [...this.innen].filter((id) => id !== b.id), G = Math.PI * (3 - Math.sqrt(5));
     ids.forEach((id, i) => {
       const n = this.nodes.get(id), yy = 1 - (2 * (i + 0.5)) / ids.length, r = Math.sqrt(1 - yy * yy), w = i * G, R = 55;
-      n.x = Math.cos(w) * r * R; n.y = yy * R * 0.7; n.z = Math.sin(w) * r * R; n.vx = n.vy = n.vz = 0;
+      if (this.zweiD) { const u = (i / ids.length) * 6.2832; n.x = Math.cos(u) * R; n.y = Math.sin(u) * R; n.z = 0; }
+      else { n.x = Math.cos(w) * r * R; n.y = yy * R * 0.7; n.z = Math.sin(w) * r * R; }
+      n.vx = n.vy = n.vz = 0;
     });
     b.x = b.y = b.z = 0;
     // Inhalte wachsen nacheinander aus der Mitte heraus (bei Ruhe sofort da)
@@ -228,7 +251,7 @@ export class Netz {
   // ---------- Kamera ----------
   /** Punkt im Raum auf die Ebene: [x, y, Maßstab, Tiefe]. Im Spiel flach, ohne Drehung. */
   project(x, y, z) {
-    if (this.flat) return [x, y, 1, 0];
+    if (this.eben) return [x, y, 1, 0];
     const { yaw, pitch } = this.cam, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
     const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
@@ -237,7 +260,7 @@ export class Netz {
   }
   /** Umkehrung: Bildpunkt in gegebener Tiefe zurück in den Raum (zum Ziehen von Punkten). */
   unproject(sx, sy, z2) {
-    if (this.flat) return [sx, sy, 0];
+    if (this.eben) return [sx, sy, 0];
     const { yaw, pitch } = this.cam, cy = Math.cos(yaw), sy_ = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     const s = F / Math.max(80, F + z2), x1 = sx / s, y2 = sy / s;
     const y = y2 * cp + z2 * sp, z1 = -y2 * sp + z2 * cp;
@@ -250,9 +273,9 @@ export class Netz {
       c.yaw += c.vy; c.pitch = Math.max(-1.25, Math.min(1.25, c.pitch + c.vp));
       c.vy *= 0.94; c.vp *= 0.94;
     }
-    if (!ruhig && !this.flat && !this.sel && !this.flug && this.pointers.size === 0 && lookNetz().drehen && now - this.lastTouch > 4000 && now - this.lastTouch < 60000) c.yaw += DREH * dt;
+    if (!ruhig && !this.eben && !this.sel && !this.flug && this.pointers.size === 0 && lookNetz().drehen && now - this.lastTouch > 4000 && now - this.lastTouch < 60000) c.yaw += DREH * dt;
   }
-  get bewegt() { const c = this.cam; return Math.abs(c.vy) > 1e-4 || Math.abs(c.vp) > 1e-4 || (!calm() && !this.flat && !this.sel && lookNetz().drehen && performance.now() - this.lastTouch < 60000); }
+  get bewegt() { const c = this.cam; return Math.abs(c.vy) > 1e-4 || Math.abs(c.vp) > 1e-4 || (!calm() && !this.eben && !this.sel && lookNetz().drehen && performance.now() - this.lastTouch < 60000); }
 
   // ---------- Easter Egg: Entwirren ----------
   /** Zählt, wie viele Verbindungen sich kreuzen (gerade Linien, gemeinsame Punkte zählen nicht). */
@@ -390,7 +413,7 @@ export class Netz {
       n._p = this.project(n.x + Math.sin(t * 0.6 + n.phase) * drift, n.y + Math.cos(t * 0.5 + n.phase) * drift, n.z);
     }
     /** Hinten blasser: 1 vorn, etwa 0,3 ganz hinten. */
-    const nebel = (s) => this.flat ? 1 : Math.max(0.28, Math.min(1, 0.3 + (s - 0.72) * 1.25));
+    const nebel = (s) => this.eben ? 1 : Math.max(0.28, Math.min(1, 0.3 + (s - 0.72) * 1.25));
 
     // Im Bereich: ein weicher Schein in seiner Farbe hinter der Mitte, damit man spürt, wo man ist
     if (this.fokus && this.fokus._p) {
@@ -404,7 +427,7 @@ export class Netz {
       const R = this.fokus ? BAHN * 0.62 : BAHN;
       ctx.globalAlpha = 0.14; ctx.strokeStyle = P.quiet; ctx.lineWidth = 1 / Math.sqrt(v.k);
       ctx.beginPath();
-      for (let i = 0; i <= 64; i++) { const a = (i / 64) * 6.2832, [x, y] = this.project(Math.cos(a) * R, 0, Math.sin(a) * R); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      for (let i = 0; i <= 64; i++) { const a = (i / 64) * 6.2832, [x, y] = this.project(...this.bahn(a, R)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
       ctx.stroke();
     }
 
@@ -595,6 +618,9 @@ export class Netz {
         [this.drag.x, this.drag.y, this.drag.z] = this.unproject(wx, wy, z2);
         this.drag.vx = this.drag.vy = this.drag.vz = 0;
         if (this.game) this.spielZug(); else this.alpha = Math.max(this.alpha, 0.3);
+      } else if (moved && !this.game && this.zweiD) {
+        // Flach: ein Finger verschiebt
+        this.view.x += p.x - prev.x; this.view.y += p.y - prev.y;
       } else if (moved && !this.game) {
         // Ein Finger auf freier Fläche dreht das Netz
         const dx = p.x - prev.x, dy = p.y - prev.y, now = performance.now(), dtm = Math.max(8, now - prev.t);
