@@ -1437,7 +1437,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.patch("/api/vorlieben", async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const patch: Record<string, boolean | string | string[]> = {};
-      for (const k of ["toene", "haptik", "grossText", "vorlesen", "ruhig"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      for (const k of ["toene", "haptik", "grossText", "vorlesen", "ruhig", "hinweise"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
       // Einrichtung: welche Schritte schon angeboten wurden und bis wann die Erinnerung ruht
       if (Array.isArray(b.einrichtungGesehen)) patch.einrichtungGesehen = [...new Set(b.einrichtungGesehen.filter((x): x is string => typeof x === "string" && (EINRICHTUNG as readonly string[]).includes(x)))];
       if (typeof b.einrichtungLeiseBis === "string") {
