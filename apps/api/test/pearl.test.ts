@@ -191,7 +191,12 @@ test("Einsortieren, Briefe und Kennenlernen trennen Ausbildung von Arbeit", asyn
   assert.match(BEREICHE_TRENNEN, /Uni/);
   assert.match(BEREICHE_TRENNEN, /nicht zu Arbeit/);
   assert.ok(chatPrompt(ctx()).system.includes(BEREICHE_TRENNEN));
-  assert.match(chatPrompt(ctx()).system, /'neu' mit einem passenden Namen \(z\. B\. Studium\)/);
+  assert.match(chatPrompt(ctx()).system, /Studium ist nicht Arbeit/);
+  // Reihenfolge: Vorhaben, vorhandener Bereich, neuer Bereich, erst dann keins
+  const sys = chatPrompt(ctx()).system;
+  const pos = ["1. Ein gemeinsames Vorhaben", "2. Ein vorhandener Bereich", "3. 'neu'", "4. 'keins'"].map((x) => sys.indexOf(x));
+  assert.ok(pos.every((x, i) => x > 0 && (i === 0 || x > pos[i - 1])), "Reihenfolge der Ablage-Regeln");
+  assert.match(sys, /3\. 'neu'.*Studium, Hochzeit/);
   const doc: ReadInput = { today: "2026-12-12", displayName: null, title: null, from: null, receivedAt: "2026-12-12", file: null, text: "Prüfungsamt", areas: ["Arbeit"], actors: [] };
   assert.ok(readPrompt(doc).system.includes(BEREICHE_TRENNEN));
   const ask = askPrompt({ modus: "kennenlernen", displayName: null, anrede: "du", today: "2026-12-12", thema: null, schritt: 0, known: [], areas: [], actors: [], last: null });

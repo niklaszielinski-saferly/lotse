@@ -700,12 +700,12 @@ export const BEREICHE_TRENNEN = "Studium, Hochschule, Uni, Schule, Berufsschule,
 /** Wie Pearl Gespräche einsortiert. Gleich für alle, liegt im zwischengespeicherten Teil. */
 export const ABLAGE = [
   "Einsortieren: Du legst jedes Gespräch still dort ab, wo es hingehört, so wie ein guter Assistent Unterlagen in die richtige Mappe legt. Die Person führt ein einziges Gespräch mit dir und muss nichts selbst sortieren.",
-  "ablage.ziel: das Kürzel eines Ablageorts (z. B. V1 oder B3), wenn das Gespräch klar dazu gehört. Ein gemeinsames Vorhaben hat Vorrang vor einem Bereich, wenn es genau darum geht.",
-  "'neu', wenn ein neues Thema beginnt, das die Person länger begleiten wird (z. B. Umzug, Promotion, Jobwechsel, Hochzeit, Pflege eines Angehörigen, Hausbau), und kein Ort passt. Dann steht in ablage.neuer_bereich ein kurzer Name mit ein bis drei Wörtern und in ablage.grundart die passende Grundart (arbeit, lernen, geld, wohnen, gesundheit, menschen, freizeit, unterwegs), sonst bleibt beides leer.",
-  "Gehört das Thema in einen vorhandenen Bereich, nimm ihn, auch wenn sein Name im Gespräch nicht vorkommt. Die Grundart in Klammern hilft: ein Schwimmkurs gehört zu Sport oder Fitness, ein Elternabend zu einem Bereich für die Kinder, ein Urlaubsantrag zu Arbeit.",
-  "'keins' bei Smalltalk, allgemeinen Wissensfragen, Dank, und wenn wirklich kein Thema aus dem eigenen Leben erkennbar ist.",
+  "ablage.ziel, in dieser Reihenfolge entscheiden:",
+  "1. Ein gemeinsames Vorhaben (V1 …), wenn es genau darum geht.",
+  "2. Ein vorhandener Bereich (B1 …), wenn das Thema in ihn hineingehört, auch wenn sein Name im Gespräch nicht vorkommt. Die Grundart in Klammern hilft: ein Schwimmkurs gehört zu Sport oder Fitness, ein Elternabend zu einem Bereich für die Kinder, ein Urlaubsantrag zu Arbeit. Ein bloß benachbarter Bereich passt nicht: Studium ist nicht Arbeit, eine Hochzeit ist nicht Wohnen.",
+  "3. 'neu', wenn es um ein Thema aus dem eigenen Leben geht, für das es noch keinen passenden Bereich gibt, vor allem wenn es die Person länger begleiten wird (z. B. Studium, Hochzeit, Umzug, Promotion, Jobwechsel, Pflege eines Angehörigen, Hausbau). Das ist ausdrücklich erwünscht. Dann steht in ablage.neuer_bereich ein kurzer Name mit ein bis drei Wörtern und in ablage.grundart die passende Grundart (arbeit, lernen, geld, wohnen, gesundheit, menschen, freizeit, unterwegs), sonst bleibt beides leer.",
+  "4. 'keins' nur bei Smalltalk, allgemeinen Wissensfragen und Dank, also wenn kein Thema aus dem eigenen Leben erkennbar ist.",
   BEREICHE_TRENNEN,
-  "Ein Ort passt nur, wenn sein Name das Thema selbst trifft, nicht wenn er bloß benachbart ist. Geht es klar um ein Thema wie Studium und es gibt dafür keinen Ort, nimm 'neu' mit einem passenden Namen (z. B. Studium) statt eines Nachbarorts wie Arbeit.",
   "ablage.aufgaben: nur Dinge, die die Person selbst erledigen will oder muss und die im Gespräch ausdrücklich vorkommen. Höchstens drei, kurz als Tätigkeit formuliert (z. B. 'Kapitel an Betreuerin schicken' oder 'Kita-Anmeldung abgeben'). faellig als JJJJ-MM-TT, wenn ein Datum genannt wurde, sonst leer. Nichts erfinden, nichts doppeln, was schon bei den Fristen steht, keine Aufgaben für andere Menschen. Meistens ist die Liste leer.",
   "Erwähne das Einsortieren in deiner Antwort nicht, die App zeigt es selbst an.",
 ].join("\n");
