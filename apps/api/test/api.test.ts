@@ -48,7 +48,7 @@ const kiAn = (on: boolean) => { (testAi as unknown as { name: string }).name = o
 import { totpCode, decryptFile } from "../src/security.js";
 import { openBackup, restoreBackup } from "../src/backup.js";
 import { buildIcs } from "../src/ics.js";
-import { CARDS, nextCard, availableCards, normalizeAnswer } from "../src/kennenlernen.js";
+import { CARDS, nextCard, availableCards, normalizeAnswer, areaFor } from "../src/kennenlernen.js";
 import { zustand as tresorZustand, erinnerung as tresorErinnerung } from "../src/tresor.js";
 import { vorlage as vVorlage, hinweise as vHinweise, neuerLinkCode as vLinkCode } from "../src/vorhaben.js";
 import { anteile as hhAnteile, ausgleich as hhAusgleich, naechsterTermin as hhTermin, naechsteDran as hhDran } from "../src/haushalt.js";
@@ -3045,6 +3045,17 @@ test("Offener Start: ohne Code nur mit Häkchen, unbekannter Code freundlich, Pa
   } finally { await app5.close(); }
   // Geschlossen (Standard): ohne Code weiterhin kein Konto
   assert.equal((await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zu@test.de", password: "sehr-geheimes-pw", zustimmung: true }, remoteAddress: "10.9.8.6" })).statusCode, 403);
+});
+
+test("Kennenlernen: Studium landet unter Ausbildung, nicht unter Arbeit", () => {
+  const arbeit = CARDS.find((c) => c.id === "arbeit")!;
+  assert.equal(areaFor(arbeit, "Studium oder Ausbildung"), "Ausbildung");
+  assert.equal(areaFor(arbeit, "Rente"), "Rente");
+  assert.equal(areaFor(arbeit, "Angestellt"), "Arbeit");
+  assert.equal(areaFor(arbeit, "Hausmann"), "Arbeit");
+  assert.equal(areaFor(arbeit, null), null);
+  // Jede abweichende Zuordnung muss zu einer echten Antwortoption gehören
+  for (const c of CARDS) for (const k of Object.keys(c.areaByAnswer ?? {})) assert.ok(c.options?.includes(k), `${c.id}: ${k}`);
 });
 
 test("Tarif schaltet frei: Postfach ab Lite, Bank und Geld-Radar ab Standard, Testphase und Betreiber offen; Einrichtung passt sich an", async () => {

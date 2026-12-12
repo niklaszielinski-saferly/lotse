@@ -9,7 +9,7 @@ export const ARTEN: Record<Art, { name: string; beispiel: string }> = {
   sparen: { name: "Sparen", beispiel: "z. B. Notgroschen, neues Rad, Reise" },
   gewohnheit: { name: "Dranbleiben", beispiel: "z. B. 3x pro Woche Sport, jeden Tag lesen" },
   zahl: { name: "Eine Zahl erreichen", beispiel: "z. B. 500 km laufen, 12 Bücher lesen" },
-  meilenstein: { name: "Etwas schaffen", beispiel: "z. B. Führerschein, Steuererklärung, Bewerbung" },
+  meilenstein: { name: "Etwas schaffen", beispiel: "z. B. Führerschein, Abschlussarbeit, Bewerbung" },
 };
 /** Lebensbereiche für Ziele. Körper (Fitness, Ernährung, Gesundheit) braucht die Einwilligung nach Art. 9 DSGVO. */
 export type Bereich = "geld" | "koerper" | "karriere" | "lernen" | "zuhause" | "menschen" | "erleben";

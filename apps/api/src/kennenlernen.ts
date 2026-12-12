@@ -15,6 +15,8 @@ export interface Card {
   placeholder?: string;
   /** Lebensbereich, dem die Antwort zugeordnet wird (wird bei Bedarf angelegt) */
   area?: string;
+  /** Abweichender Lebensbereich je Antwort, z. B. Studium nicht unter Arbeit */
+  areaByAnswer?: Record<string, string>;
   /** Erscheint erst, wenn diese Frage so beantwortet wurde (ohne `is`: irgendwie beantwortet) */
   after?: { q: string; is?: string[] };
   /** Text-Antwort wird ein Kontakt dieser Art */
@@ -40,7 +42,7 @@ export const CARDS: Card[] = [
   { id: "internet", topic: "Wohnen", text: "Bei wem hast du Internet und Handy?", type: "text", placeholder: "z. B. Telekom, Vodafone …", area: "Wohnen", actor: "organisation" },
 
   // Arbeit
-  { id: "arbeit", topic: "Arbeit", text: "Was machst du beruflich gerade?", type: "choice", options: ["Angestellt", "Selbstständig", "Studium oder Ausbildung", "Auf Jobsuche", "Rente", "Anders"], area: "Arbeit" },
+  { id: "arbeit", topic: "Arbeit", text: "Was machst du beruflich gerade?", type: "choice", options: ["Angestellt", "Selbstständig", "Studium oder Ausbildung", "Auf Jobsuche", "Rente", "Anders"], area: "Arbeit", areaByAnswer: { "Studium oder Ausbildung": "Ausbildung", Rente: "Rente" } },
   { id: "arbeitgeber", topic: "Arbeit", text: "Bei wem arbeitest du?", type: "text", area: "Arbeit", actor: "organisation", after: { q: "arbeit", is: ["Angestellt"] } },
   { id: "arbeit_gefuehl", topic: "Arbeit", text: "Wie geht es dir gerade mit der Arbeit?", type: "choice", options: ["Gut", "Geht so", "Stressig", "Will wechseln"], area: "Arbeit", after: { q: "arbeit", is: ["Angestellt", "Selbstständig"] }, private: true },
   { id: "wechsel_ziel", topic: "Arbeit", text: "Wohin würdest du gern wechseln?", type: "text", area: "Arbeit", after: { q: "arbeit_gefuehl", is: ["Will wechseln"] } },
@@ -163,6 +165,12 @@ export function progress(answers: AnswerRow[], gesperrt: readonly string[] = [])
     done: answers.filter((a) => (CARDS.find((c) => c.id === a.question_id)?.topic ?? a.topic) === t).length,
     open: avail.filter((c) => c.topic === t).length,
   }));
+}
+
+/** Lebensbereich für eine Antwort: Wer „Studium oder Ausbildung“ wählt, landet nicht unter Arbeit. */
+export function areaFor(card: Card, answer: string | null): string | null {
+  if (answer === null) return null;
+  return card.areaByAnswer?.[answer] ?? card.area ?? null;
 }
 
 /** Prüft und normalisiert eine Antwort. Gibt null zurück, wenn sie nicht zur Karte passt (nur bei Monaten möglich). */

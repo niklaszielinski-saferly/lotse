@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeProvider, createAiProvider, messagesBody, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
+import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { pruefeAntwort } from "../src/pearl.js";
 
@@ -37,7 +37,9 @@ test("Nur Bedrock in der EU: ohne Zugang, außerhalb der EU oder mit Anthropic-S
   assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t", BEDROCK_MODEL: "global.anthropic.claude-sonnet-5-5" }, still).name, "platzhalter");
   assert.equal(euKonfig("eu-west-1", "eu.anthropic.claude-haiku-5-5"), true);
   // Der direkte Weg zu Anthropic steckt nur in ai.ts, hinter der Staging-Sperre (eigener Test unten)
-  for (const f of fs.readdirSync(path.join(here, "../src"))) {
+  // rekursiv, damit auch Unterordner (z. B. src/eval) geprüft werden
+  for (const f of fs.readdirSync(path.join(here, "../src"), { recursive: true }) as string[]) {
+    if (!f.endsWith(".ts")) continue;
     const src = fs.readFileSync(path.join(here, "../src", f), "utf8");
     if (f === "ai.ts") { assert.ok(/env\.NODE_ENV !== "staging"/.test(src)); continue; }
     assert.ok(!/from "@anthropic-ai\/sdk"/.test(src), `${f} importiert die direkte Anthropic-API`);
@@ -161,4 +163,37 @@ test("Prototyp über die Anthropic-API: nur auf Staging, nur mit Schlüssel, son
   assert.ok(!createAiProvider({ NODE_ENV: "staging", AWS_BEARER_TOKEN_BEDROCK: "t" }, l).testbetrieb);
   // Der Schlüssel steht in keinem Log
   assert.ok(!log.join("\n").includes("sk-ant"));
+});
+
+test("Abbrüche werden mit Grund und Kategorie gemeldet, ohne Inhalte", () => {
+  const log: string[] = [];
+  const text = [{ type: "text", text: "Geheimer Inhalt Migräne" }];
+  const r = rohantwort({ content: text, stop_reason: "refusal", model: "m", usage: { output_tokens: 7 }, stop_details: { category: "general_harms" } }, "eu.anthropic.claude-sonnet-5-5", (m) => log.push(m));
+  assert.equal(r.abbruch, "refusal:general_harms");
+  assert.equal(r.stop, "refusal");
+  assert.equal(rohantwort({ content: text, stop_reason: "max_tokens", model: "m" }, "x", (m) => log.push(m)).abbruch, "max_tokens");
+  assert.equal(rohantwort({ content: text, stop_reason: "end_turn", model: "m" }, "x", (m) => log.push(m)).abbruch, null);
+  assert.equal(log.length, 2);
+  assert.ok(log[0].includes("general_harms") && log[0].includes("7"));
+  for (const l of log) assert.ok(!l.includes("Migräne"));
+});
+
+test("Pearl ist für alle Leben da und behandelt Themen neutral", () => {
+  const { system } = chatPrompt(ctx());
+  assert.ok(system.includes("egal welches Thema"));
+  assert.ok(system.includes("Du behandelst jedes Thema gleich sachlich"));
+  // Die Selbstbeschreibung stellt nicht mehr ein Thema (Post) an den Anfang
+  assert.ok(!system.includes("Gedächtnis für Post, Fristen, Verträge und Geld"));
+});
+
+test("Einsortieren, Briefe und Kennenlernen trennen Ausbildung von Arbeit", async () => {
+  const { askPrompt, BEREICHE_TRENNEN } = await import("../src/ai.js");
+  assert.match(BEREICHE_TRENNEN, /Uni/);
+  assert.match(BEREICHE_TRENNEN, /nicht zu Arbeit/);
+  assert.ok(chatPrompt(ctx()).system.includes(BEREICHE_TRENNEN));
+  assert.match(chatPrompt(ctx()).system, /'neu' mit einem passenden Namen \(z\. B\. Studium\)/);
+  const doc: ReadInput = { today: "2026-12-12", displayName: null, title: null, from: null, receivedAt: "2026-12-12", file: null, text: "Prüfungsamt", areas: ["Arbeit"], actors: [] };
+  assert.ok(readPrompt(doc).system.includes(BEREICHE_TRENNEN));
+  const ask = askPrompt({ modus: "kennenlernen", displayName: null, anrede: "du", today: "2026-12-12", thema: null, schritt: 0, known: [], areas: [], actors: [], last: null });
+  assert.ok(ask.system.includes(BEREICHE_TRENNEN));
 });

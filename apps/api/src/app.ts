@@ -24,7 +24,7 @@ import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboa
 import { anteile as hhAnteile, ausgleich as hhAusgleich, proMonat as hhProMonat, naechsterTermin as hhNaechsterTermin, naechsteDran as hhNaechsteDran, TAKTE as HH_TAKTE, WIEDERHOLUNGEN as HH_WIEDERHOLUNGEN, type Takt as HhTakt, type Wiederholung as HhWiederholung } from "./haushalt.js";
 import { TYPEN as VORHABEN_TYPEN, isTyp as isVorhabenTyp, vorlage as vorhabenVorlage, hinweise as vorhabenHinweise, neuerLinkCode as vorhabenLinkCode, type Typ as VorhabenTyp } from "./vorhaben.js";
 import { ARTEN as TRESOR_ARTEN, isArt as isTresorArt, zustand, erinnerung, fehlt as tresorFehlt, type Art as TresorArt } from "./tresor.js";
-import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
+import { CARDS, nextCard, progress, normalizeAnswer, areaFor, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
 import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
 import { briefPdf } from "./pdf.js";
@@ -3184,7 +3184,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const isOpen = !answers.some((a) => a.question_id === id);
         const effect: { area?: string; actor?: string; task?: string } = {};
         let areaId: string | null = null;
-        const areaName = isKi ? ex?.area ?? null : card!.area ?? null;
+        const areaName = isKi ? ex?.area ?? null : areaFor(card!, answer);
         if (answer !== null && areaName) {
           const found = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [areaName])).rows[0];
           areaId = found?.id ?? null;
