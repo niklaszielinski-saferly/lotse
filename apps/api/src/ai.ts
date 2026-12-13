@@ -1,4 +1,5 @@
 import { GRUNDARTEN, isGrundart, type Grundart } from "./bereiche.js";
+import { TAGESFRAGE_ANWEISUNG } from "./tagesfrage.js";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
@@ -43,6 +44,8 @@ export interface ChatContext {
   werkzeuge?: boolean;
   /** true: Pearl darf heute einmal beiläufig nachfragen, um das Netz zu ergänzen */
   nachfragen?: boolean;
+  /** true: die Nachricht beantwortet die tägliche Frage „Gibt's was Neues?“ (src/tagesfrage.ts) */
+  tagesfrage?: boolean;
   /** Gewählte Sprechweise (src/sprechweise.ts). Leer oder neutral = Standard */
   sprechweise?: string | null;
   /** Eigene Beschreibung, wenn sprechweise = eigene */
@@ -788,7 +791,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     sprachAnweisung(ctx.sprache) ?? "",
     sprechweiseAnweisung(ctx.sprechweise, ctx.sprechweiseText) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
-    ctx.nachfragen ? NACHFRAGEN : "",
+    ctx.tagesfrage ? TAGESFRAGE_ANWEISUNG : ctx.nachfragen ? NACHFRAGEN : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
       `F:${o.id} | ${o.title} | ${o.due_at ?? "ohne Datum"} | ${o.status} | ${o.urgency}${o.kind ? ` | ${o.kind}` : ""}${euro(o.amount_cents)}${o.area ? ` | ${o.area}` : ""}${o.from ? ` | von ${o.from}` : ""}${o.excerpt ? ` | „${o.excerpt.slice(0, 160)}“` : ""}`),

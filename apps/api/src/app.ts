@@ -24,7 +24,7 @@ import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type 
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
-import { getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
+import { berlin, getVapid, isAllowedEndpoint, sendToUser, type PushSender } from "./push.js";
 import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboarding.js";
 import { anteile as hhAnteile, ausgleich as hhAusgleich, proMonat as hhProMonat, naechsterTermin as hhNaechsterTermin, naechsteDran as hhNaechsteDran, TAKTE as HH_TAKTE, WIEDERHOLUNGEN as HH_WIEDERHOLUNGEN, type Takt as HhTakt, type Wiederholung as HhWiederholung } from "./haushalt.js";
 import { TYPEN as VORHABEN_TYPEN, isTyp as isVorhabenTyp, vorlage as vorhabenVorlage, hinweise as vorhabenHinweise, neuerLinkCode as vorhabenLinkCode, type Typ as VorhabenTyp } from "./vorhaben.js";
@@ -43,6 +43,7 @@ import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.j
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { kiKontextHook, budgets, eurAusMikro, preisliste, kostenMikroEur } from "./ki-kosten.js";
 import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
+import { stand as frageStand, eintragen, tagebuch, pruefeAenderung, einstellung as frageEinstellung, RHYTHMEN, ZEITEN } from "./tagesfrage.js";
 import { AUFRAEUMEN_SCHEMA, aktualisiere as aufraeumenAktualisiere, alsLauf, aufraeumenSystem, bildOhneKi, fuehreAus as aufraeumenAusfuehren, leseKi, plan as aufraeumenPlan,
   regeln as aufraeumenRegeln, sammle as aufraeumenSammle, fortschritt as aufraeumenFortschritt, schaetzeMikroEur, uebersicht as aufraeumenUebersicht, zahlen as aufraeumenZahlen, zusammenhaengeOhneKi,
   type Frage as AufraeumenFrage, type Schritt as AufraeumenSchritt } from "./aufraeumen.js";
@@ -1497,6 +1498,40 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!r) throw new HttpError(404, "Diesen Punkt gibt es in der Runde von heute nicht.");
       return r;
     });
+    // ---------- „Gibt's was Neues?“ und Tagebuch ----------
+    // Eine ruhige, freiwillige Frage am Tag. Mit KI geht die Antwort als Gespräch an Pearl (POST /api/chat mit tagesfrage),
+    // ohne KI wird sie nur aufgeschrieben. Überspringen ist jederzeit ohne Folgen möglich.
+    priv.get("/api/tagesfrage", async (req) => {
+      const st = await asUser(pool, req.userId!, (c) => frageStand(c, req.userId!));
+      const ki = await kiFuer(req.userId!);
+      return { ...st, mitKi: ki !== "schlaeft", rhythmen: RHYTHMEN, zeiten: Object.fromEntries(Object.entries(ZEITEN).map(([k, z]) => [k, z.label])) };
+    });
+    priv.post("/api/tagesfrage", async (req, reply) => {
+      const text = str(req.body, "text", { max: 4000 })!.trim();
+      if (!text) throw new HttpError(400, "Der Eintrag ist leer.");
+      const e = await asUser(pool, req.userId!, (c) => eintragen(c, req.userId!, text));
+      reply.code(201);
+      return e;
+    });
+    priv.post("/api/tagesfrage/ueberspringen", async (req) => {
+      const { day } = berlin(new Date());
+      await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || jsonb_build_object('tagesfrageUebersprungen', $2::text) WHERE id = $1", [req.userId, day]);
+      return { ok: true };
+    });
+    priv.put("/api/tagesfrage/einstellung", async (req) => {
+      const aenderung = pruefeAenderung(req.body);
+      const r = await als(pool, req.userId!).query(
+        "UPDATE users SET preferences = jsonb_set(preferences, '{tagesfrage}', coalesce(preferences->'tagesfrage', '{}'::jsonb) || $2::jsonb) WHERE id = $1 RETURNING preferences",
+        [req.userId, JSON.stringify(aenderung)]);
+      return frageEinstellung(r.rows[0]?.preferences);
+    });
+    priv.get("/api/tagebuch", async (req) => ({ eintraege: await tagebuch(pool, req.userId!) }));
+    priv.delete("/api/tagebuch/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const n = await asUser(pool, req.userId!, async (c) => (await c.query("DELETE FROM tagebuch WHERE id = $1", [id])).rowCount);
+      if (!n) throw new HttpError(404, "Diesen Eintrag gibt es nicht (mehr).");
+      return { geloescht: true };
+    });
     // ---------- Großes Aufräumen ----------
     // Pearl schaut einmal über alles schon Gelesene, macht sich ein Bild, fragt nach und legt einen Plan vor.
     // Ein Durchlauf ist ein KI-Aufruf auf Kurzfassungen, nichts wird neu gelesen. Ohne KI: Plan aus festen Regeln.
@@ -2516,6 +2551,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/chat", async (req) => {
       const message = str(req.body, "message", { max: 4000 })!.trim();
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
+      // Antwort auf „Gibt's was Neues?“: steht zusätzlich im Tagebuch, Pearl bekommt eigene Regeln dafür
+      const tagesfrage = (req.body as { tagesfrage?: unknown } | null)?.tagesfrage === true;
       const ctx = await asUser(pool, req.userId!, async (c) => {
         // Gespräche als Erlebnisse: jede Nachricht gehört zu einer Episode (reine Zuordnung, ohne KI)
         const episode = await episodeFuer(c, req.userId!);
@@ -2585,6 +2622,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         sprechweise: istSprechweise(ctx.me.preferences?.sprechweise) ? ctx.me.preferences.sprechweise : null,
         sprechweiseText: typeof ctx.me.preferences?.sprechweiseText === "string" ? ctx.me.preferences.sprechweiseText : null,
         nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
+        tagesfrage,
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
@@ -2599,7 +2637,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
           const werkzeug = async (name: string, input: unknown) =>
             asUser(pool, req.userId!, (c) => fuehreAus(c, req.userId!, name, input, heute(), opts.einbetter));
-          reply = await ai.chat(chatCtx, brauchtWerkzeuge(message) ? werkzeug : undefined);
+          reply = await ai.chat(chatCtx, tagesfrage || brauchtWerkzeuge(message) ? werkzeug : undefined);
         } catch (err) {
           app.log.warn({ err: (err as Error).message }, "Gespräch: KI nicht erreichbar");
           reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };
@@ -2612,6 +2650,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (benutzt.length) app.log.info({ werkzeuge: benutzt.map((w) => `${w.name}${w.ok ? "" : "!"}`) }, "Gespräch: Pearl hat nachgesehen");
       for (const v of vorschlaege) await logAction(req.userId!, v.id, "vorschlag_von_pearl", { title: v.titel }, "offen");
       const merken = reply.provider === "claude" ? (reply as ChatReply).merken ?? [] : [];
+      if (tagesfrage) await asUser(pool, req.userId!, (c) => eintragen(c, req.userId!, message, { chatId: ctx.frageId, mitKi: reply.provider === "claude" }));
       if (chatCtx.nachfragen && reply.provider === "claude" && /\?\s*$/.test(reply.text)) {
         await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ nachgefragtAm: heuteBerlin })]);
       }

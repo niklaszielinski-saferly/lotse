@@ -14,6 +14,7 @@ import { platzRun } from "./platz.js";
 import { pruefeUmgebung } from "./startpruefung.js";
 import { Warteschlange } from "./warteschlange.js";
 import { holeRunde, rundenEinreihen } from "./tagesrunde.js";
+import { frageRun } from "./tagesfrage.js";
 import { createEinbetter, einbettenRunde } from "./einbetten.js";
 import { einreihen } from "./warteschlange.js";
 import { erinnernNachBedeutung, festigeNutzer, gedaechtnisEinbetten } from "./erinnern.js";
@@ -76,6 +77,8 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
     { art: "morgen", alleMinuten: 5 },
     // Erinnerung am Vortag einer Frist: ab 18 Uhr, jede Frist nur einmal
     { art: "erinnerung", alleMinuten: 10 },
+    // „Gibt's was Neues?“: nur wer die Mitteilung selbst eingeschaltet hat, höchstens einmal am Tag
+    { art: "tagesfrage", alleMinuten: 15 },
     // Plattenplatz: ab 70 % einmal am Tag den Betreiber warnen
     { art: "platz", alleMinuten: 60 },
     // Tägliche Runde: ab 5 Uhr (Berlin) je Person ein Auftrag, damit die Runde morgens bereitliegt
@@ -89,6 +92,7 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
   .bei("post_lesen", async () => { await app.leser.kick(); })
   .bei("morgen", async () => { await morningRun(server, push, new Date(), log); })
   .bei("erinnerung", async () => { await reminderRun(server, push, new Date(), log); })
+  .bei("tagesfrage", async () => { await frageRun(server, push, new Date(), log); })
   .bei("platz", async () => { await platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)); })
   .bei("tagesrunde", async () => { const n = await rundenEinreihen(server); if (n) log(`Tägliche Runde: ${n} eingereiht`); })
   .bei("tagesrunde_nutzer", async (a) => {

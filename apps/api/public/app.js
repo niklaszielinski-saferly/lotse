@@ -10,6 +10,7 @@ import { ankommen } from "/ankommen.js";
 import { kugel } from "/kugel.js";
 import { sichtenTeaser, durchsehen, absenderRegelnKarte } from "/sichten.js";
 import { aufraeumen, aufraeumenTeaser } from "/aufraeumen.js";
+import { tagesfrageKarte, tagebuchSchreiben, tagebuchSeite } from "/tagesfrage.js";
 import { handeln, handelnKnopf } from "/handeln.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
@@ -969,13 +970,16 @@ const hctx = () => ({ $app, api, esc, haptic, chime, reward, eur, zurueck: () =>
     reward(titel || LOB[Math.floor(Math.random() * LOB.length)], o.title, { undo: async () => { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "offen" } }); }, after: () => go(hub) });
   },
   kuendigeVertrag: async (vid) => { const v = (await api("/api/vertraege")).vertraege.find((x) => x.id === vid); if (v) kuendigen(v); else go("vertraege"); } });
-const views = { aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+/** Helfer für „Gibt's was Neues?“ und das Tagebuch (tagesfrage.js). */
+const tctx = () => ({ $app, api, esc, haptic, chime, go, top, pearlKarte,
+  erzaehlen: (text) => { pendingQuestion = text; pendingTagesfrage = true; go("gespraech"); } });
+const views = { tagebuch: () => tagebuchSeite(tctx()), "tagebuch/schreiben": () => tagebuchSchreiben(tctx()), aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" || tab === "aufraeumen" ? "jetzt" : tab.startsWith("handeln/") ? (hub.startsWith("suche") ? "suche" : "jetzt") : tab;
+  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" || tab === "aufraeumen" || tab.startsWith("tagebuch") ? "jetzt" : tab.startsWith("handeln/") ? (hub.startsWith("suche") ? "suche" : "jetzt") : tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
@@ -1046,6 +1050,7 @@ function wireAsk() {
   if (v) v.onclick = () => { pendingVoice = true; go("gespraech"); };
 }
 let pendingQuestion = null;
+let pendingTagesfrage = false;
 
 // ---------- Jetzt ----------
 async function jetzt() {
@@ -1074,7 +1079,7 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 && !b.neu ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="rundejetzt"></div><div id="fragejetzt"></div><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
@@ -1086,6 +1091,7 @@ async function jetzt() {
   if (!erst) einrichtungJetzt();
   betaKarte();
   rundeJetzt();
+  tagesfrageKarte(tctx(), document.getElementById("fragejetzt"));
   sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
   aufraeumenTeaser(actx(), document.getElementById("aufrjetzt"));
 }
@@ -1175,7 +1181,7 @@ function ueberblick(b, parts) {
       <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
     </div>
     <div class="cols2">
-      <div><div id="betajetzt"></div><div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="aufrjetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div id="betajetzt"></div><div id="rundejetzt"></div><div id="fragejetzt"></div><div id="sichtenjetzt"></div><div id="aufrjetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
         <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn im Kalender ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
@@ -1184,6 +1190,7 @@ function ueberblick(b, parts) {
   wireCommon();
   betaKarte();
   rundeJetzt();
+  tagesfrageKarte(tctx(), document.getElementById("fragejetzt"));
   sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
   aufraeumenTeaser(actx(), document.getElementById("aufrjetzt"));
 }
@@ -1320,7 +1327,7 @@ async function gespraech() {
   schweben();
   wireCommon();
   wireAblage(chat);
-  const send = async (text, { speak = false } = {}) => {
+  const send = async (text, { speak = false, tagesfrage = false } = {}) => {
     if (!chat.querySelector(".msg")) chat.innerHTML = "";
     chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
     chat.insertAdjacentHTML("beforeend", `<div class="msg assistant typing" id="wait"><span class="dots"><i></i><i></i><i></i></span></div>`);
@@ -1328,7 +1335,7 @@ async function gespraech() {
     down();
     let r;
     try {
-      r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r);
+      r = await api("/api/chat", { method: "POST", body: tagesfrage ? { message: text, tagesfrage: true } : { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r);
       if (aktuellerLook() === "unnoise") entrausche([...chat.querySelectorAll(".msg.assistant .mtext")].pop());
       if (me?.preferences?.vorlesen && !speak) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
     }
@@ -1343,7 +1350,7 @@ async function gespraech() {
   document.getElementById("briefcam").onclick = () => fotografierenUndFragen();
   const mic = document.getElementById("mic");
   if (mic) mic.onclick = () => (form.m.value.trim() ? form.requestSubmit() : sprachmodus(send));
-  if (pendingQuestion) { const q = pendingQuestion; pendingQuestion = null; send(q); }
+  if (pendingQuestion) { const q = pendingQuestion, tf = pendingTagesfrage; pendingQuestion = null; pendingTagesfrage = false; send(q, { tagesfrage: tf }); }
   if (pendingVoice) { pendingVoice = false; if (SpeechRec) sprachmodus(send); }
 }
 let pendingVoice = false;
@@ -1948,6 +1955,7 @@ async function mehr() {
     ${lookAuswahl(esc)}
     <h2 class="plain">Pearl</h2>
     <button class="card neu-zeile" data-go="aufraeumen"><span class="grow"><b>Großes Aufräumen</b><span class="muted">Einmal alles ansehen: was sich im Leben und in Pearl aufräumen lässt</span></span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button class="card neu-zeile" data-go="tagebuch"><span class="grow"><b>Gibt's was Neues?</b><span class="muted">Deine tägliche Frage und dein Tagebuch</span></span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
     <div id="freiheit"></div>
     <div id="sprechweise"></div>
     <div id="gedaechtnis"></div><div id="absenderregeln"></div>

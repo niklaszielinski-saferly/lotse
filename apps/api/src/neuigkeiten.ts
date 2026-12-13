@@ -6,6 +6,8 @@
 export interface Neuigkeit { id: string; datum: string; titel: string; text: string; wo?: string }
 
 export const NEUIGKEITEN: readonly Neuigkeit[] = [
+  { id: "2026-12-13-tagesfrage", datum: "2026-12-13", titel: "Gibt's was Neues?", wo: "jetzt",
+    text: "Abends fragt Pearl einmal, ob es was Neues gibt. Fünf Minuten für dich: was war, was kommt, was dich beschäftigt. Pearl bleibt so auch bei dem auf dem Stand, was nicht per Mail kommt, und du kannst alles im Tagebuch nachlesen. Freiwillig, ohne Zähler, „Heute nicht“ reicht. Zeit und Rhythmus stellst du unter Einstellungen ein." },
   { id: "2026-12-13-handeln", datum: "2026-12-13", titel: "Direkt aus der Aufgabe handeln", wo: "jetzt",
     text: "Neben „Erledigt“ steht jetzt, was sich tun lässt: Überweisungsdaten zum Kopieren, eine Antwort oder eine Bitte um mehr Zeit, vorgeschrieben zum Senden über deine eigene Mail-App. Passt eine Zahlung gerade nicht, schreibt Pearl die Bitte um Raten oder Aufschub vor und merkt sich die neue Frist. Abgeschickt und überwiesen wird nur von dir." },
   { id: "2026-12-13-aufraeumen", datum: "2026-12-13", titel: "Großes Aufräumen", wo: "aufraeumen",

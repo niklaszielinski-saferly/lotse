@@ -10,7 +10,7 @@ import type pg from "pg";
 import { asUser, als } from "./db.js";
 import { decryptFile } from "./security.js";
 
-export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "tresor", "episoden", "ziele", "ziel_schritte", "ziel_eintraege", "proposals", "goals", "chat_messages", "gedaechtnis", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage", "beta_antworten", "beta_reservierungen", "rueckmeldungen"] as const;
+export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "tresor", "episoden", "ziele", "ziel_schritte", "ziel_eintraege", "proposals", "goals", "chat_messages", "gedaechtnis", "tagebuch", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage", "beta_antworten", "beta_reservierungen", "rueckmeldungen"] as const;
 /** Weitere eigene und mit anderen geteilte Daten (Tagesrunde, Erklärungen, Wunschliste, Verbindungen, gemeinsame Vorhaben). RLS zeigt nur, was die Person selbst sehen darf. */
 export const EXPORT_WEITERE = ["tagesrunde", "erklaerungen", "pearl_wuensche", "pearl_verbindungen", "pearl_vorschlaege", "vorhaben", "vorhaben_teilnehmer", "vorhaben_schritte", "vorhaben_kosten", "vorhaben_hinweise", "aufraeumen"] as const;
 const SECRET = /secret|hash|token|embedding|storage_key|_enc$|^keys$|^p256dh$|^auth$/;
