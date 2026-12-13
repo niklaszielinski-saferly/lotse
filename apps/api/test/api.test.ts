@@ -2355,13 +2355,14 @@ test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Kennenlernen stat
     assert.doesNotMatch(chat.content, /5 Briefe/);
     const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
     assert.equal(b.ki, "schlaeft");
-    assert.deepEqual(b.pearlHaette, { briefe: 0, frei: null });
+    assert.deepEqual(b.pearlHaette, { briefe: 0, frei: { genutzt: 0, limit: 5, rest: 5 } });
     const nachher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
     assert.equal(nachher, vorher, "Gespräch im Free-Tarif ohne KI-Aufruf");
     assert.equal(await takeAi(serverPool, uid, "gespraech"), false, "kein Gespräch im Free-Tarif");
     assert.equal(await takeAi(serverPool, uid, "entwurf"), false, "keine Entwürfe im Free-Tarif");
 
-    // Free liest keine Briefe mehr: neue Post wartet sicher abgelegt, Pearl zeigt, was sie getan hätte
+    // Mit FREE_BRIEFE=0 liest Free keine Briefe: neue Post wartet sicher abgelegt, Pearl zeigt, was sie getan hätte
+    process.env.FREE_BRIEFE = "0";
     const hochladen = async (name: string) => {
       const form = new FormData();
       form.append("file", new Blob([Buffer.from("%PDF-1.4 " + name)], { type: "application/pdf" }), name + ".pdf");
@@ -2382,13 +2383,20 @@ test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Kennenlernen stat
     assert.equal(Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n), 0);
     assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette, { briefe: 1, frei: null });
     assert.equal((await app.inject({ method: "POST", url: `/api/documents/${brief}/entwurf`, headers: { ...H, cookie: c }, payload: {} })).statusCode, 402);
-    // Die erklärten Briefe in Free lassen sich über FREE_BRIEFE wieder einschalten
-    process.env.FREE_BRIEFE = "5";
-    try { assert.equal((await freieBriefe(serverPool, uid))!.rest, 5); } finally { delete process.env.FREE_BRIEFE; }
+    // Standard: 5 freie Briefe im Monat, gezählt getrennt von den Lesungen aus dem Kennenlernen
+    delete process.env.FREE_BRIEFE;
+    assert.equal((await freieBriefe(serverPool, uid))!.rest, 5);
+    await readPending(serverPool, leser, filesDir);
+    assert.ok(gelesen.includes("Brief Free"), "Free liest die wichtigsten wartenden Briefe");
+    assert.equal((await freieBriefe(serverPool, uid))!.rest, 4, "Ein Leseversuch zählt, auch ohne brauchbares Ergebnis");
+    assert.equal(await takeAi(serverPool, uid, "lesen"), true);
+    assert.equal((await freieBriefe(serverPool, uid))!.rest, 3);
+    assert.equal(await takeAi(serverPool, uid, "gespraech"), false, "Gespräch bleibt ohne KI");
+    process.env.FREE_BRIEFE = "0";
     assert.equal(await freieBriefe(serverPool, uid), null);
     // Testbetrieb außerhalb der EU: Free liest gar nicht
     setNurBetreiber(true);
-    try { assert.equal(await freieBriefe(serverPool, uid), null); } finally { setNurBetreiber(false); }
+    try { assert.equal(await freieBriefe(serverPool, uid), null); } finally { setNurBetreiber(false); delete process.env.FREE_BRIEFE; }
 
     // Nur der Betreiber setzt Tarife
     assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: c }, payload: { email: "free@test.de", plan: "pearl" } })).statusCode, 403);

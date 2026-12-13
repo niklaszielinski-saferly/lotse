@@ -73,31 +73,47 @@ export function setNurBetreiber(an: boolean) { nurBetreiber = an; }
 export const pearlWachSql = () => (nurBetreiber ? "(is_admin)" : WACH_NORMAL);
 
 /**
- * Free: so viele Briefe erklärt Pearl im Kalendermonat. Seit dem 13.12.2026 ist Free ohne KI, Standard 0.
- * Über .env (FREE_BRIEFE) wieder einschaltbar, falls es zurückkommen soll.
+ * Free nach dem Kennenlernen: so viele wartende Schreiben liest Pearl im Kalendermonat mit KI, die wichtigsten zuerst
+ * (Entscheidung vom 13.12.2026: „begrenzt statt kaputt“). Standard 5, über .env (FREE_BRIEFE) anpassbar, 0 = aus.
  */
 export function freeBriefeMonat(): number {
   const roh = process.env.FREE_BRIEFE?.trim();
   const v = roh ? Number(roh) : NaN;
-  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 5;
 }
 /** SQL-Bedingung: darf im Free-Tarif Briefe lesen lassen (nie im Testbetrieb außerhalb der EU, nie bei 0 freien Briefen). */
 export const freiLesenSql = () => (nurBetreiber || !freeBriefeMonat() ? "false" : "(plan = 'free')");
 
 /**
  * Wie viele Briefe Pearl diesen Monat im Free-Tarif schon erklärt hat. null = gilt nicht (Pearl wach, bezahlt oder Testbetrieb).
- * Gezählt wird über ai_usage, Monat nach Berliner Zeit.
+ * Gezählt wird in preferences.frei_lesen { monat, n }, Monat nach Berliner Zeit. Getrennt von ai_usage, damit die Briefe
+ * aus dem Kennenlernen im selben Monat nicht mitzählen.
  */
+export const freiMonat = (now: Date) => now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" }).slice(0, 7);
 export async function freieBriefe(pool: pg.Pool, userId: string, now = new Date()): Promise<{ genutzt: number; limit: number; rest: number } | null> {
-  const tag = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
   const r = (await pool.query(
-    `SELECT ${freiLesenSql()} AND NOT ${pearlWachSql()} AS frei,
-            (SELECT coalesce(sum(calls), 0)::int FROM ai_usage a WHERE a.user_id = u.id AND a.kind = 'lesen' AND a.day >= date_trunc('month', $2::date)) AS genutzt
-       FROM users u WHERE u.id = $1`, [userId, tag])).rows[0];
+    `SELECT ${freiLesenSql()} AND NOT ${pearlWachSql()} AS frei, preferences->'frei_lesen' AS fl FROM users u WHERE u.id = $1`, [userId])).rows[0];
   if (!r?.frei) return null;
   const limit = freeBriefeMonat();
-  const genutzt = Math.min(r.genutzt, limit);
+  const genutzt = Math.min(r.fl?.monat === freiMonat(now) ? Number(r.fl.n) || 0 : 0, limit);
   return { genutzt, limit, rest: limit - genutzt };
+}
+
+/** Einen freien Brief nehmen (atomar): false, wenn diesen Monat keiner mehr frei ist. */
+export async function nimmFreienBrief(pool: pg.Pool, userId: string, now = new Date()): Promise<boolean> {
+  const m = freiMonat(now), limit = freeBriefeMonat();
+  const r = await pool.query(
+    `UPDATE users SET preferences = jsonb_set(coalesce(preferences, '{}'::jsonb), '{frei_lesen}',
+        jsonb_build_object('monat', $2::text, 'n', CASE WHEN preferences->'frei_lesen'->>'monat' = $2 THEN (preferences->'frei_lesen'->>'n')::int + 1 ELSE 1 END))
+      WHERE id = $1 AND (preferences->'frei_lesen'->>'monat' IS DISTINCT FROM $2 OR (preferences->'frei_lesen'->>'n')::int < $3)`, [userId, m, limit]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** Einen freien Brief zurückgeben, wenn das Lesen nicht geklappt hat. */
+export async function gibFreienBriefZurueck(pool: pg.Pool, userId: string, now = new Date()): Promise<void> {
+  await pool.query(
+    `UPDATE users SET preferences = jsonb_set(preferences, '{frei_lesen,n}', to_jsonb(GREATEST((preferences->'frei_lesen'->>'n')::int - 1, 0)))
+      WHERE id = $1 AND preferences->'frei_lesen'->>'monat' = $2`, [userId, freiMonat(now)]);
 }
 
 export interface AboStand { status: string; bis: string | null; kuendigt: boolean }

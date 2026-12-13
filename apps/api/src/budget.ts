@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { asUser } from "./db.js";
-import { freieBriefe, pearlWach } from "./plan.js";
+import { freieBriefe, gibFreienBriefZurueck, nimmFreienBrief, pearlWach } from "./plan.js";
 import { budgets, kostenMikroEur, merkeBuchung } from "./ki-kosten.js";
 
 /** festigen: Gespräche im Hintergrund ordnen (eigenes Limit, damit es nie das Budget fürs Gespräch frisst). */
@@ -42,7 +42,8 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
   const limit = await tagesLimit(pool, userId, kind, now);
   if (limit === 0) return false;
   // Im Free-Tarif nur Briefe lesen, höchstens 5 im Monat. Sonst kein KI-Aufruf, auch wenn eine Stelle vergisst zu prüfen.
-  if (!(await pearlWach(pool, userId))) {
+  const frei = !(await pearlWach(pool, userId));
+  if (frei) {
     if (kind !== "lesen") return false;
     const f = await freieBriefe(pool, userId, now);
     if (!f || f.rest <= 0) return false;
@@ -66,7 +67,9 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
       [userId, day, kind, limit],
     ),
   );
-  const ok = (r.rowCount ?? 0) > 0;
+  let ok = (r.rowCount ?? 0) > 0;
+  // Free: den Brief erst jetzt vom Monatskontingent nehmen. Ist es inzwischen leer, den Aufruf zurückgeben.
+  if (ok && frei && !(await nimmFreienBrief(pool, userId, now))) { await aiZurueck(pool, userId, kind, now); ok = false; }
   // Die Tokens dieses Aufrufs landen in derselben Zeile, sobald die KI geantwortet hat
   if (ok) merkeBuchung({
     verbuchen: async (v, modell) => {
@@ -88,6 +91,7 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
  */
 export async function aiZurueck(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<void> {
   const day = berlinDay(now);
+  if (kind === "lesen" && !(await pearlWach(pool, userId))) await gibFreienBriefZurueck(pool, userId, now);
   await asUser(pool, userId, (c) => c.query(
     "UPDATE ai_usage SET calls = calls - 1 WHERE user_id = $1 AND day = $2::date AND kind = $3 AND calls > 0", [userId, day, kind]));
 }
