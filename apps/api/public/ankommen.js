@@ -58,9 +58,10 @@ export async function ankommen(c) {
   const wurzel = $app.querySelector(".ank"), buehne = document.getElementById("ankbuehne"), kugelEl = document.getElementById("ankkugel");
   // Scrollt der Inhalt nach oben, tritt die Kugel leise zurück, damit nichts übereinander liegt
   buehne.addEventListener("scroll", () => { kugelEl.style.opacity = String(Math.max(0, 1 - buehne.scrollTop / 120)); }, { passive: true });
-  // Wie auf der Startseite: Gesundheit bleibt privat und färbt die Wolke nicht
-  const quellen = () => wahl.bereiche.filter((n) => !privat(n)).map((n) => ({ hue: farbton(n), n: 1, wer: 0 }));
-  const pk = kugel(document.querySelector("#ankkugel canvas"), [], { kraft, leer: true, intro: true });
+  // Während du antippst: Farben deiner Bereiche. Am Ende: deine echte Wolke aus dem Netz, wie auf der Startseite.
+  let quellen = () => wahl.bereiche.map((n) => ({ hue: farbton(n), n: 1, wer: 0 }));
+  const hue = (b) => bereichHue(b.name, b.grundart) ?? farbton(b.name || b.grundart || "");
+  const pk = kugel(document.querySelector("#ankkugel canvas"), [], { kraft, leer: true, intro: true, hue });
 
   /** Ein Schritt: Inhalt weich austauschen, Kugel an ihren Platz für diesen Schritt. */
   const zeige = async (nr, html, wire) => {
@@ -108,7 +109,7 @@ export async function ankommen(c) {
       const stand = () => {
         haupt.textContent = wahl.bereiche.length ? "Weiter" : "Überspringen";
         zahl.textContent = wahl.bereiche.length >= MAX ? `Für den Anfang reichen ${MAX}. Weitere kommen im Gespräch dazu.`
-          : wahl.bereiche.some(privat) ? "Gesundheit bleibt privat. Sie färbt deine Pearl nicht und erscheint nirgends für andere." : "";
+          : wahl.bereiche.some(privat) ? "Gesundheit bleibt privat und erscheint nie auf deiner Karte für andere." : "";
       };
       const umschalten = (b) => {
         const n = b.dataset.b, an = wahl.bereiche.includes(n);
@@ -185,6 +186,9 @@ export async function ankommen(c) {
         try {
           await c.api("/api/onboarding", { method: "POST", body: { situations: [], eigene: wahl.bereiche, antworten: {}, anliegen: "", tier: wahl.tier, ruhe: wahl.ruhe, anrede: wahl.anrede, displayName: me.displayName ?? "" } });
           // Was ansteht, bleibt auf dem Gerät, bis du es Pearl auf der Übersicht gibst: dann antwortet sie wirklich darauf
+          // Die echte Wolke aus dem Netz holen, damit die Kugel am Ende genau so aussieht wie gleich auf der Startseite
+          const netz = await c.api("/api/netz").catch(() => null);
+          if (netz?.nodes?.some((n) => n.type === "bereich")) { const w = netz; quellen = () => w; pk.quellen(w); }
           try { if (wahl.anliegen) localStorage.setItem("pearl-erstes-anliegen", wahl.anliegen); else localStorage.removeItem("pearl-erstes-anliegen"); } catch {}
           fertig();
         } catch (err) { haupt.disabled = false; haupt.textContent = "Nochmal versuchen"; s.querySelector(".ank-unten").insertAdjacentHTML("afterbegin", `<p class="ank-fein err">${esc(err.message)}</p>`); }
@@ -206,7 +210,7 @@ export async function ankommen(c) {
       const knopf = kugelEl;
       const ende = () => { document.documentElement.classList.remove("ank-an"); pk.stop(); c.fertig(ziel); };
       if (wartet || calm()) return ende();
-      hinueber(knopf, quellen(), ende, "#startpearl", { kraft });
+      hinueber(knopf, quellen(), ende, "#startpearl", { kraft, hue });
     };
   });
 
