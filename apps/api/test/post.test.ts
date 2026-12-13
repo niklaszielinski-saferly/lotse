@@ -19,3 +19,16 @@ test("Wert: Belege zählen weniger als ein Geld-Wort, echte Rechnungen bleiben w
     assert.ok(!beleg.test(t), t); assert.ok(wichtig.test(t), t);
   }
 });
+
+test("Ohne KI: die Frage findet passende Aufgaben und Briefe, Füllwörter allein finden nichts", async () => {
+  const { trefferOhneKi } = await import("../src/suche.js");
+  const aufgaben = [
+    { id: "a1", title: "Grundsteuer zahlen", status: "offen", from: "Stadt Musterstadt" },
+    { id: "a2", title: "Zahnarzt Termin bestätigen", status: "offen", from: "Praxis Weiß" },
+    { id: "a3", title: "Grundsteuer Widerspruch", status: "erledigt", from: "Stadt Musterstadt" },
+  ];
+  const briefe = [{ id: "d1", title: "Bescheid über Grundsteuer 2027", summary: "Neue Grundsteuer ab Januar", from: "Stadt Musterstadt" }];
+  const t = trefferOhneKi("Wann muss ich die Grundsteuer zahlen?", aufgaben, briefe);
+  assert.deepEqual(t.map((x) => x.id), ["a1", "d1"]);
+  assert.deepEqual(trefferOhneKi("Was gibt's Neues bei mir?", aufgaben, briefe), []);
+});

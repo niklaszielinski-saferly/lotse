@@ -36,7 +36,7 @@ import { briefPdf } from "./pdf.js";
 import { VORLAGEN, adressePruefen, beratungZeigen, findeAntwortAdresse, findeBezug, handlungText, handlungsLabel, ibanSchoen, neueFrist, vorlageSchreiben, vorlagenFuer, wunschFuer, zahlungAus, type Vorlage } from "./handeln.js";
 import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
 import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
-import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
+import { begriffe, muster, ausschnitt, punkte, trefferOhneKi } from "./suche.js";
 import { istWohin, lernen, regelFuer, regelText, vorschlag, type Bilanz, type Gelernt, type Regel } from "./durchsehen.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
@@ -1766,7 +1766,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       let headline: string;
       if (red.length === 0 && yellow.length === 0) {
         headline = pending ? `Ein ruhiger Tag. ${pending === 1 ? "Eine Sache braucht" : `${pending} Sachen brauchen`} nur dein Ja.`
-          : d.doneToday > 0 ? "Für heute hast du alles geschafft." : "Heute ist alles im Griff. Genieß den Tag.";
+          : d.doneToday > 0 ? "Für heute hast du alles geschafft."
+          // Noch ungelesene Post: nicht „alles im Griff“ versprechen, was Pearl noch gar nicht kennt
+          : d.wartend > 0 ? `Bis jetzt nichts Dringendes. ${d.wartend === 1 ? "Ein Brief ist" : `${d.wartend} Briefe sind`} noch ungelesen.`
+          : "Heute ist alles im Griff. Genieß den Tag.";
       } else if (red.length === 1) headline = "Heute ist eine Sache wichtig.";
       else if (red.length > 1) headline = `Heute sind ${red.length} Sachen wichtig.`;
       else headline = `Diese Woche ${yellow.length === 1 ? "steht eine Sache" : `stehen ${yellow.length} Sachen`} an.`;
@@ -1805,6 +1808,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ki,
         // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
         pearlHaette: ki === "schlaeft" ? { briefe: d.wartend, frei } : null,
+        ungelesen: d.wartend,
       };
     });
 
@@ -2656,7 +2660,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
-        reply = { text: SCHLAEFT, sources: [], provider: "schlaeft" };
+        // Ohne KI keine Antwort, aber kein toter Punkt: zeigen, wo etwas zur Frage steht
+        const treffer = trefferOhneKi(message, chatCtx.obligations, chatCtx.documents);
+        reply = treffer.length
+          ? { text: `Ohne KI kann ich dir zeigen, wo das steht. Mit Pearl lese ich es dir und sage dir, was zu tun ist.`, sources: treffer, provider: "schlaeft" }
+          : { text: SCHLAEFT, sources: [], provider: "schlaeft" };
       } else if (ai.name !== "platzhalter" && !((tagesfrage && (await takeAi(sys, req.userId!, "tagesfrage"))) || (await takeAi(sys, req.userId!, "gespraech")))) {
         // Die Tagesfrage hat eine eigene Zählart (eine am Tag), erst danach zählt sie als normales Gespräch
         const kl = await kennenlernenStand(sys, req.userId!);
