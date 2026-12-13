@@ -476,7 +476,8 @@ function ankommenStarten(start) {
 
 /** Läuft das erste Kennenlernen noch (etwas verbunden, erstes Bild noch nicht fertig)? Dann zurück auf den Wartebildschirm. */
 async function nochImKennenlernen() {
-  if (!me.plan?.kennenlernen || me.preferences?.kennengelernt) return false;
+  // Wer das Ankommen im Gespräch schon abgeschlossen hat, bleibt im Chat; Pearl liest dann im Hintergrund weiter
+  if (!me.plan?.kennenlernen || me.preferences?.kennengelernt || me.preferences?.ankommenVerlauf) return false;
   try {
     const st = await api("/api/ankommen/stand");
     return !st.fertig && (st.postfaecher > 0 || st.post + st.aussortiert + st.wartet > 0);

@@ -24,8 +24,8 @@ body[data-view="gespraech"] .chat.ak-chat { justify-content: flex-start; }
 .ak-zahlen:empty { display: none; }
 .ak-gesehen { margin: 4px 0 0 18px !important; font-size: 14px; color: var(--quiet); opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ak-gesehen:empty { display: none; }
-#aksatz, .ak-gesehen { transition: opacity .26s ease, filter .26s ease; }
-#aksatz.wechsel, .ak-gesehen.wechsel { opacity: 0; filter: blur(2px); }
+#aksatz, .ak-gesehen { transition: opacity .26s ease; }
+#aksatz.wechsel, .ak-gesehen.wechsel { opacity: 0; }
 .ak-bescheid { margin: 10px 0 0 18px; padding: 0; min-height: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 550; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 30%, transparent); text-underline-offset: 3px; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .ak-puls { animation: none; opacity: .7; } }
 
