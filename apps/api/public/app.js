@@ -605,7 +605,7 @@ const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? nu
 /** Netz: nur das Netz. Ergänzt wird es im Gespräch mit Pearl. */
 async function du() {
   netz?.destroy();
-  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button><span class="needs">Netz</span></div>
+  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button>${netzWahl() === "wolke" ? `<label class="netzlinien"><span>Netzlinien</span><input type="checkbox" role="switch" class="pkschalter" id="netzlinien"></label>` : `<span class="needs">Netz</span>`}</div>
     <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
       <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
@@ -616,10 +616,11 @@ async function du() {
   const ergaenzen = (bereich) => { haptic(); pendingQuestion = bereich ? `Ich möchte dir mehr über ${bereich} erzählen. Frag mich etwas dazu.` : "Lern mich besser kennen. Frag mich etwas über mein Leben."; go("gespraech"); };
   document.getElementById("netzpearl").onclick = () => ergaenzen(null);
   const info = document.getElementById("netzinfo");
-  const knoepfe = (label, istBereich) => istBereich ? `<button class="small" data-oeffnen="${esc(label)}">Öffnen</button><button class="small" data-ergaenzen="${esc(label)}">Ergänzen</button>` : "";
+  const knoepfe = (label, istBereich, verbindung) => verbindung ? `<button class="small" data-pearl="${esc(verbindung)}">Öffnen</button>` : istBereich ? `<button class="small" data-oeffnen="${esc(label)}">Öffnen</button><button class="small" data-ergaenzen="${esc(label)}">Ergänzen</button>` : "";
   const verdrahten = (el) => {
     el.querySelector("[data-oeffnen]")?.addEventListener("click", (e) => { haptic(); go(`bereich/${encodeURIComponent(e.currentTarget.dataset.oeffnen)}`); });
     el.querySelector("[data-ergaenzen]")?.addEventListener("click", (e) => ergaenzen(e.currentTarget.dataset.ergaenzen));
+    el.querySelector("[data-pearl]")?.addEventListener("click", (e) => { haptic(); go(`karte/p/${e.currentTarget.dataset.pearl}`); });
   };
   let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
@@ -630,18 +631,20 @@ async function du() {
       c.textContent = f ? "←" : "◎"; c.setAttribute("aria-label", f ? "Zurück zu dir" : "Zentrieren");
       pfad.hidden = !f;
       if (!f) return;
-      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${knoepfe(f.label, true)}`;
+      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.verbindung ? `${f.anzahl} geteilt` : `${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}`}</span>${knoepfe(f.label, true, f.verbindung)}`;
       pfad.querySelector("[data-raus]").onclick = () => { haptic(); netz.auftauchen(); };
       verdrahten(pfad);
     },
     onSelect: (n) => {
       info.hidden = !n;
       if (!n) return;
-      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}${n.gespraeche ? ` · ${n.gespraeche} ${n.gespraeche === 1 ? "Gespräch" : "Gespräche"}` : ""}</span>${knoepfe(n.label, n.type === "bereich")}`;
+      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}${n.gespraeche ? ` · ${n.gespraeche} ${n.gespraeche === 1 ? "Gespräch" : "Gespräche"}` : ""}</span>${knoepfe(n.label, n.type === "bereich", n.type === "pearl" ? n.verbindung : null)}`;
       verdrahten(info);
     },
   });
   document.getElementById("netzcenter").onclick = () => { haptic(); netz.recenter(); };
+  const linienSchalter = document.getElementById("netzlinien");
+  if (linienSchalter) { linienSchalter.checked = netz.linien; linienSchalter.onchange = () => { haptic(); netz.setLinien(linienSchalter.checked); }; }
   // Geheim: „Entwirren“ (Pearls Kugel lange halten)
   const sek = (ms) => (ms / 1000).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const center = document.getElementById("netzcenter");
@@ -1168,7 +1171,7 @@ function wireAblage(root) {
 
 async function gespraech() {
   const msgs = await api("/api/chat");
-  $app.innerHTML = `<div class="top chathead"><div class="row"><div class="orb mini" aria-hidden="true"></div><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
+  $app.innerHTML = `<div class="top chathead"><div class="row"><button class="orb mini orbtap" id="orbtap" aria-label="Deine Pearl öffnen"></button><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
     ${kiNote(me?.ki)}
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
@@ -1177,6 +1180,7 @@ async function gespraech() {
       <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
     </div>`;
+  document.getElementById("orbtap").onclick = () => { haptic(); go("karte"); };
   const chat = document.getElementById("chat");
   const form = document.getElementById("send");
   const down = () => window.scrollTo(0, document.body.scrollHeight);

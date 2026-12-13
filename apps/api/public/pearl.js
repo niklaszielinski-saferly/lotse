@@ -3,6 +3,8 @@
 // Bekommt die Helfer der App über ctx: { $app, api, esc, haptic, go }.
 import { szene, zeichne, FORMEN } from "/pearlkarte.js";
 import { bereichHue } from "/farben.js";
+import { kugel } from "/kugel.js";
+import { LOOKS, aktuellerLook } from "/looks.js";
 
 /** Wie die Karte in jedem Look aussieht. Die Karte hat ihr eigenes Licht, unabhängig von hell oder dunkel am Gerät. */
 export const KARTEN_LOOKS = {
@@ -83,6 +85,10 @@ export async function pearlSeite(c) {
   const d = await c.api("/api/karte");
   c.$app.innerHTML = `${kopf(c, "mehr", "Einstellungen")}<div class="pkseite">
     <h1>Deine Pearl</h1>
+    <button class="pkkugel" id="pkkugel" aria-label="In deine Pearl eintauchen"><canvas></canvas></button>
+    <div class="pkwer"><span><i style="background:var(--ink)"></i>Du</span>${d.verbindungen.map((v) => `<span><i style="background:${punkt(v.karte)}"></i>${c.esc(v.karte.titel)}</span>`).join("")}</div>
+    <p class="muted pkintro mitte">Eine Wolke aus dir${d.verbindungen.length ? " und allen, mit denen du verbunden bist. Von anderen fließen nur Farben ein, nie Inhalte" : ""}. Tipp drauf, um hineinzutauchen.</p>
+    <h2 class="plain">Deine Karte</h2>
     <p class="muted pkintro">Dein Fingerabdruck, gezeichnet aus deinem Netz. Keine Inhalte, nur wie dein Leben gerade verteilt ist.</p>
     <button class="pkbuehne" id="pkgestalten" aria-label="Karte gestalten">${karteHtml(c, meineKarte(d), { groesse: 300 })}</button>
     <div class="pkknoepfe"><button id="pkgestalten2">Gestalten</button><button class="primary" id="pkzeigen">Zeigen und verbinden</button></div>
@@ -95,6 +101,14 @@ export async function pearlSeite(c) {
     <p class="muted small pkfuss">Was Pearl als privat gemerkt hat, kommt nie auf die Karte. Verbinden heißt hier nur: gemeinsam etwas erledigen.</p></div>`;
   zurueckDrahten(c, "mehr");
   malen(c.$app);
+  // Die Kugel: deine Bereiche und die Farben deiner Verbindungen
+  const quellen = [
+    ...d.bereiche.filter((b) => !b.privat && b.n > 0).map((b) => ({ hue: hue(b), n: b.n, wer: 0 })),
+    ...d.verbindungen.flatMap((v, i) => v.karte.bereiche.map((b) => ({ hue: hue(b), n: b.n, wer: i + 1 }))),
+  ];
+  const kv = c.$app.querySelector("#pkkugel canvas");
+  kugel(kv, quellen.length ? quellen : [{ hue: 250, n: 1, wer: 0 }], { dunkel: matchMedia("(prefers-color-scheme: dark)").matches, kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 });
+  document.getElementById("pkkugel").onclick = () => { c.haptic(); c.go("du"); };
   for (const id of ["pkgestalten", "pkgestalten2"]) document.getElementById(id).onclick = () => { c.haptic(); c.go("karte/gestalten"); };
   document.getElementById("pkzeigen").onclick = () => { c.haptic(); c.go("karte/zeigen"); };
   for (const b of c.$app.querySelectorAll("[data-pkv]")) b.onclick = () => { c.haptic(); c.go(`karte/p/${b.dataset.pkv}`); };

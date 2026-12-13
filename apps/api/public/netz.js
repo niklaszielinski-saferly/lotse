@@ -20,9 +20,11 @@ const STYLE = {
   aufgabe:      { r: 5.5 },
   post:         { r: 4 },
   wissen:       { r: 3.5 },
+  pearl:        { r: 9 },
+  geteilt:      { r: 4.5 },
 };
-const REST = { ich: 95, bereich: 46, person: 34, organisation: 34, aufgabe: 28, post: 24, wissen: 22 };
-const TYPE_LABEL = { ich: "Du", bereich: "Lebensbereich", person: "Mensch", organisation: "Firma oder Amt", aufgabe: "Aufgabe", post: "Post", wissen: "Was ich über dich weiß" };
+const REST = { ich: 95, bereich: 46, person: 34, organisation: 34, aufgabe: 28, post: 24, wissen: 22, pearl: 150, geteilt: 70 };
+const TYPE_LABEL = { ich: "Du", bereich: "Lebensbereich", person: "Mensch", organisation: "Firma oder Amt", aufgabe: "Aufgabe", post: "Post", wissen: "Was ich über dich weiß", pearl: "Verbundene Pearl", geteilt: "Geteilt" };
 
 function palette() {
   const cs = getComputedStyle(document.documentElement);
@@ -52,6 +54,7 @@ export class Netz {
     this.flat = false; // im Spiel flach
     this.fluss = ["fluss", "wolke"].includes(netzDim()); // Standard: Linien wie die Pearl-Karte, immer flach
     this.wolkig = netzDim() === "wolke"; // statt Linien eine Wolke aus feinen Punkten
+    try { this.linien = localStorage.getItem("unnoise-netzlinien") === "1"; } catch { this.linien = false; } // Netzlinien in der Wolke
     this.zweiD = !["3d", "wolke"].includes(netzDim()); // Einstellung: flaches Netz (die Wolke ist räumlich, wie ein Gehirn)
     this.lastTouch = performance.now();
     this.alpha = 1;
@@ -124,7 +127,14 @@ export class Netz {
     for (const l of this.links) { (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
     const q = [];
     for (const n of this.nodes.values()) if (n.type === "bereich") { const h = bereichHue(n.label, n.grundart); if (h != null) { this.heimat.set(n.id, h); q.push(n.id); } }
-    while (q.length) { const id = q.shift(), h = this.heimat.get(id); for (const m of nach.get(id) ?? []) { const o = this.nodes.get(m); if (!o || o.type === "ich" || this.heimat.has(m)) continue; this.heimat.set(m, h); q.push(m); } }
+    while (q.length) { const id = q.shift(), h = this.heimat.get(id); for (const m of nach.get(id) ?? []) { const o = this.nodes.get(m); if (!o || o.type === "ich" || o.type === "pearl" || this.heimat.has(m)) continue; this.heimat.set(m, h); q.push(m); } }
+    // Verbundene Pearls tragen die Farben ihrer Bereiche; was ihr teilt, die Farbe der Pearl
+    for (const n of this.nodes.values()) if (n.type === "pearl") {
+      n.hues = (n.farben ?? []).map((f) => bereichHue(f.name || "", f.grundart)).filter((h) => h != null);
+      if (!n.hues.length) n.hues = [220];
+      this.heimat.set(n.id, n.hues[0]);
+      for (const m of nach.get(n.id) ?? []) if (!this.heimat.has(m)) this.heimat.set(m, n.hues[0]);
+    }
     const menge = (n) => (this.deg.get(n.id) ?? 1) + (n.gespraeche ?? 0) * 0.5;
     this.mengeMax = Math.max(1, ...[...this.nodes.values()].filter((n) => n.type === "bereich").map(menge));
     for (const n of this.nodes.values()) n.menge = menge(n);
@@ -174,6 +184,11 @@ export class Netz {
           n.vx += (bx - n.x) * 0.05 * a; n.vy += (by - n.y) * 0.05 * a; n.vz += (bz - n.z) * 0.05 * a;
         }
       }
+      if (n.type === "pearl" && n !== this.drag && !this.fokus) {
+        let hh = 0; for (const ch of n.id) hh = (hh * 31 + ch.charCodeAt(0)) >>> 0;
+        const [bx, by, bz] = this.bahn((hh % 628) / 100, BAHN * 2.1);
+        n.vx += (bx - n.x) * 0.1 * a; n.vy += (by - n.y) * 0.1 * a; n.vz += (bz - n.z) * 0.1 * a;
+      }
       if (n === mitte) { n.x *= 0.9; n.y *= 0.9; n.z *= 0.9; n.vx = n.vy = n.vz = 0; continue; }
       if (n === this.drag) continue;
       n.vx -= n.x * 0.004 * a; n.vy -= n.y * 0.004 * a; n.vz -= n.z * 0.004 * a;
@@ -203,6 +218,9 @@ export class Netz {
     this.alpha = Math.max(this.alpha, 0.8);
   }
 
+  /** Netzlinien in der Wolke an oder aus. */
+  setLinien(an) { this.linien = !!an; try { localStorage.setItem("unnoise-netzlinien", an ? "1" : "0"); } catch {} }
+
   // ---------- Fluss: das Netz als Höhenlinien, wie die Pearl-Karte ----------
   /** Farbe wie auf der Karte: gleiche Helligkeit, Sättigung nach Look, Farbton des Bereichs. */
   farbe(h, a = 1) {
@@ -225,6 +243,7 @@ export class Netz {
       const [x, y] = n._p;
       let amp, sig;
       if (n.type === "ich" || n === this.fokus) { amp = 0.9; sig = 24; }
+      else if (n.type === "pearl") { amp = 0.55; sig = 16; }
       else if (n.type === "bereich") { const gg = Math.sqrt((n.menge ?? 1) / this.mengeMax); amp = 0.5 + 0.4 * gg; sig = 14 + gg * 20; }
       else { amp = 0.2; sig = n.type === "post" || n.type === "wissen" ? 6 : 8; }
       Q.push([x, y, amp * Math.min(1, g), sig, this.heimat.get(n.id) ?? -1]);
@@ -297,7 +316,7 @@ export class Netz {
       const g = wiegen(n); if (g <= 0.02) continue;
       const mitte = n.type === "ich" || n === this.fokus;
       const gg = n.type === "bereich" ? Math.sqrt((n.menge ?? 1) / this.mengeMax) : 0;
-      const sig = mitte ? 20 : n.type === "bereich" ? 13 + gg * 18 : 6.5, anzahl = mitte ? 140 : n.type === "bereich" ? Math.round(70 + gg * 150) : 14;
+      const sig = mitte ? (n.type === "pearl" ? 34 : 20) : n.type === "pearl" ? 20 : n.type === "bereich" ? 13 + gg * 18 : 6.5, anzahl = mitte ? (n.type === "pearl" ? 320 : 140) : n.type === "pearl" ? 240 : n.type === "bereich" ? Math.round(70 + gg * 150) : 14;
       let sw = this.schwarm.get(n.id);
       if (!sw || sw.length !== anzahl) {
         const r = saat(n.id);
@@ -308,7 +327,10 @@ export class Netz {
       const dim = near && !near.has(n.id) ? 0.25 : 1;
       ctx.fillStyle = col;
       const [x, y] = n._p, raum = !this.eben;
-      for (const p of sw) {
+      const bunt = n.type === "pearl" && n.hues?.length > 1 ? n.hues.map((hh) => this.farbe(hh)) : null;
+      for (let pi = 0; pi < sw.length; pi++) {
+        const p = sw[pi];
+        if (bunt) ctx.fillStyle = bunt[pi % bunt.length];
         const a = p.a + (still ? 0 : t * p.w * 0.35), wob = still ? 0 : Math.sin(t * 0.5 + p.a * 3) * 1.2, dd = (p.d + wob) * g;
         let px, py, sc = 1;
         if (raum) [px, py, sc] = this.project(n.x + Math.cos(a) * p.ur * dd, n.y + p.uy * dd, n.z + Math.sin(a) * p.ur * dd);
@@ -361,7 +383,7 @@ export class Netz {
     const set = new Set([b.id]), q = [b.id];
     while (q.length) for (const id of nach.get(q.shift()) ?? []) {
       const n = this.nodes.get(id);
-      if (!n || set.has(id) || n.type === "ich" || n.type === "bereich") continue;
+      if (!n || set.has(id) || n.type === "ich" || n.type === "bereich" || n.type === "pearl") continue;
       set.add(id); q.push(id);
     }
     return set;
@@ -369,7 +391,7 @@ export class Netz {
 
   /** In einen Bereich hineinfliegen. Ruhig (reduzierte Bewegung, reizarmer Look): ohne Flug. */
   eintauchen(b) {
-    if (!b || b.type !== "bereich" || this.fokus || this.game) return;
+    if (!b || (b.type !== "bereich" && b.type !== "pearl") || this.fokus || this.game) return;
     this.sel = null; this.onSelect?.(null);
     if (calm()) { this.wechseln(b); return; }
     const [px, py] = b._p, k = 2.8;
@@ -382,7 +404,7 @@ export class Netz {
     // Inhalte gleichmäßig um den Bereich verteilen (Fibonacci-Kugel), dann ordnet die Physik den Rest
     const ids = [...this.innen].filter((id) => id !== b.id), G = Math.PI * (3 - Math.sqrt(5));
     ids.forEach((id, i) => {
-      const n = this.nodes.get(id), yy = 1 - (2 * (i + 0.5)) / ids.length, r = Math.sqrt(1 - yy * yy), w = i * G, R = 55;
+      const n = this.nodes.get(id), yy = 1 - (2 * (i + 0.5)) / ids.length, r = Math.sqrt(1 - yy * yy), w = i * G, R = ids.length < 4 ? 32 : 55;
       if (this.zweiD) { const u = (i / ids.length) * 6.2832; n.x = Math.cos(u) * R; n.y = Math.sin(u) * R; n.z = 0; }
       else { n.x = Math.cos(w) * r * R; n.y = yy * R * 0.7; n.z = Math.sin(w) * r * R; }
       n.vx = n.vy = n.vz = 0;
@@ -401,7 +423,7 @@ export class Netz {
     // Etwas nach unten gerückt, damit oben der Pfad Platz hat
     if (calm()) this.view = { x: 0, y: 22, k };
     else { this.view = { x: 0, y: 22, k: k * 0.4 }; this.flug = { art: "an", t0: performance.now(), dauer: 560, von: { ...this.view }, nach: { x: 0, y: 22, k } }; }
-    this.onFokus?.({ label: b.label, anzahl: this.innen.size - 1, farbe: this.color(b) });
+    this.onFokus?.({ label: b.label, anzahl: this.innen.size - 1, farbe: this.color(b), verbindung: b.type === "pearl" ? b.verbindung : null });
   }
   /** Zurück zur Übersicht: der Bereich schrumpft wieder an seinen Platz auf der Bahn. */
   auftauchen() {
@@ -554,6 +576,7 @@ export class Netz {
     if (n.type === "aufgabe") return n.urgency === "rot" ? P.rot : n.urgency === "gelb" ? P.gelb : P.gruen;
     if (n.type === "ich") return P.dark ? "#f1f2f6" : "#ffffff";
     if (n.type === "bereich") return bereichPunkt(n.label, P.dark) ?? P.quiet;
+    if (n.type === "pearl" || n.type === "geteilt") return this.heimat?.has(n.id) ? this.farbe(this.heimat.get(n.id)) : P.quiet;
     return P[n.type] ?? P.quiet;
   }
 
@@ -631,6 +654,16 @@ export class Netz {
       // Aura: deine Pearl strahlt in den Farben dessen, was in deinem Leben los ist
       const mitte = this.fokus ?? this.nodes.get("me");
       if (mitte?._p) for (const b of this.nodes.values()) {
+        if (b.type === "pearl" && this.sichtbar(b) && b._p) {
+          const g = wiegen(b); if (g <= 0.02) continue;
+          b.hues.slice(0, 4).forEach((hh, i) => {
+            const w = i * 2.1 + b.phase, ax = b._p[0] + Math.cos(w) * 10 * (i > 0), ay = b._p[1] + Math.sin(w) * 10 * (i > 0), R = (60 - i * 8) * (b === this.fokus ? 1.8 : 1);
+            const au = ctx.createRadialGradient(ax, ay, 0, ax, ay, R);
+            au.addColorStop(0, this.farbe(hh, P.dark ? 0.22 : 0.15)); au.addColorStop(1, this.farbe(hh, 0));
+            ctx.globalAlpha = Math.min(1, g); ctx.fillStyle = au; ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.283); ctx.fill();
+          });
+          continue;
+        }
         if (b.type !== "bereich" || b === this.fokus || !this.sichtbar(b) || !b._p) continue;
         const h = this.heimat.get(b.id); if (h == null) continue;
         const g = wiegen(b); if (g <= 0.02) continue;
@@ -696,7 +729,15 @@ export class Netz {
       if (g <= 0.02) continue;
       const [x1, y1, s1] = p._p, [x2, y2, s2] = q._p;
       const lit = near && near.has(p.id) && near.has(q.id);
-      if (fl && this.wolkig) continue;
+      if (fl && this.wolkig) {
+        if (!this.linien && !lit) continue;
+        const farbe = this.heimat.has(q.id) ? this.farbe(this.heimat.get(q.id)) : P.quiet;
+        const cx = (x1 + x2) / 2 - (y2 - y1) * l.bog, cy = (y1 + y2) / 2 + (x2 - x1) * l.bog;
+        ctx.globalAlpha = (near ? (lit ? 0.7 : 0.05) : 0.32) * Math.min(1, g);
+        ctx.strokeStyle = farbe; ctx.lineWidth = (lit ? 1.1 : 0.7) / Math.sqrt(v.k);
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(cx, cy, x2, y2); ctx.stroke();
+        continue;
+      }
       if (fl) {
         // Feine, leicht gebogene Fäden wie Nervenbahnen; ab und zu wandert ein Lichtpunkt hinaus
         const cx = (x1 + x2) / 2 - (y2 - y1) * l.bog, cy = (y1 + y2) / 2 + (x2 - x1) * l.bog;
@@ -741,15 +782,22 @@ export class Netz {
         const kern = mitte ? 5.5 : n.type === "bereich" ? 2.6 + gg * 2.8 : n.type === "person" || n.type === "organisation" ? 2.4 : n.type === "aufgabe" ? 2.2 : 1.7;
         const rr = kern * g * gross;
         const fc = n.type === "aufgabe" && n.urgency === "rot" ? P.rot : mitte && n.type === "ich" ? tinte : h != null ? this.farbe(h) : P.quiet;
-        if (n.type === "bereich" || n === this.fokus) {
+        if (n.type === "pearl" && !mitte) { /* Kern und Ring oben */ } else if (n.type === "bereich" || n === this.fokus) {
           const hof = (9 + gg * 14) * g * gross * (mitte ? 1.6 : 1);
           const glow = ctx.createRadialGradient(x, y, 0, x, y, hof);
           glow.addColorStop(0, this.farbe(h ?? 0, 0.22)); glow.addColorStop(1, this.farbe(h ?? 0, 0));
           ctx.globalAlpha = dim ? 0.3 : 1; ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, hof, 0, 6.283); ctx.fill();
         }
         if (mitte) { ctx.globalAlpha = (dim ? 0.1 : 0.3) * g; ctx.strokeStyle = n.type === "ich" ? tinte : fc; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(x, y, 12 * g, 0, 6.283); ctx.stroke(); }
-        ctx.globalAlpha = (dim ? 0.25 : n.type === "bereich" || mitte ? 1 : 0.85);
-        ctx.fillStyle = fc; ctx.beginPath(); ctx.arc(x, y, rr, 0, 6.283); ctx.fill();
+        if (n.type === "pearl" && !mitte) {
+          ctx.globalAlpha = (dim ? 0.12 : 0.4) * g; ctx.strokeStyle = tinte; ctx.lineWidth = 0.8; ctx.setLineDash([2, 3]);
+          ctx.beginPath(); ctx.arc(x, y, 22 * g, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+          ctx.globalAlpha = dim ? 0.25 : 1; ctx.fillStyle = tinte; ctx.beginPath(); ctx.arc(x, y, 3.4 * g, 0, 6.283); ctx.fill();
+        }
+        if (n.type !== "pearl" || mitte) {
+          ctx.globalAlpha = (dim ? 0.25 : n.type === "bereich" || mitte ? 1 : 0.85);
+          ctx.fillStyle = fc; ctx.beginPath(); ctx.arc(x, y, rr, 0, 6.283); ctx.fill();
+        }
         if (this.sel === n) { ctx.globalAlpha = 0.55; ctx.strokeStyle = fc; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, rr + 5, 0, 6.283); ctx.stroke(); }
         // Wolke: die Gespräche als feine Punkte um den Bereich
         if (n._wolke && n.type === "bereich") {
@@ -757,11 +805,11 @@ export class Netz {
           for (let i = 0; i < n._wolke.length; i += 4) { ctx.globalAlpha = n._wolke[i + 3] * 0.45 * g * (dim ? 0.3 : 1); ctx.beginPath(); ctx.arc(n._wolke[i], n._wolke[i + 1], n._wolke[i + 2] * 0.55 / Math.sqrt(v.k), 0, 6.283); ctx.fill(); }
         }
         const vorn = false, innenLabel = this.fokus && (n.type !== "post" || this.innen.size <= 16);
-        const showLabel = n.type === "ich" || n.type === "bereich" || innenLabel || this.sel === n || (near && near.has(n.id)) || v.k > 1.9 || vorn;
+        const showLabel = n.type === "ich" || n.type === "bereich" || n.type === "pearl" || n.type === "geteilt" || innenLabel || this.sel === n || (near && near.has(n.id)) || v.k > 1.9 || vorn;
         if (showLabel && g > 0.6) {
-          const fs = (mitte ? 13 : n.type === "bereich" ? 12 : 10.5) / Math.max(1, v.k * 0.8);
-          const prio = mitte ? 9 : this.sel === n ? 8 : n.type === "bereich" ? 2 : 0;
-          schilder.push({ n, x, y: y + Math.max(rr, mitte ? 12 : n.type === "bereich" ? 6 : 0) + 13 / Math.max(1, v.k * 0.8), fs, prio, a: dim ? 0.2 : (mitte || n.type === "bereich" ? 0.9 : 0.75) });
+          const fs = (mitte ? 13 : n.type === "bereich" || n.type === "pearl" ? 12 : 10.5) / Math.max(1, v.k * 0.8);
+          const prio = mitte ? 9 : this.sel === n ? 8 : n.type === "bereich" || n.type === "pearl" ? 2 : 0;
+          schilder.push({ n, x, y: y + Math.max(rr, mitte ? 12 : n.type === "pearl" ? 22 : n.type === "bereich" ? 6 : 0) + 13 / Math.max(1, v.k * 0.8), fs, prio, a: dim ? 0.2 : (mitte || n.type === "bereich" ? 0.9 : 0.75) });
         }
         continue;
       }
@@ -921,7 +969,7 @@ export class Netz {
       if (this.hold) { clearTimeout(this.holdTimer); this.hold = null; }
       if (start && !moved && !this.game && !this.flug) {
         // Bereich antippen = hineingehen
-        if (start.node?.type === "bereich" && !this.fokus) this.eintauchen(start.node);
+        if ((start.node?.type === "bereich" || start.node?.type === "pearl") && !this.fokus) this.eintauchen(start.node);
         else this.select(start.node);
       }
       if (calm() || (prev && performance.now() - prev.t > 80)) this.cam.vy = this.cam.vp = 0;

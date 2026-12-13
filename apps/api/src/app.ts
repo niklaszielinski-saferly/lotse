@@ -3612,7 +3612,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/netz", async (req) => {
-      return asUser(pool, req.userId!, async (c) => {
+      const netz: { nodes: Record<string, unknown>[]; links: { a: string; b: string }[] } = await asUser(pool, req.userId!, async (c) => {
         const me = (await c.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
         const areas = (await c.query(
           "SELECT a.id, a.name, a.grundart, (SELECT count(*)::int FROM chat_messages m WHERE m.ablage_bereich = a.id AND m.role = 'assistant') AS gespraeche FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at")).rows;
@@ -3664,6 +3664,19 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const ids = new Set(nodes.map((n) => n.id));
         return { nodes, links: links.filter((l) => ids.has(l.a) && ids.has(l.b)) };
       });
+      // Verbundene Pearls: eine eigene kleine Wolke in ihren Farben, ohne Inhalte. Verbunden ist sie nur über das, was ihr teilt.
+      const vs = (await als(pool, req.userId!).query("SELECT id, a, b FROM pearl_verbindungen ORDER BY created_at LIMIT 30")).rows;
+      for (const v of vs) {
+        const ander = v.a === req.userId ? v.b : v.a, { karte } = await karteVon(ander), pid = `pearl:${v.id}`;
+        netz.nodes.push({ id: pid, type: "pearl", label: karte.titel, verbindung: v.id, farben: karte.bereiche.map((b) => ({ name: b.name, grundart: b.grundart ?? null, n: b.n })) });
+        const geteilt = (await als(pool, req.userId!).query(
+          `SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
+            WHERE v.archiviert_at IS NULL AND EXISTS (SELECT 1 FROM lotse_vorhaben_leute(v.id) l WHERE l.id = $2) LIMIT 12`, [req.userId, ander])).rows;
+        const termine = (await als(pool, req.userId!).query("SELECT id, titel FROM pearl_vorschlaege WHERE verbindung_id = $1 AND status = 'zugesagt' AND beginn > now() ORDER BY beginn LIMIT 8", [v.id])).rows;
+        for (const g of geteilt) { const id = `gv:${g.id}`; if (!netz.nodes.some((n) => n.id === id)) { netz.nodes.push({ id, type: "geteilt", label: g.titel }); netz.links.push({ a: "me", b: id }); } netz.links.push({ a: pid, b: id }); }
+        for (const t of termine) { const id = `gt:${t.id}`; netz.nodes.push({ id, type: "geteilt", label: t.titel }); netz.links.push({ a: "me", b: id }, { a: pid, b: id }); }
+      }
+      return netz;
     });
 
     // ---------- Einrichtung: was zu verbinden ist, zugeschnitten auf den Tarif ----------

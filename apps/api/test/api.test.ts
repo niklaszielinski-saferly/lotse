@@ -3375,6 +3375,14 @@ test("Pearl-Karte: Code, Verbinden, Privates bleibt draußen, freie Zeiten, Vors
   assert.equal((await get(cara, `/api/karte/p/${vid}`)).statusCode, 404);
   assert.equal((await send(cara, "DELETE", `/api/karte/p/${vid}`)).statusCode, 404);
 
+  // Im Netz: Anna erscheint bei Ben als eigene Wolke, nur mit Farben (Name, Grundart, Menge), ohne Inhalte; Cara sieht nichts
+  const bn = (await get(ben, "/api/netz")).json();
+  const pn = bn.nodes.find((n: { type: string }) => n.type === "pearl");
+  assert.equal(pn?.label, "pk-anna");
+  assert.equal(pn.verbindung, vid);
+  for (const f of pn.farben) assert.deepEqual(Object.keys(f).sort(), ["grundart", "n", "name"]);
+  assert.equal((await get(cara, "/api/netz")).json().nodes.filter((n: { type: string }) => n.type === "pearl").length, 0);
+
   // Freie Zeiten: ein Termin bei Anna blockiert, Titel fließen nicht mit
   const f = await get(ben, `/api/karte/p/${vid}/frei`);
   assert.equal(f.statusCode, 200, f.body);
