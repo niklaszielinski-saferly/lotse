@@ -22,7 +22,7 @@ const kugelPunkt = (lon, lat, d) => ({ x: Math.cos(lat) * Math.cos(lon) * d, y: 
 function ausNetz(netz, hue) {
   const knoten = new Map(netz.nodes.map((n) => [n.id, n]));
   const nach = new Map();
-  for (const l of netz.links) { if (!knoten.has(l.a) || !knoten.has(l.b)) continue; (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
+  for (const l of netz.links) { if (l.quer || !knoten.has(l.a) || !knoten.has(l.b)) continue; (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
   const sw = new Map(), liste = [];
   const bereiche = netz.nodes.filter((n) => n.type === "bereich");
   const kinder = (id) => (nach.get(id) ?? []).filter((m) => { const t = knoten.get(m)?.type; return t && !["ich", "bereich", "pearl", "geteilt"].includes(t); });
@@ -48,7 +48,9 @@ function ausNetz(netz, hue) {
       const a = i * 2.39996 + r(), dist = q.sig * 1.2 + 0.03 + Math.abs(gs()) * 0.09;
       let x = q.x + Math.cos(a) * dist, y = q.y + gs() * dist * 0.9, z = q.z + Math.sin(a) * dist;
       const l = Math.hypot(x, y, z); if (l > 0.8) { x *= 0.8 / l; y *= 0.8 / l; z *= 0.8 / l; }
-      const k = { id: kid, hue: q.hue, g: 0, x, y, z, sig: 0.018, anzahl: 9, kern: true, eltern: b.id };
+      // Präsenz wie im Netz: Aktives hell, Ruhendes leiser, Wichtiges bleibt klar
+      const kn = knoten.get(kid), pr = kn?.aktiv == null ? 1 : Math.max((kn.wichtig ?? 0) * 0.95, 0.3 + 0.7 * kn.aktiv);
+      const k = { id: kid, hue: q.hue, g: 0, x, y, z, sig: 0.018, anzahl: 9, kern: true, eltern: b.id, pr };
       sw.set(kid, k); liste.push(k);
     });
   }
@@ -99,7 +101,7 @@ function aufbauen(quellen, hue, leer = false) {
     const farben = q.hues ?? [q.hue];
     for (let i = 0; i < q.anzahl; i++) {
       wolke.push({ key: `${q.id}:${i}`, q, ox: gs() * q.sig, oy: gs() * q.sig * 0.8, oz: gs() * q.sig, w: (0.2 + r() * 0.5) * (r() < 0.5 ? -1 : 1), hue: farben[i % farben.length],
-        r: 0.45 + r() * (q.kern ? 0.6 : 1.0), o: 0.35 + r() * 0.6, ph: r() * 6.283, rx: r() * 2 - 1, ry: r() * 2 - 1 });
+        r: 0.45 + r() * (q.kern ? 0.6 : 1.0), o: (0.35 + r() * 0.6) * (q.pr ?? 1), ph: r() * 6.283, rx: r() * 2 - 1, ry: r() * 2 - 1 });
     }
     // Gespräche als Nebel: weiter, feiner, leiser
     for (let i = 0; i < (q.nebel ?? 0); i++) {
@@ -242,7 +244,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     // Lichtkerne
     for (const k of kerne) {
       const p = projizieren(k, ca, sa, auf); if (!p) continue;
-      const tief = (p.z + 1) / 2, nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1, a = (0.35 + 0.65 * tief) * nahe * st.licht * auf;
+      const tief = (p.z + 1) / 2, nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1, a = (0.35 + 0.65 * tief) * nahe * st.licht * auf * (0.4 + 0.6 * (k.pr ?? 1));
       const [r, g, b] = rgb(hellW, +(0.14 * kraft).toFixed(3), k.hue), [r2, g2, b2] = rgb(dunkel ? 0.93 : 0.5, +(0.07 * kraft).toFixed(3), k.hue);
       G.pt(p.sx, p.sy, Math.min(9, 3 * p.f), 2, r, g, b, 0.32 * a);
       G.pt(p.sx, p.sy, Math.min(1.8, 0.62 * p.f), 1, r2, g2, b2, a * 0.85);
@@ -325,7 +327,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     // Lichtkerne: jedes Ding in deinem Netz ein klarer kleiner Punkt mit Schein
     for (const k of kerne) {
       const p = projizieren(k, ca, sa, auf); if (!p) continue;
-      const tief = (p.z + 1) / 2, nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1, a = (0.35 + 0.65 * tief) * nahe * st.licht * auf;
+      const tief = (p.z + 1) / 2, nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1, a = (0.35 + 0.65 * tief) * nahe * st.licht * auf * (0.4 + 0.6 * (k.pr ?? 1));
       const rr = Math.min(9, 3 * p.f);
       const sch = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, rr);
       sch.addColorStop(0, `oklch(${hellW} ${(0.14 * kraft).toFixed(3)} ${k.hue} / ${(0.32 * a).toFixed(3)})`); sch.addColorStop(1, `oklch(${hellW} 0.1 ${k.hue} / 0)`);
