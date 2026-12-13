@@ -57,7 +57,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
   const { schwaerme, wolke, huelle } = aufbauen(quellen);
   const st = { cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 * 0.9, kamera: KAMERA, licht: 1, aus: false, winkel: 0 };
   const still = calm(), t0 = performance.now();
-  const hell = dunkel ? 0.86 : 0.5, hellW = dunkel ? 0.8 : 0.55;
+  const hell = dunkel ? 0.86 : 0.62, hellW = dunkel ? 0.8 : 0.55;
 
   // Drehung um eine leicht geneigte Achse, dann Perspektive
   const neig = 0.32, cn = Math.cos(neig), sn = Math.sin(neig);
@@ -103,7 +103,9 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     const gl = ctx.createRadialGradient(0, 0, 0, 0, 0, Rs * 0.42);
     gl.addColorStop(0, `rgba(255,255,255,${(dunkel ? 0.3 : 0.75) * staerke})`); gl.addColorStop(0.35, `rgba(255,255,255,${(dunkel ? 0.08 : 0.25) * staerke})`); gl.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, Rs * 0.42, 0, 6.283); ctx.fill();
-    ctx.fillStyle = `rgba(255,255,255,${(dunkel ? 0.55 : 0.9) * staerke})`; ctx.beginPath(); ctx.arc(-Rs * 0.02, 0, Rs * 0.045, 0, 6.283); ctx.fill();
+    const kern = ctx.createRadialGradient(-Rs * 0.02, 0, 0, -Rs * 0.02, 0, Rs * 0.07);
+    kern.addColorStop(0, `rgba(255,255,255,${(dunkel ? 0.38 : 0.8) * staerke})`); kern.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = kern; ctx.beginPath(); ctx.arc(-Rs * 0.02, 0, Rs * 0.07, 0, 6.283); ctx.fill();
     ctx.restore();
     // Rückstrahlung unten rechts: ein schmaler Bogen Licht von innen
     const rx = x0 + Rs * 0.35, ry = y0 + Rs * 0.4, rb = ctx.createRadialGradient(rx, ry, 0, rx, ry, Rs * 0.5);
@@ -122,8 +124,13 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     st.winkel = still ? 0.6 : 0.6 + now / 1000 * 0.09; // überall gleich, damit zwei Kugeln deckungsgleich drehen
     const ca = Math.cos(st.winkel), sa = Math.sin(st.winkel);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
     const innen = st.kamera < 1.3;
+    // Nicht sichtbar (weggescrollt): nur weiterlaufen, nicht zeichnen
+    if (!voll && !still) { const r = canvas.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) { if (!st.aus && canvas.isConnected) requestAnimationFrame(bild); return; } }
+    ctx.clearRect(0, 0, W, H);
+    // Außen: alles bleibt sauber in der Haut, nichts franst über den Rand
+    ctx.save();
+    if (!innen) { const Rs = st.R * (KAMERA - 1) / Math.sqrt(Math.max(1.01, st.kamera ** 2 - 1)); ctx.beginPath(); ctx.arc(st.cx, st.cy, Rs + 0.5, 0, 6.283); ctx.clip(); }
     // Glas: ein Hauch Licht in der Kugel
     if (!innen) {
       const f = (KAMERA - 1) / st.kamera, R = st.R * f;
@@ -159,6 +166,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
       punkt(p, h.s * (0.65 + 0.55 * tief) * Math.min(6, p.f), `oklch(${hell} ${((0.025 + 0.06 * h.nah) * kraft).toFixed(3)} ${h.hue})`);
     }
     ctx.globalAlpha = 1;
+    ctx.restore();
     if (st.kamera > 1.25) haut(Math.min(1, (st.kamera - 1.25) / 2.5) * st.licht * auf);
     if (!still && !st.aus && canvas.isConnected) requestAnimationFrame(bild);
   };
