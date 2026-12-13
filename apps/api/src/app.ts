@@ -12,7 +12,7 @@ import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
-import { takeAi, usageToday, ausgaben } from "./budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
@@ -2009,7 +2009,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
         reply = { text: SCHLAEFT, sources: [], provider: "schlaeft" };
       } else if (ai.name !== "platzhalter" && !(await takeAi(sys, req.userId!, "gespraech"))) {
-        reply = { text: "Für heute habe ich mein Gesprächslimit erreicht, damit die Kosten im Rahmen bleiben. Morgen bin ich wieder voll da. Deine Fristen und Post siehst du natürlich weiterhin.", sources: [], provider: ai.name };
+        reply = { text: (await imSparmodus(sys, req.userId!))
+          ? "Diesen Monat war viel los. Für heute habe ich mein Gesprächslimit erreicht, und bis zum Monatsende antworte ich etwas sparsamer. Ab dem 1. bin ich wieder ganz da. Fristen, Kalender und deine Dokumente siehst du wie gewohnt."
+          : "Für heute habe ich mein Gesprächslimit erreicht. Ab Mitternacht bin ich wieder da. Fristen, Kalender und deine Dokumente siehst du wie gewohnt.", sources: [], provider: ai.name };
       } else {
         try {
           // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
@@ -2124,7 +2126,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     zieleRoutes(priv, { pool, server: sys, ai, log: logAction, warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
 
-    priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(sys, req.userId!) }));
+    priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(sys, req.userId!), sparmodus: await imSparmodus(sys, req.userId!) }));
 
     // KI-Check für den Betreiber: einmal kurz anklopfen, ohne Nutzerdaten
     priv.post("/api/ki-check", async (req) => {
