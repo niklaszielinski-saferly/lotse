@@ -13,6 +13,9 @@ export interface Einbetter {
 }
 
 export const DIMENSIONEN = 1024;
+/** Bedrock-Cohere lehnt Texte über 2048 Zeichen ab (Schema-Grenze, truncate hilft da nicht). Für alle Modelle gleich gekürzt. */
+export const MAX_ZEICHEN = 2048;
+const kuerze = (t: string) => (t.length > MAX_ZEICHEN ? t.slice(0, MAX_ZEICHEN) : t);
 /** Ab dieser Nähe (Kosinus, 0 bis 1) gilt ein Dokument als inhaltlich passend. Darunter lieber nichts zeigen. */
 export const MIN_NAEHE = 0.35;
 
@@ -25,8 +28,9 @@ export class BedrockEinbetter implements Einbetter {
     const r = await this.client.send(new InvokeModelCommand({ modelId: this.modell, contentType: "application/json", accept: "application/json", body: JSON.stringify(body) }));
     return JSON.parse(new TextDecoder().decode(r.body));
   }
-  async einbetten(texte: string[], art: EinbettArt): Promise<number[][]> {
-    if (!texte.length) return [];
+  async einbetten(roh: string[], art: EinbettArt): Promise<number[][]> {
+    if (!roh.length) return [];
+    const texte = roh.map(kuerze);
     if (this.modell.startsWith("cohere.")) {
       const out: number[][] = [];
       // Cohere nimmt bis zu 96 Texte je Aufruf
@@ -57,8 +61,8 @@ export const vektor = (v: number[]) => `[${v.map((x) => (Number.isFinite(x) ? x 
 
 /** Was von einem Dokument in den Vektor eingeht: Titel, Absender, Erklärung und der Anfang des Textes. */
 export function dokumentText(d: { title?: string | null; original_name?: string | null; von?: string | null; summary?: string | null; text_content?: string | null }): string {
-  return [d.title || d.original_name, d.von ? `Von ${d.von}` : null, d.summary, d.text_content?.slice(0, 2500)]
-    .filter(Boolean).join("\n").slice(0, 3000);
+  return [d.title || d.original_name, d.von ? `Von ${d.von}` : null, d.summary, d.text_content?.slice(0, MAX_ZEICHEN)]
+    .filter(Boolean).join("\n").slice(0, MAX_ZEICHEN);
 }
 
 /**
@@ -75,7 +79,15 @@ export async function einbettenRunde(server: pg.Pool, e: Einbetter, limit = 48):
       ORDER BY d.created_at DESC LIMIT $1`, [limit, e.modell],
   )).rows;
   if (!rows.length) return 0;
-  const vektoren = await e.einbetten(rows.map(dokumentText), "dokument");
+  let vektoren: (number[] | null)[];
+  try {
+    vektoren = await e.einbetten(rows.map(dokumentText), "dokument");
+  } catch (err) {
+    // Ein Text, den das Modell ablehnt, soll nicht alle anderen aufhalten: dann einzeln, Fehler überspringen
+    if ((err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 400 && (err as { name?: string }).name !== "ValidationException") throw err;
+    vektoren = [];
+    for (const r of rows) vektoren.push(await e.einbetten([dokumentText(r)], "dokument").then((v) => v[0] ?? null, () => null));
+  }
   let n = 0;
   for (let i = 0; i < rows.length; i++) {
     const v = vektoren[i];
@@ -90,7 +102,7 @@ export interface AehnlichesDokument { id: string; title: string | null; original
 
 /** Dokumente, die inhaltlich zur Frage passen. c läuft als die Person (RLS), sonst sähe man fremde Dokumente. */
 export async function aehnlicheDokumente(c: pg.PoolClient, e: Einbetter, frage: string, k = 5): Promise<AehnlichesDokument[]> {
-  const q = frage.trim().slice(0, 500);
+  const q = frage.trim().slice(0, 500); // weit unter MAX_ZEICHEN
   if (!q) return [];
   const [v] = await e.einbetten([q], "suche");
   if (!v || v.length !== DIMENSIONEN) return [];

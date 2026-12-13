@@ -97,7 +97,7 @@ Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kont
 
 ## Suche nach Bedeutung
 
-- Jedes Dokument mit Inhalt bekommt einen Vektor (`documents.embedding`, 1024 Zahlen, Modell in `embedding_modell`, Migration 039). Erzeugt über Bedrock in Frankfurt, Standard `cohere.embed-multilingual-v3` (gut für Deutsch), umstellbar per `EMBED_MODELL` (z. B. `amazon.titan-embed-text-v2:0`), abschaltbar mit `EINBETTEN=aus`. Ohne AWS-Zugang bleibt es bei der Wortsuche.
+- Jedes Dokument mit Inhalt bekommt einen Vektor (`documents.embedding`, 1024 Zahlen, Modell in `embedding_modell`, Migration 039). Erzeugt über Bedrock in Frankfurt (jeder Text höchstens 2048 Zeichen, sonst lehnt Cohere den ganzen Aufruf ab), Standard `cohere.embed-multilingual-v3` (gut für Deutsch), umstellbar per `EMBED_MODELL` (z. B. `amazon.titan-embed-text-v2:0`), abschaltbar mit `EINBETTEN=aus`. Ohne AWS-Zugang bleibt es bei der Wortsuche.
 - Der Takt `einbetten` holt alle 10 Minuten bis zu 48 Dokumente ohne Vektor nach (keine Newsletter). Liest Pearl ein Dokument neu, wird der Vektor gelöscht und neu erzeugt.
 - Pearls Werkzeug `suchen` und die Suche in der App ergänzen die Wort-Treffer um inhaltlich passende Dokumente (Kosinus-Nähe ab 0,35), markiert als „passt inhaltlich“. Gesucht wird immer im Namen der Person (RLS), nur unter Vektoren desselben Modells.
 - Für ein paar hundert Dokumente je Person reicht die Suche ohne Index; ein HNSW-Index kommt, wenn es nötig wird.
