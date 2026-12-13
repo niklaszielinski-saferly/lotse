@@ -1257,10 +1257,9 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 @keyframes ro-auf { from { opacity: 0; transform: scale(.3); transform-origin: center; transform-box: fill-box; } to { opacity: 1; transform: none; transform-box: fill-box; } }
 .naechstlabel.fanghier { color: var(--ink); }
 /* Übersicht als Gespräch */
-:root[data-look="unnoise"] .hero.kompakt { padding-top: 26px; min-height: 128px; margin-bottom: 14px; }
-:root[data-look="unnoise"] .hero.kompakt .pearlpunkte { width: 160px; height: 160px; right: -18px; top: -26px; }
-:root[data-look="unnoise"] .hero.kompakt h1 { font-size: 36px; line-height: 1.02; max-width: 64%; margin: 6px 0 0; }
-:root[data-look="unnoise"] .hero.kompakt { min-height: 110px; }
+:root[data-look="unnoise"] .hero.kompakt { padding-top: 14px !important; min-height: 112px; margin-bottom: 12px; }
+:root[data-look="unnoise"] .hero.kompakt .pearlpunkte { width: 150px !important; height: 150px !important; right: -16px !important; top: -30px !important; }
+:root[data-look="unnoise"] .hero.kompakt h1 { font-size: 36px !important; line-height: 1.02 !important; max-width: 62%; margin: 6px 0 0 !important; }
 .pg-antworten, .pg-msg, .pg-karte { scroll-margin-bottom: 120px; }
 .pg > .pg-karte.alt { opacity: .55; transform: scale(.98); transform-origin: left center; transition: opacity .3s, transform .3s; }
 .pg > .pg-karte.alt .srcchip, .pg > .pg-karte.alt .muted, .pg > .pg-karte.alt .hd-spur { display: none; }
@@ -1282,3 +1281,18 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 @keyframes pg-ein { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .pg-msg, .pg-karte, .pg-antworten button { animation: none; } }
 body.ruhig .pg-msg, body.ruhig .pg-karte, body.ruhig .pg-antworten button { animation: none; }
+/* Pearl-Tab: Eingabe unten wie in iMessage, leerer Zustand mit großer Kugel */
+body[data-view="gespraech"] .chat { min-height: calc(100dvh - 330px); display: flex; flex-direction: column; justify-content: flex-end; }
+body[data-view="gespraech"] .chat.leer { justify-content: center; }
+.chatleer { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 12px 20px; }
+:root .chatleer h2, :root[data-look="unnoise"] .chatleer h2 { font-size: 30px !important; line-height: 1.1; letter-spacing: -.02em !important; margin: 18px 0 8px; text-transform: none !important; color: var(--ink) !important; font-weight: 650 !important; }
+:root .chatleer h2::before { display: none; }
+.chatleer p { max-width: 30ch; margin: 0; font-size: 16px; line-height: 1.45; }
+.chatpearl { position: relative; display: block !important; width: 210px; height: 210px; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; }
+.chatpearl canvas { width: 100%; height: 100%; display: block; }
+.chatpearl .orb { position: absolute; inset: 30%; }
+:root[data-look="unnoise"] .chatpearl .orb { display: none; }
+:root:not([data-look="unnoise"]) .chatpearl canvas { display: none; }
+body[data-view="gespraech"] .sugg-row { justify-content: flex-start; }
+
+.card.post .row.small { flex-wrap: wrap; row-gap: 6px; }

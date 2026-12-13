@@ -1161,7 +1161,7 @@ function pearlRede(b, n, f, lage) {
   else if (n) {
     if (heute) s.push(`${heute === 1 ? "Eine Sache ist" : `${heute} Sachen sind`} heute wichtig.`);
     else if (!ls) s.push("Heute drängt nichts.");
-    s.push(`Fang am besten mit „${n.title}“ an${n.dueLabel ? `, das ist ${n.dueLabel.charAt(0).toLowerCase()}${n.dueLabel.slice(1)}` : ""}.`);
+    s.push("Fang am besten hiermit an:");
   } else s.push(b.counts.erledigtHeute ? "Für heute ist alles erledigt. Der Rest des Tages gehört dir." : "Gerade braucht dich nichts. Wenn dir etwas einfällt, sag es mir einfach.");
   return s.join(" ");
 }
@@ -1589,13 +1589,15 @@ async function gespraech() {
   const msgs = await api("/api/chat");
   $app.innerHTML = `<div class="top chathead"><div class="row"><button class="orb mini orbtap" id="orbtap" aria-label="Deine Pearl öffnen"></button><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
-    <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
+    <div class="chat${msgs.length ? "" : " leer"}" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<div class="chatleer"><button class="pearlpunkte chatpearl" id="chatpearl" aria-label="Deine Pearl öffnen"><canvas></canvas><span class="orb" aria-hidden="true"></span></button><h2>${esc(new Date().getHours() < 11 ? "Guten Morgen" : new Date().getHours() < 18 ? "Hallo" : "Guten Abend")}${me?.displayName ? `, ${esc(me.displayName)}` : ""}.</h2><p class="muted">Schreib mir, was dich beschäftigt. Ich kenne deine Post, deine Termine und deine Bereiche und antworte mit Quelle.</p></div>`}</div>
     <div class="composer2">${kiNote(me?.ki, null, "gespraech")}
       <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
       <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
     </div>`;
   document.getElementById("orbtap").onclick = () => { haptic(); go("karte"); };
+  const cp = document.getElementById("chatpearl");
+  if (cp) { cp.onclick = () => { haptic(); go("karte"); }; if (aktuellerLook() === "unnoise") startPearl(pctx(), cp); }
   const chat = document.getElementById("chat");
   const form = document.getElementById("send");
   const down = () => window.scrollTo(0, document.body.scrollHeight);
@@ -1615,7 +1617,7 @@ async function gespraech() {
   wireCommon();
   wireAblage(chat);
   const send = async (text, { speak = false, tagesfrage = false } = {}) => {
-    if (!chat.querySelector(".msg")) chat.innerHTML = "";
+    if (!chat.querySelector(".msg")) { chat.innerHTML = ""; chat.classList.remove("leer"); }
     chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
     chat.insertAdjacentHTML("beforeend", `<div class="msg assistant typing" id="wait"><span class="dots"><i></i><i></i><i></i></span></div>`);
     haptic();
@@ -1813,7 +1815,8 @@ async function zeit() {
 
 // ---------- Eingang ----------
 const ZUSTAND = { braucht_dich: ["Braucht dich", "you"], ungelesen: [null, "wait"], nicht_lesbar: ["Nicht lesbar", "wait"], erledigt: ["Erledigt", "done"], abgelegt: ["Abgelegt", "info"], aussortiert: ["Aussortiert", "info"] };
-let eingangFilter = "alle";
+/** null: noch nicht gewählt. Dann zeigt der Eingang zuerst, was dich braucht, und nicht den neuesten Beleg. */
+let eingangFilter = null;
 /** Überblick oben im Eingang: was da ist, was gelesen ist, was dich braucht, was aussortiert ist. */
 function postfachStand(st, seit) {
   if (!st || st.gesamt + st.aussortiert === 0) return "";
@@ -1830,7 +1833,6 @@ function postfachStand(st, seit) {
 }
 async function eingang(arg) {
   if (arg === true) eingangFilter = "aus";
-  const f = eingangFilter;
   const [docs, news, b, st] = await Promise.all([api("/api/documents"), api("/api/documents?kategorie=newsletter"), api("/api/briefing"), api("/api/documents/stand").catch(() => null)]);
   const sender = (x) => (x ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || x;
   const ki = b.ki === "claude";
@@ -1854,12 +1856,12 @@ async function eingang(arg) {
     return `<article class="card post"><div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(initials(from))}</span>
         <div class="grow"><div class="post-from">${esc(from)}</div><div class="muted small">${esc([kind, fmtDate(d.receivedAt), d.area].filter(Boolean).join(" · "))}</div></div>
         <span class="zpill ${cls}">${esc(pill)}</span></div>
-      <p class="post-sum">${d.summary && !d.readError ? circleAmounts(esc(d.summary)) : esc(d.readError ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
+      <p class="post-sum">${d.summary && !d.readError ? (/^Automatische Benachrichtigung/.test(d.summary) ? "Beleg oder Bestätigung, nichts zu tun." : circleAmounts(esc(d.summary))) : esc(d.readError ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
       ${(d.zustand === "abgelegt" || d.zustand === "erledigt") && d.area ? `<div class="filed">${FILED_ARROW}<span>abgelegt unter <b style="color:${fg}">${esc(d.area)}</b></span></div>` : ""}
       <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
         ${ki && d.category !== "newsletter" ? `<button class="srcchip erklaerchip" data-erklaer="${esc(d.id)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.6 5.3 3.6 8.5s-1 6.1-3.6 8.5c-2.6-2.4-3.6-5.3-3.6-8.5s1-6.1 3.6-8.5z"/></svg>Erklären</button>` : ""}
-        ${ki && d.category !== "newsletter" && d.zustand !== "nicht_lesbar" && d.zustand !== "ungelesen" ? `<button class="srcchip" data-entwurf="${esc(d.id)}">Antwort entwerfen</button>` : ""}
-        ${ki && d.category !== "newsletter" && (d.zustand === "nicht_lesbar" || d.summary) ? `<button class="srcchip" data-relese="${esc(d.id)}">${d.zustand === "nicht_lesbar" ? "Nochmal versuchen" : "Neu lesen"}</button>` : ""}
+        ${ki && d.zustand === "braucht_dich" ? `<button class="srcchip" data-entwurf="${esc(d.id)}">Antwort entwerfen</button>` : ""}
+        ${ki && d.category !== "newsletter" && d.zustand === "nicht_lesbar" ? `<button class="srcchip" data-relese="${esc(d.id)}">Nochmal versuchen</button>` : ""}
         ${d.category === "newsletter"
           ? `${d.unsubscribeUrl ? `<a class="srcchip" href="${esc(d.unsubscribeUrl)}" target="_blank" rel="noopener noreferrer">Abbestellen</a>` : ""}<button class="srcchip" data-cat="post" data-id="${esc(d.id)}">Doch wichtig</button>`
           : d.category ? `<button class="srcchip" data-cat="newsletter" data-id="${esc(d.id)}">Ist Werbung</button>` : ""}</div></article>`;
@@ -1870,6 +1872,7 @@ async function eingang(arg) {
     erledigt: docs.filter((d) => d.zustand === "erledigt" || d.zustand === "abgelegt"),
     aus: news,
   };
+  const f = eingangFilter ?? (sets.wichtig.length ? "wichtig" : "alle");
   const list = sets[f] ?? docs;
   const need = docs.filter((d) => d.zustand === "braucht_dich").length;
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;

@@ -1,6 +1,6 @@
 # Lotse
 
-Code von **Pearl von Unnoise**. Die App heißt Pearl, Unnoise ist die Marke dahinter (Verträge, Tarife, Rechtstexte, Rechnungen). `lotse` ist nur noch der Name des Repos. Aktueller Stand: Version 0.2.0.
+Code von **Pearl von Unnoise**. Die App heißt Pearl, Unnoise ist die Marke dahinter (Verträge, Tarife, Rechtstexte, Rechnungen). `lotse` ist nur noch der Name des Repos. Aktueller Stand: Version 0.3.0.
 
 Pearl ist ein persönlicher Life Manager: Sie lernt das Leben eines einzelnen Menschen kennen, ordnet, was ansteht, und handelt nur nach Freigabe. Es gibt keine thematische Nische; Briefe, Verträge und Fristen sind Werkzeuge, nicht der Kern.
 
@@ -35,6 +35,8 @@ Vier Tabs: **Übersicht** (dein Leben in Bereichen, als Nächstes, Morgenrunde),
 - Eingang: Briefe als Foto oder PDF, verschlüsselt gespeichert (AES-256-GCM), Postfach per IMAP nur lesend, Leselimit je Tag (`AI_LIMIT_LESEN`)
 - Suche nach Bedeutung: Vektoren über Bedrock (Cohere multilingual) in Frankfurt
 - Morgenrunde und Aktivität, Warteschlange in Postgres statt Zeitschleifen
+- Übersicht als Gespräch (0.3): Pearl eröffnet mit der Lage seit dem letzten Besuch (`GET /api/lage`, ohne KI) und zeigt genau eine Sache; schnelle Antworten (Erledigt, Später, Brauch ich nicht, Was steht noch an?) laufen ohne KI über die normalen Schnittstellen
+- Bereiche als Ordner und Akten (`src/ordner.ts`, `GET /api/bereich/:name/ordner`): je Gegenüber ein Ordner, darüber nach Art gegliedert; mehrere offene Schreiben derselben Art beim selben Gegenüber sind ein Vorgang, das neueste gilt (auch in der Übersicht)
 - Großes Aufräumen (`src/aufraeumen.ts`, `public/aufraeumen.js`): Pearl schaut einmal über alles schon Gelesene, macht sich ein Bild, stellt Rückfragen und legt einen Plan in zwei Teilen vor (im Leben, in Pearl). Ein KI-Aufruf auf Kurzfassungen (Zählart `aufraeumen`, Standard 3 am Tag), ohne KI ein Plan aus festen Regeln. Ablegen, Abhaken, Zusammenlegen und Ruhen lassen nur nach Ja; läuft einmal von selbst, sobald alles Verbundene gelesen ist
 - Handeln aus der Aufgabe (`src/handeln.ts`, `public/handeln.js`): neben „Erledigt“ die passende Handlung. Zahlungen mit Überweisungsdaten zum Kopieren (IBAN nur mit stimmender Prüfziffer, beim Lesen gemerkt), „Kann ich gerade nicht zahlen“ mit Bitte um Raten, Stundung oder längere Frist, Antworten, Fristverlängerung, Kündigung, Termin verschieben oder in den Kalender. Vorlagen ohne KI, Senden über die eigene Mail-App (mailto) oder Kopieren; „Von Pearl formulieren lassen“ nutzt den normalen Entwurf (Zählart `entwurf`). Nach „Abgeschickt“ merkt sich Pearl die neue Frist
 - Looks (Still, Papier, Unnoise, Kontrast, Aurora, Magazin), Netz 2D/3D, Hinweise „Gut zu wissen“
