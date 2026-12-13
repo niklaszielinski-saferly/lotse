@@ -3261,6 +3261,45 @@ test("Gedächtnis: Pearl merkt sich im Gespräch, mit Quelle und Verlauf; die Pe
   } finally { testAi.merken = null; kiAn(false); }
 });
 
+test("Vertrauen wächst im Moment: nach dem zweiten Ja fragt Pearl einmal, danach trägt sie Termine selbst ein", async () => {
+  kiAn(true);
+  const c = await register("vertrauen@test.de");
+  const A = (method: string, url: string, payload?: object) => app.inject({ method: method as "GET", url, headers: { ...H, cookie: c }, payload });
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'vertrauen@test.de'")).rows[0].id;
+  const vorschlag = async (titel: string) => {
+    testAi.werkzeugAufrufe = [{ name: "termin_vorschlagen", input: { titel, datum: "2099-02-01", grund: "" } }];
+    await A("POST", "/api/chat", { message: `Kannst du ${titel} eintragen?` });
+    return testAi.werkzeugErgebnisse[0];
+  };
+  try {
+    // Erstes Ja: noch keine Frage
+    const v1 = await vorschlag("Zahnarzt anrufen");
+    let d = (await A("POST", `/api/proposals/${v1.vorschlag!.id}/decision`, { decision: "ja" })).json();
+    assert.equal(d.status, "ausgefuehrt"); assert.equal(d.frage, null); assert.equal(d.art, "termin_eintragen");
+    // Zweites Ja: jetzt fragt Pearl einmal
+    const v2 = await vorschlag("Rad abholen");
+    d = (await A("POST", `/api/proposals/${v2.vorschlag!.id}/decision`, { decision: "ja" })).json();
+    assert.equal(d.frage, "termine");
+    // Nach außen oder Geld lässt sich nicht freigeben
+    assert.equal((await A("PUT", "/api/selbst", { art: "versand", an: true })).statusCode, 400);
+    assert.equal((await A("PUT", "/api/selbst", { art: "termine", an: true })).statusCode, 200);
+    const me = (await A("GET", "/api/me")).json();
+    assert.equal(me.preferences.selbst.termine, true); assert.equal(me.preferences.selbstGefragt.termine, true);
+    // Danach steht der Termin direkt im Kalender, ohne Vorschlag
+    const v3 = await vorschlag("Steuerberater treffen");
+    assert.ok(!v3.vorschlag && !v3.fehler && /Eingetragen/.test(v3.text));
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1 AND title = 'Steuerberater treffen' AND kind = 'termin'", [uid])).rows[0].n, 1);
+    assert.equal((await A("GET", "/api/proposals")).json().length, 0);
+    assert.ok((await A("GET", "/api/actions")).json().some((x: { actionKind: string }) => x.actionKind === "termin_selbst"));
+    // Wieder aus: Pearl schlägt wieder vor, und gefragt wird nicht noch einmal
+    await A("PUT", "/api/selbst", { art: "termine", an: false });
+    const v4 = await vorschlag("Oma anrufen");
+    assert.ok(v4.vorschlag);
+    d = (await A("POST", `/api/proposals/${v4.vorschlag!.id}/decision`, { decision: "ja" })).json();
+    assert.equal(d.frage, null);
+  } finally { testAi.werkzeugAufrufe = null; kiAn(false); }
+});
+
 test("Werkzeuge: Pearl sucht, liest und schlägt vor, nur in eigenen Daten; Vorschläge brauchen ein Ja", async () => {
   kiAn(true);
   const c = await register("werkzeug@test.de"), fremd = await register("werkzeug-fremd@test.de");

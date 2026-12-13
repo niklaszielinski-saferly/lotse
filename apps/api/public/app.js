@@ -496,7 +496,7 @@ async function onboarding() {
   $tabs.hidden = true;
   // Wer neu ist, kommt über „Ankommen“ an: die Pearl entsteht, Bereiche antippen, fertig. Ohne KI-Aufrufe.
   if (!me.preferences?.onboarded) {
-    return ankommen({ $app, $tabs, api, esc, haptic, chime, me, mitPearl: (me.freigabe?.rang ?? 0) >= 1, stufeHinweis,
+    return ankommen({ $app, $tabs, api, esc, haptic, chime, me,
       fertig: async (ziel) => {
         me = await api("/api/me"); setzeBereichArten(me.bereichArten);
         $tabs.hidden = false;
@@ -542,16 +542,6 @@ async function onboarding() {
     if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
 
-  // Freiheit wählen gibt es ab Lite (und in der Testphase); im Free-Tarif bleibt es ruhig bei Verstehen
-  const mitPearl = (me.freigabe?.rang ?? 0) >= 1;
-  if (mitPearl) await chat.say("Wie viel darf ich für dich tun?");
-  const ab = (t) => { const h = stufeHinweis(t); return h ? ` ${h}` : ""; };
-  if (mitPearl) body.tier = await chat.ask({ type: "cards", options: [
-    { value: "versteht", label: "Verstehen", hint: "Ich lese mit, erkläre Post in einfachen Worten und erinnere an Fristen." },
-    { value: "organisiert", label: "Organisieren", hint: `Dazu lege ich ab, trage Termine ein und schlage Antworten vor.${ab("organisiert")}` },
-    { value: "managt", label: "Erledigen", hint: `Dazu bereite ich Kündigungen und Widersprüche fertig vor, du gibst nur noch frei. Geld bewegst immer du.${ab("managt")}` },
-  ] });
-  if (mitPearl && stufeHinweis(body.tier)) await chat.say("Gute Wahl. Deine Stufe ist gespeichert und gilt voll, sobald dein Tarif das hergibt. Unter Mehr findest du die Tarife.");
   await chat.say("Und wie oft soll ich mich melden?");
   body.ruhe = await chat.ask({ type: "choice", options: [{ value: "wenig", label: "Nur wenn es zählt" }, { value: "normal", label: "Normal" }, { value: "viel", label: "Gern öfter" }] });
 
@@ -733,43 +723,30 @@ async function wireEinwilligung() {
   });
 }
 
-/**
- * Freiheit und Tarif sind zwei Regler: die Stufe sagt, wie viel Pearl darf (Vertrauen, frei wählbar),
- * der Tarif, was sie kann. Wirkt eine Stufe im aktuellen Tarif noch nicht voll, sagen wir das ehrlich dazu.
- */
-const STUFE_AB = { versteht: null, organisiert: "lite", managt: "standard" };
-const TARIF_RANG = { free: 0, lite: 1, standard: 2, suite: 3 };
-function stufeHinweis(tier, plan = me?.plan) {
-  const ab = STUFE_AB[tier];
-  if (!ab || plan?.probe) return null;
-  const rang = TARIF_RANG[plan?.id] ?? 0;
-  if (rang >= TARIF_RANG[ab]) return null;
-  if (rang === 0) return ab === "lite" ? "Gilt, sobald Pearl wach ist (ab Lite)." : "Gilt, sobald Pearl wach ist (ab Lite). Fertig vorbereitete Briefe gibt es ab Standard.";
-  return "Fertig vorbereitete Briefe gibt es ab Standard. Bis dahin organisiert Pearl für dich.";
+/** Einstellungen › Pearl: was Pearl selbst darf. Kein Stufenwahl-Regler mehr: Vertrauen wächst je Art, im Moment. */
+function selbstHtml() {
+  const termine = me?.preferences?.selbst?.termine === true;
+  const zeile = (titel, text, rechts) => `<div class="item selbstzeile"><span class="grow"><b>${titel}</b><span class="muted small">${text}</span></span>${rechts}</div>`;
+  const fest = (t) => `<span class="zpill info">${t}</span>`;
+  return `<div class="card list freiheit selbst"><h3>Was Pearl selbst darf</h3>
+    ${zeile("Ablegen und Fristen merken", "Ordnet ein und erinnert dich. Du kannst alles verschieben.", fest("Macht Pearl"))}
+    ${zeile("Termine eintragen", termine ? "Trägt direkt in deinen Kalender ein." : "Schlägt vor, du sagst Ja.", `<input type="checkbox" role="switch" class="pkschalter" data-selbst="termine" aria-label="Termine selbst eintragen" ${termine ? "checked" : ""}>`)}
+    ${zeile("Briefe, Mails und Kündigungen", "Bereitet vor, raus geht es erst mit deinem Ja.", fest("Immer dein Ja"))}
+    ${zeile("Geld", "Überweisen und bezahlen machst du selbst.", fest("Nur du"))}
+    <p class="muted small">Wenn Pearl etwas öfter für dich vorbereitet, fragt sie einmal, ob sie es künftig selbst erledigen darf.</p></div>`;
 }
-
-/** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Pearl sein darf. */
-const FREIHEIT = [
-  ["Fristen und Ablage", { versteht: ["Erinnert dich", "info"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
-  ["Termine im Kalender", { versteht: ["Fragt vorher", "wait"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
-  ["Briefe und Kündigungen", { versteht: ["Erklärt nur", "info"], organisiert: ["Fragt vorher", "wait"], managt: ["Bereitet vor, du gibst frei", "wait"] }],
-  ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
-];
-/** Einstellungen › Pearl: wie frei Pearl sein darf. */
+function wireSelbst(host, neu) {
+  host.querySelectorAll("[data-selbst]").forEach((el) => el.onchange = async () => {
+    haptic();
+    try { await api("/api/selbst", { method: "PUT", body: { art: el.dataset.selbst, an: el.checked } }); me = await api("/api/me"); setzeBereichArten(me.bereichArten); }
+    catch { el.checked = !el.checked; }
+    neu();
+  });
+}
 function freiheitKarte(host) {
   if (!host) return;
-  const tier = me?.tier ?? "versteht";
-  host.innerHTML = `<div class="card list freiheit"><h3>Wie frei darf Pearl sein?</h3>${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
-      <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
-      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
-      <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
-  host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
-    haptic();
-    await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
-    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
-    freiheitKarte(host);
-  });
-  host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  host.innerHTML = selbstHtml();
+  wireSelbst(host, () => freiheitKarte(host));
 }
 
 async function duMore() {
@@ -777,7 +754,6 @@ async function duMore() {
   const [hh, vl, zl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
   const host = document.getElementById("dumore");
   if (!host) return;
-  const tier = me?.tier ?? "versteht";
   const vf = vt?.naechsteFrist;
   host.innerHTML = `<button class="card vteaser" data-go="vertraege"><span class="label">Verträge &amp; Fixkosten</span>
       <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
@@ -789,17 +765,8 @@ async function duMore() {
     ${vl ? vorhabenTeaser(vl) : ""}
     <div id="gedaechtnis"></div>
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
-    <h2 class="plain">Wie frei darf Pearl sein?</h2>
-    <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
-      <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
-      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
-      <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
-  host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
-    haptic();
-    await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
-    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
-    duMore();
-  });
+    <div id="selbstdu">${selbstHtml()}</div>`;
+  wireSelbst(host, () => duMore());
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
@@ -1311,9 +1278,35 @@ async function decide(id, decision, back = null) {
   let r;
   try { r = await api(`/api/proposals/${id}/decision`, { method: "POST", body: { decision } }); }
   catch (err) { return alert(err.message); }
-  const after = () => (back ? back() : go(location.hash.slice(1) || "jetzt"));
-  if (decision === "ja") reward("Ist raus.", r?.status === "ausgefuehrt" ? "Erledigt. Ich achte auf die Antwort." : "Ich sage dir Bescheid, sobald sich etwas tut.", { after });
+  const weiter = () => (back ? back() : go(location.hash.slice(1) || "jetzt"));
+  const after = r?.frage ? () => vertrauenFrage(r.frage, weiter) : weiter;
+  if (decision === "ja" && r?.art === "termin_eintragen") reward("Eingetragen.", "Steht jetzt in deinem Kalender.", { after });
+  else if (decision === "ja") reward("Ist raus.", r?.status === "ausgefuehrt" ? "Erledigt. Ich achte auf die Antwort." : "Ich sage dir Bescheid, sobald sich etwas tut.", { after });
   else { haptic(); after(); }
+}
+
+/**
+ * Vertrauen wächst im Moment: Nach dem zweiten Ja zu derselben Art fragt Pearl einmal, ob sie das künftig selbst darf.
+ * Nach außen und Geld gehören nie dazu.
+ */
+const VERTRAUEN = {
+  termine: { frage: "Soll ich Termine künftig selbst eintragen?", text: "Du hast schon zweimal Ja gesagt. Ich trage sie dann direkt in deinen Kalender ein, du siehst jeden dort und kannst ihn löschen. Nach außen geht weiter nichts ohne dein Ja.", ja: "Ja, künftig selbst", nein: "Lieber weiter fragen" },
+};
+function vertrauenFrage(art, weiter) {
+  const v = VERTRAUEN[art]; if (!v) return weiter();
+  document.querySelector(".vertrauen")?.remove();
+  const el = document.createElement("div");
+  el.className = "vertrauen"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
+  el.innerHTML = `<div class="vertrauen-in"><h2>${esc(v.frage)}</h2><p>${esc(v.text)}</p>
+    <button class="primary" data-v="1">${esc(v.ja)}</button><button class="ghost" data-v="0">${esc(v.nein)}</button>
+    <p class="muted small">Ändern kannst du das jederzeit in den Einstellungen unter „Was Pearl selbst darf“.</p></div>`;
+  document.body.appendChild(el);
+  el.querySelectorAll("[data-v]").forEach((b) => b.onclick = async () => {
+    haptic(); el.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    await api("/api/selbst", { method: "PUT", body: { art, an: b.dataset.v === "1" } }).catch(() => {});
+    me = await api("/api/me").catch(() => me);
+    el.classList.add("out"); setTimeout(() => el.remove(), 220); weiter();
+  });
 }
 
 /** Freigabe mit Vorschau: Warum, was genau rausgeht, woher Pearl das weiß. */
