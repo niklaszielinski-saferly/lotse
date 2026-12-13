@@ -2007,7 +2007,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                 (SELECT coalesce(json_agg(t.title), '[]') FROM (SELECT title FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 3) t) AS beispiele
            FROM documents`)).rows[0]);
       const u = (await sys.query("SELECT calendar_token_hash IS NOT NULL AS kalender, preferences->>'kennengelernt' AS fertig FROM users WHERE id = $1", [uid])).rows[0];
-      const [heute, pl] = await Promise.all([usageToday(sys, uid), probeLesen(sys, uid)]);
+      const [heute, pl, wach] = await Promise.all([usageToday(sys, uid), probeLesen(sys, uid), pearlWach(sys, uid)]);
       // Kennenlern-Kontingent leer (oder alte Testphase voll): der Wartebildschirm meldet fertig
       const probeVoll = pl.voll, kennenlernenVoll = pl.kennenlernen && pl.voll;
       const heuteRest = Math.max(0, heute.lesen.limit - heute.lesen.used);
@@ -2015,7 +2015,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const ziel = z.gelesen + Math.min(z.wartet, probeVoll ? 0 : heuteRest);
       return {
         ...z, kalender: !!u?.kalender, ziel, heuteRest, kennenlernenVoll,
-        fertig: !!u?.fertig || (z.wartet === 0 && z.postfaecher > 0 && z.post + z.aussortiert > 0) || (z.wartet > 0 && (heuteRest === 0 || probeVoll)),
+        fertig: !!u?.fertig || (z.wartet === 0 && z.postfaecher > 0 && z.post + z.aussortiert > 0) || (z.wartet > 0 && (heuteRest === 0 || probeVoll || !wach)),
       };
     });
 

@@ -3416,6 +3416,9 @@ test("Kennenlernen: feste Gesamtgrenzen je Art, Kostendeckel beendet es, danach 
   assert.equal(me.plan.probe, false);
   assert.equal(me.plan.kennengelernt, true);
   assert.equal(await kennenlernenAktiv(serverPool, uid), false);
+  // Wartet danach noch Post, meldet der Wartebildschirm trotzdem fertig (Pearl schläft, es wird nicht mehr gelesen)
+  await pool.query("INSERT INTO documents (user_id, title, status, source) VALUES ($1, 'Wartet', 'wartet_auf_ki', 'upload')", [uid]);
+  assert.equal((await get("/api/ankommen/stand")).fertig, true);
   // Mit Pearl gilt kein Kennenlern-Deckel
   await pool.query("UPDATE users SET plan = 'pearl' WHERE id = $1", [uid]);
   assert.equal(await takeAi(serverPool, uid, "entwurf"), true);
