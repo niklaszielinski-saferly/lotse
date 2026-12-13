@@ -1,5 +1,6 @@
 import { bereichPunkt, bereichHue } from "/farben.js";
-import { lookNetz, netzDim } from "/looks.js";
+import { lookNetz, netzDim, aktuellerLook, LOOKS } from "/looks.js";
+import { szene } from "/pearlkarte.js";
 // Das Netz des Lebens in 3D: kräftebasiertes Layout im Raum, auf Canvas 2D projiziert (kein WebGL, läuft auf jedem Handy).
 // Ein Finger dreht, zwei Finger zoomen und verschieben, Punkte lassen sich ziehen. Hinten wird es blasser und kleiner.
 // Dreht sich langsam von selbst, außer bei reduzierter Bewegung oder einem reizarmen Look.
@@ -103,6 +104,18 @@ export class Netz {
       fresh++;
     }
     this.links = data.links.filter((l) => this.nodes.has(l.a) && this.nodes.has(l.b));
+    // Gespräche je Bereich als Wolke aus feinen Punkten (fester Zufall je Bereich, damit sie beim Nachladen nicht springt)
+    this.wolken = new Map();
+    for (const n of this.nodes.values()) {
+      if (n.type !== "bereich" || !(n.gespraeche > 0)) continue;
+      let s = 0; for (const ch of n.id) s = (s * 31 + ch.charCodeAt(0)) >>> 0;
+      const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+      const gauss = () => { const u = Math.max(1e-6, rnd()), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * v); };
+      const sig = 10 + Math.sqrt(n.gespraeche) * 3.6, m = Math.min(220, 24 + n.gespraeche * 12);
+      n.wolkeSig = sig;
+      this.wolken.set(n.id, Array.from({ length: m }, () => ({ dx: gauss() * sig, dy: gauss() * sig * 0.7, dz: gauss() * sig, r: 0.7 + rnd() * 1.3, o: 0.35 + rnd() * 0.5, w: 0.6 + rnd() * 0.8 })));
+    }
+    this.feldKey = null;
     this.deg = new Map();
     for (const l of this.links) { this.deg.set(l.a, (this.deg.get(l.a) ?? 0) + 1); this.deg.set(l.b, (this.deg.get(l.b) ?? 0) + 1); }
     if (this.fokus) { this.fokus = this.nodes.get(this.fokus.id) ?? null; if (this.fokus) this.innen = this.inhalt(this.fokus); else { this.innen = null; this.onFokus?.(null); } }
@@ -164,6 +177,28 @@ export class Netz {
   get eben() { return this.flat || this.zweiD; }
 
   /** Zwischen 2D und 3D wechseln, ohne dass etwas verloren geht: die Physik ordnet neu. */
+  /**
+   * Fingerabdruck-Feld unter dem Netz: Höhenlinien aus den Bereichen an ihrem tatsächlichen Platz, in der Ebene der Umlaufbahn.
+   * Wird neu berechnet, wenn sich das Netz beruhigt hat und die Bereiche merklich gewandert sind.
+   */
+  feldBauen() {
+    const me = this.nodes.get("me");
+    const B = [...this.nodes.values()].filter((n) => n.type === "bereich");
+    if (!me || !B.length) { this.feld = null; return; }
+    const ebene = (n) => [n.x - me.x, this.zweiD ? n.y - me.y : n.z - me.z];
+    const R = Math.max(60, ...B.map((n) => Math.hypot(...ebene(n))));
+    const f = R / 100; // Weltmaß je Kartenmaß: der äußerste Bereich liegt bei 100 von 150
+    const menge = (n) => (this.deg.get(n.id) ?? 1) + (n.gespraeche ?? 0) * 0.5;
+    const key = `${this.zweiD}|${this.pal.dark}|${aktuellerLook()}|` + B.map((n) => `${n.id}:${Math.round(ebene(n)[0] / 6)},${Math.round(ebene(n)[1] / 6)}:${Math.round(menge(n))}`).join(";");
+    if (key === this.feldKey) return;
+    this.feldKey = key;
+    const L = LOOKS[aktuellerLook()] ?? { kraft: 0.85, ruhig: false };
+    const sz = szene({ bereiche: B.map((n) => ({ name: n.label, hue: bereichHue(n.label, n.grundart) ?? 0, n: menge(n) })),
+      lage: B.map((n) => { const [a, b] = ebene(n); return { x: 150 + a / f, y: 150 + b / f }; }),
+      dunkel: this.pal.dark, kraft: L.kraft, ruhig: true, name: "netz", raster: 64, stufen: 24, roh: true });
+    this.feld = { f, gruppen: sz.konturen.filter((k) => k.z.length) };
+  }
+
   setzeDim(d) {
     const zwei = d === "2d";
     if (zwei === this.zweiD) return;
@@ -174,6 +209,7 @@ export class Netz {
     }
     this.cam = { ...KAMERA, vy: 0, vp: 0 };
     this.alpha = Math.max(this.alpha, 0.8);
+    this.feldKey = null;
   }
 
   // ---------- Eintauchen: ein Bereich wird zum eigenen Netz ----------
@@ -429,6 +465,47 @@ export class Netz {
       ctx.beginPath();
       for (let i = 0; i <= 64; i++) { const a = (i / 64) * 6.2832, [x, y] = this.project(...this.bahn(a, R)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
       ctx.stroke();
+    }
+
+    // Das Feld darunter: dein Fingerabdruck, in der Ebene der Umlaufbahn. Im Bereich und im Spiel tritt es zurück.
+    if (!this.game && !this.flug && this.alpha < 0.05 && now - (this.feldZeit ?? 0) > 1200) { this.feldZeit = now; this.feldBauen(); }
+    const me = this.nodes.get("me");
+    if (this.feld && me && !this.game) {
+      const { f, gruppen } = this.feld, sichtbar = (this.fokus ? 0.25 : 1) * (this.flug ? aussen : 1);
+      if (sichtbar > 0.02) {
+        const zu = this.zweiD ? (a, b) => this.project(me.x + (a - 150) * f, me.y + (b - 150) * f, me.z) : (a, b) => this.project(me.x + (a - 150) * f, me.y, me.z + (b - 150) * f);
+        for (const g of gruppen) {
+          ctx.globalAlpha = g.o * (P.dark ? 0.5 : 0.42) * sichtbar; ctx.strokeStyle = g.c; ctx.lineWidth = g.w / Math.sqrt(v.k);
+          ctx.beginPath();
+          const z = g.z;
+          for (let i = 0; i < z.length; i += 4) { const p = zu(z[i], z[i + 1]), q = zu(z[i + 2], z[i + 3]); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+          ctx.stroke();
+        }
+      }
+    }
+    // Wolken: deine Gespräche zu einem Bereich, als feine Punkte, die sich langsam um ihn drehen
+    if (!this.game && this.wolken?.size) {
+      const dreh = still ? 0 : t * 0.12;
+      for (const [id, punkte] of this.wolken) {
+        const b = this.nodes.get(id);
+        if (!b || !this.sichtbar(b)) continue;
+        const g = grow(b) * (zielInnen && !zielInnen.has(id) ? aussen : 1);
+        if (g <= 0.02) continue;
+        const col = this.color(b), dim = near && !near.has(id) ? 0.25 : 1, inne = this.fokus === b ? 1.8 : 1;
+        // Ein weicher Dunst in der Farbe des Bereichs, darin die Punkte
+        const [hx, hy, hs] = b._p, hr = (b.wolkeSig ?? 14) * 1.9 * hs * inne;
+        const dunst = ctx.createRadialGradient(hx, hy, 0, hx, hy, hr);
+        dunst.addColorStop(0, col + (P.dark ? "2e" : "22")); dunst.addColorStop(1, col + "00");
+        ctx.globalAlpha = g * dim; ctx.fillStyle = dunst; ctx.beginPath(); ctx.arc(hx, hy, hr, 0, 6.283); ctx.fill();
+        ctx.fillStyle = col;
+        for (const p of punkte) {
+          const w = dreh * p.w, c = Math.cos(w), sn = Math.sin(w);
+          const dx = (p.dx * c - p.dz * sn) * inne, dz = (p.dx * sn + p.dz * c) * inne;
+          const [x, y, sc] = this.zweiD ? this.project(b.x + dx, b.y + p.dy * inne, 0) : this.project(b.x + dx, b.y + p.dy * inne, b.z + dz);
+          ctx.globalAlpha = p.o * g * dim * nebel(sc) * (P.dark ? 1 : 0.8);
+          ctx.beginPath(); ctx.arc(x, y, p.r * sc / Math.sqrt(v.k), 0, 6.283); ctx.fill();
+        }
+      }
     }
 
     // Verbindungen (im Spiel gerade Linien, Kreuzungen leuchten)

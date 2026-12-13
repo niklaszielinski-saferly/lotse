@@ -3614,7 +3614,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/netz", async (req) => {
       return asUser(pool, req.userId!, async (c) => {
         const me = (await c.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
-        const areas = (await c.query("SELECT id, name, grundart FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at")).rows;
+        const areas = (await c.query(
+          "SELECT a.id, a.name, a.grundart, (SELECT count(*)::int FROM chat_messages m WHERE m.ablage_bereich = a.id AND m.role = 'assistant') AS gespraeche FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at")).rows;
         const actors = (await c.query("SELECT id, name, kind, life_area_id FROM actors ORDER BY created_at LIMIT 150")).rows;
         const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
         const docs = (await c.query("SELECT id, title, life_area_id, sender_id, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 60")).rows;
@@ -3623,12 +3624,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         )).rows;
         const gemerkt = (await c.query("SELECT id, text, privat, life_area_id FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
         const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
-        const nodes: { id: string; type: string; label: string; group?: string; urgency?: string; grundart?: string | null }[] = [
+        const nodes: { id: string; type: string; label: string; group?: string; urgency?: string; grundart?: string | null; gespraeche?: number }[] = [
           { id: "me", type: "ich", label: me.display_name || "Ich" },
         ];
         const links: { a: string; b: string }[] = [];
         const areaKey = (id: string | null) => (id && areas.some((a) => a.id === id) ? `a:${id}` : "me");
-        for (const a of areas) { nodes.push({ id: `a:${a.id}`, type: "bereich", label: a.name, grundart: a.grundart ?? null }); links.push({ a: "me", b: `a:${a.id}` }); }
+        // Gespräche je Bereich werden im Netz zur Wolke um den Bereich
+        for (const a of areas) { nodes.push({ id: `a:${a.id}`, type: "bereich", label: a.name, grundart: a.grundart ?? null, gespraeche: a.gespraeche }); links.push({ a: "me", b: `a:${a.id}` }); }
         for (const x of actors) { nodes.push({ id: `p:${x.id}`, type: x.kind === "person" ? "person" : "organisation", label: x.name }); links.push({ a: areaKey(x.life_area_id), b: `p:${x.id}` }); }
         const now = new Date();
         for (const o of obs) {

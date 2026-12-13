@@ -28,8 +28,9 @@ function rauschfeld(rnd, n = 7) {
  * bereiche: [{ name, hue, n }]; form: linien | bahn | ringe; dunkel, kraft wie in looks.js.
  * Ergebnis in Koordinaten 0..300.
  */
-export function szene({ bereiche = [], form = "linien", dunkel = true, kraft = 0.85, ruhig = false, name = "" } = {}) {
-  const B = bereiche.filter((b) => b && b.n > 0).slice().sort((a, b) => a.hue - b.hue);
+export function szene({ bereiche = [], form = "linien", dunkel = true, kraft = 0.85, ruhig = false, name = "", lage = null, raster = 120, stufen = null, roh = false } = {}) {
+  // lage: feste Plätze je Bereich (0..300, gleiche Reihenfolge wie bereiche), etwa aus dem Netz. roh: Linien zusätzlich als Zahlenreihen.
+  const B = bereiche.map((b, i) => ({ ...b, lage: lage?.[i] ?? null })).filter((b) => b && b.n > 0).sort((a, b) => a.hue - b.hue);
   const seed = hash(name + "|" + B.map((b) => `${b.name}:${b.n}`).join(","));
   const rnd = zufall(seed);
   const farbe = (h, a = 1) => `oklch(${dunkel ? 0.78 : 0.56} ${(0.13 * kraft).toFixed(3)} ${h}${a < 1 ? ` / ${a}` : ""})`;
@@ -41,11 +42,12 @@ export function szene({ bereiche = [], form = "linien", dunkel = true, kraft = 0
     const ang = (b.hue - 90) * Math.PI / 180 + (rnd() - 0.5) * 0.18;
     const g = Math.sqrt(b.n / max);
     let rad = form === "ringe" ? 38 + nachN.indexOf(b) * (78 / Math.max(1, B.length - 1)) : form === "bahn" ? 92 : 104 - g * 46;
+    if (b.lage) { const dx = b.lage.x - 150, dy = b.lage.y - 150; return { ...b, ang: Math.atan2(dy, dx), g, cos: Math.cos(b.hue * Math.PI / 180), sin: Math.sin(b.hue * Math.PI / 180), x: b.lage.x, y: b.lage.y, sig: 16 + g * 30 }; }
     return { ...b, ang, g, cos: Math.cos(b.hue * Math.PI / 180), sin: Math.sin(b.hue * Math.PI / 180), x: 150 + Math.cos(ang) * rad, y: 150 + Math.sin(ang) * rad, sig: 16 + g * 30 };
   });
 
   // Feld: jede Stelle gehört dem Bereich, der dort am stärksten zieht. Die Mitte (Du) zieht leicht mit.
-  const N = 120, st = 300 / N, noise = rauschfeld(rnd), noise2 = rauschfeld(rnd, 13);
+  const N = raster, st = 300 / N, noise = rauschfeld(rnd), noise2 = rauschfeld(rnd, 13);
   const feld = new Float32Array((N + 1) * (N + 1)), wem = new Int16Array((N + 1) * (N + 1)); // wem: Farbton der Stelle, gemischt aus den Bereichen, in 8°-Stufen
   for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
     const x = i * st, y = j * st;
@@ -65,13 +67,13 @@ export function szene({ bereiche = [], form = "linien", dunkel = true, kraft = 0
 
   // Höhenlinien (Marching Squares), gesammelt nach Bereich und Stufe
   // Nur innerhalb des runden Abdrucks; die Stufen verteilen sich über die Werte darin, so liegen die Linien überall gleich dicht.
-  const RAND = 134, STUFEN = ruhig ? 34 : 52;
+  const RAND = 134, STUFEN = stufen ?? (ruhig ? 34 : 52);
   const innen = [];
   for (let j = 0; j <= N; j += 2) for (let i = 0; i <= N; i += 2) if (Math.hypot(i * st - 150, j * st - 150) < RAND) innen.push(feld[j * (N + 1) + i]);
   innen.sort((a, b) => a - b);
   const quant = (q) => innen[Math.min(innen.length - 1, Math.floor(q * innen.length))];
   const pfade = new Map();
-  const add = (k, band, seg) => { const key = `${k}|${band}`; let p = pfade.get(key); if (!p) pfade.set(key, (p = { k, band, d: [] })); p.d.push(seg); };
+  const add = (k, band, seg, a, b) => { const key = `${k}|${band}`; let p = pfade.get(key); if (!p) pfade.set(key, (p = { k, band, d: [], z: [] })); if (roh) p.z.push(a[0], a[1], b[0], b[1]); else p.d.push(seg); };
   const f1 = (n) => n.toFixed(1);
   for (let s = 0; s < STUFEN; s++) {
     const L = quant(0.02 + 0.975 * (s + 0.5) / STUFEN);
@@ -86,12 +88,12 @@ export function szene({ bereiche = [], form = "linien", dunkel = true, kraft = 0
       const T = [x + st * q(a, b), y], R = [x + st, y + st * q(b, c)], Bo = [x + st * q(d, c), y + st], Le = [x, y + st * q(a, d)];
       const segs = { 1: [Le, Bo], 2: [Bo, R], 3: [Le, R], 4: [T, R], 5: [Le, T, Bo, R], 6: [T, Bo], 7: [Le, T], 8: [Le, T], 9: [T, Bo], 10: [T, R, Le, Bo], 11: [T, R], 12: [Le, R], 13: [Bo, R], 14: [Le, Bo] }[idx];
       const k = wem[j * (N + 1) + i];
-      for (let m = 0; m < segs.length; m += 2) add(k, band, `M${f1(segs[m][0])} ${f1(segs[m][1])}L${f1(segs[m + 1][0])} ${f1(segs[m + 1][1])}`);
+      for (let m = 0; m < segs.length; m += 2) add(k, band, roh ? null : `M${f1(segs[m][0])} ${f1(segs[m][1])}L${f1(segs[m + 1][0])} ${f1(segs[m + 1][1])}`, segs[m], segs[m + 1]);
     }
   }
   const tinte = dunkel ? "#F1F2F6" : "#16171C";
-  const konturen = [...pfade.values()].map(({ k, band, d }) => ({
-    d: d.join(""), c: k >= 0 ? farbe(k * 8) : tinte,
+  const konturen = [...pfade.values()].map(({ k, band, d, z }) => ({
+    d: d.join(""), ...(roh ? { z: Float32Array.from(z) } : {}), c: k >= 0 ? farbe(k * 8) : tinte,
     o: [0.12, 0.3, 0.55, 0.78, 0.92][band] * (k >= 0 ? 1 : 0.5), w: [0.5, 0.5, 0.6, 0.65, 0.7][band],
   })).sort((a, b) => a.o - b.o);
 
