@@ -110,10 +110,11 @@ export async function morningRun(pool: pg.Pool, sender: PushSender, now = new Da
     const claimed = await pool.query("UPDATE users SET last_push_on = $2::date WHERE id = $1 AND (last_push_on IS NULL OR last_push_on < $2::date)", [u.id, day]);
     if (!claimed.rowCount) continue;
     const { items, newMails } = await asUser(pool, u.id, async (c) => ({
-      items: (await c.query("SELECT title, due_at FROM obligations WHERE status = 'offen' AND due_at IS NOT NULL")).rows
+      items: (await c.query(`SELECT title, due_at FROM obligations o WHERE status = 'offen' AND due_at IS NOT NULL AND NOT (o.source_document_id IS NOT NULL AND o.created_at > o.due_at + interval '1 day')`)).rows
         .map((r) => ({ title: r.title as string, dueAt: new Date(r.due_at) })),
       newMails: (await c.query(
-        `SELECT count(*)::int AS n FROM documents WHERE category IS DISTINCT FROM 'newsletter' AND created_at > COALESCE($1::date::timestamptz, now() - interval '1 day')`,
+        `SELECT count(*)::int AS n FROM documents WHERE category IS DISTINCT FROM 'newsletter' AND created_at > COALESCE($1::date::timestamptz, now() - interval '1 day')
+          AND received_at >= now() - interval '3 days'`,
         [u.last_push_on],
       )).rows[0].n as number,
     }));

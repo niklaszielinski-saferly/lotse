@@ -8,8 +8,22 @@ export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf";
 /** Tageslimits pro Person. Über .env anpassbar, z. B. AI_LIMIT_GESPRAECH=80. */
 const DEFAULTS: Record<AiKind, number> = { gespraech: 60, kennenlernen: 60, lesen: 80, entwurf: 20 };
 
+/**
+ * Sparmodus: Hat ein Konto im Monat mehr KI verbraucht als KI_BUDGET_KONTO_MONAT_EUR (0 oder leer = aus),
+ * gelten bis Monatsende kleinere Tagesgrenzen (AI_SPAR_GESPRAECH usw.). Pearl hört nicht auf, sie antwortet sparsamer.
+ */
+const SPAR: Record<AiKind, number> = { gespraech: 5, kennenlernen: 10, lesen: 20, entwurf: 2 };
+
+export function sparLimitFor(kind: AiKind): number {
+  const roh = process.env[`AI_SPAR_${kind.toUpperCase()}`]?.trim();
+  const v = roh ? Number(roh) : NaN;
+  return Number.isFinite(v) && v >= 0 ? v : SPAR[kind];
+}
+
 export function limitFor(kind: AiKind): number {
-  const v = Number(process.env[`AI_LIMIT_${kind.toUpperCase()}`]);
+  const roh = process.env[`AI_LIMIT_${kind.toUpperCase()}`]?.trim();
+  // Leer (z. B. aus Compose ohne Wert) heißt Standard, nicht 0
+  const v = roh ? Number(roh) : NaN;
   return Number.isFinite(v) && v >= 0 ? v : DEFAULTS[kind];
 }
 
@@ -22,7 +36,7 @@ function berlinDay(now: Date): string {
  * Zählen und Prüfen passieren in einer Anweisung, damit parallele Anfragen das Limit nicht überholen.
  */
 export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<boolean> {
-  const limit = limitFor(kind);
+  const limit = (await imSparmodus(pool, userId, now)) ? Math.min(limitFor(kind), sparLimitFor(kind)) : limitFor(kind);
   if (limit === 0) return false;
   // Im Free-Tarif nur Briefe lesen, höchstens 5 im Monat. Sonst kein KI-Aufruf, auch wenn eine Stelle vergisst zu prüfen.
   if (!(await pearlWach(pool, userId))) {
@@ -77,13 +91,24 @@ async function imBudget(pool: pg.Pool, userId: string, now: Date): Promise<boole
   return !!u && (u.plan !== "free" || u.is_admin);
 }
 
+/** true = dieses Konto hat sein Monatsbudget verbraucht (Berliner Monat). Betreiber nie. */
+export async function imSparmodus(pool: pg.Pool, userId: string, now = new Date()): Promise<boolean> {
+  const deckel = budgets().konto;
+  if (!deckel) return false;
+  const r = (await pool.query(
+    `SELECT u.is_admin, coalesce((SELECT sum(a.kosten_mikroeur) FROM ai_usage a WHERE a.user_id = u.id AND a.day >= date_trunc('month', $2::date)), 0)::bigint AS monat
+       FROM users u WHERE u.id = $1`, [userId, berlinDay(now)])).rows[0];
+  return !!r && !r.is_admin && Number(r.monat) >= deckel * 1e6;
+}
+
 export async function usageToday(pool: pg.Pool, userId: string, now = new Date()): Promise<Record<AiKind, { used: number; limit: number }>> {
+  const spar = await imSparmodus(pool, userId, now);
   const rows = await asUser(pool, userId, async (c) =>
     (await c.query("SELECT kind, calls FROM ai_usage WHERE day = $1::date", [berlinDay(now)])).rows,
   );
   const out = {} as Record<AiKind, { used: number; limit: number }>;
   for (const k of Object.keys(DEFAULTS) as AiKind[]) {
-    out[k] = { used: rows.find((r) => r.kind === k)?.calls ?? 0, limit: limitFor(k) };
+    out[k] = { used: rows.find((r) => r.kind === k)?.calls ?? 0, limit: spar ? Math.min(limitFor(k), sparLimitFor(k)) : limitFor(k) };
   }
   return out;
 }

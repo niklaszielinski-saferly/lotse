@@ -22,7 +22,32 @@ export function loadFile(filesDir: string, userId: string, storageKey: string, m
   }
 }
 
-export interface ReadResult { gelesen: number; fehler: number }
+/** imLimit: über dem Tageslimit, wartet bis morgen. Das ist kein Fehler und zählt keinen Versuch. */
+/**
+ * Alte Post (z. B. beim ersten Mail-Import) wird still abgelegt: Pearl meldet sich nur zu dem, was heute noch zählt.
+ * FRISCH_TAGE: nur so junge Post löst eine Mitteilung aus. ALT_TAGE: ab diesem Alter entstehen nur noch Aufgaben mit Frist ab heute.
+ */
+export const FRISCH_TAGE = 3;
+export const ALT_TAGE = 14;
+const TAG_MS = 86_400_000;
+
+/** Alter eines Dokuments in Tagen, gemessen am Eingang (Mail-Datum, Upload). */
+export function alterInTagen(empfangen: Date, now: Date): number {
+  return Math.max(0, (now.getTime() - empfangen.getTime()) / TAG_MS);
+}
+
+/** Bei alter Post zählen nur Aufgaben, deren Frist heute oder später ist. Der Rest steht weiter in der Zusammenfassung. */
+export function nochRelevant<T extends { due: string | null }>(tasks: T[], empfangen: Date, now: Date): T[] {
+  if (alterInTagen(empfangen, now) < ALT_TAGE) return tasks;
+  const heute = berlinTag(now);
+  return tasks.filter((t) => !!t.due && t.due >= heute);
+}
+
+function berlinTag(now: Date): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(now);
+}
+
+export interface ReadResult { gelesen: number; fehler: number; imLimit: number }
 
 /**
  * Liest wartende Dokumente aller Nutzer, bei denen Pearl wach ist. Ohne KI-Schlüssel oder im Free-Tarif warten die Dokumente weiter.
@@ -32,7 +57,7 @@ export async function readPending(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
   opts: { perUser?: number; log?: (m: string) => void; now?: Date; push?: PushSender } = {},
 ): Promise<ReadResult> {
-  const result: ReadResult = { gelesen: 0, fehler: 0 };
+  const result: ReadResult = { gelesen: 0, fehler: 0, imLimit: 0 };
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
   const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach FROM users WHERE ${pearlWachSql()} OR ${freiLesenSql()}`)).rows;
@@ -52,11 +77,13 @@ export async function readPending(
     );
     for (const d of docs) {
       // Eigener Zählkontext je Brief: Tokens landen bei genau dieser Person, auch im Hintergrund
-      const ok = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push));
-      if (ok) result.gelesen++; else result.fehler++;
+      const r = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push));
+      if (r === "limit") { result.imLimit++; break; } // Tageslimit erreicht: Rest dieser Person wartet bis morgen
+      if (r === "gelesen") result.gelesen++; else result.fehler++;
     }
   }
   if (result.gelesen || result.fehler) log(`Post gelesen: ${result.gelesen}, Fehler: ${result.fehler}`);
+  if (result.imLimit) log(`Post wartet: Tageslimit fürs Lesen erreicht bei ${result.imLimit} Person(en), weiter ab morgen`);
   return result;
 }
 
@@ -71,25 +98,25 @@ async function fail(pool: pg.Pool, userId: string, docId: string, attempts: numb
 async function readOne(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
   u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void, push?: PushSender,
-): Promise<boolean> {
+): Promise<"gelesen" | "fehler" | "limit"> {
   let file: ReadInput["file"] = null;
   if (d.storage_key) {
     if (!READABLE.has(d.mime_type)) {
       await fail(pool, u.id, d.id, d.read_attempts, "Dieses Format kann ich noch nicht lesen. Ein Foto als JPG oder ein PDF klappt.", true);
-      return false;
+      return "fehler";
     }
     file = loadFile(filesDir, u.id, d.storage_key, d.mime_type);
     if (!file) {
       await fail(pool, u.id, d.id, d.read_attempts, "Die Datei ließ sich nicht öffnen.", true);
-      return false;
+      return "fehler";
     }
   } else if (!d.text_content?.trim()) {
     await fail(pool, u.id, d.id, d.read_attempts, "Das Dokument ist leer.", true);
-    return false;
+    return "fehler";
   }
 
   // Kostenbremse: über dem Tageslimit wartet das Dokument einfach bis morgen
-  if (!(await takeAi(pool, u.id, "lesen", now))) return false;
+  if (!(await takeAi(pool, u.id, "lesen", now))) return "limit";
 
   const known = await asUser(pool, u.id, async (c) => ({
     areas: (await c.query("SELECT name FROM life_areas WHERE state IN ('aktiv','vorgeschlagen') ORDER BY name")).rows.map((r) => r.name as string),
@@ -112,19 +139,24 @@ async function readOne(
   } catch (err) {
     log(`Dokument ${d.id}: ${(err as Error).message}`);
     await fail(pool, u.id, d.id, d.read_attempts, "Beim Lesen ist etwas schiefgelaufen. Ich versuche es nochmal.");
-    return false;
+    return "fehler";
   }
-  if (!reading) return false;
-  const saved = await saveReading(pool, u.id, d.id, reading);
-  if (push && !saved.werbung) {
+  if (!reading) return "fehler";
+  const empfangen = new Date(d.received_at);
+  const saved = await saveReading(pool, u.id, d.id, reading, { empfangen, now });
+  // Nachgelesene alte Post meldet sich nicht, sie liegt still im Archiv und ist durchsuchbar
+  if (push && !saved.werbung && alterInTagen(empfangen, now) < FRISCH_TAGE) {
     await notifyLetter(pool, push, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
       .catch((err) => log(`Mitteilung zu ${d.id}: ${(err as Error).message}`));
   }
-  return true;
+  return "gelesen";
 }
 
 /** Speichert, was gelesen wurde: Titel, Erklärung, Absender, Bereich und die Aufgaben daraus. Exportiert für Tests. */
-export async function saveReading(pool: pg.Pool, userId: string, docId: string, r: DocReading): Promise<{ werbung: boolean; tasks: { title: string; due: string | null }[] }> {
+export async function saveReading(
+  pool: pg.Pool, userId: string, docId: string, r: DocReading,
+  opts: { empfangen?: Date; now?: Date } = {},
+): Promise<{ werbung: boolean; tasks: { title: string; due: string | null }[] }> {
   return asUser(pool, userId, async (c) => {
     let areaId: string | null = null;
     if (r.area) {
@@ -144,14 +176,19 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
       "SELECT r.verdict FROM documents d JOIN sender_rules r ON r.sender_address = d.sender_address WHERE d.id = $1", [docId],
     )).rows[0]?.verdict;
     const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
+    // Alte Post: abgelaufene oder fristlose Aufgaben entstehen nicht mehr, und ohne offene Aufgabe ist sie nicht dringend
+    const now = opts.now ?? new Date();
+    const tasks = opts.empfangen ? nochRelevant(r.tasks, opts.empfangen, now) : r.tasks;
+    const alt = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= ALT_TAGE;
+    const urgency = alt && !tasks.length ? "gruen" : r.urgency;
     await c.query(
       `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
               read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
         WHERE id = $1`,
-      [docId, r.title, r.summary, r.urgency, areaId, senderId, werbung],
+      [docId, r.title, r.summary, urgency, areaId, senderId, werbung],
     );
     const added: { title: string; due: string | null }[] = [];
-    for (const t of werbung ? [] : r.tasks) {
+    for (const t of werbung ? [] : tasks) {
       const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
       if (dup.rowCount) continue;
       await c.query(

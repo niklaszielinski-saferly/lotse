@@ -14,7 +14,7 @@ import { ClaudeProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
-import { takeAi, usageToday, ausgaben } from "../src/budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
 import { readPending } from "../src/lesen.js";
@@ -905,7 +905,7 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   )).rows[0].id;
 
   // Ohne KI-Schlüssel bleibt alles liegen
-  assert.deepEqual(await readPending(serverPool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0 });
+  assert.deepEqual(await readPending(serverPool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0, imLimit: 0 });
 
   const seen: ReadInput[] = [];
   const leser = new (class extends PlaceholderProvider {
@@ -951,6 +951,16 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   // Fremde Dokumente kann man nicht neu lesen lassen
   const other = await register("xena@test.de");
   assert.equal((await app.inject({ method: "POST", url: `/api/documents/${brief}/lesen`, headers: { ...H, cookie: other } })).statusCode, 404);
+  // Über dem Tageslimit wartet ein Dokument, ohne dass das als Fehler oder Versuch zählt
+  await pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', 'm-limit', 'Limit', 'Text', 'wartet_auf_ki')", [uid]);
+  process.env.AI_LIMIT_LESEN = "0";
+  try {
+    const r = await readPending(serverPool, leser, filesDir);
+    assert.equal(r.fehler, 0);
+    assert.ok(r.imLimit >= 1);
+  } finally { delete process.env.AI_LIMIT_LESEN; }
+  const lim = (await pool.query("SELECT status, read_attempts, read_error FROM documents WHERE user_id = $1 AND source_ref = 'm-limit'", [uid])).rows[0];
+  assert.deepEqual([lim.status, lim.read_attempts, lim.read_error], ["wartet_auf_ki", 0, null]);
 });
 
 test("Gelesenes wird geprüft, bevor es gespeichert wird", () => {
@@ -1073,7 +1083,8 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
     }
   })();
   (leser as unknown as { name: string }).name = "claude";
-  const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki')", [uid, t]);
+  // Eingang kurz vor dem Lesen, sonst gilt die Post als alt
+  const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki', '2027-03-10T12:00:00Z')", [uid, t]);
   await add("anja-1");
   await readPending(serverPool, leser, filesDir, { now: tag, push: fakePush });
   assert.equal(mine().length, 1);
@@ -1082,6 +1093,22 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
   await add("anja-2");
   await readPending(serverPool, leser, filesDir, { now: nacht, push: fakePush });
   assert.equal(mine().length, 1, "nachts keine Mitteilung");
+
+  // Nachgelesene alte Post: keine Mitteilung, abgelaufene Aufgabe entsteht nicht, Dokument nicht dringend
+  await pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', 'anja-alt', 'anja-alt', 'Text', 'wartet_auf_ki', '2027-01-05T10:00:00Z')", [uid]);
+  const altLeser = new (class extends PlaceholderProvider {
+    async read(doc: ReadInput): Promise<DocReading | null> {
+      if (doc.title !== "anja-alt") return null;
+      return { title: "Alte Mahnung", summary: "Bitte zahlen.", sender: { name: "Stadtwerke", kind: "organisation" }, area: "Wohnen", urgency: "rot", werbung: false,
+        tasks: [{ kind: "zahlung", title: "Alte Rechnung zahlen", due: "2027-01-20", amountCents: 100, excerpt: "" }, { kind: "aufgabe", title: "Ohne Frist", due: null, amountCents: null, excerpt: "" }] };
+    }
+  })();
+  (altLeser as unknown as { name: string }).name = "claude";
+  await readPending(serverPool, altLeser, filesDir, { now: tag, push: fakePush });
+  assert.equal(mine().length, 1, "alte Post meldet sich nicht");
+  const altDoc = (await pool.query("SELECT status, urgency FROM documents WHERE user_id = $1 AND source_ref = 'anja-alt'", [uid])).rows[0];
+  assert.deepEqual([altDoc.status, altDoc.urgency], ["verarbeitet", "gruen"]);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1 AND title IN ('Alte Rechnung zahlen', 'Ohne Frist')", [uid])).rows[0].n, 0);
 
   // Vortag-Erinnerung: abends, einmal, nur für morgen
   await pool.query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, 'frist', 'Antrag abgeben', '2027-03-11T12:00:00+01:00'), ($1, 'frist', 'Später', '2027-03-20T12:00:00+01:00')", [uid]);
@@ -2645,6 +2672,71 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   assert.equal((await pool.query("SELECT count(*) FROM beta_antworten WHERE user_id = $1", [u.id])).rows[0].count, "3");
 });
 
+test("Faire Plätze: Studienrabatt vormerken, freie Plätze nur im Kontingent und nur durch den Betreiber", async () => {
+  const c = await register("fair-nutzer@test.de");
+  const admin = await register("fair-admin@test.de");
+  await pool.query("UPDATE users SET is_admin = true WHERE email = 'fair-admin@test.de'");
+  const req = (method: string, url: string, cookie: string, payload?: unknown) => app.inject({ method: method as any, url, headers: { ...H, cookie }, payload: payload as any });
+
+  // Ohne Schalter gibt es Faire Plätze nicht
+  delete process.env.FAIRE_PLAETZE;
+  assert.equal((await req("GET", "/api/me", c)).json().studi, null);
+  assert.equal((await req("POST", "/api/studi/vormerken", c)).statusCode, 404);
+  assert.equal((await req("GET", "/api/admin/freie-plaetze", admin)).statusCode, 404);
+  process.env.FAIRE_PLAETZE = "1";
+  try {
+
+  // Studienrabatt: halber Preis auf Lite und Standard, vormerken und zurücknehmen
+  let me = (await req("GET", "/api/me", c)).json();
+  assert.deepEqual(me.studi.plaene, [{ id: "lite", preis: 10.5 }, { id: "standard", preis: 27.3 }]);
+  assert.equal(me.plan.studiVorgemerkt, false);
+  assert.equal((await req("POST", "/api/studi/vormerken", c)).statusCode, 200);
+  assert.equal((await req("GET", "/api/me", c)).json().plan.studiVorgemerkt, true);
+  await req("DELETE", "/api/studi/vormerken", c);
+  assert.equal((await req("GET", "/api/me", c)).json().plan.studiVorgemerkt, false);
+
+  // Nur der Betreiber vergibt Plätze
+  assert.equal((await req("PUT", "/api/admin/freier-platz", c, { email: "fair-nutzer@test.de", partner: "Betreuungsverein Nord" })).statusCode, 403);
+  // Ohne zahlende Konten und ohne Startkontingent ist nichts frei
+  let k = (await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent;
+  const basis = k.zahlende;
+  assert.equal((await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "Betreuungsverein Nord" })).statusCode, k.frei > 0 ? 200 : 409);
+  await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" });
+
+  // 10 zahlende Konten ergeben einen Platz
+  const fehlend = 10 - (basis % 10);
+  for (let i = 0; i < fehlend; i++) {
+    await pool.query("INSERT INTO users (email, display_name, plan, abo_id, abo_status) VALUES ($1, 'z', 'lite', $2, 'active')", [`zahlend-${i}@fair.test`, `sub_fair_${i}`]);
+  }
+  k = (await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent;
+  assert.equal(k.zahlende, basis + fehlend);
+  assert.equal(k.frei, k.gesamt - k.vergeben);
+  assert.ok(k.frei >= 1);
+  assert.equal((await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "x" })).statusCode, 400);
+  const r = await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "Betreuungsverein Nord" });
+  assert.equal(r.statusCode, 200, r.body);
+  me = (await req("GET", "/api/me", c)).json();
+  assert.equal(me.plan.id, "lite");
+  assert.equal(me.plan.pearl, true);
+  assert.equal(me.plan.freierPlatz.partner, "Betreuungsverein Nord");
+  // Wer einen freien Platz hat, kann nichts buchen
+  assert.notEqual((await req("POST", "/api/abo/checkout", c, { plan: "standard" })).statusCode, 200);
+
+  // Partner ändern verbraucht keinen zweiten Platz
+  const vorher = (await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent.vergeben;
+  await req("PUT", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de", partner: "Lebenshilfe Süd" });
+  assert.equal((await req("GET", "/api/admin/freie-plaetze", admin)).json().kontingent.vergeben, vorher);
+
+  // Beenden: zurück auf Free, Platz wird wieder frei
+  assert.equal((await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" })).statusCode, 200);
+  me = (await req("GET", "/api/me", c)).json();
+  assert.equal(me.plan.id, "free");
+  assert.equal(me.plan.freierPlatz, null);
+  assert.equal((await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" })).statusCode, 404);
+  await pool.query("DELETE FROM users WHERE email LIKE '%@fair.test'");
+  } finally { delete process.env.FAIRE_PLAETZE; }
+});
+
 test("Creator-Codes: Beta-Plätze, 10 % Rabatt beim Buchen, 10 % Provision für 12 Monate, Einblick ohne Namen", async () => {
   // Reine Rechnungen
   assert.equal(normCode(" lena_k "), "LENAK");
@@ -2970,7 +3062,7 @@ test("KI-Kosten: Preise je Modell, in Euro, mit EU-Aufschlag", () => {
   assert.equal(preisliste("eu.anthropic.claude-sonnet-5-5", env).usd[0], 2);
   assert.equal(preisliste("irgendwas", env).usd[1], 25);
   assert.equal(preisliste("eu.anthropic.claude-haiku-4-5", { KI_PREIS_EIN: "0,8", KI_USD_EUR: "0.9", KI_AUFSCHLAG: "1" } as NodeJS.ProcessEnv).usd[0], 0.8);
-  assert.deepEqual(budgets(env), { tag: 10, monat: 150, free: 25 });
+  assert.deepEqual(budgets(env), { tag: 10, monat: 150, free: 25, konto: 0 });
 });
 
 test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Betreiber sieht wer wie viel nutzt", async () => {
@@ -3010,6 +3102,20 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
       assert.match((await chat(b)).json().content, /Gesprächslimit/);
     } finally { delete process.env.KI_BUDGET_TAG_EUR; }
     assert.equal(await takeAi(serverPool, idb, "gespraech"), true);
+
+    // Monatsbudget je Konto: danach Sparmodus mit kleineren Tagesgrenzen, Betreiber nie
+    process.env.KI_BUDGET_KONTO_MONAT_EUR = "0.000001";
+    process.env.AI_SPAR_GESPRAECH = "0";
+    try {
+      assert.equal(await imSparmodus(serverPool, idb), true);
+      assert.equal(await takeAi(serverPool, idb, "gespraech"), false);
+      assert.match((await chat(b)).json().content, /sparsamer/);
+      assert.equal((await usageToday(serverPool, idb)).gespraech.limit, 0);
+      await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [idb]);
+      assert.equal(await imSparmodus(serverPool, idb), false, "Betreiber nie im Sparmodus");
+      await pool.query("UPDATE users SET is_admin = false WHERE id = $1", [idb]);
+    } finally { delete process.env.KI_BUDGET_KONTO_MONAT_EUR; delete process.env.AI_SPAR_GESPRAECH; }
+    assert.equal(await imSparmodus(serverPool, idb), false, "ohne Einstellung aus");
 
     // Post lesen im Hintergrund: eigener Zählkontext, Tokens landen bei A unter „lesen“
     await pool.query("INSERT INTO documents (user_id, source, title, text_content, status) VALUES ($1, 'mail', 'Mail', 'Bitte zahlen Sie 10 Euro bis 15.01.2027.', 'wartet_auf_ki')", [ida]);
