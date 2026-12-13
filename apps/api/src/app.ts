@@ -38,6 +38,7 @@ import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.j
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
 import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
+import { NEUIGKEITEN, ungelesen } from "./neuigkeiten.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
@@ -1291,6 +1292,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
+    // Neu bei Unnoise: was sich geändert hat. Gesehen wird beim Öffnen vermerkt.
+    priv.get("/api/neuigkeiten", async (req) => {
+      const p = (await als(pool, req.userId!).query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences ?? {};
+      return { eintraege: NEUIGKEITEN, ungelesen: ungelesen(p.neuGesehen) };
+    });
+    priv.post("/api/neuigkeiten/gesehen", async (req) => {
+      await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ neuGesehen: NEUIGKEITEN[0].id })]);
+      return { ungelesen: 0 };
+    });
     // Aktivität: was Pearl, du und deine Begleitung getan haben, als lesbare Sätze, nach Tagen
     priv.get("/api/aktivitaet", async (req) => {
       const rows = await asUser(pool, req.userId!, async (c) =>
