@@ -1,6 +1,6 @@
 // Pearl sendet selbst und hält nach.
 // Die Person sieht Empfänger, Betreff und den ganzen Text und gibt genau diese eine Nachricht frei. Pearl sendet aus dem
-// verbundenen Postfach, behält den Vorgang im Blick und meldet sich im Gespräch: Antwort da, keine Antwort, Frist rückt näher.
+// verbundenen Postfach, behält den Vorgang im Blick und meldet sich im Chat: Antwort da, keine Antwort, Frist rückt näher.
 // Nur mit Schalter am Konto. Geld bewegt Pearl nie. Ruhig gehalten: keine Effekte, keine Wertung.
 
 let stand = null;
@@ -48,54 +48,50 @@ export function freigabeBlatt(ctx, { an, betreff, text, postfach, nachfrage = fa
 /** Ein zufälliger Schlüssel je Freigabe: zweimal tippen sendet nie zweimal. */
 export const neuerSchluessel = () => (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
-/** Kleine Karte zu einer Sendung im Gespräch, mit eigenen Knöpfen. */
-function karte(ctx, m, wieder) {
-  const { esc, api, haptic, chime } = ctx;
-  const s = m.sendung;
-  const d = document.createElement("section");
-  d.className = "card pg-karte ss-karte";
-  const kopf = `<div class="row spread"><span class="ss-marke">${I_SENDEN}${esc(s.was.replace(/^./, (c) => c.toUpperCase()))}</span><span class="muted small">${esc(s.gesendetAm ? `gesendet am ${datum(s.gesendetAm)}` : "")}</span></div>
-    <h3>${esc(s.gegenueber || s.an)}</h3><p class="muted">${esc(s.betreff)}</p>`;
-  if (m.art === "antwort") {
-    d.innerHTML = `${kopf}<div class="ss-antwort"><span class="muted small">Antwort vom ${esc(datum(s.antwortAm))}</span><b>${esc(s.antwortTitel || "Antwort")}</b></div>
-      <div class="decide">${s.antwortDokument ? `<button class="primary" data-lesen>Antwort ansehen</button>` : ""}<button data-ok>Erledigt</button></div>`;
-    d.querySelector("[data-lesen]")?.addEventListener("click", async () => { haptic(); window.open(`/api/documents/${s.antwortDokument}/file`, "_blank"); try { await api(`/api/sendungen/${s.id}/gesehen`, { method: "POST", body: {} }); } catch {} });
-    d.querySelector("[data-ok]").onclick = async () => { haptic(); try { await api(`/api/sendungen/${s.id}/gesehen`, { method: "POST", body: { erledigt: true } }); chime?.("erledigt"); d.classList.add("alt"); d.querySelector(".decide").remove(); wieder?.("Gut, dann ist das abgeschlossen."); } catch (err) { alert(err.message); } };
-  } else if (m.art === "nachfassen") {
-    d.innerHTML = `${kopf}<div class="decide"><button class="primary" data-nach>Ja, einmal nachfragen</button><button data-spaeter>Noch warten</button><button data-ok>Hat sich erledigt</button></div>`;
-    d.querySelector("[data-nach]").onclick = async () => {
-      haptic();
-      const st = await sendenStand(api);
-      if (!(await freigabeBlatt(ctx, { an: s.an, betreff: m.entwurf.betreff, text: m.entwurf.text, postfach: st.postfach, nachfrage: true }))) return;
-      try { await api(`/api/sendungen/${s.id}/nachfassen`, { method: "POST", body: m.entwurf }); }
-      catch (err) { return wieder?.(err.message); }
-      chime?.("erledigt"); d.classList.add("alt"); d.querySelector(".decide").remove();
-      wieder?.(`Ist raus. Ich sage dir Bescheid, sobald ${s.gegenueber || "jemand"} antwortet.`);
-    };
-    d.querySelector("[data-spaeter]").onclick = async () => { haptic(); try { await api(`/api/sendungen/${s.id}/gesehen`, { method: "POST", body: {} }); } catch {} d.classList.add("alt"); d.querySelector(".decide").remove(); wieder?.("Gut, ich frage in ein paar Tagen nochmal."); };
-    d.querySelector("[data-ok]").onclick = async () => { haptic(); try { await api(`/api/sendungen/${s.id}/gesehen`, { method: "POST", body: { erledigt: true } }); } catch {} d.classList.add("alt"); d.querySelector(".decide").remove(); wieder?.("Dann lege ich es ab."); };
-  } else {
-    d.innerHTML = `${kopf}${s.obligationId ? `<div class="decide"><button data-auf>Aufgabe ansehen</button></div>` : ""}`;
-    d.querySelector("[data-auf]")?.addEventListener("click", () => { haptic(); ctx.go(`handeln/${s.obligationId}`); });
-  }
-  return d;
-}
-
 /**
- * Im Gespräch auf der Übersicht: Pearl sagt, was aus dem geworden ist, was sie gesendet hat.
- * Wird nach Pearls erstem Satz eingehängt und kostet keine KI.
+ * Im Chat: Pearl sagt zuerst, was aus dem geworden ist, was sie gesendet hat, eins nach dem anderen, mit Antwort-Knöpfen
+ * wie überall im Gespräch. Kostet keine KI. Gibt true zurück, wenn es etwas zu sagen gab; dann ruft es am Ende weiter() auf.
+ * Bekommt die Helfer des Gesprächs: sag(text), antworten([{ text, haupt, sag, tun }]), weiter().
  */
-export async function nachhaltenImGespraech(host, ctx) {
-  const st = await sendenStand(ctx.api);
-  if (!st.an) return;
+export async function nachhalten(ctx, { sag, antworten, weiter }) {
+  const { api } = ctx;
+  const st = await sendenStand(api);
+  if (!st.an) return false;
   let liste = [];
-  try { liste = (await ctx.api("/api/sendungen/meldungen")).meldungen; } catch { return; }
-  if (!liste.length || !document.body.contains(host)) return;
-  const sag = (text) => { const d = document.createElement("div"); d.className = "pg-msg pearl"; d.innerHTML = `<p>${ctx.esc(text)}</p>`; host.appendChild(d); return d; };
-  for (const m of liste) {
+  try { liste = (await api("/api/sendungen/meldungen")).meldungen; } catch { return false; }
+  if (!liste.length) return false;
+  const gesehen = (s, erledigt = false) => api(`/api/sendungen/${s.id}/gesehen`, { method: "POST", body: erledigt ? { erledigt: true } : {} }).catch(() => {});
+  let i = 0;
+  const naechste = () => {
+    if (i >= liste.length) return weiter();
+    const m = liste[i++];
+    const s = m.sendung;
     sag(m.satz);
-    if (m.sendung && m.art !== "wartet") host.appendChild(karte(ctx, m, sag));
-  }
+    if (m.art === "antwort") return antworten([
+      ...(s.antwortDokument ? [{ text: "Antwort ansehen", haupt: true, sag: false, tun: async () => { window.open(`/api/documents/${s.antwortDokument}/file`, "_blank"); await gesehen(s); naechste(); } }] : []),
+      { text: "Erledigt", haupt: !s.antwortDokument, tun: async () => { await gesehen(s, true); ctx.chime?.("erledigt"); sag("Gut, dann ist das abgeschlossen."); naechste(); } },
+      { text: "Später", tun: () => { sag("Klar, die Antwort liegt in der Akte."); naechste(); } },
+    ]);
+    if (m.art === "nachfassen") return antworten([
+      { text: "Entwurf ansehen", haupt: true, sag: false, tun: async () => {
+        if (!(await freigabeBlatt(ctx, { an: s.an, betreff: m.entwurf.betreff, text: m.entwurf.text, postfach: st.postfach, nachfrage: true }))) { sag("Gut, dann warte ich noch."); return naechste(); }
+        try { await api(`/api/sendungen/${s.id}/nachfassen`, { method: "POST", body: m.entwurf }); }
+        catch (err) { sag(err.message); return naechste(); }
+        ctx.chime?.("erledigt");
+        sag(`Ist raus. Ich sage dir Bescheid, sobald ${s.gegenueber || "jemand"} antwortet.`);
+        naechste();
+      } },
+      { text: "Noch warten", tun: async () => { await gesehen(s); sag("Gut, ich frage in ein paar Tagen nochmal."); naechste(); } },
+      { text: "Hat sich erledigt", tun: async () => { await gesehen(s, true); sag("Dann lege ich es ab."); naechste(); } },
+    ]);
+    if (m.art === "frist" && s.obligationId) return antworten([
+      { text: "Aufgabe ansehen", haupt: true, sag: false, tun: () => ctx.go(`handeln/${s.obligationId}`) },
+      { text: "Weiter", tun: () => naechste() },
+    ]);
+    naechste();
+  };
+  naechste();
+  return true;
 }
 
 /** In der Akte: was Pearl an dieses Gegenüber gesendet hat und wo es steht. */

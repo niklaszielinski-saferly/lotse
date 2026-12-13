@@ -1310,3 +1310,54 @@ body[data-view="gespraech"] .sugg-row { justify-content: flex-start; }
 .pg-quelle .srcchip { margin: 0; }
 .pg-msg .srcchips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 @media (min-width: 900px) { .pg-msg, .pg-antworten, .pg-karte { scroll-margin-bottom: 110px; } }
+
+/* Ein Gespräch statt Tabs: keine Tab-Leiste, Eingabe ganz unten, Kopf mit kleiner Pearl */
+nav#tabs { display: none !important; }
+main, :root[data-look="unnoise"] main { padding-bottom: 40px; }
+.composer2, .composer { bottom: 0 !important; padding-bottom: max(14px, env(safe-area-inset-bottom)) !important; }
+.chathead { position: sticky; top: 0; z-index: 3; display: flex; justify-content: space-between; align-items: center; margin-inline: -20px; padding: max(10px, env(safe-area-inset-top)) 20px 10px; }
+.chatkopf { display: flex; align-items: center; gap: 12px; background: none; border: 0; padding: 0; min-height: 0; color: var(--ink); text-align: left; }
+.chatkopf b { display: block; font-size: 20px; letter-spacing: -.01em; }
+.chatkopf .kennt { display: block; color: var(--quiet); font-size: 13px; }
+.kopfpearl { position: relative; width: 42px; height: 42px; flex: none; display: block !important; }
+.kopfpearl canvas { position: absolute; inset: -5px; width: 52px; height: 52px; display: block; }
+.kopfpearl .orb.mini { position: absolute; inset: 4px; width: 34px; height: 34px; }
+:root[data-look="unnoise"] .kopfpearl .orb { display: none; }
+:root:not([data-look="unnoise"]) .kopfpearl canvas { display: none; }
+.pg-tag { align-self: center; text-align: center; color: var(--quiet); font-size: 12px; letter-spacing: .02em; margin: 14px 0 4px; }
+.chat .pg-msg, .chat .pg-karte, .chat .pg-antworten, .chat .freigabe-card, .chat .pg-vorb { margin-top: 10px; }
+.chat .pg-vorb { display: grid; gap: 10px; }
+.chat .pg-vorb .vorb-mehr { justify-self: start; }
+.top .topl { gap: 6px; align-items: center; min-width: 0; }
+.top .zurueck { margin-left: -10px; width: 38px; height: 38px; min-height: 38px; border: 0; background: none; color: var(--quiet); }
+.zurueck svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Die Pearl-Seite: große Kugel, Bereiche drumherum */
+.raum { min-height: calc(100dvh - 60px); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.raumkopf { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+.raumkopf .zurueck { border: 1px solid var(--line); border-radius: 50%; width: 40px; height: 40px; min-height: 40px; background: var(--card); }
+.raumbuehne { position: relative; width: min(100%, 380px); aspect-ratio: 1; margin: 6px auto 0; }
+.raumpearl { display: block !important; position: absolute; left: 50%; top: 50%; width: 62%; height: 62%; transform: translate(-50%, -50%); border-radius: 50%; padding: 0; border: 0; background: none; }
+.raumpearl canvas { position: absolute; inset: -12%; width: 124%; height: 124%; }
+.raumpearl canvas { display: block; }
+.raumpearl .orb { position: absolute; inset: 18%; }
+:root[data-look="unnoise"] .raumpearl .orb { display: none; }
+:root:not([data-look="unnoise"]) .raumpearl canvas { display: none; }
+.rk { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: flex-start; padding: 7px 12px 7px 25px; min-height: 0; border-radius: 16px; border: 1px solid var(--line); background: color-mix(in srgb, var(--card) 78%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: var(--ink); text-align: left; white-space: nowrap; }
+.rk::before { content: ""; position: absolute; left: 11px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 12px var(--c); }
+.rk b { font-size: 15px; } .rk small { color: var(--quiet); font-size: 12.5px; }
+:root .raumtitel { font-size: 32px !important; letter-spacing: -.02em; margin: 4px 0 6px; }
+.raumtext { max-width: 32ch; margin: 0 auto; font-size: 15.5px; line-height: 1.45; }
+.raumleiste { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
+.raumleiste button { display: flex; align-items: center; gap: 8px; border-radius: 99px; padding: 9px 16px; min-height: 0; font-size: 15px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.raumleiste svg { width: 18px; height: 18px; fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.raumzurueck { margin-top: auto; width: 100%; max-width: 420px; border-radius: 99px; padding: 15px; position: sticky; bottom: max(16px, env(safe-area-inset-bottom)); }
+
+/* Eingabe fest unten, Pearls Antworten als Blasen wie ihre ersten Worte */
+.pg-schreiben { position: fixed !important; left: 0; right: 0; bottom: 0; margin: 0 auto !important; max-width: 640px; z-index: 4; padding: 14px 16px max(14px, env(safe-area-inset-bottom)) !important; background: linear-gradient(transparent, var(--bg) 40%) !important; -webkit-mask-image: none !important; mask-image: none !important; backdrop-filter: none !important; }
+body[data-view="jetzt"] main, body[data-view="gespraech"] main { padding-bottom: 120px; }
+.chat { display: flex; flex-direction: column; }
+:root .chat .msg.assistant, :root[data-look="unnoise"] .chat .msg.assistant { align-self: flex-start; max-width: 88%; padding: 14px 18px; border-radius: 22px 22px 22px 8px; background: color-mix(in srgb, var(--card) 78%, transparent); border: 1px solid var(--line); font-size: 18px; line-height: 1.45; }
+:root[data-look="unnoise"] .chat .msg.assistant.typing, .chat .msg.assistant.typing { padding: 12px 16px; }
+.chat .msg.user { align-self: flex-end; }
+.rk.doppelt { display: none; }

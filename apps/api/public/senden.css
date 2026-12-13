@@ -21,15 +21,6 @@
 .ss-blatt .decide button svg, .hd-senden svg { width: 17px; height: 17px; margin-right: 6px; vertical-align: -3px; fill: none; stroke: currentColor;
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Im Gespräch */
-.ss-marke { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--quiet); }
-.ss-marke svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.ss-karte h3 { font-size: 20px; margin: 8px 0 2px; }
-.ss-karte > p.muted { margin: 0 0 10px; }
-.ss-antwort { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; margin-bottom: 10px; border-radius: 12px;
-  background: color-mix(in srgb, var(--p-mint, #5fc8a8) 12%, transparent); }
-.ss-karte .decide { flex-wrap: wrap; }
-
 /* In der Akte */
 .ss-punkt { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; border: 2px solid var(--quiet); }
 .ss-punkt.wartet { border-color: var(--p-sky, #79b8f2); }
