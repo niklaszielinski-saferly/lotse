@@ -1,22 +1,22 @@
 /**
  * Free und Pearl. Im Free-Tarif erklärt Pearl bis zu 5 Briefe im Monat kurz und hält die Fristen daraus im Blick.
  * Gespräch, Entwürfe und unbegrenztes Lesen gibt es mit Pearl. Neue Konten bekommen einmalig 14 Tage Pearl zum Testen,
- * ohne Zahlungsdaten. Namen und Preise stehen nur hier (Preiskonzept vom 13.12.2026).
+ * ohne Zahlungsdaten. Namen und Preise stehen nur hier (Preise vom 13.12.2026: 19 € im Monat, Studium 12 €, kein Jahresabo).
  */
 import type pg from "pg";
 
 export type PlanId = "free" | "pearl";
 export const PROBE_TAGE = 14;
 
-/** Abrechnung im Monat oder im Jahr (zwei Monate geschenkt). */
+/** Abrechnung. Zum Start gibt es nur den Monatspreis; "jahr" bleibt als Typ, falls das Jahresabo zurückkommt. */
 export type Intervall = "monat" | "jahr";
-export const INTERVALLE: Intervall[] = ["monat", "jahr"];
+export const INTERVALLE: Intervall[] = ["monat"];
 export const isIntervall = (v: unknown): v is Intervall => INTERVALLE.includes(v as Intervall);
 
 /** Preise in Euro inklusive MwSt. */
 const PREISE: Record<PlanId, Record<Intervall, number>> = {
   free: { monat: 0, jahr: 0 },
-  pearl: { monat: 12, jahr: 120 },
+  pearl: { monat: 19, jahr: 0 },
 };
 
 const PLAN_TEXTE: { id: PlanId; name: string; pearl: boolean; text: string }[] = [
@@ -27,20 +27,20 @@ const PLAN_TEXTE: { id: PlanId; name: string; pearl: boolean; text: string }[] =
 export const preis = (plan: PlanId, intervall: Intervall = "monat") => PREISE[plan][intervall];
 
 export function plaene() {
-  return PLAN_TEXTE.map((p) => ({ ...p, preis: PREISE[p.id].monat, jahrespreis: PREISE[p.id].jahr }));
+  return PLAN_TEXTE.map((p) => ({ ...p, preis: PREISE[p.id].monat, jahrespreis: INTERVALLE.includes("jahr") && PREISE[p.id].jahr ? PREISE[p.id].jahr : null }));
 }
 export const PLAENE = plaene();
 
-/** Studienrabatt: 30 % auf Pearl, nicht kombinierbar mit dem Creator-Code. Nachweis später über einen Prüfdienst (etwa UNiDAYS). */
-export const STUDI_RABATT_PROZENT = 30;
+/** Studienpreis: Pearl für 12 € statt 19 € (fester Nachlass von 7 €), nicht kombinierbar mit dem Creator-Code. Nachweis später über einen Prüfdienst (etwa UNiDAYS). */
+export const STUDI_PREIS = 12;
+export const STUDI_NACHLASS_CENT = (PREISE.pearl.monat - STUDI_PREIS) * 100;
 export const STUDI_PLAENE: PlanId[] = ["pearl"];
 /** Freie Plätze: einer auf je 10 zahlende Konten, dazu ein Startkontingent (FREIE_PLAETZE_START, Standard 0). */
 export const ZAHLENDE_JE_FREIER_PLATZ = 10;
 export const FREIER_PLATZ_PLAN: PlanId = "pearl";
 
-const rabattiert = (n: number) => Math.round(n * (100 - STUDI_RABATT_PROZENT)) / 100;
 export function studiAngebot() {
-  return { prozent: STUDI_RABATT_PROZENT, bald: true, plaene: STUDI_PLAENE.map((id) => ({ id, preis: rabattiert(PREISE[id].monat), jahrespreis: rabattiert(PREISE[id].jahr) })) };
+  return { bald: true, plaene: STUDI_PLAENE.map((id) => ({ id, preis: STUDI_PREIS })) };
 }
 
 export interface Kontingent { zahlende: number; start: number; gesamt: number; vergeben: number; frei: number }

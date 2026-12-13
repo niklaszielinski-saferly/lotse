@@ -9,6 +9,7 @@ import { hinweisFuer, hinweisHtml } from "/hinweise.js";
 import { ankommen } from "/ankommen.js";
 import { kugel } from "/kugel.js";
 import { sichtenTeaser, durchsehen, absenderRegelnKarte } from "/sichten.js";
+import { aufraeumen, aufraeumenTeaser } from "/aufraeumen.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -276,6 +277,7 @@ function pearlHaette(h) {
 /** Testphase: erst in den letzten Tagen leise erwähnen. */
 function probeNote() {
   const p = me?.plan;
+  if (p?.probe && me?.probeLesen?.voll) return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>${me.probeLesen.grenze} Dokumente habe ich in den Testtagen gelesen.</b><span class="muted small">Der Rest liegt sicher bereit. Mit Pearl lese ich weiter, wo ich aufgehört habe.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   if (!p?.probe || p.probeTage > 3) return "";
   return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es mit Pearl.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
@@ -285,9 +287,9 @@ function fairePlaetze() {
   const st = me?.studi, p = me?.plan;
   if (!st || !p) return "";
   const liste = me?.plaene ?? [];
-  const preise = st.plaene.map((x) => `<s>${euro(liste.find((y) => y.id === x.id)?.preis ?? Math.round(x.preis / (1 - st.prozent / 100)))}</s> <b>${euro(x.preis)}</b>`).join(", ");
-  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>−${st.prozent} % Rabatt fürs Studium und die Schule</b> <span class="deiner">bald</span>
-      <div class="muted small">Solange du lernst, gibt es ${st.prozent} % auf Pearl: ${preise} im Monat. Nicht zusammen mit einem Creator-Code, es gilt der höhere Rabatt. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
+  const preise = st.plaene.map((x) => `<s>${euro(liste.find((y) => y.id === x.id)?.preis ?? x.preis)}</s> <b>${euro(x.preis)}</b>`).join(", ");
+  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>Studienpreis fürs Studium und die Schule</b> <span class="deiner">bald</span>
+      <div class="muted small">Solange du lernst, kostet Pearl ${preise} im Monat. Nicht zusammen mit einem Creator-Code, es gilt der günstigere Preis. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
       <div class="preis"><button class="small" id="studivormerken" data-an="${p.studiVorgemerkt ? "1" : ""}">${p.studiVorgemerkt ? "Nicht mehr vormerken" : "Vormerken"}</button></div></div>`;
   const frei = `<div class="item"><div class="grow"><b>Freie Plätze</b>
       <div class="muted small">Auf je 10 zahlende Mitglieder geben wir einen Platz frei: Pearl ohne Kosten, wenn das Geld gerade knapp ist. Die Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
@@ -304,10 +306,10 @@ function planKarte() {
     : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
   const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
   const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id
-    ? `<div class="row small buchen"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Monatlich buchen</button><button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button></div>` : "";
+    ? `<div class="row small buchen"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Buchen</button>${x.jahrespreis ? `<button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button>` : ""}</div>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
-      <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat</span><span class="muted small">oder ${euro(x.jahrespreis)} im Jahr</span>` : `<b>0 €</b>`}</div>${buchen(x)}</div>`).join("")}</div>
+      <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat</span>${x.jahrespreis ? `<span class="muted small">oder ${euro(x.jahrespreis)} im Jahr</span>` : ""}` : `<b>0 €</b>`}</div>${buchen(x)}</div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
     ${creatorZeile()}
@@ -317,7 +319,7 @@ function planKarte() {
         <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
         <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
     <p id="kuendigok" class="small" hidden></p>
-    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Das Jahresabo schenkt dir zwei Monate, kündbar ist beides zum Ende der bezahlten Zeit. ${p.probe ? "Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. " : ""}${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
+    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Kündbar zum Ende jedes Monats. ${p.probe ? "Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. " : ""}${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${fairePlaetze()}
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
@@ -791,7 +793,7 @@ async function duMore() {
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
 }
 
-const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir" };
+const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir", festigen: "aus einem früheren Gespräch" };
 /** „Was Pearl über dich weiß“: alles sehen, korrigieren, als privat markieren oder löschen. Früheres bleibt als Verlauf. */
 async function gedaechtnisKarte(host) {
   if (!host) return;
@@ -805,7 +807,14 @@ async function gedaechtnisKarte(host) {
       ${g.aktuell.length ? g.aktuell.map(zeile).join("") : `<p class="muted">Noch nichts. Pearl merkt sich mit der Zeit, was du im Gespräch über dich erzählst. Alles steht dann hier, und du kannst es jederzeit ändern oder löschen.</p>`}
       <form class="row nowrap" id="gneu"><input name="text" maxlength="300" placeholder="Etwas, das Pearl wissen soll …"><button>Merken</button></form>
       ${g.frueher.length ? `<details><summary class="muted small">Früher (${g.frueher.length})</summary>${g.frueher.map((x) => `<p class="muted small">${esc(x.text)} · bis ${esc(datum(x.ersetztAm))}</p>`).join("")}</details>` : ""}
+    </section>
+    <section class="card list">
+      <label class="zrow"><input type="checkbox" id="gerinnern" ${g.erinnern === "bedeutung" ? "checked" : ""}><span><b>Erinnern wie ein Gehirn</b><span class="muted small">Neu. Pearl holt sich die Erinnerungen, die zur Frage passen, statt einfach die neuesten. Morgens ordnet sie die Gespräche vom Vortag und behält das Wichtige.</span></span></label>
     </section>`;
+  host.querySelector("#gerinnern").onchange = async (e) => {
+    haptic();
+    try { await api("/api/vorlieben", { method: "PATCH", body: { erinnern: e.target.checked ? "bedeutung" : "neueste" } }); } catch (err) { e.target.checked = !e.target.checked; alert(err.message); }
+  };
   host.querySelector("#gneu").onsubmit = async (e) => {
     e.preventDefault();
     const text = e.target.text.value.trim();
@@ -875,13 +884,15 @@ let hub = "jetzt";
 const pctx = () => ({ $app, api, esc, haptic, go });
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
 const sctx = () => ({ api, esc, haptic, chime, go, areaColor, calm });
-const views = { "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const actx = () => ({ $app, api, esc, haptic, chime, go, areaColor, calm, top,
+  frag: (q) => { pendingQuestion = q; go("gespraech"); }, durchsehen: (danach) => durchsehen(sctx(), { danach }) });
+const views = { aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" ? "jetzt" : tab;
+  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" || tab === "aufraeumen" ? "jetzt" : tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
@@ -973,12 +984,11 @@ async function jetzt() {
   const w = b.woche;
   const erst = !b.counts.dokumente && !n && !f;
   badge(b.zahlen.heute);
-  if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Übersicht")}
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 && !b.neu ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
@@ -991,6 +1001,7 @@ async function jetzt() {
   betaKarte();
   rundeJetzt();
   sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
+  aufraeumenTeaser(actx(), document.getElementById("aufrjetzt"));
 }
 
 /** Unter „Als Nächstes“: was danach kommt, als ruhige Liste. Antippen öffnet die Zeitleiste. */
@@ -1077,7 +1088,7 @@ function ueberblick(b, parts) {
       <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
     </div>
     <div class="cols2">
-      <div><div id="betajetzt"></div><div id="rundejetzt"></div><div id="sichtenjetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div id="betajetzt"></div><div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="aufrjetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
         <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn im Kalender ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
@@ -1087,6 +1098,7 @@ function ueberblick(b, parts) {
   betaKarte();
   rundeJetzt();
   sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
+  aufraeumenTeaser(actx(), document.getElementById("aufrjetzt"));
 }
 
 function wireCommon() {
@@ -1788,6 +1800,7 @@ async function mehr() {
     <h2 class="plain">Aussehen</h2>
     ${lookAuswahl(esc)}
     <h2 class="plain">Pearl</h2>
+    <button class="card neu-zeile" data-go="aufraeumen"><span class="grow"><b>Großes Aufräumen</b><span class="muted">Einmal alles ansehen: was sich im Leben und in Pearl aufräumen lässt</span></span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
     <div id="freiheit"></div>
     <div id="sprechweise"></div>
     <div id="gedaechtnis"></div><div id="absenderregeln"></div>
@@ -2028,7 +2041,7 @@ async function einrichtung(i = null) {
   }
   if (i === null) { i = schritte.findIndex((x) => x.verfuegbar && !x.erledigt); if (i < 0) i = schritte.length; }
   const weiter = () => { haptic(); einrichtung(i + 1); };
-  const kopf = `<div class="top"><button class="back" id="einrzurueck" aria-label="Zurück">‹ ${i > 0 ? "Zurück" : "Mehr"}</button><b>Einrichtung</b><span></span></div>
+  const kopf = `<div class="top"><button class="back" id="einrzurueck" aria-label="Zurück">‹ ${i > 0 ? "Zurück" : "Einstellungen"}</button><b>Einrichtung</b><span></span></div>
     <div class="einrichtpunkte gross" aria-label="Schritt ${Math.min(i + 1, schritte.length)} von ${schritte.length}">${schritte.map((x, k) => `<i class="${x.erledigt ? "on" : ""} ${k === i ? "jetzt" : ""}"></i>`).join("")}</div>`;
 
   // Ende: Überblick und ein leiser Satz zum Tarif
@@ -2391,7 +2404,7 @@ async function vertraege() {
   if (pendingBank) {
     const st = pendingBank; pendingBank = null;
     if (st === "ok") { const l = bk.links.at(-1); reward("Bank verbunden.", "Ich schaue gleich nach Abos und Fixkosten.", { after: async () => { if (l) vorschlaegeZeigen(await api(`/api/bank/${l.id}/abgleich`, { method: "POST" }).catch((e) => { alert(e.message); return null; }), r.kategorien, "Bankabgleich"); } }); }
-    else alert(st === "tarif" ? "Bank verbinden gibt es mit Pearl. Unter Mehr findest du den Tarif." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
+    else alert(st === "tarif" ? "Bank verbinden gibt es mit Pearl. Den Tarif findest du in den Einstellungen." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
   }
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
   if (pendingVertrag) { const id = pendingVertrag; pendingVertrag = null; const v = r.vertraege.find((x) => x.id === id); if (v) vertragForm(v, r.kategorien); }

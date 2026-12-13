@@ -1,4 +1,5 @@
 import { bereichPunkt, bereichHue } from "/farben.js";
+import { WolkenGL } from "/wolken-gl.js";
 import { lookNetz, netzDim, aktuellerLook, LOOKS } from "/looks.js";
 // Das Netz des Lebens in 3D: kräftebasiertes Layout im Raum, auf Canvas 2D projiziert (kein WebGL, läuft auf jedem Handy).
 // Ein Finger dreht, zwei Finger zoomen und verschieben, Punkte lassen sich ziehen. Hinten wird es blasser und kleiner.
@@ -47,6 +48,7 @@ export class Netz {
     this.flug = null;
     this.onGame = onGame;
     this.ctx = canvas.getContext("2d");
+    if (netzDim() === "wolke") this.glAn();
     this.nodes = new Map();
     this.links = [];
     this.view = { x: 0, y: 0, k: 1 };
@@ -74,7 +76,7 @@ export class Netz {
     this.raf = requestAnimationFrame(this.loop);
   }
 
-  destroy() { cancelAnimationFrame(this.raf); this.ro.disconnect(); window.removeEventListener("look", this.onTheme); window.removeEventListener("keydown", this.onKey); clearTimeout(this.holdTimer); clearTimeout(this.spielEndeTimer); }
+  destroy() { this.gc?.remove(); this.gc = this.G = null; cancelAnimationFrame(this.raf); this.ro.disconnect(); window.removeEventListener("look", this.onTheme); window.removeEventListener("keydown", this.onKey); clearTimeout(this.holdTimer); clearTimeout(this.spielEndeTimer); }
 
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -82,6 +84,25 @@ export class Netz {
     this.w = r.width; this.h = r.height;
     this.c.width = Math.round(r.width * dpr); this.c.height = Math.round(r.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.G?.size(r.width, r.height, dpr);
+  }
+  /** Wolke auf der Grafikkarte: eine zweite Fläche unter dem Netz für Auren, Hülle und Schwärme. Punkte und Schilder bleiben oben in 2D. */
+  glAn() {
+    if (this.G || !this.c.parentNode) return;
+    const gc = document.createElement("canvas"); gc.className = "netzgl"; gc.setAttribute("aria-hidden", "true");
+    this.c.parentNode.insertBefore(gc, this.c);
+    this.G = WolkenGL.create(gc);
+    if (!this.G) { gc.remove(); return; }
+    this.gc = gc;
+    if (this.w) { const dpr = Math.min(window.devicePixelRatio || 1, 2); this.G.size(this.w, this.h, dpr); }
+  }
+  /** Farbe wie farbe(h), als RGB für die Grafikkarte. */
+  rgbVon(h) {
+    const key = `${h}|${this.pal.dark}|${aktuellerLook()}`;
+    this.rgbs ??= new Map();
+    let c = this.rgbs.get(key);
+    if (!c) { const k = LOOKS[aktuellerLook()]?.kraft ?? 0.85; c = h == null ? (this.pal.dark ? [0.62, 0.63, 0.66] : [0.36, 0.37, 0.4]) : WolkenGL.oklch(this.pal.dark ? 0.78 : 0.56, 0.13 * k, h); this.rgbs.set(key, c); }
+    return c;
   }
 
   /** Neue Daten einmischen: Bestehendes bleibt, wo es ist; Neues wächst aus dem Nachbarn heraus. */
@@ -213,6 +234,7 @@ export class Netz {
   /** Zwischen Fluss, 2D und 3D wechseln, ohne dass etwas verloren geht: die Physik ordnet neu. */
   setzeDim(d) {
     this.fluss = d === "fluss" || d === "wolke"; this.wolkig = d === "wolke";
+    if (this.wolkig) this.glAn(); else if (this.G) this.G.clear();
     const zwei = d !== "3d" && d !== "wolke";
     this.flussKey = null;
     if (zwei === this.zweiD) return;
@@ -230,6 +252,19 @@ export class Netz {
 
   // ---------- Fluss: das Netz als Höhenlinien, wie die Pearl-Karte ----------
   /** Farbe wie auf der Karte: gleiche Helligkeit, Sättigung nach Look, Farbton des Bereichs. */
+  /** Weicher Schein in einer Farbe, einmal vorgezeichnet und dann nur noch kopiert (statt in jedem Bild neu zu verlaufen). */
+  schein(h) {
+    const key = `${h}|${this.pal.dark}|${aktuellerLook()}`;
+    this.scheine ??= new Map();
+    let c = this.scheine.get(key);
+    if (!c) {
+      c = document.createElement("canvas"); c.width = c.height = 64;
+      const x = c.getContext("2d"), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, this.farbe(h, this.pal.dark ? 0.35 : 0.25)); g.addColorStop(1, this.farbe(h, 0));
+      x.fillStyle = g; x.fillRect(0, 0, 64, 64); this.scheine.set(key, c);
+    }
+    return c;
+  }
   farbe(h, a = 1) {
     const key = `${h}|${a}|${this.pal.dark}|${aktuellerLook()}`;
     this.farben ??= new Map();
@@ -312,8 +347,13 @@ export class Netz {
    * Wolke: jeder Punkt des Netzes ist ein Schwarm feiner Lichtpunkte, die langsam um ihn kreisen.
    * Auf den Verbindungen fließen ein paar Punkte hin und her, wie Signale in einem Nervennetz.
    */
-  wolkeMalen(ctx, t, still, wiegen, near) {
+  wolkeMalen(ctx, t, still, wiegen, near, G = null) {
     const P = this.pal, k = this.view.k, tinte = P.dark ? "#F1F2F6" : "#16171C";
+    // Ein Punkt: auf der Grafikkarte gesammelt (in Bildschirm-Koordinaten), sonst direkt in 2D
+    const gx = this.w / 2 + this.view.x, gy = this.h / 2 + this.view.y;
+    let farbe = null;
+    const setz = (h, css) => { if (G) farbe = h === "tinte" ? (P.dark ? [0.95, 0.95, 0.97] : [0.09, 0.09, 0.11]) : this.rgbVon(h); else ctx.fillStyle = css; };
+    const dot = (px, py, r, a) => { if (G) G.pt(gx + px * k, gy + py * k, r * k, 0, farbe[0], farbe[1], farbe[2], a); else { ctx.globalAlpha = a; ctx.fillRect(px - r, py - r, r * 2, r * 2); } };
     this.schwarm ??= new Map();
     const saat = (id) => { let s = 0; for (const ch of id) s = (s * 31 + ch.charCodeAt(0)) >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
     const gauss = (r) => { const u = Math.max(1e-6, r()), w = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * w); };
@@ -322,14 +362,13 @@ export class Netz {
       let weit = 0; for (const n of this.nodes.values()) if (this.sichtbar(n)) weit = Math.max(weit, Math.hypot(n.x, n.y, n.z));
       const RH = Math.max(BAHN * 1.2, weit * 1.3), N = 520;
       this.huelle ??= Array.from({ length: N }, (_, i) => { const y = 1 - 2 * (i + 0.5) / N, rr = Math.sqrt(1 - y * y), th = i * 2.39996; return [rr * Math.cos(th), y, rr * Math.sin(th), 0.6 + ((i * 7919) % 97) / 97]; });
-      ctx.fillStyle = P.dark ? "oklch(0.86 0.02 250)" : "oklch(0.55 0.02 250)";
+      if (G) farbe = WolkenGL.oklch(P.dark ? 0.86 : 0.55, 0.02, 250); else ctx.fillStyle = P.dark ? "oklch(0.86 0.02 250)" : "oklch(0.55 0.02 250)";
       for (const [hx, hy, hz, hs] of this.huelle) {
         const [px, py, sc] = this.project(hx * RH, hy * RH, hz * RH);
         const tief = Math.max(0, Math.min(1, (sc - 0.6) * 1.6));
-        ctx.globalAlpha = (0.07 + 0.26 * tief) * (P.dark ? 1 : 0.8);
-        const sz = hs * (0.5 + 0.5 * tief) / Math.sqrt(k);
-        ctx.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+        dot(px, py, hs * (0.5 + 0.5 * tief) / Math.sqrt(k) / 2, (0.07 + 0.26 * tief) * (P.dark ? 1 : 0.8));
       }
+      if (G) G.flush("over");
     }
     if (P.dark) ctx.globalCompositeOperation = "lighter";
     for (const n of this.nodes.values()) {
@@ -346,19 +385,18 @@ export class Netz {
       }
       const h = this.heimat.get(n.id), col = n.type === "ich" ? tinte : h != null ? this.farbe(h) : P.quiet;
       const dim = near && !near.has(n.id) ? 0.25 : 1;
-      ctx.fillStyle = col;
+      setz(n.type === "ich" ? "tinte" : h, col);
       const [x, y] = n._p, raum = !this.eben;
-      const bunt = n.type === "pearl" && n.hues?.length > 1 ? n.hues.map((hh) => this.farbe(hh)) : null;
+      const bunt = n.type === "pearl" && n.hues?.length > 1 ? n.hues : null;
       for (let pi = 0; pi < sw.length; pi++) {
         const p = sw[pi];
-        if (bunt) ctx.fillStyle = bunt[pi % bunt.length];
+        if (bunt) setz(bunt[pi % bunt.length], this.farbe(bunt[pi % bunt.length]));
         const a = p.a + (still ? 0 : t * p.w * 0.35), wob = still ? 0 : Math.sin(t * 0.5 + p.a * 3) * 1.2, dd = (p.d + wob) * g;
         let px, py, sc = 1;
         if (raum) [px, py, sc] = this.project(n.x + Math.cos(a) * p.ur * dd, n.y + p.uy * dd, n.z + Math.sin(a) * p.ur * dd);
         else { px = x + Math.cos(a) * dd; py = y + Math.sin(a) * dd * 0.92; }
         const nb = raum ? Math.max(0.25, Math.min(1, 0.3 + (sc - 0.72) * 1.25)) : 1;
-        ctx.globalAlpha = p.o * dim * nb * Math.min(1, g) * (P.dark ? 0.75 : 0.85) * (1 - Math.min(0.7, p.d / (sig * 3.2)));
-        ctx.beginPath(); ctx.arc(px, py, p.r * sc / Math.sqrt(k), 0, 6.283); ctx.fill();
+        dot(px, py, p.r * sc / Math.sqrt(k) * 0.9, p.o * dim * nb * Math.min(1, g) * (P.dark ? 0.75 : 0.85) * (1 - Math.min(0.7, p.d / (sig * 3.2)))); // Quadrate statt Kreise: bei dieser Größe gleich, aber viel schneller
       }
     }
     // Signale auf den Verbindungen: ein paar Punkte, die von dir in die Bereiche und weiter fließen
@@ -369,19 +407,19 @@ export class Netz {
       const lit = near && near.has(a.id) && near.has(b.id);
       const [x1, y1] = a._p, [x2, y2] = b._p, cx = (x1 + x2) / 2 - (y2 - y1) * l.bog, cy = (y1 + y2) / 2 + (x2 - x1) * l.bog;
       const h = this.heimat.get(b.id) ?? this.heimat.get(a.id);
-      ctx.fillStyle = h != null ? this.farbe(h) : P.quiet;
+      setz(h, h != null ? this.farbe(h) : P.quiet);
       const m = lit ? 14 : 6;
       for (let i = 0; i < m; i++) {
         // Ein Lichtpunkt mit kurzem Schweif, wie in deiner Pearl
         for (let j = 0; j < (still ? 1 : 4); j++) {
           const u = (((still ? 0 : t * 0.05) + l.ph + i / m - j * 0.012) % 1 + 1) % 1, e = Math.sin(u * Math.PI), q = 1 - u;
           const px = q * q * x1 + 2 * q * u * cx + u * u * x2 + Math.sin(i * 7.1 + t * 0.6) * 1.4, py = q * q * y1 + 2 * q * u * cy + u * u * y2 + Math.cos(i * 5.3 + t * 0.5) * 1.4;
-          ctx.globalAlpha = (near ? (lit ? 0.8 : 0.05) : 0.45) * e * Math.min(1, g) * (1 - j / 4);
-          ctx.beginPath(); ctx.arc(px, py, (lit ? 0.9 : 0.6) * (1 - j * 0.15) / Math.sqrt(k), 0, 6.283); ctx.fill();
+          dot(px, py, (lit ? 0.9 : 0.6) * (1 - j * 0.15) / Math.sqrt(k), (near ? (lit ? 0.8 : 0.05) : 0.45) * e * Math.min(1, g) * (1 - j / 4));
         }
       }
     }
     ctx.globalCompositeOperation = "source-over";
+    if (G) G.flush(P.dark ? "add" : "over");
   }
   flussMalen(ctx, k, dim) {
     if (!this.flussSeg) return;
@@ -619,6 +657,8 @@ export class Netz {
     const t = (now - this.t0) / 1000;
     const still = calm();
     ctx.clearRect(0, 0, this.w, this.h);
+    const G = this.wolkig && this.G?.ok ? this.G : null, gx = this.w / 2 + v.x, gy = this.h / 2 + v.y;
+    if (G) G.clear();
     ctx.save();
     ctx.translate(this.w / 2 + v.x, this.h / 2 + v.y);
     ctx.scale(v.k, v.k);
@@ -682,6 +722,7 @@ export class Netz {
           const g = wiegen(b); if (g <= 0.02) continue;
           b.hues.slice(0, 4).forEach((hh, i) => {
             const w = i * 2.1 + b.phase, ax = b._p[0] + Math.cos(w) * 10 * (i > 0), ay = b._p[1] + Math.sin(w) * 10 * (i > 0), R = (60 - i * 8) * (b === this.fokus ? 1.8 : 1);
+            if (G) { G.pt(gx + ax * v.k, gy + ay * v.k, R * v.k, 2, ...this.rgbVon(hh), (P.dark ? 0.22 : 0.15) * Math.min(1, g)); return; }
             const au = ctx.createRadialGradient(ax, ay, 0, ax, ay, R);
             au.addColorStop(0, this.farbe(hh, P.dark ? 0.22 : 0.15)); au.addColorStop(1, this.farbe(hh, 0));
             ctx.globalAlpha = Math.min(1, g); ctx.fillStyle = au; ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.283); ctx.fill();
@@ -693,11 +734,13 @@ export class Netz {
         const g = wiegen(b); if (g <= 0.02) continue;
         const gg = Math.sqrt((b.menge ?? 1) / this.mengeMax), atem = still ? 1 : 1 + 0.06 * Math.sin(t * 0.4 + b.phase);
         const ax = mitte._p[0] + (b._p[0] - mitte._p[0]) * 0.8, ay = mitte._p[1] + (b._p[1] - mitte._p[1]) * 0.8, R = (55 + gg * 70) * atem;
+        if (G) { G.pt(gx + ax * v.k, gy + ay * v.k, R * v.k, 2, ...this.rgbVon(h), (P.dark ? 0.22 : 0.15) * (0.45 + 0.55 * gg) * Math.min(1, g) * (near ? 0.6 : 1)); continue; }
         const au = ctx.createRadialGradient(ax, ay, 0, ax, ay, R);
         au.addColorStop(0, this.farbe(h, (P.dark ? 0.22 : 0.15) * (0.45 + 0.55 * gg))); au.addColorStop(1, this.farbe(h, 0));
         ctx.globalAlpha = Math.min(1, g) * (near ? 0.6 : 1); ctx.fillStyle = au; ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.283); ctx.fill();
       }
-      if (this.wolkig) this.wolkeMalen(ctx, t, still, wiegen, near);
+      if (G) G.flush("over");
+      if (this.wolkig) this.wolkeMalen(ctx, t, still, wiegen, near, G);
       else this.flussMalen(ctx, v.k, near ? 0.55 : 1);
     }
     // Wolken: deine Gespräche zu einem Bereich, als feine Punkte, die sich langsam um ihn drehen
@@ -821,9 +864,9 @@ export class Netz {
         }
         if (this.wolkig && n.type !== "pearl" && n.type !== "bereich" && !mitte) {
           // Wie in deiner Pearl: jedes Ding ein klarer kleiner Lichtkern mit Schein in der Farbe seines Bereichs
-          const sr = 7 * g * gross, sch = ctx.createRadialGradient(x, y, 0, x, y, sr);
-          sch.addColorStop(0, h != null ? this.farbe(h, P.dark ? 0.35 : 0.25) : P.quiet); sch.addColorStop(1, this.farbe(h ?? 0, 0));
-          ctx.globalAlpha = dim ? 0.25 : 1; ctx.fillStyle = sch; ctx.beginPath(); ctx.arc(x, y, sr, 0, 6.283); ctx.fill();
+          const sr = 7 * g * gross;
+          if (G) { G.pt(gx + x * v.k, gy + y * v.k, sr * v.k, 2, ...this.rgbVon(h ?? 250), (P.dark ? 0.35 : 0.25) * (dim ? 0.25 : 1)); }
+          else { ctx.globalAlpha = dim ? 0.25 : 1; ctx.drawImage(this.schein(h ?? 250), x - sr, y - sr, sr * 2, sr * 2); }
           ctx.globalAlpha = dim ? 0.3 : 0.95;
           ctx.fillStyle = n.type === "aufgabe" && n.urgency === "rot" ? P.rot : `oklch(${P.dark ? 0.94 : 0.42} ${P.dark ? 0.05 : 0.09} ${h ?? 250})`;
           ctx.beginPath(); ctx.arc(x, y, Math.max(1, rr * 0.7), 0, 6.283); ctx.fill();
@@ -835,7 +878,7 @@ export class Netz {
         // Wolke: die Gespräche als feine Punkte um den Bereich
         if (n._wolke && n.type === "bereich") {
           ctx.fillStyle = fc;
-          for (let i = 0; i < n._wolke.length; i += 4) { ctx.globalAlpha = n._wolke[i + 3] * 0.45 * g * (dim ? 0.3 : 1); ctx.beginPath(); ctx.arc(n._wolke[i], n._wolke[i + 1], n._wolke[i + 2] * 0.55 / Math.sqrt(v.k), 0, 6.283); ctx.fill(); }
+          for (let i = 0; i < n._wolke.length; i += 4) { ctx.globalAlpha = n._wolke[i + 3] * 0.45 * g * (dim ? 0.3 : 1); const wr = n._wolke[i + 2] * 0.5 / Math.sqrt(v.k); ctx.fillRect(n._wolke[i] - wr, n._wolke[i + 1] - wr, wr * 2, wr * 2); }
         }
         const vorn = false, innenLabel = this.fokus && (n.type !== "post" || this.innen.size <= 16);
         const showLabel = n.type === "ich" || n.type === "bereich" || n.type === "pearl" || n.type === "geteilt" || innenLabel || this.sel === n || (near && near.has(n.id)) || v.k > 1.9 || vorn;
@@ -874,6 +917,7 @@ export class Netz {
       }
     }
     // Beschriftungen zuletzt und ohne Überlappung: Wichtiges und Vorderes zuerst, was sich überdecken würde, bleibt weg
+    if (G) G.flush(P.dark ? "add" : "over"); // Schein der Lichtkerne
     schilder.sort((a, b) => b.prio - a.prio);
     const belegt = [];
     ctx.textAlign = "center"; ctx.fillStyle = P.ink;

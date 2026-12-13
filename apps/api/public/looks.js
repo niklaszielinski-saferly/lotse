@@ -26,6 +26,8 @@ export const LOOKS = {
     muster: { hell: ["#F7F5F0", "#F7F5F0", "#111111"], dunkel: ["#0D0D0D", "#141414", "#F2EFE8"] } },
 };
 export const STANDARD = "unnoise";
+/** Was gerade zur Wahl steht. Die übrigen Looks kommen zurück, sobald sie zum neuen Aufbau passen. */
+export const ANGEBOTEN = ["unnoise"];
 const KEY = "unnoise-look";
 
 export const aktuellerLook = () => { const id = document.documentElement.dataset.look; return LOOKS[id] ? id : STANDARD; };
@@ -45,7 +47,7 @@ export function setzeNetz(w) {
 
 /** Look sofort anwenden. Merkt ihn sich auf dem Gerät, damit beim nächsten Start nichts aufblitzt. */
 export function setzeLook(id) {
-  if (!LOOKS[id]) id = STANDARD;
+  if (!LOOKS[id] || !ANGEBOTEN.includes(id)) id = STANDARD;
   const L = LOOKS[id], html = document.documentElement;
   html.dataset.look = id;
   html.classList.toggle("look-ruhig", L.ruhig);
@@ -71,10 +73,11 @@ export function lookAuswahl(esc) {
         <span class="lv-karte"><span class="lv-zeile"></span><span class="lv-zeile kurz"></span><span class="lv-dots">${dots}</span></span></span>
       <b>${esc(L.name)}</b><span class="muted small">${esc(L.text)}</span></label>`;
   };
-  return `<div class="card lookcard" id="lookcard"><h3>Aussehen</h3><p class="muted small">Such dir aus, wie Pearl für dich aussieht. Hell und dunkel richten sich weiter nach deinem Gerät.</p>
+  const wahl = Object.entries(LOOKS).filter(([id]) => ANGEBOTEN.includes(id));
+  return `<div class="card lookcard" id="lookcard"><h3>Aussehen</h3><p class="muted small">${wahl.length > 1 ? "Such dir aus, wie Pearl für dich aussieht. " : ""}Hell und dunkel richten sich nach deinem Gerät.</p>
     <div class="lookkat"><div class="label">Netz <span class="muted">· Wie dein Netz aussieht</span></div>
       <div class="netzwahl" role="radiogroup" aria-label="Netz">${NETZ_WAHL.map(([id, name]) => `<label class="${id === netzWahl() ? "on" : ""}"><input type="radio" name="netzdim" value="${id}" ${id === netzWahl() ? "checked" : ""}>${name}</label>`).join("")}</div>
       <p class="muted small netzwahltext">Wolke zeigt dein Netz als Schwarm aus feinen Punkten, Linien wie deine Pearl-Karte.</p></div>
-    ${KATEGORIEN.map((k) => `<div class="lookkat"><div class="label">${esc(k.name)} <span class="muted">· ${esc(k.text)}</span></div><div class="lookreihe">${Object.entries(LOOKS).filter(([, L]) => L.kat === k.id).map(([id, L]) => kachel(id, L)).join("")}</div></div>`).join("")}
+    ${wahl.length > 1 ? KATEGORIEN.map((k) => { const reihe = wahl.filter(([, L]) => L.kat === k.id); return reihe.length ? `<div class="lookkat"><div class="label">${esc(k.name)} <span class="muted">· ${esc(k.text)}</span></div><div class="lookreihe">${reihe.map(([id, L]) => kachel(id, L)).join("")}</div></div>` : ""; }).join("") : ""}
   </div>`;
 }

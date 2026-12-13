@@ -4,6 +4,7 @@
 // die Punkte kommen aus dem Rauschen und finden ihren Platz. Bei Ruhe (reduzierte Bewegung, reizarmer Look) steht sie still.
 // eintauchen() fliegt durch die Hülle hinein und öffnet dabei die nächste Ansicht.
 import { calm } from "/flow.js";
+import { WolkenGL } from "/wolken-gl.js";
 
 const HUELLE = 640, KAMERA = 8;
 const dunkelModus = () => matchMedia("(prefers-color-scheme: dark)").matches;
@@ -130,9 +131,11 @@ function aufbauen(quellen, hue, leer = false) {
  * Gibt eine Steuerung zurück: stop(), sowie mittelpunkt/radius/kamera zum Verstellen (für den Flug).
  */
 export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, intro = true, voll = false, hue = () => 220, leer = false } = {}) {
-  const ctx = canvas.getContext("2d"), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = voll ? innerWidth : canvas.clientWidth || 300, H = voll ? innerHeight : canvas.clientHeight || W;
-  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  // Grafikkarte, wo es geht (flüssig auch auf älteren Handys); sonst Canvas 2D
+  const G = WolkenGL.create(canvas), ctx = G ? null : canvas.getContext("2d");
+  if (G) G.size(W, H, dpr); else { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
   let { schwaerme, kerne, wolke, huelle, signale } = aufbauen(quellen, hue, leer);
   const tmp = { x: 0, y: 0, z: 0, rx: 0, ry: 0 };
   const st = { cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 * 0.9, kamera: KAMERA, licht: 1, aus: false, winkel: 0 };
@@ -160,13 +163,12 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
   };
   // Die Haut der Perle: Perlmutt-Schimmer, der mit der Drehung wandert, Fresnel-Kante, Glanzlicht. Die Wolke scheint durch.
   const PERLMUTT = [[330, 0.0], [200, 2.1], [85, 4.2]];
-  const haut = (staerke) => {
+  const haut = (ctx, staerke, x0, y0, Rs, perlmutt = true) => {
     if (staerke <= 0.01) return;
-    const Rs = st.R * (KAMERA - 1) / Math.sqrt(Math.max(1.01, st.kamera ** 2 - 1)), x0 = st.cx, y0 = st.cy;
     ctx.save(); ctx.beginPath(); ctx.arc(x0, y0, Rs, 0, 6.283); ctx.clip();
     // Perlmutt: drei zarte Farbschleier am Rand, sie wandern mit der Drehung
     ctx.globalCompositeOperation = dunkel ? "screen" : "source-over";
-    for (const [h, off] of PERLMUTT) {
+    if (perlmutt) for (const [h, off] of PERLMUTT) {
       const w = st.winkel * 1.3 + off, px = x0 + Math.cos(w) * Rs * 0.62, py = y0 + Math.sin(w) * Rs * 0.45;
       const g = ctx.createRadialGradient(px, py, 0, px, py, Rs * 0.95);
       g.addColorStop(0, `oklch(${dunkel ? 0.8 : 0.9} 0.07 ${h} / ${(dunkel ? 0.16 : 0.22) * staerke})`); g.addColorStop(1, `oklch(0.8 0.07 ${h} / 0)`);
@@ -197,6 +199,85 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     kante.addColorStop(0, `rgba(255,255,255,${(dunkel ? 0.45 : 0.9) * staerke})`); kante.addColorStop(0.55, `rgba(255,255,255,${(dunkel ? 0.08 : 0.3) * staerke})`); kante.addColorStop(1, `rgba(255,255,255,${(dunkel ? 0.18 : 0.5) * staerke})`);
     ctx.strokeStyle = kante; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x0, y0, Rs - 0.5, 0, 6.283); ctx.stroke();
     if (!dunkel) { ctx.strokeStyle = `rgba(0,0,0,${0.08 * staerke})`; ctx.beginPath(); ctx.arc(x0, y0, Rs + 0.5, 0, 6.283); ctx.stroke(); }
+  };
+  // ---------- Grafikkarte: dieselbe Kugel, in wenigen Durchgängen gezeichnet ----------
+  const rgbCache = new Map();
+  const rgb = (L, C, h) => { const k = `${L}|${C}|${h}`; let c = rgbCache.get(k); if (!c) { c = WolkenGL.oklch(L, C, h); rgbCache.set(k, c); } return c; };
+  const backen = (male) => { const Rb = Math.round(Math.min(W, H) / 2 * 0.9 * dpr) + 2, c = document.createElement("canvas"); c.width = c.height = Rb * 2; male(c.getContext("2d"), Rb); return G.tex(c, true); };
+  const glasTex = G && backen((c, Rb) => {
+    const gl = c.createRadialGradient(Rb * 0.65, Rb * 0.6, Rb * 0.05, Rb, Rb, Rb - 1);
+    gl.addColorStop(0, dunkel ? "rgba(255,255,255,.055)" : "rgba(255,255,255,.6)"); gl.addColorStop(1, dunkel ? "rgba(255,255,255,.01)" : "rgba(255,255,255,.15)");
+    c.fillStyle = gl; c.beginPath(); c.arc(Rb, Rb, Rb - 1, 0, 6.283); c.fill();
+  });
+  const hautTex = G && backen((c, Rb) => { c.scale(1, 1); haut(c, 1, Rb, Rb, Rb - 1, false); });
+  const gBild = (now) => {
+    const t = (now - t0) / 1000;
+    const auf = still || !intro ? 1 : Math.min(1, 1 - Math.pow(1 - Math.min(1, t / 1.6), 3));
+    st.winkel = still ? 0.6 : 0.6 + now / 1000 * 0.09;
+    const ca = Math.cos(st.winkel), sa = Math.sin(st.winkel);
+    if (!voll && !still) { const r = canvas.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) { if (!st.aus && canvas.isConnected) requestAnimationFrame(gBild); return; } }
+    G.clear();
+    const innen = st.kamera < 1.3, Rs = st.R * (KAMERA - 1) / Math.sqrt(Math.max(1.01, st.kamera ** 2 - 1));
+    const clip = innen ? null : [st.cx, st.cy, Rs + 0.5], modus = dunkel ? "add" : "over";
+    if (!innen) G.quad(glasTex, st.cx - Rs, st.cy - Rs, Rs * 2, Rs * 2, st.licht * auf, "over", null);
+    // Auren
+    for (const q of schwaerme) {
+      const p = projizieren(q, ca, sa, 1); if (!p) continue;
+      const rr = q.sig * 3 * st.R * p.f; if (rr > Math.max(W, H) * 3) continue;
+      const [r, g, b] = rgb(hellW, +(0.13 * kraft).toFixed(3), q.hue);
+      G.pt(p.sx, p.sy, rr, 2, r, g, b, (dunkel ? 0.2 : 0.22) * (0.5 + 0.5 * q.g) * auf * st.licht);
+    }
+    // Wolke
+    const cw0 = +(0.15 * kraft).toFixed(3);
+    for (const w of wolke) {
+      const wa = still ? 0 : t * w.w * 0.35, cw = Math.cos(wa), sw = Math.sin(wa);
+      tmp.x = w.q.x + w.ox * cw + w.oz * sw; tmp.y = w.q.y + w.oy; tmp.z = w.q.z - w.ox * sw + w.oz * cw; tmp.rx = w.rx; tmp.ry = w.ry;
+      const wauf = w.geb && !still ? Math.min(auf, 1 - Math.pow(1 - Math.min(1, Math.max(0, (now - w.geb) / 1400)), 3)) : auf;
+      const p = projizieren(tmp, ca, sa, wauf); if (!p) continue;
+      const tief = (p.z + 1) / 2, flimmer = still ? 1 : 0.78 + 0.22 * Math.sin(t * 0.9 + w.ph), nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1;
+      const a = Math.min(1, w.o * (0.3 + 0.7 * tief) * flimmer * nahe * st.licht * (0.25 + 0.75 * wauf));
+      const sz = w.r * p.f * 1.1, [r, g, b] = rgb(hellW, w.grau ? 0.02 : cw0, w.hue);
+      if (sz > 2.2) G.pt(p.sx, p.sy, Math.min(3.5, sz / 2), 1, r, g, b, a); else G.pt(p.sx, p.sy, sz / 2, 0, r, g, b, a);
+    }
+    // Lichtkerne
+    for (const k of kerne) {
+      const p = projizieren(k, ca, sa, auf); if (!p) continue;
+      const tief = (p.z + 1) / 2, nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1, a = (0.35 + 0.65 * tief) * nahe * st.licht * auf;
+      const [r, g, b] = rgb(hellW, +(0.14 * kraft).toFixed(3), k.hue), [r2, g2, b2] = rgb(dunkel ? 0.93 : 0.5, +(0.07 * kraft).toFixed(3), k.hue);
+      G.pt(p.sx, p.sy, Math.min(9, 3 * p.f), 2, r, g, b, 0.32 * a);
+      G.pt(p.sx, p.sy, Math.min(1.8, 0.62 * p.f), 1, r2, g2, b2, a * 0.85);
+    }
+    // Signale
+    if (!still) for (const sg of signale) {
+      const u = (t * 0.12 + sg.ph) % 1, e = Math.sin(u * Math.PI), [r, g, b] = rgb(hellW, +(0.13 * kraft).toFixed(3), sg.hue);
+      for (let j = 0; j < 4; j++) {
+        const uu = Math.max(0, u - j * 0.018);
+        tmp.x = sg.a.x + (sg.b.x - sg.a.x) * uu; tmp.y = sg.a.y + (sg.b.y - sg.a.y) * uu; tmp.z = sg.a.z + (sg.b.z - sg.a.z) * uu; tmp.rx = tmp.ry = 0;
+        const p = projizieren(tmp, ca, sa, 1); if (!p) continue;
+        G.pt(p.sx, p.sy, Math.min(2.4, (1.1 - j * 0.2) * p.f) / 2, 0, r, g, b, 0.55 * e * (1 - j / 4) * st.licht * auf * (p.tiefe < 0.9 ? p.tiefe / 0.9 : 1));
+      }
+    }
+    G.flush(modus, clip);
+    // Hülle
+    const ch = (L, h, nah) => rgb(L, +((0.025 + 0.06 * nah) * kraft).toFixed(3), h);
+    for (const h of huelle) {
+      const p = projizieren(h, ca, sa, auf); if (!p) continue;
+      const tief = (p.z + 1) / 2, nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1, sz = h.s * (0.45 + 0.4 * tief) * Math.min(6, p.f);
+      const [r, g, b] = ch(hell, h.hue, Math.round(h.nah * 10) / 10);
+      if (sz > 2.2) G.pt(p.sx, p.sy, Math.min(3.5, sz / 2), 1, r, g, b, (0.08 + 0.52 * tief) * nahe * st.licht); else G.pt(p.sx, p.sy, sz / 2, 0, r, g, b, (0.08 + 0.52 * tief) * nahe * st.licht);
+    }
+    G.flush("over", clip);
+    // Haut: Perlmutt wandert mit, der Rest ist einmal vorgezeichnet
+    if (st.kamera > 1.25) {
+      const staerke = Math.min(1, (st.kamera - 1.25) / 2.5) * st.licht * auf, hc = [st.cx, st.cy, Rs];
+      for (const [h, off] of PERLMUTT) {
+        const w = st.winkel * 1.3 + off, [r, g, b] = rgb(dunkel ? 0.8 : 0.9, 0.07, h);
+        G.pt(st.cx + Math.cos(w) * Rs * 0.62, st.cy + Math.sin(w) * Rs * 0.45, Rs * 0.95, 2, r, g, b, (dunkel ? 0.16 : 0.22) * staerke);
+      }
+      G.flush(dunkel ? "screen" : "over", hc);
+      G.quad(hautTex, st.cx - Rs - 1, st.cy - Rs - 1, Rs * 2 + 2, Rs * 2 + 2, staerke, "over", null);
+    }
+    if (!still && !st.aus && canvas.isConnected) requestAnimationFrame(gBild);
   };
   const bild = (now) => {
     const t = (now - t0) / 1000;
@@ -273,19 +354,20 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     }
     ctx.globalAlpha = 1;
     ctx.restore();
-    if (st.kamera > 1.25) haut(Math.min(1, (st.kamera - 1.25) / 2.5) * st.licht * auf);
+    if (st.kamera > 1.25) haut(ctx, Math.min(1, (st.kamera - 1.25) / 2.5) * st.licht * auf, st.cx, st.cy, st.R * (KAMERA - 1) / Math.sqrt(Math.max(1.01, st.kamera ** 2 - 1)));
     if (!still && !st.aus && canvas.isConnected) requestAnimationFrame(bild);
   };
-  requestAnimationFrame(bild);
+  const zeichnen = G ? gBild : bild;
+  requestAnimationFrame(zeichnen);
   st.stop = () => { st.aus = true; };
-  st.neu = () => { if (still) requestAnimationFrame(bild); };
+  st.neu = () => { if (still) requestAnimationFrame(zeichnen); };
   // Neue Quellen, ohne neu anzufangen: Was schon da ist, bleibt; Neues kommt aus dem Rauschen und findet seinen Platz.
   st.quellen = (neu) => {
     const alt = new Set(wolke.map((w) => w.key)), jetzt = performance.now();
     const n = aufbauen(neu, hue, leer);
     for (const w of n.wolke) if (!alt.has(w.key)) w.geb = jetzt;
     ({ schwaerme, kerne, wolke, huelle, signale } = n);
-    if (still) requestAnimationFrame(bild);
+    if (still) requestAnimationFrame(zeichnen);
   };
   return st;
 }
