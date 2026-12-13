@@ -49,6 +49,8 @@ export interface ChatContext {
   nachfragen?: boolean;
   /** true: die Nachricht beantwortet die tägliche Frage „Gibt's was Neues?“ (src/tagesfrage.ts) */
   tagesfrage?: boolean;
+  /** Id der Aufgabe, die in der Übersicht gerade gezeigt wird, während die Person schreibt */
+  bezug?: string | null;
   /** Gewählte Sprechweise (src/sprechweise.ts). Leer oder neutral = Standard */
   sprechweise?: string | null;
   /** Eigene Beschreibung, wenn sprechweise = eigene */
@@ -795,6 +797,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     sprechweiseAnweisung(ctx.sprechweise, ctx.sprechweiseText) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     ctx.tagesfrage ? TAGESFRAGE_ANWEISUNG : ctx.nachfragen ? NACHFRAGEN : "",
+    ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen.` : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
       `F:${o.id} | ${o.title} | ${o.due_at ?? "ohne Datum"} | ${o.status} | ${o.urgency}${o.kind ? ` | ${o.kind}` : ""}${euro(o.amount_cents)}${o.area ? ` | ${o.area}` : ""}${o.from ? ` | von ${o.from}` : ""}${o.excerpt ? ` | „${o.excerpt.slice(0, 160)}“` : ""}`),
