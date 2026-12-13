@@ -16,11 +16,6 @@ form.eintragen button.primary { flex: none; }
 form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .profil { display: flex; align-items: center; gap: 12px; }
 .ztyp svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.card.danach { padding: 4px 18px; }
-.danachzeile { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 0; background: none; padding: 14px 0; text-align: left; color: var(--ink); }
-.danachzeile .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.danachzeile .when { font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.danachzeile .weiter { width: 14px; height: 14px; opacity: .35; flex: none; }
 
 /* ===== Look Unnoise ===== */
 :root[data-look="unnoise"] {
@@ -61,13 +56,9 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 /* Kopf und Überschriften */
 :root[data-look="unnoise"] .date, :root[data-look="unnoise"] h2:not(.plain) { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); }
 :root[data-look="unnoise"] h2::before { display: none; }
-:root[data-look="unnoise"] h2.plain.naechstlabel, :root[data-look="unnoise"] h2.plain.danachlabel {
-  font-family: inherit; font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); margin: 28px 0 10px;
-}
 
 /* Start: Pearl aus Punkten, große Begrüßung */
 :root[data-look="unnoise"] .hero { position: relative; display: block; padding-top: 170px; margin-bottom: 8px; }
-:root[data-look="unnoise"] .hero .dayring { display: none; }
 :root[data-look="unnoise"] .hero .pearlpunkte { display: block; position: absolute; right: -22px; top: -30px; width: 250px; height: 250px; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform .25s ease; }
 :root[data-look="unnoise"] .hero .pearlpunkte canvas { width: 100%; height: 100%; display: block; }
 :root[data-look="unnoise"] .hero .pearlpunkte:active { transform: scale(.97); }
@@ -75,15 +66,6 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] .hero h1 .scrib { display: none; }
 :root[data-look="unnoise"] .hero h1 em.sc { font-style: normal; }
 :root[data-look="unnoise"] .hero .lead { font-size: 17px; line-height: 1.45; color: var(--quiet); max-width: 34ch; position: relative; }
-:root[data-look="unnoise"] .tiles { display: none; }
-:root[data-look="unnoise"] nav#tabs button.on::after { display: none; }
-:root[data-look="unnoise"] .task-card { padding: 22px; border-radius: 30px; }
-:root[data-look="unnoise"] .task-card h3 { font-size: 34px; line-height: 1.04; margin: 16px 0 10px; }
-:root[data-look="unnoise"] .task-card .decide button { min-height: 48px; }
-:root[data-look="unnoise"] .card.danach { padding: 2px 18px; }
-:root[data-look="unnoise"] .danachzeile { border-bottom: 1px solid var(--line); min-height: 54px; }
-:root[data-look="unnoise"] .danachzeile:last-child { border-bottom: 0; }
-:root[data-look="unnoise"] .danachzeile:active { opacity: .6; transform: none; }
 
 /* Gespräch: Pearl antwortet in Serifenschrift, ohne Blase */
 :root[data-look="unnoise"] .msg.assistant { background: none; border: 0; box-shadow: none; padding: 4px 0; max-width: 100%;
@@ -91,31 +73,16 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] .msg.assistant.typing { font-family: inherit; }
 :root[data-look="unnoise"] .msg.assistant .rauschen { font-family: inherit; }
 :root[data-look="unnoise"] .msg.user { background: var(--ink); color: var(--bg); border: 0; border-radius: 20px; border-bottom-right-radius: 6px; }
-:root[data-look="unnoise"] .ask input, :root[data-look="unnoise"] .composer input, :root[data-look="unnoise"] .composer textarea {
+:root[data-look="unnoise"] .composer input, :root[data-look="unnoise"] .composer textarea {
   border-radius: 27px; background: linear-gradient(180deg, var(--glass-hi), var(--card) 40%); box-shadow: inset 0 1px 0 var(--edge);
   -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
 }
-:root[data-look="unnoise"] .ask input:focus, :root[data-look="unnoise"] .composer input:focus { border-color: color-mix(in srgb, var(--ink) 30%, transparent); box-shadow: inset 0 1px 0 var(--edge), 0 0 0 3px color-mix(in srgb, var(--ink) 8%, transparent); }
+:root[data-look="unnoise"] .composer input:focus { border-color: color-mix(in srgb, var(--ink) 30%, transparent); box-shadow: inset 0 1px 0 var(--edge), 0 0 0 3px color-mix(in srgb, var(--ink) 8%, transparent); }
 
 /* Navigation: schwebendes Glas-Dock auf dem Handy */
 @media (max-width: 899px) {
   :root[data-look="unnoise"] main { padding-bottom: 140px; }
-  :root[data-look="unnoise"] nav#tabs {
-    left: 16px; right: 16px; bottom: calc(14px + env(safe-area-inset-bottom)); padding: 6px; border-radius: 34px;
-    border: 1px solid var(--line); background: linear-gradient(180deg, var(--glass-hi), var(--card) 45%);
-    box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
-    -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
-    justify-content: space-between;
-  }
-  :root[data-look="unnoise"] nav#tabs button { flex: 1; min-height: 54px; justify-content: center; border-radius: 28px; font-size: 11px; font-weight: 500; padding: 4px 2px; transition: background-color .35s cubic-bezier(.4,0,.2,1), color .35s; }
-  :root[data-look="unnoise"] nav#tabs button.on { background: var(--glass2); color: var(--ink); font-weight: 600; box-shadow: inset 0 1px 0 var(--edge), 0 0 0 1px var(--line); }
-  :root[data-look="unnoise"] nav#tabs button.on svg { stroke: currentColor; }
   :root[data-look="unnoise"] .composer { bottom: calc(96px + env(safe-area-inset-bottom)); background: transparent; }
-}
-@media (min-width: 900px) {
-  :root[data-look="unnoise"] nav#tabs { background: transparent; border-right: 1px solid var(--line); }
-  :root[data-look="unnoise"] nav#tabs button.on { background: linear-gradient(180deg, var(--glass-hi), var(--card) 45%); box-shadow: inset 0 1px 0 var(--edge), 0 0 0 1px var(--line); }
-  :root[data-look="unnoise"] nav#tabs button.on svg { stroke: currentColor; }
 }
 
 /* ===== Bereiche (Runde 1 und 2): Zeit, Eingang, Gespräch, Einstellungen, Verträge, Ziele, Vorhaben, Tresor ===== */
@@ -274,9 +241,8 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] h1 { font-size: 34px; line-height: 1.12; }
 :root[data-look="unnoise"] .top > b { font-size: 34px; line-height: 1.1; }
 :root[data-look="unnoise"] .hero h1 { font-size: 40px; line-height: 1.05; }
-:root[data-look="unnoise"] .card h3, :root[data-look="unnoise"] .task-card h3, :root[data-look="unnoise"] .nextfrist b, :root[data-look="unnoise"] .calmcard p, :root[data-look="unnoise"] .reward-title, :root[data-look="unnoise"] .weekcard .row b, :root[data-look="unnoise"] .tile b { font-family: var(--serif); font-weight: 700; letter-spacing: -.02em; }
+:root[data-look="unnoise"] .card h3, :root[data-look="unnoise"] .nextfrist b, :root[data-look="unnoise"] .calmcard p, :root[data-look="unnoise"] .reward-title, :root[data-look="unnoise"] .weekcard .row b { font-family: var(--serif); font-weight: 700; letter-spacing: -.02em; }
 :root[data-look="unnoise"] .card h3 { font-size: 22px; line-height: 1.2; }
-:root[data-look="unnoise"] .task-card h3 { font-size: 28px; line-height: 1.12; }
 :root[data-look="unnoise"] .nextfrist b { font-size: 22px; line-height: 1.2; }
 :root[data-look="unnoise"] .calmcard p { font-size: 17px; font-weight: 500; line-height: 1.35; letter-spacing: -.01em; }
 :root[data-look="unnoise"] .vsum b, :root[data-look="unnoise"] .weekstats b { font-family: var(--serif); font-weight: 700; letter-spacing: -.035em; }
@@ -289,10 +255,9 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] .msg.assistant { font-family: var(--sans); font-size: 18px; line-height: 1.42; letter-spacing: -.012em; }
 :root[data-look="unnoise"] .chathead b { font-family: var(--serif); font-weight: 700; font-size: 28px; letter-spacing: -.025em; }
 /* Abschnittsköpfe wie in iOS-Listen */
-:root[data-look="unnoise"] .date, :root[data-look="unnoise"] h2:not(.plain), :root[data-look="unnoise"] h2.plain, :root[data-look="unnoise"] h2.plain.naechstlabel, :root[data-look="unnoise"] h2.plain.danachlabel, :root[data-look="unnoise"] .vhero .label, :root[data-look="unnoise"] .nextfrist .label, :root[data-look="unnoise"] .vhprivat .label, :root[data-look="unnoise"] .vhkopf, :root[data-look="unnoise"] .calmcard b, :root[data-look="unnoise"] .top .needs {
+:root[data-look="unnoise"] .date, :root[data-look="unnoise"] h2:not(.plain), :root[data-look="unnoise"] h2.plain, :root[data-look="unnoise"] .vhero .label, :root[data-look="unnoise"] .nextfrist .label, :root[data-look="unnoise"] .vhprivat .label, :root[data-look="unnoise"] .vhkopf, :root[data-look="unnoise"] .calmcard b, :root[data-look="unnoise"] .top .needs {
   font-family: var(--sans); font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--quiet); }
 :root[data-look="unnoise"] h2.plain { margin: 26px 16px 8px; }
-:root[data-look="unnoise"] h2.plain.naechstlabel, :root[data-look="unnoise"] h2.plain.danachlabel { margin: 24px 16px 8px; }
 :root[data-look="unnoise"] .day span { font-size: 11px; letter-spacing: 0; font-weight: 500; text-transform: none; }
 /* Liquid Glass: dunkle Kante für Tiefe, hellere Glanzlichter */
 :root[data-look="unnoise"] .card, :root[data-look="unnoise"] .snap, :root[data-look="unnoise"] .filters, :root[data-look="unnoise"] .composer2 form, :root[data-look="unnoise"] .top .back, :root[data-look="unnoise"] .top .calm, :root[data-look="unnoise"] .top .sucheb, :root[data-look="unnoise"] .top .avatar, :root[data-look="unnoise"] .sugg2, :root[data-look="unnoise"] .hhperson {
@@ -300,14 +265,6 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 @media (prefers-color-scheme: dark) {
   :root[data-look="unnoise"] .card, :root[data-look="unnoise"] .snap, :root[data-look="unnoise"] .filters, :root[data-look="unnoise"] .composer2 form, :root[data-look="unnoise"] .top .back, :root[data-look="unnoise"] .top .calm, :root[data-look="unnoise"] .top .sucheb, :root[data-look="unnoise"] .top .avatar, :root[data-look="unnoise"] .sugg2, :root[data-look="unnoise"] .hhperson {
     box-shadow: inset 0 1px 0 rgba(255,255,255,.12), inset 0 -1px 0 rgba(0,0,0,.35), 0 0 0 .5px rgba(0,0,0,.6), var(--shadow); }
-}
-@media (max-width: 899px) {
-  :root[data-look="unnoise"] nav#tabs { box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 -1px 0 rgba(0,0,0,.08), 0 0 0 .5px rgba(0,0,0,.16), 0 12px 32px -8px rgba(0,0,0,.28); border-color: transparent; }
-  :root[data-look="unnoise"] nav#tabs button { font-size: 10px; font-weight: 500; letter-spacing: 0; }
-  :root[data-look="unnoise"] nav#tabs button.on { font-weight: 600; }
-}
-@media (max-width: 899px) and (prefers-color-scheme: dark) {
-  :root[data-look="unnoise"] nav#tabs { box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 -1px 0 rgba(0,0,0,.4), 0 0 0 .5px rgba(0,0,0,.7), 0 12px 32px -8px rgba(0,0,0,.6); }
 }
 /* Schalter wie in iOS: grün */
 :root[data-look="unnoise"] input[type="checkbox"]:not([hidden]) { width: 51px; height: 31px; border-radius: 16px; }
@@ -327,7 +284,6 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] .post .srcchip, :root[data-look="unnoise"] .post a.srcchip { flex: none; }
 
 /* Neue Struktur im Look Unnoise */
-:root[data-look="unnoise"] .bk { border-color: var(--line); box-shadow: inset 0 1px 0 var(--edge), var(--shadow); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
 :root[data-look="unnoise"] .seg { background: var(--glass-hi, var(--card)); border-color: var(--line); }
 :root[data-look="unnoise"] .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.2), inset 0 1px 0 var(--edge); }
 :root[data-look="unnoise"] .day.sel:not(.today) { outline-color: var(--ink); }
@@ -337,8 +293,6 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.2), inset 0 1px 0 var(--edge); }
 
 /* Tägliche Runde */
-.runde-card .runde-balken { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 10px 0 6px; }
-.runde-card .runde-balken span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .4s ease; }
 .focus.runde .runde-art { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: #9AA3C7; text-transform: uppercase; }
 
 /* Aktivität */
@@ -347,10 +301,6 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 .aktivitaet .wer-pearl { color: var(--accent); }
 /* Fokus und Runde: der Titel ist kein Abschnittskopf, die iOS-Listenregel oben darf ihn nicht verkleinern */
 :root[data-look="unnoise"] .focus h2.focus-title { font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; color: #fff; margin: 4px 0 0; }
-.runde-card.fertig { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; }
-.runde-card.fertig .grow { display: flex; flex-direction: column; gap: 2px; }
-.runde-card.fertig .check { width: 28px; height: 28px; flex: none; color: var(--accent); }
-.runde-card.fertig .check svg { width: 100%; height: 100%; }
 
 /* Neu bei Unnoise */
 .neu-zeile { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; }

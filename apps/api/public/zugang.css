@@ -1,7 +1,6 @@
 /* ---------- Sprache und Lesen ---------- */
 /* Großer Text: alles etwas größer, ohne dass Abstände kippen */
 html.gross #app, html.gross .voice, html.gross .reward { zoom: 1.2; }
-html.gross #tabs span { font-size: 13px; }
 /* Weniger Bewegung: nichts bewegt sich, der Farbschleier steht */
 html.ruhig *, html.ruhig *::before, html.ruhig *::after, html.look-ruhig *, html.look-ruhig *::before, html.look-ruhig *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 

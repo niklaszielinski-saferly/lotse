@@ -162,7 +162,7 @@ function zeige(ctx, l, grund) {
     ${!n ? `<section class="card ok"><div><h3>Hier ist es aufgeräumt.</h3><div class="muted">Ich habe nichts gefunden, das sich gerade lohnt.</div></div></section>` : ""}
     ${l.zusammenhaenge.length ? `<h2 class="plain">Was zusammengehört</h2><div class="aufr-zusammen">${l.zusammenhaenge.map((z) => `<section class="card aufr-zh"><h3>${esc(z.titel)}</h3><p class="muted">${esc(z.text)}</p>
         <div class="aufr-chips">${z.posten.slice(0, 6).map((p) => `<span class="aufr-chip"${p.art === "dokument" ? ` data-doc="${esc(p.id)}" role="button" tabindex="0"` : ""}>${ICON[p.art] ?? ""}${esc(p.titel)}</span>`).join("")}</div></section>`).join("")}</div>` : ""}
-    <div class="actions aufr-fuss"><button class="quiet" data-neu>Neu aufräumen</button><button data-go="jetzt">Zur Übersicht</button></div>`;
+    <div class="actions aufr-fuss"><button class="quiet" data-neu>Neu aufräumen</button><button data-go="jetzt">Zum Gespräch</button></div>`;
 
   const neuZeichnen = (schritte) => zeige(ctx, { ...l, schritte }, null);
   const melde = async (nr, entscheidung, ohne) => {

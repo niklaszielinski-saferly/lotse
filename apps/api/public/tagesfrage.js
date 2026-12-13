@@ -85,7 +85,7 @@ export async function tagebuchSchreiben(ctx) {
     $app.querySelector(".tf-blatt").innerHTML = `<h1>Steht in deinem Tagebuch.</h1>
       <p class="lead">Danke. Du kannst es jederzeit nachlesen.</p>
       ${s.ohneKi === "limit" ? "" : ctx.pearlKarte ? ctx.pearlKarte("Mit Pearl würde ich mitdenken", "Ich würde mir daraus merken, was für später zählt, und vorschlagen, was ansteht.") : `<p class="muted small tf-hinweis">Mit Pearl würde ich mir daraus merken, was für später zählt, und vorschlagen, was ansteht.</p>`}
-      <div class="decide"><button class="primary" data-go="jetzt">Zur Übersicht</button><button data-go="tagebuch">Tagebuch</button></div>`;
+      <div class="decide"><button class="primary" data-go="jetzt">Zum Gespräch</button><button data-go="tagebuch">Tagebuch</button></div>`;
     $app.querySelectorAll(".tf-blatt [data-go]").forEach((b) => b.onclick = () => { haptic(); ctx.go(b.dataset.go); });
   };
 }
@@ -115,7 +115,7 @@ export async function tagebuchSeite(ctx) {
     <div class="tf-kopf"><h1>Gibt's was Neues?</h1><p class="lead">Fünf Minuten für dich, wann es passt. Was du erzählst, hilft Pearl, auf dem Stand zu bleiben, und steht hier zum Nachlesen.</p>
       <div class="decide"><button class="primary" data-go="tagebuch/schreiben">${s.beantwortet ? "Noch etwas erzählen" : "Jetzt schreiben"}</button></div></div>
     <div class="card list tf-einstellungen">
-      ${zeile("Tägliche Frage", e.an ? "Erscheint auf der Übersicht" : "Aus. Schreiben kannst du trotzdem jederzeit.", `<input type="checkbox" role="switch" class="pkschalter" data-einst="an" aria-label="Tägliche Frage" ${e.an ? "checked" : ""}>`)}
+      ${zeile("Tägliche Frage", e.an ? "Pearl fragt dich abends im Gespräch" : "Aus. Schreiben kannst du trotzdem jederzeit.", `<input type="checkbox" role="switch" class="pkschalter" data-einst="an" aria-label="Tägliche Frage" ${e.an ? "checked" : ""}>`)}
       ${e.an ? zeile("Wann", "", `<div class="seg" role="tablist">${Object.entries(s.zeiten).map(([k, l]) => `<button role="tab" aria-selected="${k === e.zeit}" class="${k === e.zeit ? "on" : ""}" data-zeit="${esc(k)}">${esc(l)}</button>`).join("")}</div>`) : ""}
       ${e.an ? zeile("Wie oft", "", `<select class="tf-wahl" data-einst="rhythmus" aria-label="Wie oft">${Object.entries(s.rhythmen).map(([k, l]) => `<option value="${esc(k)}" ${k === e.rhythmus ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`) : ""}
       ${e.an ? zeile("Kurz erinnern", e.zeit === "morgens" ? "Eine Mitteilung um 8 Uhr, nur wenn du noch nichts erzählt hast" : "Eine Mitteilung um 20 Uhr, nur wenn du noch nichts erzählt hast", `<input type="checkbox" role="switch" class="pkschalter" data-einst="mitteilung" aria-label="Kurz erinnern" ${e.mitteilung ? "checked" : ""}>`) : ""}
