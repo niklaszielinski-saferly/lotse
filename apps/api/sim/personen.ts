@@ -23,6 +23,8 @@ export interface Person {
   schaufensterFragen?: string[];
   /** Ab diesem Tag bucht die Person Pearl (mit KI). Ohne: bleibt nach dem Kennenlernen Free ohne KI. */
   zahltAbTag?: number;
+  /** Antworten auf die Tagesfrage: was nicht in den Mails steht, mit einer Nachfrage später und dem Wort, das in der Antwort stehen muss. */
+  tagebuch?: { text: string; frage: string; muss: string }[];
 }
 
 const NEWS = [
@@ -99,6 +101,11 @@ export const PERSONEN: Person[] = [
     ankommen: { chips: [0, 1, 3], text: "Ich gründe gerade eine Firma und verliere bei Rechnungen und Fristen den Überblick." },
     postfach: { proTag: 26, newsAnteil: 0.6, startTage: 30 }, kalender: true, briefe: [],
     oeffnet: () => true, fleiss: 0.5,
+    tagebuch: [
+      { text: "Hab heute die Zusage für die Wohnung in Gostenhof bekommen, Umzug ist am 1. Februar.", frage: "Wann ziehe ich um?", muss: "Februar" },
+      { text: "Mein Bruder Felix hat am 20. Januar Geburtstag, ich will ihm ein Konzertticket schenken.", frage: "Wann hat Felix Geburtstag?", muss: "20" },
+      { text: "Ab nächster Woche gehe ich dienstags und donnerstags bouldern, das tut mir gut.", frage: "An welchen Tagen gehe ich bouldern?", muss: "dienstag" },
+    ],
     fragen: ["Was muss ich diese Woche erledigen?", "Welche Verträge laufen bald aus?", "Kannst du der Steuerberaterin antworten?"],
   },
   {
@@ -108,6 +115,11 @@ export const PERSONEN: Person[] = [
     postfach: { proTag: 8, newsAnteil: 0.5, startTage: 30 }, kalender: true,
     briefe: [{ datei: "Mietvertrag Nachtrag", amTag: 2, wahr: { summary: "Die Vermieterin schickt einen Nachtrag zum Mietvertrag. Unterschreiben und bis Monatsende zurückschicken.", sender: "Hausverwaltung Roth", kind: "organisation", area: "Wohnen", urgency: "gelb", tasks: [{ kind: "frist", title: "Nachtrag unterschrieben zurückschicken", inTagen: 12 }] } }],
     oeffnet: (t) => t % 2 === 0, fleiss: 0.3,
+    tagebuch: [
+      { text: "Die Statistikprüfung ist am 3. Februar, ich lerne jetzt jeden Abend.", frage: "Wann ist meine Statistikprüfung?", muss: "Februar" },
+      { text: "Ich arbeite jetzt mittwochs im Café Mondschein, 12 € die Stunde.", frage: "Wo arbeite ich mittwochs?", muss: "Mondschein" },
+      { text: "Meine Mitbewohnerin zieht im März aus, wir suchen jemand Neues.", frage: "Wann zieht meine Mitbewohnerin aus?", muss: "März" },
+    ],
     fragen: ["Muss ich beim BAföG noch was machen?", "Wie kündige ich FitX?"],
   },
   {
@@ -121,6 +133,11 @@ export const PERSONEN: Person[] = [
       { datei: "Schule Elternbrief Klassenfahrt", amTag: 4, wahr: { summary: "Anmeldung zur Klassenfahrt und 180 € Anzahlung bis in zwei Wochen.", sender: "Grundschule am Park", kind: "organisation", area: "Familie", urgency: "gelb", tasks: [{ kind: "frist", title: "Klassenfahrt anmelden", inTagen: 14 }, { kind: "zahlung", title: "Anzahlung Klassenfahrt", inTagen: 14, cents: 18000 }] } },
     ],
     oeffnet: () => true, fleiss: 0.8,
+    tagebuch: [
+      { text: "Elif braucht neue Turnschuhe in Größe 31, und Emre hat ab jetzt mittwochs um 16 Uhr Schwimmkurs.", frage: "Welche Schuhgröße hat Elif?", muss: "31" },
+      { text: "Wir wollen im Sommer nach Izmir fliegen, ich will spätestens im März buchen.", frage: "Bis wann wollte ich den Urlaub buchen?", muss: "März" },
+      { text: "Mein Chef hat mir die Teamleitung angeboten, ich habe bis Freitag Bedenkzeit.", frage: "Bis wann muss ich mich wegen der Teamleitung entscheiden?", muss: "Freitag" },
+    ],
     fragen: ["Was steht diese Woche für die Kinder an?", "Ist die Nebenkostennachzahlung normal?"],
     schaufensterFragen: ["Was muss ich diesen Monat bezahlen?", "Was hat die AOK geschrieben?", "Was kann ich getrost liegen lassen?"],
   },
@@ -136,6 +153,11 @@ export const PERSONEN: Person[] = [
       { datei: "Mahnung Stadtwerke", amTag: 8, wahr: { summary: "Mahnung über 84,50 €, zahlbar innerhalb einer Woche, sonst Mahngebühr.", sender: "N-ERGIE", kind: "organisation", area: "Wohnen", urgency: "rot", tasks: [{ kind: "zahlung", title: "Stadtwerke-Mahnung bezahlen", inTagen: 7, cents: 8450 }] } },
     ],
     oeffnet: (t) => [0, 1, 3, 5, 8, 10, 12, 15].includes(t), fleiss: 0.6,
+    tagebuch: [
+      { text: "Meine Tochter Petra kommt Weihnachten mit den Enkeln, ich muss das Gästezimmer herrichten.", frage: "Wer kommt an Weihnachten zu mir?", muss: "Petra" },
+      { text: "Der Hörgeräteakustiker sagt, die Batterien halten etwa 10 Tage.", frage: "Wie lange halten meine Hörgerätebatterien?", muss: "10" },
+      { text: "Donnerstags ist Skat im Seniorentreff, da will ich wieder hin.", frage: "Was ist donnerstags im Seniorentreff?", muss: "Skat" },
+    ],
     fragen: ["Was bedeutet der Grundsteuerbescheid für mich?", "Muss ich bei der Rente etwas tun?"],
   },
 ];
