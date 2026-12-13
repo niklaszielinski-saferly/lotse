@@ -68,7 +68,9 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 /* Start: Pearl aus Punkten, große Begrüßung */
 :root[data-look="unnoise"] .hero { position: relative; display: block; padding-top: 170px; margin-bottom: 8px; }
 :root[data-look="unnoise"] .hero .dayring { display: none; }
-:root[data-look="unnoise"] .hero .pearlpunkte { display: block; position: absolute; right: -14px; top: -18px; width: 220px; height: 220px; pointer-events: none; }
+:root[data-look="unnoise"] .hero .pearlpunkte { display: block; position: absolute; right: -22px; top: -30px; width: 250px; height: 250px; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform .25s ease; }
+:root[data-look="unnoise"] .hero .pearlpunkte canvas { width: 100%; height: 100%; display: block; }
+:root[data-look="unnoise"] .hero .pearlpunkte:active { transform: scale(.97); }
 :root[data-look="unnoise"] .hero h1 { font-size: 60px; line-height: .96; letter-spacing: -.03em; margin: 8px 0 14px; position: relative; }
 :root[data-look="unnoise"] .hero h1 .scrib { display: none; }
 :root[data-look="unnoise"] .hero h1 em.sc { font-style: normal; }
