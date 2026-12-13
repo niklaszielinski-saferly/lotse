@@ -10,6 +10,7 @@ import { ankommen } from "/ankommen.js";
 import { kugel } from "/kugel.js";
 import { sichtenTeaser, durchsehen, absenderRegelnKarte } from "/sichten.js";
 import { aufraeumen, aufraeumenTeaser } from "/aufraeumen.js";
+import { handeln, handelnKnopf } from "/handeln.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -189,7 +190,7 @@ async function fokus() {
         ${timer ? "" : `<div class="mins" role="radiogroup" aria-label="Zeit">${[5, 15, 25].map((m) => `<button role="radio" aria-checked="${m === mins}" class="filter ${m === mins ? "on" : ""}" data-m="${m}">${m} min</button>`).join("")}</div>`}
         <div class="focus-actions">
           ${timer ? "" : `<button class="primary big" data-start>Los geht's</button>`}
-          <button class="${timer ? "primary big" : ""}" data-done>Erledigt</button>
+          ${o.handeln && !timer ? `<button data-handeln-fokus>${esc(o.handeln)}</button>` : ""}<button class="${timer ? "primary big" : ""}" data-done>Erledigt</button>
           <button class="ghost light" data-skip>Später</button>
         </div>
         ${o.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(o.sourceDocumentId)}">Brief ansehen</button>` : ""}
@@ -214,6 +215,8 @@ async function fokus() {
       el.querySelector(".focus-in").classList.add("swipe");
       setTimeout(() => { i++; render(); }, 380);
     };
+    const hf = el.querySelector("[data-handeln-fokus]");
+    if (hf) hf.onclick = () => { haptic(); clearInterval(timer); el.remove(); hub = "jetzt"; go(`handeln/${o.id}`); };
     el.querySelector("[data-skip]").onclick = () => { clearInterval(timer); timer = null; haptic(); i++; render(); };
     const doc = el.querySelector("[data-doc]"); if (doc) doc.onclick = () => window.open(`/api/documents/${doc.dataset.doc}/file`, "_blank");
   };
@@ -886,21 +889,30 @@ const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => g
 const sctx = () => ({ api, esc, haptic, chime, go, areaColor, calm });
 const actx = () => ({ $app, api, esc, haptic, chime, go, areaColor, calm, top,
   frag: (q) => { pendingQuestion = q; go("gespraech"); }, durchsehen: (danach) => durchsehen(sctx(), { danach }) });
+/** Helfer für Handeln (handeln.js): Zurück dorthin, wo man herkam. */
+const hctx = () => ({ $app, api, esc, haptic, chime, reward, eur, zurueck: () => go(hub),
+  erledigt: async (o, titel) => {
+    try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return alert(err.message); }
+    reward(titel || LOB[Math.floor(Math.random() * LOB.length)], o.title, { undo: async () => { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "offen" } }); }, after: () => go(hub) });
+  },
+  kuendigeVertrag: async (vid) => { const v = (await api("/api/vertraege")).vertraege.find((x) => x.id === vid); if (v) kuendigen(v); else go("vertraege"); } });
 const views = { aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" || tab === "aufraeumen" ? "jetzt" : tab;
+  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" || tab === "aufraeumen" ? "jetzt" : tab.startsWith("handeln/") ? (hub.startsWith("suche") ? "suche" : "jetzt") : tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
+  const hd = tab.match(/^handeln\/([0-9a-f-]{36})$/);
   const pkv = tab.match(/^karte\/p\/([0-9a-f-]{36})$/), pkc = tab.match(/^pk\/([A-Za-z0-9]{6})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
   const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
+    : hd ? () => handeln(hctx(), hd[1])
     : pkv ? () => pearlVerbindung(pctx(), pkv[1]) : pkc ? () => pearlCode(pctx(), pkc[1].toUpperCase())
     : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   const nr = ++ansichtNr;
@@ -976,7 +988,8 @@ async function jetzt() {
   const next = n ? `<section class="card task-card" data-swipe><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
       <h3>${esc(n.title)}</h3>${kuemmertChip(n)}${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
       ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
-      <div class="decide">${n.kind === "kuendigung" ? `<button data-go="vertraege">Vertrag ansehen</button><button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Behalten</button>` : `<button class="primary" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>`}</div></section>`
+      ${n.handlung ? `<p class="hd-spur">${esc(n.handlung)}</p>` : ""}
+      <div class="decide">${n.handeln ? `<button class="primary" data-handeln="${esc(n.id)}">${esc(n.handeln)}</button>` : ""}${n.kind === "kuendigung" ? `<button data-done="${esc(n.id)}" data-title="${esc(n.title)}">Behalten</button>` : `<button class="${n.handeln ? "" : "primary"}" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>`}</div></section>`
     : !f && !b.counts.dokumente ? ersterBrief()
     : !f ? `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>${b.counts.erledigtHeute ? "Alles für heute erledigt." : "Heute ist alles im Griff."}</h3><div class="muted">${b.later ? `Der Rest des Tages gehört dir. Das Nächste ist ${esc(b.later.dueLabel?.toLowerCase())}.` : "Der Rest des Tages gehört dir."}</div></div></section>` : "";
   const done = b.erledigt.length ? `<h2 class="plain">Schon für dich erledigt</h2><div class="card list donelist">${b.erledigt.map((e) =>
@@ -1053,7 +1066,7 @@ async function bereichSeite(name) {
   const [bg, fg] = areaColor(name);
   const satz = offen.length ? `${offen.length === 1 ? "Eine Sache steht" : `${offen.length} Sachen stehen`} an${offen[0]?.dueLabel ? `, die nächste ${offen[0].dueLabel.toLowerCase()}` : ""}.` : "Gerade ist hier nichts offen.";
   const abschnitt = (titel, rechts, inhalt) => inhalt ? `<h2 class="plain bsek"><span>${esc(titel)}</span>${rechts ? `<span class="muted">${esc(rechts)}</span>` : ""}</h2><div class="card list">${inhalt}</div>` : "";
-  const aufgabe = (o) => `<div class="item"><button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="Erledigt: ${esc(o.title)}"></button><div class="grow"><div>${esc(o.title)}</div>${o.dueLabel ? `<div class="muted small">${esc(o.dueLabel)}</div>` : ""}</div>${o.sourceDocumentId ? `<button class="small" data-doc="${esc(o.sourceDocumentId)}">Brief</button>` : ""}</div>`;
+  const aufgabe = (o) => `<div class="item"><button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="Erledigt: ${esc(o.title)}"></button><div class="grow"><div>${esc(o.title)}</div>${o.dueLabel || o.handlung ? `<div class="muted small">${esc([o.dueLabel, o.handlung].filter(Boolean).join(" · "))}</div>` : ""}</div>${handelnKnopf(o, esc) || (o.sourceDocumentId ? `<button class="small" data-doc="${esc(o.sourceDocumentId)}">Brief</button>` : "")}</div>`;
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
     <div class="bhead" style="--bt:${bg};--bf:${fg}"><i class="bpunkt gross" aria-hidden="true"></i><h1>${esc(name)}</h1><p class="lead small-lead">${esc(satz)}</p></div>
     ${abschnitt("Ansteht", offen.length ? `${offen.length} offen` : "", offen.map(aufgabe).join("")) || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Hier ist alles im Griff.</h3><div class="muted">Neues aus diesem Bereich landet von selbst hier.</div></div></div>`}
@@ -1065,6 +1078,7 @@ async function bereichSeite(name) {
   document.getElementById("back").onclick = () => go("jetzt");
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => { haptic(); window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"); });
+  $app.querySelectorAll("[data-handeln]").forEach((el) => el.onclick = () => { haptic(); hub = `bereich/${encodeURIComponent(name)}`; go(`handeln/${el.dataset.handeln}`); });
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
     haptic(); el.classList.add("on"); el.disabled = true;
     try { await api(`/api/obligations/${el.dataset.done}`, { method: "PATCH", body: { status: "erledigt" } }); chime("erledigt"); setTimeout(() => bereichSeite(name), 450); }
@@ -1124,6 +1138,7 @@ function wireCommon() {
   $app.querySelectorAll("[data-fja],[data-fnein]").forEach((el) => el.onclick = () => decide(el.dataset.fja ?? el.dataset.fnein, el.dataset.fja ? "ja" : "nein"));
   $app.querySelectorAll("[data-fopen]").forEach((el) => el.onclick = () => freigabe(el.dataset.fopen));
   $app.querySelectorAll("[data-fokus]").forEach((el) => el.onclick = () => fokus());
+  $app.querySelectorAll("[data-handeln]").forEach((el) => el.onclick = (e) => { e.stopPropagation(); haptic(); hub = here(); go(`handeln/${el.dataset.handeln}`); });
   $app.querySelectorAll("[data-rueck]").forEach((el) => el.onclick = () => rueckblick());
   $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"));
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
@@ -1395,8 +1410,8 @@ async function zeit() {
   ];
   const short = (o) => { if (!o.dueAt) return "–"; const d = new Date(o.dueAt); return dayOf(o.dueAt) < 7 ? `${d.getDate()}.` : `${d.getDate()}.${d.getMonth() + 1}.`; };
   const row = (o) => { const [bg, fg] = areaColor(o.lifeArea); return `<div class="tl-item" data-swipe><div class="tl-date" style="background:${bg};color:${fg}">${esc(short(o))}</div>
-      <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted"><i class="adot" style="background:${fg}"></i>${esc([o.lifeArea, o.dueLabel].filter(Boolean).join(" · "))}</div>${kuemmertChip(o)}</div>
-      <button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="${esc(o.title)} erledigt"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`; };
+      <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted"><i class="adot" style="background:${fg}"></i>${esc([o.lifeArea, o.dueLabel, o.handlung].filter(Boolean).join(" · "))}</div>${kuemmertChip(o)}</div>
+      ${handelnKnopf(o, esc)}<button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="${esc(o.title)} erledigt"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`; };
   const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
   const next = items.find((o) => o.dueAt && o.urgency === "rot") ?? items.find((o) => o.dueAt);
   badge(b.zahlen.heute);

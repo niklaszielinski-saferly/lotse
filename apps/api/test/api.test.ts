@@ -17,7 +17,7 @@ import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskT
 import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
-import { readPending } from "../src/lesen.js";
+import { readPending, saveReading } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen } from "../src/radar.js";
 import { briefPdf, umbrechen } from "../src/pdf.js";
@@ -3863,4 +3863,50 @@ test("Export enthält auch Tagesrunde, Erklärungen, Wunschliste, Verbindungen u
   const name = [...files.keys()].find((n) => n.endsWith(".json"))!;
   const daten = JSON.parse(files.get(name)!.toString("utf8"));
   for (const t of ["aufraeumen", "episoden", "tagesrunde", "erklaerungen", "pearl_wuensche", "pearl_verbindungen", "pearl_vorschlaege", "vorhaben", "vorhaben_schritte", "gedaechtnis", "chat_messages"]) assert.ok(Array.isArray(daten[t]), t);
+});
+
+test("Handeln: Aufgabe mit Überweisungsdaten, Vorlage ohne KI, um Raten bitten merkt die neue Frist, nur eigene", async () => {
+  const c = await register("handeln@test.de");
+  const fremd = await register("handeln-fremd@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'handeln@test.de'")).rows[0].id;
+  const doc = (await pool.query(
+    `INSERT INTO documents (user_id, source, source_ref, title, text_content, status, sender_address) VALUES ($1, 'mail', 'm-handeln', 'Rechnung', 'Rechnungsnummer: 2026-114', 'wartet_auf_ki', 'noreply@firma.example') RETURNING id`, [uid])).rows[0].id;
+  await saveReading(serverPool, uid, doc, {
+    title: "Rechnung Firma", summary: "Eine Rechnung über 450 Euro.", sender: { name: "Firma Beispiel", kind: "organisation" }, area: "Finanzen", urgency: "gelb", werbung: false,
+    bezug: null, antwortAn: "rechnung@firma.example",
+    tasks: [{ kind: "zahlung", title: "Rechnung zahlen", due: "2027-01-15", amountCents: 45000, excerpt: "zahlbar bis 15.01.2027", zahlung: { iban: "DE02 1203 0000 0000 2020 51", empfaenger: "Firma Beispiel GmbH", verwendungszweck: "RE 2026-114" } }],
+  });
+  const liste = (await app.inject({ method: "GET", url: "/api/obligations?status=offen", headers: { cookie: c } })).json();
+  const o = liste.find((x: { title: string }) => x.title === "Rechnung zahlen");
+  assert.equal(o.handeln, "Bezahlen");
+  const h = (await app.inject({ method: "GET", url: `/api/obligations/${o.id}/handeln`, headers: { cookie: c } })).json();
+  assert.equal(h.zahlung.iban, "DE02120300000000202051");
+  assert.equal(h.zahlung.ibanSchoen, "DE02 1203 0000 0000 2020 51");
+  assert.equal(h.zahlung.verwendungszweck, "RE 2026-114");
+  assert.equal(h.an, "rechnung@firma.example", "Antwortadresse aus dem Brief, nicht die no-reply-Adresse");
+  assert.equal(h.bezug, "Rechnungsnummer 2026-114", "Bezug aus dem Text, ohne KI");
+  assert.deepEqual(h.vorlagen.map((v: { id: string }) => v.id), ["raten", "stundung", "zahlfrist"]);
+  assert.equal(h.beratung, false);
+  assert.equal((await app.inject({ method: "GET", url: `/api/obligations/${o.id}/handeln`, headers: { cookie: fremd } })).statusCode, 404);
+
+  const v = (await app.inject({ method: "POST", url: `/api/obligations/${o.id}/handeln/vorlage`, headers: { ...H, cookie: c }, payload: { vorlage: "raten", rateCents: 15000, ab: "2027-01-01" } })).json();
+  assert.match(v.text, /150,00\s€/);
+  assert.match(v.betreff, /Ratenzahlung/);
+  assert.equal(v.neueFrist, "2027-01-01");
+  assert.equal((await app.inject({ method: "POST", url: `/api/obligations/${o.id}/handeln/vorlage`, headers: { ...H, cookie: c }, payload: { vorlage: "ueberweisen" } })).statusCode, 400);
+  // Kein KI-Aufruf für Vorlagen
+  assert.equal((await pool.query("SELECT count(*) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n, "0");
+
+  const nach = (await app.inject({ method: "POST", url: `/api/obligations/${o.id}/handeln`, headers: { ...H, cookie: c }, payload: { vorlage: "raten", ab: "2027-01-01" } })).json();
+  assert.equal(nach.status, "offen");
+  assert.match(nach.handlung, /^Um Raten gebeten am .*neue Frist 1\.1\.2027$/);
+  assert.equal(new Date(nach.dueAt).toISOString().slice(0, 10) <= "2027-01-01", true);
+  assert.equal((await app.inject({ method: "POST", url: `/api/obligations/${o.id}/handeln`, headers: { ...H, cookie: fremd }, payload: { vorlage: "raten", ab: "2027-01-01" } })).statusCode, 404);
+  const log = (await pool.query("SELECT action_kind FROM action_log WHERE user_id = $1 AND action_kind LIKE 'handlung_%'", [uid])).rows;
+  assert.deepEqual(log.map((r) => r.action_kind), ["handlung_raten"]);
+
+  // Zweite offene Zahlung: dann weist Pearl auf kostenlose Beratung hin
+  await pool.query("INSERT INTO obligations (user_id, kind, title) VALUES ($1, 'zahlung', 'Beitrag zahlen')", [uid]);
+  const zwei = (await app.inject({ method: "GET", url: `/api/obligations/${o.id}/handeln`, headers: { cookie: c } })).json();
+  assert.equal(zwei.beratung, true);
 });

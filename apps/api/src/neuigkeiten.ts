@@ -6,6 +6,8 @@
 export interface Neuigkeit { id: string; datum: string; titel: string; text: string; wo?: string }
 
 export const NEUIGKEITEN: readonly Neuigkeit[] = [
+  { id: "2026-12-13-handeln", datum: "2026-12-13", titel: "Direkt aus der Aufgabe handeln", wo: "jetzt",
+    text: "Neben „Erledigt“ steht jetzt, was sich tun lässt: Überweisungsdaten zum Kopieren, eine Antwort oder eine Bitte um mehr Zeit, vorgeschrieben zum Senden über deine eigene Mail-App. Passt eine Zahlung gerade nicht, schreibt Pearl die Bitte um Raten oder Aufschub vor und merkt sich die neue Frist. Abgeschickt und überwiesen wird nur von dir." },
   { id: "2026-12-13-aufraeumen", datum: "2026-12-13", titel: "Großes Aufräumen", wo: "aufraeumen",
     text: "Pearl schaut einmal über alles, was sie von dir kennt, und zeigt, was sich aufräumen lässt: im Leben, etwa Doppeltes, lange Offenes oder viel Rauschen aus einer Quelle, und in Pearl selbst. Wo sie unsicher ist, fragt sie nach. Was sie selbst ordnen darf, macht sie erst nach deinem Ja." },
   { id: "2026-12-13-sprechweise", datum: "2026-12-13", titel: "Wie Pearl mit dir spricht", wo: "mehr",

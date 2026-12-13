@@ -8,6 +8,7 @@ import { takeAi } from "./budget.js";
 import { mitKiKontext } from "./ki-kosten.js";
 import { freieBriefe, freiLesenSql, pearlWachSql } from "./plan.js";
 import { notifyLetter, type PushSender } from "./push.js";
+import { adressePruefen, findeAntwortAdresse, findeBezug, zahlungAus } from "./handeln.js";
 
 const MAX_ATTEMPTS = 3;
 const READABLE = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
@@ -199,21 +200,26 @@ export async function saveReading(
     const urgency = alt && !tasks.length ? "gruen" : r.urgency;
     // Was Pearl bei alter Post nicht sicher einordnen kann, legt sie mit Grund in den Stapel zum Durchsehen, statt sich zu melden
     const pruefenGrund = pruefGrund(r, tasks, alt, werbung);
+    // Für Handlungen aus der App: Bezug und Antwortadresse aus dem Gelesenen, sonst aus dem Text (ohne KI)
+    const roh = (await c.query("SELECT text_content FROM documents WHERE id = $1", [docId])).rows[0]?.text_content as string | null;
+    const bezug = r.bezug || findeBezug(roh);
+    const antwortAn = adressePruefen(r.antwortAn) ?? adressePruefen(findeAntwortAdresse(roh));
     await c.query(
       `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
               read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END,
-              pruefen_grund = $8
+              pruefen_grund = $8, bezug = $9, antwort_an = $10
         WHERE id = $1`,
-      [docId, r.title, r.summary, urgency, areaId, senderId, werbung, pruefenGrund],
+      [docId, r.title, r.summary, urgency, areaId, senderId, werbung, pruefenGrund, bezug, antwortAn],
     );
     const added: { title: string; due: string | null }[] = [];
     for (const t of werbung ? [] : tasks) {
       const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
       if (dup.rowCount) continue;
       await c.query(
-        `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [userId, t.kind, t.title, t.due, t.amountCents, senderId, docId, t.excerpt || null, areaId],
+        `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id, zahlung)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [userId, t.kind, t.title, t.due, t.amountCents, senderId, docId, t.excerpt || null, areaId,
+          t.kind === "zahlung" ? zahlungAus(t.zahlung ?? null, null, { empfaenger: r.sender?.name, zweck: bezug }) : null],
       );
       added.push({ title: t.title, due: t.due });
     }

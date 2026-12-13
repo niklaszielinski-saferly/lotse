@@ -1,0 +1,46 @@
+/* Handeln aus der App: ruhig, nah an iOS. Gruppierte Listen, klare Schrift, keine Effekte. */
+
+.hd-titel { margin-bottom: 6px; }
+.hd-spur { display: inline-block; margin: -6px 0 14px; padding: 5px 10px; border-radius: 10px; font-size: 13px; color: var(--quiet);
+  background: color-mix(in srgb, var(--quiet) 9%, transparent); }
+.card .hd-spur, .task-card .hd-spur { margin: 8px 0 0; }
+
+/* Knopf an Aufgaben in Listen */
+.hd-chip { flex: none; min-height: 34px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600;
+  background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); border: 0; white-space: nowrap; }
+
+/* Überweisungsdaten */
+.hd-ueberweisung .hd-feld { padding: 11px 0; }
+.hd-feld .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hd-feld b { font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hd-kopie { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center; border: 0;
+  background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--quiet); font-size: 12px; }
+.hd-kopie svg, .srcchip svg.k { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.hd-kopie.kopiert { width: auto; padding: 0 12px; border-radius: 999px; color: var(--ink); }
+.hd-reihe { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.hd-reihe .srcchip svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hd-notiz { margin: 10px 2px 0; line-height: 1.45; }
+.hd-notiz a { color: inherit; }
+.hd-intro { margin: -4px 2px 12px; line-height: 1.45; }
+
+/* Wege als gruppierte Liste */
+.hd-weg { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; margin-top: 12px; }
+.hd-weg .grow, .hd-wegzeile .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hd-weg b, .hd-wegzeile b { font-weight: 600; }
+.hd-weg > svg, .hd-wegzeile > svg { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hd-wegzeile { width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: 0; cursor: pointer; text-decoration: none; }
+.list .item.hd-wegzeile { padding: 14px 0; }
+
+.hd-beratung { margin-top: 14px; }
+.hd-beratung p { margin: 6px 0 10px; line-height: 1.45; }
+.hd-worum p { margin: 0; line-height: 1.5; }
+
+/* Brief */
+.hd-felder, .hd-brief { display: grid; gap: 12px; }
+.hd-felder label, .hd-brief label { display: grid; gap: 6px; color: var(--quiet); }
+.hd-felder input, .hd-brief input { font: inherit; color: var(--ink); }
+.hd-euro { display: flex; align-items: center; gap: 8px; }
+.hd-euro input { flex: 1; }
+.hd-brief textarea.letter { min-height: 300px; }
+.decide a.btnlike.hd-mail { flex: 1.4; gap: 8px; white-space: nowrap; min-height: 52px; border-radius: 999px; font-weight: 600; background: var(--ink); color: var(--bg); }
+.hd-mail svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
