@@ -2203,7 +2203,7 @@ test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Testphase 14 Tage
     assert.equal(me.plan.probe, true);
     assert.ok(me.plan.probeTage >= 13 && me.plan.probeTage <= 14);
     assert.equal(me.ki, "claude");
-    assert.deepEqual(me.plaene.map((p: { id: string; preis: number; jahrespreis: number }) => [p.id, p.preis, p.jahrespreis]), [["free", 0, 0], ["pearl", 12, 120]]);
+    assert.deepEqual(me.plaene.map((p: { id: string; preis: number; jahrespreis: number }) => [p.id, p.preis, p.jahrespreis]), [["free", 0, null], ["pearl", 19, null]]);
 
     // Testphase vorbei: Pearl schläft
     await pool.query("UPDATE users SET probe_bis = now() - interval '1 day' WHERE email = 'free@test.de'");
@@ -2520,9 +2520,10 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     const cus = (await pool.query("SELECT stripe_customer_id FROM users WHERE id = $1", [uid])).rows[0].stripe_customer_id;
     assert.equal(cus, `cus_${uid.slice(0, 8)}`);
     // Zweiter Versuch legt keinen zweiten Kunden an
-    await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "pearl", intervall: "jahr" } });
+    assert.equal((await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "pearl", intervall: "jahr" } })).statusCode, 400, "kein Jahresabo zum Start");
+    await app2.inject({ method: "POST", url: "/api/abo/checkout", headers: { ...H, cookie: c }, payload: { plan: "pearl", intervall: "monat" } });
     assert.equal(z.kunden.length, 1);
-    assert.equal(z.checkouts[1].intervall, "jahr");
+    assert.equal(z.checkouts[1].intervall, "monat");
 
     const senden = (ev: object, sig?: string) => {
       const body = JSON.stringify(ev);
@@ -2677,7 +2678,7 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   assert.equal((await inj("PUT", "/api/beta/reservierung", anna, { plan: "lite" })).statusCode, 400, "alte Stufen gibt es nicht mehr");
   const res = (await inj("PUT", "/api/beta/reservierung", anna, { plan: "pearl" })).json();
   assert.equal(res.plan, "pearl");
-  assert.deepEqual(res.plaene.map((p: { id: string; preis: number; jahrespreis: number }) => [p.id, p.preis, p.jahrespreis]), [["pearl", 12, 120]]);
+  assert.deepEqual(res.plaene.map((p: { id: string; preis: number; jahrespreis: number }) => [p.id, p.preis, p.jahrespreis]), [["pearl", 19, null]]);
   assert.equal((await inj("GET", "/api/beta/frage", anna)).json().gruenderplatz, false);
 
   // Wochenzahlen für den Betreiber
@@ -2712,9 +2713,9 @@ test("Faire Plätze: Studienrabatt vormerken, freie Plätze nur im Kontingent un
   process.env.FAIRE_PLAETZE = "1";
   try {
 
-  // Studienrabatt: 30 % auf Pearl, vormerken und zurücknehmen
+  // Studienpreis: Pearl für 12 €, vormerken und zurücknehmen
   let me = (await req("GET", "/api/me", c)).json();
-  assert.deepEqual(me.studi.plaene, [{ id: "pearl", preis: 8.4, jahrespreis: 84 }]);
+  assert.deepEqual(me.studi.plaene, [{ id: "pearl", preis: 12 }]);
   assert.equal(me.plan.studiVorgemerkt, false);
   assert.equal((await req("POST", "/api/studi/vormerken", c)).statusCode, 200);
   assert.equal((await req("GET", "/api/me", c)).json().plan.studiVorgemerkt, true);

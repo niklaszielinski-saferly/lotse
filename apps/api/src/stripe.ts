@@ -18,8 +18,8 @@ export const isBezahlPlan = (v: unknown): v is BezahlPlan => BEZAHLPLAENE.includ
 /** Feste Namen in Stripe. Gleich in Test und Live, damit nichts umkonfiguriert werden muss. */
 export const produktId = (p: BezahlPlan) => `unnoise_${p}`;
 export const preisKey = (p: BezahlPlan, i: Intervall) => `unnoise_${p}_${i}`;
-/** Studienrabatt (30 % auf Pearl). Wird erst ausgegeben, wenn ein Prüfdienst den Nachweis übernimmt. */
-export const STUDI_COUPON = "unnoise_pearl_studi_30";
+/** Studienpreis (7 € Nachlass, Pearl für 12 €). Wird erst ausgegeben, wenn ein Prüfdienst den Nachweis übernimmt. */
+export const STUDI_COUPON = "unnoise_pearl_studi_12";
 /** Kennzeichen der Portal-Konfiguration in Stripe */
 export const PORTAL_KENNUNG = "pearl";
 
