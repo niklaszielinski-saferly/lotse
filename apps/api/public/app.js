@@ -306,10 +306,10 @@ function planKarte() {
     : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
   const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
   const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id
-    ? `<div class="row small"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Buchen</button>${x.jahrespreis ? `<button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button>` : ""}</div>` : "";
+    ? `<div class="row small buchen"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Buchen</button>${x.jahrespreis ? `<button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button>` : ""}</div>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
-      <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat${x.jahrespreis ? `, oder ${euro(x.jahrespreis)} im Jahr` : ""}</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
+      <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat</span>${x.jahrespreis ? `<span class="muted small">oder ${euro(x.jahrespreis)} im Jahr</span>` : ""}` : `<b>0 €</b>`}</div>${buchen(x)}</div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
     ${creatorZeile()}
@@ -319,7 +319,7 @@ function planKarte() {
         <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
         <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
     <p id="kuendigok" class="small" hidden></p>
-    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Kündbar zum Ende jedes Monats. Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
+    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Kündbar zum Ende jedes Monats. ${p.probe ? "Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. " : ""}${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${fairePlaetze()}
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
@@ -1207,9 +1207,8 @@ async function gespraech() {
   const msgs = await api("/api/chat");
   $app.innerHTML = `<div class="top chathead"><div class="row"><button class="orb mini orbtap" id="orbtap" aria-label="Deine Pearl öffnen"></button><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
-    ${kiNote(me?.ki)}
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
-    <div class="composer2">
+    <div class="composer2">${kiNote(me?.ki)}
       <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
       <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
