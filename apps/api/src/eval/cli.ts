@@ -10,6 +10,7 @@ import { laufeAblage, zusammenfassung } from "./ablage.js";
 import { laufeWerkzeuge } from "./werkzeuge.js";
 import { laufeErinnern, laufeFestigen } from "./erinnern.js";
 import { createEinbetter } from "../einbetten.js";
+import { laufeAbliefern, abliefernZusammenfassung } from "./abliefern.js";
 
 const ki = createAiProvider(process.env);
 // Pause zwischen den Fällen (Standard 3 s), damit das Testset die Bedrock-Quote nicht selbst aufbraucht: --pause=0 schaltet sie ab
@@ -21,6 +22,18 @@ if (ki.name !== "claude") {
 // --ohne-werkzeuge: Ablage wie vor Schritt 4, zum Vergleich
 // --sprechweise=trocken: Testset mit einer Sprechweise (die Ablage darf dadurch nicht schlechter werden), Antworten werden mit ausgegeben
 const sprechweise = process.argv.find((a) => a.startsWith("--sprechweise="))?.slice(14) ?? null;
+// --nur=abliefern: nur der Prüfsatz „Liefert Pearl ab?“ (rund 24 Gespräche plus je eine Bewertung)
+if (process.argv.includes("--nur=abliefern") || process.argv.includes("--abliefern")) {
+  const a = await mitKiKontext(() => laufeAbliefern(ki, undefined, { pauseMs }));
+  for (const x of a) {
+    console.log(`${x.summe}/5 [${x.bereich}] ${x.id}: ${x.satz}${x.regeln.length ? `\n       Regeln: ${x.regeln.join("; ")}` : ""}${x.urteil ? `\n       Urteil: ${x.urteil}` : ""}${x.fehler ? `\n       Fehler: ${x.fehler}` : ""}\n       Pearl: ${x.antwort.replace(/\n+/g, " / ").slice(0, 600)}`);
+  }
+  const z = abliefernZusammenfassung(a);
+  console.log(`\nAbliefern gesamt: ${z.gesamt} von 100. Je Bereich: ${Object.entries(z.bereiche).map(([k, v]) => `${k} ${v}`).join(", ")}.`);
+  console.log(`Je Punkt (Anteil erfüllt): zuerst ${z.punkte.zuerst} %, fertig ${z.punkte.fertig} %, stimmt ${z.punkte.stimmt} %, Ton ${z.punkte.ton} %, Thema ${z.punkte.thema} %.`);
+  if (process.argv.includes("--json")) console.log(JSON.stringify({ zusammenfassung: z, ergebnisse: a }, null, 2));
+  process.exit(0);
+}
 const e = await mitKiKontext(() => laufeAblage(ki, undefined, { werkzeuge: !process.argv.includes("--ohne-werkzeuge"), pauseMs, sprechweise }));
 for (const x of e) {
   console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.person}] ${x.satz}\n       erwartet: ${x.erwartet}  bekommen: ${x.bekommen}${x.ton.length ? `  Ton: ${x.ton.join(", ")}` : ""}${x.gemerkt.length ? `  gemerkt: ${x.gemerkt.join("; ")}` : ""}${x.merkenOk === false ? "  MERKEN FALSCH" : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}${sprechweise && x.antwort ? `\n       Pearl: ${x.antwort}` : ""}`);
