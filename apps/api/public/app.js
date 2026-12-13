@@ -276,6 +276,7 @@ function pearlHaette(h) {
 /** Testphase: erst in den letzten Tagen leise erwähnen. */
 function probeNote() {
   const p = me?.plan;
+  if (p?.probe && me?.probeLesen?.voll) return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>${me.probeLesen.grenze} Dokumente habe ich in den Testtagen gelesen.</b><span class="muted small">Der Rest liegt sicher bereit. Mit Pearl lese ich weiter, wo ich aufgehört habe.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   if (!p?.probe || p.probeTage > 3) return "";
   return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es mit Pearl.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
