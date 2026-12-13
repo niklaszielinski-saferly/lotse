@@ -1,0 +1,46 @@
+/* „Gibt's was Neues?“ und Tagebuch: ein ruhiges Blatt, nah an iOS. Schrift und Abstand statt Effekte. */
+
+/* Karte auf der Übersicht */
+.tf-karte { padding: 0; overflow: hidden; transition: opacity .24s ease, transform .24s ease; }
+.tf-karte.weg, .tf-eintrag.weg { opacity: 0; transform: translateY(-6px); }
+.tf-oeffnen { display: flex; align-items: center; gap: 16px; width: 100%; padding: 18px 22px 8px; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.tf-oeffnen .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tf-oeffnen b { font-size: 17px; font-weight: 600; }
+.tf-oeffnen > svg { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tf-zeichen { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line); }
+.tf-zeichen svg { width: 20px; height: 20px; fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+.tf-leise { display: flex; justify-content: flex-end; padding: 0 14px 10px; }
+.tf-leise button, .tf-unten button { background: none; border: 0; color: var(--quiet); font: inherit; font-size: 14px; padding: 6px 8px; min-height: 0; cursor: pointer; }
+
+/* Schreiben */
+.tf-blatt, .tf-kopf { max-width: 620px; margin: 18px auto 0; }
+.tf-blatt h1, .tf-kopf h1 { font-size: 30px; letter-spacing: -.02em; margin: 0 0 8px; }
+.tf-blatt .lead, .tf-kopf .lead { margin: 0 0 18px; }
+.tf-impulse { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.tf-impulse .chip { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer; min-height: 0; }
+.tf-text { display: block; width: 100%; box-sizing: border-box; min-height: 220px; resize: vertical; padding: 18px 20px; border-radius: var(--radius, 20px); border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  font: inherit; font-size: 17px; line-height: 1.55; box-shadow: var(--shadow); }
+.tf-text:focus { outline: none; border-color: var(--quiet); }
+.tf-hinweis { margin: 12px 2px 0; line-height: 1.45; }
+.tf-unten { display: flex; justify-content: space-between; margin-top: 8px; }
+
+/* Tagebuch */
+.tf-kopf { margin-bottom: 18px; }
+.tf-kopf .decide { max-width: 360px; }
+.tf-einstellungen { max-width: 620px; margin: 0 auto 8px; }
+.tf-einst { display: flex; align-items: center; gap: 14px; min-height: 52px; }
+.tf-einst .seg { flex: none; }
+.tf-wahl { flex: none; font: inherit; font-size: 15px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+.tf-monat { max-width: 620px; margin: 26px auto 10px; text-transform: none; }
+.tf-eintrag { max-width: 620px; margin-left: auto; margin-right: auto; transition: opacity .24s ease, transform .24s ease; }
+.tf-datum { font-size: 13px; font-weight: 600; color: var(--quiet); margin-bottom: 6px; }
+.tf-inhalt { margin: 0; font-size: 17px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tf-gemerkt { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tf-gemerkt ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 15px; }
+.tf-aktion { display: flex; justify-content: flex-end; margin-top: 8px; }
+.tf-aktion button { background: none; border: 0; color: var(--quiet); font: inherit; font-size: 13px; padding: 4px 0; min-height: 0; cursor: pointer; }
+.tf-aktion button.sicher { color: #c0392b; }
+.tf-leer { max-width: 620px; margin: 0 auto; }
+@media (prefers-reduced-motion: reduce) { .tf-karte, .tf-eintrag { transition: none; } }
+.tf-einst .grow > div:first-child { white-space: nowrap; }
+.tf-blatt { padding-bottom: 120px; }
