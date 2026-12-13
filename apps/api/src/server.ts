@@ -13,6 +13,8 @@ import { WebPushSender, morningRun, reminderRun } from "./push.js";
 import { platzRun } from "./platz.js";
 import { pruefeUmgebung } from "./startpruefung.js";
 import { Warteschlange } from "./warteschlange.js";
+import { holeRunde, rundenEinreihen } from "./tagesrunde.js";
+import { createEinbetter, einbettenRunde } from "./einbetten.js";
 
 const pruefung = pruefeUmgebung(process.env);
 for (const w of pruefung.warnungen) console.warn(`Start: ${w}`);
@@ -35,7 +37,9 @@ const server = createServerPool();
 const mail = new ImapFetcher();
 const push = new WebPushSender();
 const filesDir = process.env.FILES_DIR ?? path.resolve(here, "../../../data/files");
+const einbetter = createEinbetter();
 const app = await buildApp({
+  einbetter,
   pool,
   server,
   mail,
@@ -70,6 +74,10 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
     { art: "erinnerung", alleMinuten: 10 },
     // Plattenplatz: ab 70 % einmal am Tag den Betreiber warnen
     { art: "platz", alleMinuten: 60 },
+    // Tägliche Runde: ab 5 Uhr (Berlin) je Person ein Auftrag, damit die Runde morgens bereitliegt
+    { art: "tagesrunde", alleMinuten: 30 },
+    // Suche nach Bedeutung: neue und neu gelesene Dokumente bekommen ihren Vektor
+    ...(einbetter ? [{ art: "einbetten", alleMinuten: 10 }] : []),
     { art: "aufraeumen", alleMinuten: 24 * 60 },
   ],
 })
@@ -78,5 +86,8 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
   .bei("morgen", async () => { await morningRun(server, push, new Date(), log); })
   .bei("erinnerung", async () => { await reminderRun(server, push, new Date(), log); })
   .bei("platz", async () => { await platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)); })
+  .bei("tagesrunde", async () => { const n = await rundenEinreihen(server); if (n) log(`Tägliche Runde: ${n} eingereiht`); })
+  .bei("tagesrunde_nutzer", async (a) => { if (a.user_id) await holeRunde(pool, a.user_id); })
+  .bei("einbetten", async () => { if (!einbetter) return; const n = await einbettenRunde(server, einbetter); if (n) log(`Suche nach Bedeutung: ${n} Dokumente eingeordnet`); })
   .bei("aufraeumen", async () => { log(`Warteschlange: ${await schlange.aufraeumen()} erledigte Einträge gelöscht`); });
 schlange.start(30);

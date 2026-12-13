@@ -333,3 +333,30 @@ form.eintragen button.primary svg { width: 18px; height: 18px; fill: none; strok
 :root[data-look="unnoise"] .list button.item { background: none; box-shadow: none; border-bottom-color: var(--line); }
 :root[data-look="unnoise"] .mtag, :root[data-look="unnoise"] .seg button { background: none; box-shadow: none; border: 0; }
 :root[data-look="unnoise"] .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.2), inset 0 1px 0 var(--edge); }
+
+/* Tägliche Runde */
+.runde-card .runde-balken { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 10px 0 6px; }
+.runde-card .runde-balken span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .4s ease; }
+.focus.runde .runde-art { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: #9AA3C7; text-transform: uppercase; }
+
+/* Aktivität */
+.aktivitaet .item { align-items: baseline; gap: 10px; }
+.aktivitaet .wer { flex: none; width: 56px; font-size: 12px; font-weight: 600; color: var(--quiet); }
+.aktivitaet .wer-pearl { color: var(--accent); }
+/* Fokus und Runde: der Titel ist kein Abschnittskopf, die iOS-Listenregel oben darf ihn nicht verkleinern */
+:root[data-look="unnoise"] .focus h2.focus-title { font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; color: #fff; margin: 4px 0 0; }
+.runde-card.fertig { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; }
+.runde-card.fertig .grow { display: flex; flex-direction: column; gap: 2px; }
+.runde-card.fertig .check { width: 28px; height: 28px; flex: none; color: var(--accent); }
+.runde-card.fertig .check svg { width: 100%; height: 100%; }
+
+/* Neu bei Unnoise */
+.neu-zeile { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; }
+.neu-zeile .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.neu-zeile .grow .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.neu-zeile .neu-zahl { flex: none; font-size: 12px; font-weight: 600; color: var(--accent); border: 1px solid var(--line); border-radius: 11px; padding: 3px 9px; }
+.neu-zeile .weiter { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--quiet); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.neuliste { display: grid; gap: 12px; }
+.neu-eintrag h3 { margin: 4px 0 6px; }
+.neu-eintrag p { margin: 0 0 6px; line-height: 1.5; }
+.neu-eintrag.ungelesen { box-shadow: inset 3px 0 0 var(--accent); }

@@ -21,6 +21,11 @@ export const normalisiereCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9
 export const betaCodeHash = (c: string) => sha256(`beta:${normalisiereCode(c)}`);
 export const istBetaCode = (c: string) => normalisiereCode(c).startsWith("BETA") && normalisiereCode(c).length === 12;
 
+// ---------- Erste Tester im offenen Start ----------
+/** Die ersten Menschen, die sich ohne Code registrieren, laufen als Welle 0 mit: Fragekarte, Rückmeldung, Wochenzahlen. */
+export const ERSTE_TESTER = 50;
+export const ERSTE_WELLE = 0;
+
 // ---------- Fragekarte ----------
 export interface Option { value: string; label: string }
 export interface Frage { id: string; text: string; art: "wahl" | "text"; optionen?: Option[]; bezug?: string | null; bezugTitel?: string | null }

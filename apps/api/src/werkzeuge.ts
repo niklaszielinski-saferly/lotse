@@ -9,6 +9,7 @@
  * - Eingaben werden hier geprüft, nicht dem Modell geglaubt.
  */
 import type pg from "pg";
+import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
 import type { Source } from "./ai.js";
 import { naechsteFrist, proMonat, KATEGORIEN, type Kategorie, type VertragDaten } from "./vertraege.js";
 
@@ -120,7 +121,7 @@ export function auszug(text: string, worte: string[], n = 220): string {
 
 interface Treffer { art: string; id: string; titel: string; datum: string | null; auszug: string; score: number; beleg?: Source }
 
-async function suchen(c: pg.PoolClient, eingabe: string): Promise<WerkzeugErgebnis> {
+async function suchen(c: pg.PoolClient, eingabe: string, einbetter?: Einbetter | null): Promise<WerkzeugErgebnis> {
   const worte = stichworte(eingabe);
   if (!worte.length) return fehler("Bitte zwei bis fünf Stichwörter angeben.");
   const muster = worte.map((w) => `%${w.replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
@@ -146,7 +147,13 @@ async function suchen(c: pg.PoolClient, eingabe: string): Promise<WerkzeugErgebn
   const ziele = await q(`SELECT z.id, z.titel, z.created_at AS datum, ${zHay} AS hay, ${score(zHay)} AS score
       FROM ziele z WHERE ${zHay} ILIKE ANY($1) ORDER BY score DESC LIMIT 3`);
 
+  // Nach Bedeutung: Dokumente, in denen andere Wörter stehen, die aber dasselbe meinen. Fehlt der Zugang, bleibt es bei den Wörtern.
+  const schon = new Set(docs.map((r) => r.id));
+  const aehnlich = einbetter ? (await aehnlicheDokumente(c, einbetter, eingabe, 4).catch(() => [])).filter((d) => !schon.has(d.id)) : [];
+
   const treffer: Treffer[] = [
+    ...aehnlich.map((r) => ({ art: "Dokument (passt inhaltlich)", id: `D:${r.id}`, titel: r.title || r.original_name || "Dokument", datum: tag(r.received_at), auszug: kurz(r.summary ?? "", 220), score: r.naehe * 3,
+      beleg: { kind: "dokument" as const, id: r.id, title: (r.title || r.original_name || "Dokument") as string } })),
     ...docs.map((r) => ({ art: "Dokument", id: `D:${r.id}`, titel: r.title || r.original_name || "Dokument", datum: tag(r.datum), auszug: auszug(r.hay, worte), score: Number(r.score),
       beleg: { kind: "dokument" as const, id: r.id as string, title: (r.title || r.original_name || "Dokument") as string } })),
     ...obl.map((r) => ({ art: r.status === "erledigt" ? "Aufgabe (erledigt)" : "Aufgabe", id: `F:${r.id}`, titel: r.title, datum: tag(r.datum), auszug: auszug(r.hay, worte), score: Number(r.score),
@@ -238,10 +245,10 @@ async function terminVorschlagen(c: pg.PoolClient, userId: string, i: Record<str
  * Führt ein Werkzeug aus. c muss bereits als diese Person laufen (asUser), sonst sähe Pearl fremde Daten.
  * Unbekannte Werkzeuge und kaputte Eingaben kommen als Fehlertext zurück, damit Pearl es anders versuchen kann.
  */
-export async function fuehreAus(c: pg.PoolClient, userId: string, name: string, input: unknown, heute: string): Promise<WerkzeugErgebnis> {
+export async function fuehreAus(c: pg.PoolClient, userId: string, name: string, input: unknown, heute: string, einbetter?: Einbetter | null): Promise<WerkzeugErgebnis> {
   const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   switch (name) {
-    case "suchen": return suchen(c, String(i.stichworte ?? ""));
+    case "suchen": return suchen(c, String(i.stichworte ?? ""), einbetter);
     case "dokument_lesen": return dokumentLesen(c, String(i.id ?? ""));
     case "vertraege": return vertraege(c, heute);
     case "fristen": return fristen(c, i);

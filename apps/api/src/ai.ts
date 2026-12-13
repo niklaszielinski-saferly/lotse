@@ -38,6 +38,8 @@ export interface ChatContext {
   sprache?: string | null;
   /** true: Pearl hat Werkzeuge (suchen, dokument_lesen …) und bekommt die Regeln dafür */
   werkzeuge?: boolean;
+  /** true: Pearl darf heute einmal beiläufig nachfragen, um das Netz zu ergänzen */
+  nachfragen?: boolean;
 }
 
 export interface ChatReply {
@@ -705,6 +707,9 @@ export function parseAskTurn(raw: unknown, ctx: Pick<AskContext, "modus" | "schr
 const euro = (c: number | null | undefined) => (c ? ` | ${(c / 100).toLocaleString("de-DE", { minimumFractionDigits: 2 })} €` : "");
 
 /** Anleitung und Faktenblatt fürs Gespräch. Exportiert für Tests. */
+/** Kennenlernen im Gespräch statt über Fragekarten: höchstens eine beiläufige Frage am Tag. Steht im persönlichen Teil, damit der feste Teil zwischengespeichert bleibt. */
+export const NACHFRAGEN = "Heute hast du noch nicht nachgefragt. Wenn das Anliegen erledigt ist und es natürlich passt, darfst du am Ende deiner Antwort genau eine kurze, beiläufige Frage stellen, die dir hilft, das Leben der Person besser einzuordnen: zum Beispiel, ob etwas ein eigener Bereich ist oder zu einem bestehenden gehört, oder wer zu einem Bereich gehört. Freundlich und neutral, nie aufdringlich. Keine Frage bei dringenden oder belastenden Themen, keine Frage zu Gesundheit, Glaube, Politik oder Sexualität, außer die Person spricht selbst davon. Bittet die Person ausdrücklich darum, sie kennenzulernen, frag gern auch ohne diesen Rahmen.";
+
 export function chatPrompt(ctx: ChatContext): { system: string; facts: string } {
   const sie = ctx.anrede === "sie";
   const system = [
@@ -728,6 +733,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     `Heute ist ${ctx.today}. Du sprichst mit ${ctx.displayName ?? "jemandem, dessen Namen du noch nicht kennst"}.`,
     sprachAnweisung(ctx.sprache) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
+    ctx.nachfragen ? NACHFRAGEN : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
       `F:${o.id} | ${o.title} | ${o.due_at ?? "ohne Datum"} | ${o.status} | ${o.urgency}${o.kind ? ` | ${o.kind}` : ""}${euro(o.amount_cents)}${o.area ? ` | ${o.area}` : ""}${o.from ? ` | von ${o.from}` : ""}${o.excerpt ? ` | „${o.excerpt.slice(0, 160)}“` : ""}`),

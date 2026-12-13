@@ -2589,7 +2589,7 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
 
   // Fragekarte: am ersten Tag ohne Brief keine Frage
   let f = (await inj("GET", "/api/beta/frage", anna)).json();
-  assert.deepEqual(f, { frage: null, gruenderplatz: false });
+  assert.deepEqual(f, { frage: null, gruenderplatz: false, tester: false });
   assert.equal((await inj("GET", "/api/beta/frage", normalC)).json().frage, null);
   // Nach einem gelesenen Brief: Daumen-Frage zu genau diesem Brief
   const doc = (await pool.query("INSERT INTO documents (user_id, source, title, summary) VALUES ($1, 'foto', 'Rundfunkbeitrag', 'Zahlung bis 15.') RETURNING id", [u.id])).rows[0].id;
@@ -3069,6 +3069,60 @@ test("Offener Start: ohne Code nur mit Häkchen, unbekannter Code freundlich, Pa
   } finally { await app5.close(); }
   // Geschlossen (Standard): ohne Code weiterhin kein Konto
   assert.equal((await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email: "zu@test.de", password: "sehr-geheimes-pw", zustimmung: true }, remoteAddress: "10.9.8.6" })).statusCode, 403);
+});
+
+test("Erste Tester: ohne Code Welle 0, leiser Rückmeldeweg ab Tag 1, Rückmeldung erreicht den Betreiber", async () => {
+  const push = new FakePush();
+  const app6 = await buildApp({ pool: appPool, server: serverPool, ai: testAi, filesDir, inviteCode: "einladung-123", offen: true, push });
+  const inj = (url: string, payload: Record<string, unknown>, cookie?: string) => app6.inject({ method: "POST", url, headers: { ...H, ...(cookie ? { cookie } : {}) }, payload, remoteAddress: "10.9.8.20" });
+  const get = (url: string, cookie: string) => app6.inject({ method: "GET", url, headers: { ...H, cookie } });
+  try {
+    // Betreiber mit einem Gerät für Mitteilungen
+    const admin = await inj("/api/auth/register", { email: "et-betreiber@test.de", password: "sehr-geheimes-pw", zustimmung: true });
+    const adminCookie = `lotse_session=${admin.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    const aid = (await pool.query("UPDATE users SET is_admin = true, beta_welle = NULL, beta_seit = NULL WHERE email = 'et-betreiber@test.de' RETURNING id")).rows[0].id;
+    await pool.query("INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, 'https://web.push.apple.com/et-test', 'k', 'a')", [aid]);
+
+    const r = await inj("/api/auth/register", { email: "et-lena@test.de", password: "sehr-geheimes-pw", zustimmung: true, displayName: "Lena Test" });
+    assert.equal(r.statusCode, 201, r.body);
+    const lena = `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    const u = (await pool.query("SELECT id, beta_welle, beta_seit FROM users WHERE email = 'et-lena@test.de'")).rows[0];
+    assert.equal(u.beta_welle, 0);
+    assert.ok(u.beta_seit);
+    // Tag 0: keine Karte, Gründerplatz nie für Welle 0
+    let f = (await get("/api/beta/frage", lena)).json();
+    assert.equal(f.tester, false);
+    assert.equal(f.gruenderplatz, false);
+    await pool.query("UPDATE users SET beta_seit = now() - interval '25 days' WHERE id = $1", [u.id]);
+    await pool.query("INSERT INTO beta_antworten (user_id, frage, antwort) VALUES ($1, 'tag7-genervt', 'nichts'), ($1, 'tag14-ohne', 'sehr'), ($1, 'tag21-zahlen', 'briefe')", [u.id]);
+    await pool.query("UPDATE beta_antworten SET created_at = now() - interval '2 days' WHERE user_id = $1", [u.id]);
+    f = (await get("/api/beta/frage", lena)).json();
+    assert.equal(f.frage, null);
+    assert.equal(f.tester, true);
+    assert.equal(f.gruenderplatz, false);
+
+    // Rückmeldung: leer geht nicht, sonst gespeichert, Betreiber bekommt eine Mitteilung
+    assert.equal((await inj("/api/rueckmeldung", { text: "   " }, lena)).statusCode, 400);
+    assert.equal((await inj("/api/rueckmeldung", { text: "Die Frist war falsch gelesen.", ort: "jetzt" }, lena)).statusCode, 200);
+    await new Promise((ok) => setTimeout(ok, 50));
+    assert.equal(push.sent.length, 1);
+    assert.equal(push.sent[0].message.title, "Neue Rückmeldung");
+    assert.match(push.sent[0].message.body, /^Lena: Die Frist/);
+    // Nur der Betreiber sieht alle Rückmeldungen
+    assert.equal((await get("/api/admin/rueckmeldungen", lena)).statusCode, 403);
+    const liste = (await get("/api/admin/rueckmeldungen", adminCookie)).json().rueckmeldungen;
+    assert.ok(liste.some((x: { text: string; email: string; welle: number }) => x.text === "Die Frist war falsch gelesen." && x.email === "et-lena@test.de" && x.welle === 0));
+    // Die eigene Rückmeldung ist im Export, fremde sieht die App-Rolle nicht
+    assert.equal((await als(appPool, aid).query("SELECT count(*)::int AS n FROM rueckmeldungen")).rows[0].n, 0);
+
+    // Nach 50 ersten Testern ist Schluss mit Welle 0
+    await pool.query("INSERT INTO users (email, beta_welle, beta_seit) SELECT 'et-voll-' || g || '@test.de', 0, now() FROM generate_series(1, 50) g");
+    const spaet = await inj("/api/auth/register", { email: "et-spaet@test.de", password: "sehr-geheimes-pw", zustimmung: true });
+    assert.equal(spaet.statusCode, 201, spaet.body);
+    assert.equal((await pool.query("SELECT beta_welle FROM users WHERE email = 'et-spaet@test.de'")).rows[0].beta_welle, null);
+    await pool.query("DELETE FROM users WHERE email LIKE 'et-voll-%'");
+    await pool.query("UPDATE users SET beta_welle = NULL, beta_seit = NULL WHERE beta_welle = 0");
+  } finally { await app6.close(); }
 });
 
 test("Kennenlernen: Studium landet unter Ausbildung, nicht unter Arbeit", () => {
