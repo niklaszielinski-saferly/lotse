@@ -22,7 +22,8 @@ export function loadFile(filesDir: string, userId: string, storageKey: string, m
   }
 }
 
-export interface ReadResult { gelesen: number; fehler: number }
+/** imLimit: über dem Tageslimit, wartet bis morgen. Das ist kein Fehler und zählt keinen Versuch. */
+export interface ReadResult { gelesen: number; fehler: number; imLimit: number }
 
 /**
  * Liest wartende Dokumente aller Nutzer, bei denen Pearl wach ist. Ohne KI-Schlüssel oder im Free-Tarif warten die Dokumente weiter.
@@ -32,7 +33,7 @@ export async function readPending(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
   opts: { perUser?: number; log?: (m: string) => void; now?: Date; push?: PushSender } = {},
 ): Promise<ReadResult> {
-  const result: ReadResult = { gelesen: 0, fehler: 0 };
+  const result: ReadResult = { gelesen: 0, fehler: 0, imLimit: 0 };
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
   const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach FROM users WHERE ${pearlWachSql()} OR ${freiLesenSql()}`)).rows;
@@ -52,11 +53,13 @@ export async function readPending(
     );
     for (const d of docs) {
       // Eigener Zählkontext je Brief: Tokens landen bei genau dieser Person, auch im Hintergrund
-      const ok = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push));
-      if (ok) result.gelesen++; else result.fehler++;
+      const r = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push));
+      if (r === "limit") { result.imLimit++; break; } // Tageslimit erreicht: Rest dieser Person wartet bis morgen
+      if (r === "gelesen") result.gelesen++; else result.fehler++;
     }
   }
   if (result.gelesen || result.fehler) log(`Post gelesen: ${result.gelesen}, Fehler: ${result.fehler}`);
+  if (result.imLimit) log(`Post wartet: Tageslimit fürs Lesen erreicht bei ${result.imLimit} Person(en), weiter ab morgen`);
   return result;
 }
 
@@ -71,25 +74,25 @@ async function fail(pool: pg.Pool, userId: string, docId: string, attempts: numb
 async function readOne(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
   u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void, push?: PushSender,
-): Promise<boolean> {
+): Promise<"gelesen" | "fehler" | "limit"> {
   let file: ReadInput["file"] = null;
   if (d.storage_key) {
     if (!READABLE.has(d.mime_type)) {
       await fail(pool, u.id, d.id, d.read_attempts, "Dieses Format kann ich noch nicht lesen. Ein Foto als JPG oder ein PDF klappt.", true);
-      return false;
+      return "fehler";
     }
     file = loadFile(filesDir, u.id, d.storage_key, d.mime_type);
     if (!file) {
       await fail(pool, u.id, d.id, d.read_attempts, "Die Datei ließ sich nicht öffnen.", true);
-      return false;
+      return "fehler";
     }
   } else if (!d.text_content?.trim()) {
     await fail(pool, u.id, d.id, d.read_attempts, "Das Dokument ist leer.", true);
-    return false;
+    return "fehler";
   }
 
   // Kostenbremse: über dem Tageslimit wartet das Dokument einfach bis morgen
-  if (!(await takeAi(pool, u.id, "lesen", now))) return false;
+  if (!(await takeAi(pool, u.id, "lesen", now))) return "limit";
 
   const known = await asUser(pool, u.id, async (c) => ({
     areas: (await c.query("SELECT name FROM life_areas WHERE state IN ('aktiv','vorgeschlagen') ORDER BY name")).rows.map((r) => r.name as string),
@@ -112,15 +115,15 @@ async function readOne(
   } catch (err) {
     log(`Dokument ${d.id}: ${(err as Error).message}`);
     await fail(pool, u.id, d.id, d.read_attempts, "Beim Lesen ist etwas schiefgelaufen. Ich versuche es nochmal.");
-    return false;
+    return "fehler";
   }
-  if (!reading) return false;
+  if (!reading) return "fehler";
   const saved = await saveReading(pool, u.id, d.id, reading);
   if (push && !saved.werbung) {
     await notifyLetter(pool, push, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
       .catch((err) => log(`Mitteilung zu ${d.id}: ${(err as Error).message}`));
   }
-  return true;
+  return "gelesen";
 }
 
 /** Speichert, was gelesen wurde: Titel, Erklärung, Absender, Bereich und die Aufgaben daraus. Exportiert für Tests. */
