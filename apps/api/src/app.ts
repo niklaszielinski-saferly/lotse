@@ -37,6 +37,7 @@ import { VORLAGEN, adressePruefen, beratungZeigen, findeAntwortAdresse, findeBez
 import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
 import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
 import { begriffe, muster, ausschnitt, punkte, trefferOhneKi } from "./suche.js";
+import { erkenntnisse, vorbereitet } from "./enthuellung.js";
 import { istWohin, lernen, regelFuer, regelText, vorschlag, type Bilanz, type Gelernt, type Regel } from "./durchsehen.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
@@ -2174,6 +2175,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // Ankommen: was Pearl beim ersten Kennenlernen schon gelesen und erkannt hat, für den Wartebildschirm
+    // Ende des Kennenlernens: was Pearl über dein Leben herausgefunden hat, jede Aussage mit Belegen. Ohne KI-Aufruf.
+    priv.get("/api/enthuellung", async (req) => asUser(pool, req.userId!, async (c) => ({
+      erkenntnisse: await erkenntnisse(c),
+      vorbereitet: await vorbereitet(c, (kind) => ({ zahlung: "Überweisungsdaten liegen bereit", antwort: "Antwort ist vorgeschrieben", kuendigung: "Kündigung ist vorgeschrieben", termin: "Kalendereintrag liegt bereit", frist: "Bitte um mehr Zeit ist vorgeschrieben" } as Record<string, string>)[kind] ?? null),
+    })));
+
     priv.get("/api/ankommen/stand", async (req) => {
       const uid = req.userId!;
       const z = await asUser(pool, uid, async (c) => (await c.query(

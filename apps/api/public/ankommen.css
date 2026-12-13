@@ -195,3 +195,23 @@
   .auth .authkopf .authlead { margin-top: 6px; font-size: 15px; }
   .auth form { gap: 10px; }
 }
+
+/* 8 · Enthüllung: kleine Kugel oben, Sätze erscheinen nacheinander, antippen zeigt die Belege */
+.ank[data-schritt="8"] { --s: .34; --oben: 140px; }
+.ank-funde { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+.ank-fund { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; text-align: left; }
+.ank-fund p { margin: 0; font-size: 16px; line-height: 1.42; text-wrap: pretty; }
+.ank-fund[data-fund] { cursor: pointer; }
+.ank-fund[data-fund] p::after { content: " ›"; color: var(--quiet); }
+.ank-fund[aria-expanded="true"] p::after { content: " ⌄"; }
+.ank-belege { margin: 10px 0 0; padding: 10px 0 0 18px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; line-height: 1.5; }
+.ank-belege[hidden] { display: none; }
+.ank-zwischen { font-size: 17px; font-weight: 650; margin: 26px 0 10px; text-align: left; }
+.ank-vorbereitet { display: grid; gap: 8px; }
+.ank-bereit { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; font: inherit; color: inherit; }
+.ank-bereit span { flex: 1; display: grid; gap: 2px; }
+.ank-bereit small { color: var(--quiet); font-size: 13px; }
+.ank-bereit i { font-style: normal; color: var(--quiet); font-size: 20px; }
+.ank[data-schritt="8"] .ank-fund, .ank[data-schritt="8"] .ank-zwischen, .ank[data-schritt="8"] .ank-vorbereitet, .ank[data-schritt="8"] .ank-fein { animation: ank-fund-auf .7s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(.35s + var(--i, 0) * .9s); }
+@keyframes ank-fund-auf { from { opacity: 0; transform: translateY(10px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) { .ank[data-schritt="8"] .ank-fund, .ank[data-schritt="8"] .ank-zwischen, .ank[data-schritt="8"] .ank-vorbereitet, .ank[data-schritt="8"] .ank-fein { animation: none; } }

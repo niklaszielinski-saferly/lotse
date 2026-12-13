@@ -91,7 +91,7 @@ const BEIWOERTER = new Set(("der die das den dem des ein eine einen einem und od
   "entscheiden entscheidung prüfen pruefen überprüfen ueberpruefen klären klaeren erledigen machen kümmern kuemmern bitte noch neue neuen neu").split(" "));
 /** Grobe Wortwurzel: Kleinbuchstaben, Endungen ab. */
 const wurzel = (w: string) => w.length > 5 ? w.replace(/(ungen|ung|en|er|es|e|n|s)$/, "") : w;
-function titelWoerter(t: string): string[] {
+export function titelWoerter(t: string): string[] {
   return [...new Set(t.toLowerCase().replace(/[^\p{L}\p{N} -]+/gu, " ").split(/[\s-]+/).filter((w) => w.length >= 2 && !BEIWOERTER.has(w)).map(wurzel))];
 }
 /**
@@ -152,8 +152,11 @@ async function ohneKiZuordnen(c: pg.PoolClient, userId: string): Promise<void> {
 }
 
 /** Ablegen ohne KI und gleich zuordnen. */
-async function ablegenOhneKi(pool: pg.Pool, userId: string): Promise<void> {
-  await asUser(pool, userId, async (c) => { await c.query(OHNE_KI_ABLEGEN); await ohneKiZuordnen(c, userId); });
+async function ablegenOhneKi(pool: pg.Pool, userId: string, log: (m: string) => void = () => {}): Promise<void> {
+  // Zwei kurze Transaktionen statt einer langen: läuft parallel ein zweiter Leser, kommen sie sich nicht in die Quere.
+  // Scheitert das Zuordnen, ist das kein Grund, das Lesen anzuhalten.
+  await asUser(pool, userId, (c) => c.query(OHNE_KI_ABLEGEN)).catch((e) => log(`Ablegen ${userId}: ${(e as Error).message}`));
+  await asUser(pool, userId, (c) => ohneKiZuordnen(c, userId)).catch((e) => log(`Zuordnen ${userId}: ${(e as Error).message}`));
 }
 
 /**
@@ -185,7 +188,7 @@ export async function readPending(
   // Konten ohne Pearl (Free nach dem Kennenlernen): Benachrichtigungen ohne Aufgabe trotzdem ohne KI ablegen,
   // damit der Eingang ruhig bleibt. Kostet nichts.
   const ruhend = (await pool.query(`SELECT id FROM users WHERE NOT ${pearlWachSql()} AND NOT ${freiLesenSql()} AND EXISTS (SELECT 1 FROM mail_accounts m WHERE m.user_id = users.id)`)).rows;
-  for (const u of ruhend) await ablegenOhneKi(pool, u.id).catch((e) => log(`Ablegen ${u.id}: ${(e as Error).message}`));
+  for (const u of ruhend) await ablegenOhneKi(pool, u.id, log);
   for (const u of users) {
     // Free: nur so viele, wie diesen Monat noch frei sind
     let max = opts.perUser ?? 10;
@@ -196,7 +199,7 @@ export async function readPending(
     }
     // Automatische Benachrichtigungen ohne Anzeichen für eine Aufgabe (Versand, Belege, noreply) legt Pearl ohne KI ab.
     // Das spart das Kontingent für das, was zählt. Mit „Neu lesen“ liest sie so eine Mail trotzdem.
-    await ablegenOhneKi(pool, u.id);
+    await ablegenOhneKi(pool, u.id, log);
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts
