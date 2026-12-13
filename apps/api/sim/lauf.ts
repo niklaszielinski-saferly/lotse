@@ -283,7 +283,13 @@ for (let tag = 0; tag < TAGE; tag++) {
     const obl = (await api(s, "GET", "/api/obligations")).json;
     const offen = Array.isArray(obl) ? obl.filter((o: any) => o.status === "offen") : [];
     e.aufgaben = { offen: offen.length, ueberfaellig: offen.filter((o: any) => o.dueAt && new Date(o.dueAt) < new Date()).length, arten: offen.reduce((m: any, o: any) => ((m[o.kind] = (m[o.kind] ?? 0) + 1), m), {}) };
-    e.nurErledigt = offen.filter((o: any) => !(HANDLUNGEN[o.kind]?.length)).length;
+    // Aufgaben, die nichts außer „Erledigt“ anbieten (keine Vorlage, keine Zahlung, kein Vertrag)
+    let nurErledigt = 0;
+    for (const o of offen) {
+      const h = (await api(s, "GET", `/api/obligations/${o.id}/handeln`)).json;
+      if (!(h?.vorlagen?.length || h?.zahlung || h?.vertragId || HANDLUNGEN[o.kind]?.length)) nurErledigt++;
+    }
+    e.nurErledigt = nurErledigt;
     const cal = (await api(s, "GET", "/api/calendar")).json;
     e.kalender = { aktiv: cal.active, eintraege: cal.eintraege?.filter((x: any) => x.imKalender).length ?? null };
     const prop = (await api(s, "GET", "/api/proposals")).json;
