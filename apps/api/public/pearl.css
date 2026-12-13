@@ -119,3 +119,7 @@ button.orbtap { padding: 0; border: 0; cursor: pointer; }
 .eintauchen-grund { position: absolute; inset: 0; background: var(--bg); opacity: var(--grund, 0); backdrop-filter: blur(calc(var(--grund, 0) * 18px)); -webkit-backdrop-filter: blur(calc(var(--grund, 0) * 18px)); }
 .eintauchen.weg { opacity: 0; }
 .pkkugel.pkwartet { visibility: hidden; }
+
+/* Netz als Wolke: kein harter Rand, die Wolke läuft oben und unten weich aus */
+.netzwrap.wolkig { border-bottom: 0; background: none; }
+.netzwrap.wolkig canvas { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%); }

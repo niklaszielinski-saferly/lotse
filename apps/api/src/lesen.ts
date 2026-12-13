@@ -23,6 +23,41 @@ export function loadFile(filesDir: string, userId: string, storageKey: string, m
 }
 
 /** imLimit: über dem Tageslimit, wartet bis morgen. Das ist kein Fehler und zählt keinen Versuch. */
+/**
+ * Alte Post (z. B. beim ersten Mail-Import) wird still abgelegt: Pearl meldet sich nur zu dem, was heute noch zählt.
+ * FRISCH_TAGE: nur so junge Post löst eine Mitteilung aus. ALT_TAGE: ab diesem Alter entstehen nur noch Aufgaben mit Frist ab heute.
+ */
+export const FRISCH_TAGE = 3;
+export const ALT_TAGE = 14;
+const TAG_MS = 86_400_000;
+
+/** Alter eines Dokuments in Tagen, gemessen am Eingang (Mail-Datum, Upload). */
+export function alterInTagen(empfangen: Date, now: Date): number {
+  return Math.max(0, (now.getTime() - empfangen.getTime()) / TAG_MS);
+}
+
+/** Bei alter Post zählen nur Aufgaben, deren Frist heute oder später ist. Der Rest steht weiter in der Zusammenfassung. */
+export function nochRelevant<T extends { due: string | null }>(tasks: T[], empfangen: Date, now: Date): T[] {
+  if (alterInTagen(empfangen, now) < ALT_TAGE) return tasks;
+  const heute = berlinTag(now);
+  return tasks.filter((t) => !!t.due && t.due >= heute);
+}
+
+/**
+ * Grund fürs Durchsehen bei alter Post: dringend eingestuft, aber ohne offene Frist (alt_dringend),
+ * oder eine Aufgabe ohne Frist (alt_ohne_frist). Abgelaufene Fristen sind eindeutig vorbei und brauchen keinen Grund.
+ */
+export function pruefGrund(r: Pick<DocReading, "urgency" | "tasks">, offen: unknown[], alt: boolean, werbung: boolean): string | null {
+  if (!alt || werbung || offen.length) return null;
+  if (r.urgency === "rot") return "alt_dringend";
+  if (r.tasks.some((t) => !t.due)) return "alt_ohne_frist";
+  return null;
+}
+
+function berlinTag(now: Date): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(now);
+}
+
 export interface ReadResult { gelesen: number; fehler: number; imLimit: number }
 
 /**
@@ -118,16 +153,22 @@ async function readOne(
     return "fehler";
   }
   if (!reading) return "fehler";
-  const saved = await saveReading(pool, u.id, d.id, reading);
-  if (push && !saved.werbung) {
+  const empfangen = new Date(d.received_at);
+  const saved = await saveReading(pool, u.id, d.id, reading, { empfangen, now });
+  // Nachgelesene alte Post meldet sich nicht, sie liegt still im Archiv und ist durchsuchbar
+  if (push && !saved.werbung && alterInTagen(empfangen, now) < FRISCH_TAGE) {
     await notifyLetter(pool, push, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
+      .then((gesendet) => { if (gesendet) log(`Mitteilung zu neuer Post gesendet, Eingang vor ${Math.floor(alterInTagen(empfangen, now))} Tagen`); })
       .catch((err) => log(`Mitteilung zu ${d.id}: ${(err as Error).message}`));
   }
   return "gelesen";
 }
 
 /** Speichert, was gelesen wurde: Titel, Erklärung, Absender, Bereich und die Aufgaben daraus. Exportiert für Tests. */
-export async function saveReading(pool: pg.Pool, userId: string, docId: string, r: DocReading): Promise<{ werbung: boolean; tasks: { title: string; due: string | null }[] }> {
+export async function saveReading(
+  pool: pg.Pool, userId: string, docId: string, r: DocReading,
+  opts: { empfangen?: Date; now?: Date } = {},
+): Promise<{ werbung: boolean; tasks: { title: string; due: string | null }[] }> {
   return asUser(pool, userId, async (c) => {
     let areaId: string | null = null;
     if (r.area) {
@@ -144,17 +185,29 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
     }
     // Hat der Nutzer den Absender ausdrücklich als Post markiert, bleibt es Post
     const rule = (await c.query(
-      "SELECT r.verdict FROM documents d JOIN sender_rules r ON r.sender_address = d.sender_address WHERE d.id = $1", [docId],
+      `SELECT r.verdict FROM documents d JOIN sender_rules r
+          ON r.sender_address = d.sender_address OR (r.sender_address LIKE '@%' AND d.sender_address LIKE '%' || r.sender_address)
+        WHERE d.id = $1 ORDER BY (r.sender_address = d.sender_address) DESC LIMIT 1`, [docId],
     )).rows[0]?.verdict;
-    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
+    // Wer die Mail beim Durchsehen behalten hat, dem sortiert Pearl sie nicht nachträglich aus
+    const behalten = (await c.query("SELECT wisch FROM documents WHERE id = $1", [docId])).rows[0]?.wisch === "behalten";
+    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post" && !behalten;
+    // Alte Post: abgelaufene oder fristlose Aufgaben entstehen nicht mehr, und ohne offene Aufgabe ist sie nicht dringend
+    const now = opts.now ?? new Date();
+    const tasks = opts.empfangen ? nochRelevant(r.tasks, opts.empfangen, now) : r.tasks;
+    const alt = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= ALT_TAGE;
+    const urgency = alt && !tasks.length ? "gruen" : r.urgency;
+    // Was Pearl bei alter Post nicht sicher einordnen kann, legt sie mit Grund in den Stapel zum Durchsehen, statt sich zu melden
+    const pruefenGrund = pruefGrund(r, tasks, alt, werbung);
     await c.query(
       `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
-              read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
+              read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END,
+              pruefen_grund = $8
         WHERE id = $1`,
-      [docId, r.title, r.summary, r.urgency, areaId, senderId, werbung],
+      [docId, r.title, r.summary, urgency, areaId, senderId, werbung, pruefenGrund],
     );
     const added: { title: string; due: string | null }[] = [];
-    for (const t of werbung ? [] : r.tasks) {
+    for (const t of werbung ? [] : tasks) {
       const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
       if (dup.rowCount) continue;
       await c.query(

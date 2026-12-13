@@ -12,6 +12,7 @@ import { APP_ROLE, SERVER_ROLE } from "../src/db.js";
 import { PlaceholderProvider } from "../src/ai.js";
 import { aktivitaetText, rundenEinreihen, MAX_PUNKTE } from "../src/tagesrunde.js";
 import { NEUIGKEITEN, ungelesen } from "../src/neuigkeiten.js";
+import { nochRelevant, pruefGrund, ALT_TAGE } from "../src/lesen.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,6 +84,9 @@ test("Tägliche Runde: Freigabe zuerst, dann Dringendes, neue Post, Rest; einmal
     "INSERT INTO proposals (user_id, action_kind, title, reason, payload) VALUES ($1, 'termin_eintragen', 'Zahnarzt eintragen', 'Steht im Brief', '{}') RETURNING id", [uid])).rows[0].id;
   const brief = (await pool.query("INSERT INTO documents (user_id, source, title) VALUES ($1, 'upload', 'Einladung Laufgruppe') RETURNING id", [uid])).rows[0].id;
   await pool.query("INSERT INTO documents (user_id, source, title, category) VALUES ($1, 'mail', 'Rabatte', 'newsletter')", [uid]);
+  // Nachgelesene alte Mail und eine Frist, die beim Anlegen schon abgelaufen war: beide nicht in der Runde
+  const altBrief = (await pool.query("INSERT INTO documents (user_id, source, title, received_at) VALUES ($1, 'mail', 'Alte Mail', now() - interval '60 days') RETURNING id", [uid])).rows[0].id;
+  await pool.query("INSERT INTO obligations (user_id, kind, title, due_at, source_document_id) VALUES ($1, 'frist', 'Längst vorbei', now() - interval '30 days', $2)", [uid, altBrief]);
 
   const r = (await call(cookie, "GET", "/api/tagesrunde")).json();
   assert.deepEqual(r.punkte.map((p: { art: string; id: string }) => [p.art, p.id]), [["freigabe", vorschlag], ["frist", rot], ["post", brief], ["frist", gelb]]);
@@ -144,4 +148,24 @@ test("Neu bei Unnoise: neueste zuerst, eindeutige ids, gesehen wird gemerkt", as
   const r = (await call(cookie, "GET", "/api/neuigkeiten")).json();
   assert.equal(r.ungelesen, 0);
   assert.equal(r.eintraege[0].id, NEUIGKEITEN[0].id);
+});
+
+test("Alte Post: nur Aufgaben mit Frist ab heute zählen, junge Post bleibt unverändert", () => {
+  const now = new Date("2027-03-10T10:00:00Z");
+  const tasks = [{ title: "vorbei", due: "2027-03-01" }, { title: "heute", due: "2027-03-10" }, { title: "später", due: "2027-04-01" }, { title: "ohne", due: null }];
+  const jung = new Date(now.getTime() - 2 * 86_400_000);
+  const alt = new Date(now.getTime() - (ALT_TAGE + 1) * 86_400_000);
+  assert.equal(nochRelevant(tasks, jung, now).length, 4);
+  assert.deepEqual(nochRelevant(tasks, alt, now).map((t) => t.title), ["heute", "später"]);
+
+  // Grund fürs Durchsehen nur bei alter Post ohne offene Aufgabe, nie bei Werbung
+  const ohneFrist = { urgency: "gelb" as const, tasks: [{ due: null }] } as Parameters<typeof pruefGrund>[0];
+  const dringend = { urgency: "rot" as const, tasks: [] } as Parameters<typeof pruefGrund>[0];
+  const vorbei = { urgency: "gelb" as const, tasks: [{ due: "2027-03-01" }] } as Parameters<typeof pruefGrund>[0];
+  assert.equal(pruefGrund(ohneFrist, [], true, false), "alt_ohne_frist");
+  assert.equal(pruefGrund(dringend, [], true, false), "alt_dringend");
+  assert.equal(pruefGrund(vorbei, [], true, false), null);
+  assert.equal(pruefGrund(ohneFrist, [], false, false), null);
+  assert.equal(pruefGrund(ohneFrist, [], true, true), null);
+  assert.equal(pruefGrund(dringend, [{}], true, false), null);
 });

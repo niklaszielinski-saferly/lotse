@@ -1,0 +1,142 @@
+/* Mails durchsehen: Kartenstapel im Vollbild. Ruhig, nah an iOS: Glas, klare Schrift, keine Stempel. */
+
+/* Teaser auf der Übersicht und im Eingang */
+.sichten-teaser { display: flex; align-items: center; gap: 16px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.sichten-teaser .grow { display: flex; flex-direction: column; gap: 2px; }
+.sichten-teaser b { font-size: 17px; font-weight: 600; }
+.sichten-teaser .weiter { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.st-stapel { position: relative; flex: none; width: 40px; height: 44px; }
+.st-stapel i { position: absolute; left: 4px; right: 4px; height: 30px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.st-stapel i:nth-child(1) { top: 0; transform: scale(.82); opacity: .55; }
+.st-stapel i:nth-child(2) { top: 5px; transform: scale(.91); opacity: .8; }
+.st-stapel i:nth-child(3) { top: 11px; left: 0; right: 0; height: 32px; background: var(--glass2, var(--card)); }
+.st-stapel i:nth-child(3)::before { content: ""; position: absolute; left: 8px; top: 9px; width: 20px; height: 3px; border-radius: 2px; background: var(--quiet); opacity: .45; box-shadow: 0 7px 0 -0.5px color-mix(in srgb, var(--quiet) 60%, transparent); }
+
+/* Vollbild */
+html.sichten-offen, html.sichten-offen body { overflow: hidden; }
+.sichten { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+  padding: calc(10px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom)); animation: sk-rein .28s cubic-bezier(.2,.8,.2,1); }
+:root[data-look="unnoise"] .sichten { background: radial-gradient(120% 60% at 85% 0%, var(--bg2), var(--bg) 60%); }
+.sichten.weg { opacity: 0; transform: translateY(14px); transition: opacity .2s ease, transform .2s ease; }
+@keyframes sk-rein { from { opacity: 0; transform: translateY(18px); } }
+
+.sk-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; min-height: 44px; max-width: 560px; width: 100%; margin: 0 auto; }
+.sk-top > :first-child { justify-self: start; }
+.sk-top > :last-child { justify-self: end; }
+.sk-titel { display: flex; flex-direction: column; align-items: center; line-height: 1.2; }
+.sk-titel b { font-size: 16px; font-weight: 600; }
+.sk-zahl { font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums; min-height: 16px; }
+.sk-leise { background: none; border: 0; color: var(--accent); font-weight: 500; padding: 10px 4px; border-radius: 12px; }
+:root[data-look="unnoise"] .sk-leise { color: var(--ink); }
+.sk-rund { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; border-radius: 20px; background: var(--card); border: 1px solid var(--line); }
+.sk-rund svg { width: 20px; height: 20px; }
+.sk-rund:disabled { opacity: .35; cursor: default; }
+
+.sk-balken { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; max-width: 560px; width: 100%; margin: 10px auto 0; }
+.sk-balken span { display: block; height: 100%; width: 0; background: var(--ink); opacity: .55; border-radius: 2px; transition: width .35s ease; }
+
+/* Hinweis, wenn Pearl etwas gelernt hat */
+.sk-fuss { position: relative; max-width: 520px; width: 100%; margin: 0 auto; min-height: 58px; display: flex; align-items: center; justify-content: center; }
+.sk-banner { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 14px; padding: 12px 16px; opacity: 0; transform: translateY(8px); pointer-events: none;
+  border-radius: 18px; background: var(--bg2, var(--card)); border: 1px solid var(--line); box-shadow: 0 14px 34px -18px rgba(0,0,0,.4); font-size: 15px; line-height: 1.35; transition: opacity .3s ease, transform .3s ease; }
+.sk-banner.da { opacity: 1; transform: none; pointer-events: auto; }
+.sk-banner { flex-wrap: wrap; row-gap: 4px; }
+.sk-banner .grow { min-width: 0; flex: 1 0 100%; }
+.sk-banner .sk-abmelden { margin-left: auto; }
+.sk-banner .sk-abmelden + .sk-nicht { margin-left: 0; }
+.sk-banner .grow + .sk-nicht { margin-left: auto; }
+.sk-banner b { font-weight: 600; margin-right: 4px; }
+.sk-nicht { flex: none; background: none; border: 0; padding: 6px 2px; color: var(--quiet); font-size: 14px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Stapel */
+.sk-buehne { position: relative; flex: 1; min-height: 360px; max-width: 520px; width: 100%; margin: 16px auto 0; }
+.sk { position: absolute; inset: 0 0 12px; display: flex; flex-direction: column; gap: 14px; padding: 24px 24px 20px; border-radius: 28px; overflow: hidden;
+  background: var(--bg2, var(--card)); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 28px 50px -24px rgba(30,30,60,.28);
+  touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; transition: transform .3s cubic-bezier(.2,.8,.2,1), opacity .3s ease; will-change: transform; }
+@media (prefers-color-scheme: dark) { .sk { box-shadow: 0 1px 0 rgba(255,255,255,.04), 0 28px 60px -20px rgba(0,0,0,.7); } }
+:root[data-look="unnoise"] .sk { background: linear-gradient(180deg, var(--glass-hi), var(--glass2) 45%); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); box-shadow: inset 0 1px 0 var(--edge), var(--shadow); }
+.sk[data-tiefe="1"] { transform: translateY(12px) scale(.955); opacity: .7; pointer-events: none; }
+.sk[data-tiefe="2"] { transform: translateY(24px) scale(.91); opacity: .4; pointer-events: none; }
+.sk[data-tiefe="2"] > * { visibility: hidden; }
+.sk[data-tiefe="1"] > * { opacity: 0; transition: opacity .2s ease; }
+.sk-buehne:has(.sk.zieht, .sk.fliegt) .sk[data-tiefe="1"] { transform: translateY(6px) scale(.98); opacity: 1; }
+.sk-buehne:has(.sk.zieht, .sk.fliegt) .sk[data-tiefe="1"] > *:not(.sk-tint) { opacity: 1; }
+.sk.zieht { transition: none; cursor: grabbing; }
+.sk.fliegt { transition: transform .24s ease-in, opacity .24s ease-in; }
+
+/* Beim Ziehen legt sich ein ruhiger Schleier über die Karte, in der Mitte steht, was passiert */
+.sk-tint { position: absolute; inset: 0; z-index: 2; pointer-events: none; display: flex; align-items: center; justify-content: center; border-radius: inherit; opacity: 0;
+  background: color-mix(in srgb, var(--bg2, var(--card)) 55%, transparent); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.sk-tint span { font-size: 17px; font-weight: 600; padding: 12px 22px; border-radius: 999px; background: var(--bg2, var(--card)); box-shadow: 0 8px 24px -12px rgba(0,0,0,.3), 0 0 0 1px var(--line); }
+.sk-tint.behalten { opacity: var(--behalten, 0); }
+.sk-tint.behalten span { color: var(--gruen); }
+.sk-tint.aus { opacity: var(--aus, 0); }
+.sk-tint.aus span { color: var(--ink); }
+
+.sk-kopf { display: flex; align-items: center; gap: 12px; position: relative; }
+.sk-kopf .grow { min-width: 0; }
+.sk-ini { flex: none; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; font-weight: 600; font-size: 15px; color: var(--quiet);
+  background: color-mix(in srgb, var(--quiet) 12%, transparent); }
+.sk-von { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-adr { font-size: 13px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-zeit { flex: none; align-self: flex-start; font-size: 14px; color: var(--quiet); padding-top: 2px; }
+.sk-betreff { margin: 6px 0 0; font-size: 24px; line-height: 1.2; font-weight: 600; letter-spacing: -.015em; }
+:root[data-look="unnoise"] .sk-betreff { font-family: var(--serif); font-weight: 400; font-size: 30px; line-height: 1.12; letter-spacing: -.02em; }
+.sk-betreff::before { display: none; }
+.sk-text { flex: none; margin: 0; color: var(--quiet); font-size: 16px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.sk-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sk-offen, .sk-gelesen { font-size: 13px; color: var(--quiet); }
+.sk-offen { color: var(--ink); font-weight: 500; }
+
+.sk-pearl { margin-top: auto; display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 18px; background: color-mix(in srgb, var(--quiet) 8%, transparent); }
+.sk-pearl div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sk-pearl b { font-size: 15px; font-weight: 600; }
+.sk-pearl span:not(.sk-perle) { font-size: 14px; color: var(--quiet); line-height: 1.4; }
+.sk-perle { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #FBFAF7 0 10%, #BCCBE8 40%, #7189BA 82%, #55699A); box-shadow: 0 2px 6px -2px rgba(60,80,140,.5); }
+
+.sk-hilfe { text-align: center; font-size: 13px; color: var(--quiet); margin: 0; }
+
+/* Knöpfe unten: der Vorschlag ist gefüllt, damit man mit einem Tipp Pearl folgen kann */
+.sk-aktionen { display: flex; gap: 12px; justify-content: center; align-items: center; max-width: 520px; width: 100%; margin: 8px auto 0; }
+.sk-knopf { flex: 1 1 0; min-width: 0; padding: 0 12px; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px; border-radius: 28px; font-weight: 600; font-size: 16px;
+  background: var(--card); border: 1px solid var(--line); color: var(--ink); }
+.sk-knopf svg { width: 22px; height: 22px; }
+.sk-ganz { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--quiet); background: none; border: 1px solid var(--line); }
+.sk-ganz svg { width: 15px; height: 15px; }
+.sk-knopf.vorschlag { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.sk-fertig { flex: 1; min-height: 56px; border-radius: 28px; }
+.sk-aktionen .sk-leise { flex: none; }
+
+/* Ende */
+.sk-ende { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; padding: 0 8px; }
+.sk-ende h2 { font-size: 30px; color: var(--ink); margin: 6px 0 0; letter-spacing: -.02em; font-weight: 600; text-transform: none; }
+:root[data-look="unnoise"] .sk-ende h2 { font-family: var(--serif); font-weight: 400; font-size: 40px; letter-spacing: -.02em; color: var(--ink); }
+.sk-ende h2::before { display: none; }
+.sk-ende p { max-width: 36ch; margin: 0; }
+.sk-ende-haken { width: 56px; height: 56px; border-radius: 28px; display: grid; place-items: center; background: color-mix(in srgb, var(--gruen) 14%, transparent); color: var(--gruen); }
+.sk-ende-haken svg { width: 28px; height: 28px; }
+.sk-gelernt { width: 100%; max-width: 440px; margin-top: 18px; text-align: left; display: flex; flex-direction: column; gap: 8px; }
+.sk-label { font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--quiet); }
+.sk-regel { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); font-size: 15px; }
+.sk-regel button { flex: none; padding: 6px 12px; font-size: 14px; border-radius: 999px; }
+
+/* Einstellungen */
+.absenderregeln .gzeile { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.absenderregeln .gzeile .grow { display: grid; gap: 2px; min-width: 0; flex: 1 0 100%; }
+.absenderregeln .gzeile button { flex: none; }
+
+/* Reizarm: keine Bewegung */
+html.ruhig .sichten, html.look-ruhig .sichten, :root[data-look="still"] .sichten { animation: none; }
+html.ruhig .sk, html.look-ruhig .sk, :root[data-look="still"] .sk, html.ruhig .sk-banner, html.look-ruhig .sk-banner { transition: none; }
+@media (prefers-reduced-motion: reduce) { .sichten { animation: none; } .sk, .sk-banner, .sk-balken span { transition: none; } }
+
+.sichten svg, .sichten-teaser svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sk-abmelden { flex: none; font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; padding: 6px 2px; }
+.sk-abmelden.voll { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-weight: 500; }
+.sk-regel { align-items: flex-start; }
+.sk-regel .grow { display: flex; flex-direction: column; gap: 4px; }
+.sk-regel-zusatz { font-size: 13px; color: var(--quiet); line-height: 1.4; }
+.sk-regel-knoepfe { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.sk-regel-knoepfe > * { text-align: center; }
+.absenderregeln .item a.button { text-decoration: none; }

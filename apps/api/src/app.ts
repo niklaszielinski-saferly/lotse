@@ -12,11 +12,11 @@ import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
-import { takeAi, usageToday, ausgaben } from "./budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
+import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, PROBE_TAGE, isPlan, isIntervall, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -33,6 +33,7 @@ import { briefPdf } from "./pdf.js";
 import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
 import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
+import { istWohin, lernen, regelFuer, regelText, vorschlag, type Bilanz, type Gelernt, type Regel } from "./durchsehen.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
@@ -393,8 +394,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await client.query("BEGIN");
       const u = await client.query(
         // Wer sich als Erstes registriert, betreibt die Instanz (Backups)
-        "INSERT INTO users (email, display_name, is_admin, probe_bis, preisgruppe) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(days => $3), $4) ON CONFLICT (email) DO NOTHING RETURNING id",
-        [email, displayName, PROBE_TAGE, neuePreisgruppe()],
+        "INSERT INTO users (email, display_name, is_admin, probe_bis) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(days => $3)) ON CONFLICT (email) DO NOTHING RETURNING id",
+        [email, displayName, PROBE_TAGE],
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
       await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
@@ -502,7 +503,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (ai.name === "platzhalter") return ai.name;
     return (await pearlWach(sys, userId)) ? ai.name : "schlaeft";
   }
-  const SCHLAEFT = "In der kostenlosen Version erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Lite.";
+  const SCHLAEFT = "In der kostenlosen Version erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Pearl.";
 
   // ---------- Backup ----------
   async function requireAdmin(userId: string) {
@@ -588,7 +589,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const bereichArten = Object.fromEntries((await als(pool, req.userId!).query("SELECT name, grundart FROM life_areas WHERE grundart IS NOT NULL")).rows.map((r) => [r.name, r.grundart]));
       return { partner, bereichArten, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, freigabe: await freigabeFuer(sys, req.userId!), verbindungen: { postfach: !!opts.mail, bank: !!opts.bank },
-        plaene: plaene(plan.preisgruppe), studi: faireAn() ? studiAngebot(plan.preisgruppe) : null, bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+        plaene: plaene(), studi: faireAn() ? studiAngebot() : null, bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -1337,7 +1338,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;
-      const me = await als(pool, req.userId!).query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
+      const me = await als(pool, req.userId!).query("SELECT display_name, preferences, created_at > now() - interval '7 days' AS neu FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
           `SELECT o.*, a.name AS life_area_name,
@@ -1421,6 +1422,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         naechsteFrist: items.find((i) => i.dueAt && (i.kind === "frist" || i.kind === "zahlung" || i.kind === "kuendigung")) ?? null,
         bereiche: d.areas.map((a) => ({ name: a.name, offen: a.open, kontakte: a.kontakte, naechstes: a.naechstes })),
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
+        // In der ersten Woche gibt es noch keinen Wochenrückblick
+        neu: me.rows[0].neu === true,
         ki,
         // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
         pearlHaette: ki === "schlaeft" ? { briefe: d.wartend, frei } : null,
@@ -1672,14 +1675,156 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         }
         if (remember && d.sender_address) {
           await c.query(
-            `INSERT INTO sender_rules (user_id, sender_address, verdict) VALUES ($1, $2, $3)
-             ON CONFLICT (user_id, sender_address) DO UPDATE SET verdict = EXCLUDED.verdict, created_at = now()`,
+            `INSERT INTO sender_rules (user_id, sender_address, verdict, quelle) VALUES ($1, $2, $3, 'du')
+             ON CONFLICT (user_id, sender_address) DO UPDATE SET verdict = EXCLUDED.verdict, quelle = 'du', belege = 0, created_at = now()`,
             [req.userId, d.sender_address, category]);
         }
+        await c.query("UPDATE documents SET gesehen_am = COALESCE(gesehen_am, now()) WHERE id = $1", [id]);
         return d;
       });
       if (!row) throw new HttpError(404, "Nicht gefunden");
       return { ok: true, remembered: remember && !!row.sender_address };
+    });
+
+    // ---------- Mails durchsehen ----------
+    // Jede eingegangene Mail einmal als Karte. Pearl schlägt vor, die Person wischt, Pearl lernt ohne KI daraus.
+    const PLATZHALTER_AUS = "Newsletter oder Werbung, von dir aussortiert.";
+    const absenderName = (from: string | null, adresse: string | null) =>
+      (from ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || adresse || "Unbekannt";
+    const ladeRegeln = async (c: pg.PoolClient) => new Map<string, Regel>((await c.query("SELECT sender_address, verdict, quelle, belege FROM sender_rules")).rows
+      .map((r) => [r.sender_address, { schluessel: r.sender_address, urteil: r.verdict, quelle: r.quelle, belege: Number(r.belege) }]));
+    const gelerntText = (c: pg.PoolClient, g: Gelernt[]) => Promise.all(g.map(async (x) => {
+      const name = x.schluessel.startsWith("@") ? null : (await c.query(
+        "SELECT original_name FROM documents WHERE sender_address = $1 AND original_name IS NOT NULL ORDER BY received_at DESC LIMIT 1", [x.schluessel])).rows[0]?.original_name;
+      const wer = x.schluessel.startsWith("@") ? x.schluessel.slice(1) : absenderName(name, x.schluessel);
+      // Sortiert die Person einen Verteiler immer aus, bietet Pearl das Abmelden an. Nur die https-Adresse aus dem
+      // List-Unsubscribe-Kopf der Mail, nie ein Link aus dem Text. Öffnen muss die Person selbst, Pearl klickt nichts.
+      const abmelden = x.art === "neu" && x.urteil === "newsletter" ? (await c.query(
+        `SELECT unsubscribe_url FROM documents WHERE unsubscribe_url LIKE 'https://%' AND ${x.schluessel.startsWith("@") ? "sender_address LIKE '%' || $1" : "sender_address = $1"}
+          ORDER BY received_at DESC LIMIT 1`, [x.schluessel])).rows[0]?.unsubscribe_url ?? null : null;
+      return { art: x.art, schluessel: x.schluessel, urteil: x.urteil, abmelden,
+        text: x.art === "neu" ? regelText({ schluessel: x.schluessel, urteil: x.urteil, name: wer }) : `Bei ${wer} frage ich wieder, du hast es anders entschieden.` };
+    }));
+
+    /** Karten für ungesehene Mails, optional nur für eine Adresse (nach einer Entscheidung, damit Vorschläge frisch bleiben). */
+    const ladeKarten = async (c: pg.PoolClient, nurAdresse: string | null = null) => {
+      const regeln = await ladeRegeln(c);
+      const rows = (await c.query(
+        `SELECT d.id, d.title, d.summary, d.status, d.urgency, d.received_at, d.category, d.sender_address, d.unsubscribe_url, d.original_name,
+                left(d.text_content, 600) AS anfang, d.pruefen_grund, a.name AS area, s.name AS sender_name,
+                (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS offen
+           FROM documents d LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
+          WHERE d.gesehen_am IS NULL AND d.source = 'mail' AND ($1::text IS NULL OR d.sender_address = $1)
+          ORDER BY d.received_at DESC LIMIT 40`, [nurAdresse])).rows;
+      const adressen = [...new Set(rows.map((d) => d.sender_address).filter(Boolean))];
+      const bisher = new Map<string, Bilanz>((adressen.length ? (await c.query(
+        `SELECT sender_address, count(*) FILTER (WHERE wisch = 'behalten')::int AS behalten, count(*) FILTER (WHERE wisch = 'aussortiert')::int AS aussortiert
+           FROM documents WHERE wisch IS NOT NULL AND sender_address = ANY($1) GROUP BY sender_address`, [adressen])).rows : [])
+        .map((r) => [r.sender_address, { behalten: r.behalten, aussortiert: r.aussortiert, adressen: 1 }]));
+      return rows.map((d) => {
+        const absender = d.sender_name ?? absenderName(d.original_name, d.sender_address);
+        const gelesen = d.status === "verarbeitet" && d.summary && !/^Newsletter oder Werbung, /.test(d.summary);
+        // Ohne Zusammenfassung zeigt die Karte den Anfang der Mail. Das kostet keine KI.
+        const anfang = String(d.anfang ?? "").replace(/^Von: .*\n+/, "").replace(/\s+/g, " ").trim().slice(0, 260);
+        return {
+          id: d.id as string, titel: d.title, absender, adresse: d.sender_address, receivedAt: d.received_at, bereich: d.area,
+          zusammenfassung: gelesen ? d.summary : null, anfang: gelesen ? null : anfang || null,
+          liest: d.status === "wartet_auf_ki", abbestellen: d.unsubscribe_url, offen: d.offen,
+          vorschlag: vorschlag({ category: d.category, offen: d.offen, urgency: d.urgency, absender, pruefenGrund: d.pruefen_grund },
+            regelFuer(regeln, d.sender_address), d.sender_address ? bisher.get(d.sender_address) ?? null : null),
+        };
+      });
+    };
+    const zuSichten = async (c: pg.PoolClient) => (await c.query("SELECT count(*)::int AS n FROM documents WHERE gesehen_am IS NULL AND source = 'mail'")).rows[0].n as number;
+
+    priv.get("/api/durchsehen", async (req) => asUser(pool, req.userId!, async (c) => ({ offen: await zuSichten(c), karten: await ladeKarten(c) })));
+
+    priv.post("/api/durchsehen/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const wohin = (req.body as { wohin?: unknown })?.wohin;
+      if (!istWohin(wohin)) throw new HttpError(400, "wohin muss behalten oder aussortiert sein");
+      const vorgeschlagen = (req.body as { vorschlag?: unknown })?.vorschlag;
+      return asUser(pool, req.userId!, async (c) => {
+        const d = (await c.query("SELECT id, category, status, summary, sender_address, wisch FROM documents WHERE id = $1 FOR UPDATE", [id])).rows[0];
+        if (!d) throw new HttpError(404, "Nicht gefunden");
+        const vorher = d.wisch ? undefined : d.category === "newsletter" ? "newsletter" : "post";
+        if (wohin === "aussortiert") {
+          // Schon Gelesenes behält seine Zusammenfassung, damit Zurückholen nichts kostet. Ungelesenes liest Pearl gar nicht erst.
+          await c.query(
+            `UPDATE documents SET category = 'newsletter',
+               summary = CASE WHEN status = 'verarbeitet' AND summary IS NOT NULL THEN summary ELSE $2 END,
+               status = CASE WHEN status = 'wartet_auf_ki' THEN 'verarbeitet' ELSE status END
+             WHERE id = $1`, [id, PLATZHALTER_AUS]);
+        } else if (d.category === "newsletter") {
+          // Behalten holt eine aussortierte Mail zurück. War sie nie gelesen, liest Pearl sie jetzt.
+          await c.query(
+            `UPDATE documents SET category = 'post',
+               status = CASE WHEN summary IS NULL OR summary LIKE 'Newsletter oder Werbung, %' THEN 'wartet_auf_ki' ELSE status END,
+               summary = CASE WHEN summary LIKE 'Newsletter oder Werbung, %' THEN NULL ELSE summary END
+             WHERE id = $1`, [id]);
+        }
+        await c.query(
+          `UPDATE documents SET gesehen_am = now(), wisch = $2, wisch_vorschlag = $3, wisch_vorher = COALESCE($4, wisch_vorher) WHERE id = $1`,
+          [id, wohin, istWohin(vorgeschlagen) ? vorgeschlagen : null, vorher ?? null]);
+        const gelernt = await gelerntText(c, await lernen(c, req.userId!, d.sender_address));
+        // Frische Vorschläge für die übrigen Karten desselben Absenders, damit Pearl sofort zeigt, was sie gelernt hat
+        const vorschlaege = d.sender_address ? Object.fromEntries((await ladeKarten(c, d.sender_address)).map((k) => [k.id, k.vorschlag])) : {};
+        return { ok: true, gelernt, offen: await zuSichten(c), vorschlaege };
+      });
+    });
+
+    // Rückgängig: die Mail kommt zurück in den Stapel, so wie sie vorher war.
+    priv.post("/api/durchsehen/:id/zurueck", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      return asUser(pool, req.userId!, async (c) => {
+        const d = (await c.query("SELECT id, category, summary, sender_address, wisch, wisch_vorher FROM documents WHERE id = $1 FOR UPDATE", [id])).rows[0];
+        if (!d) throw new HttpError(404, "Nicht gefunden");
+        if (!d.wisch) return { ok: true, gelernt: [] };
+        if (d.wisch_vorher === "post" && d.category === "newsletter") {
+          await c.query(
+            `UPDATE documents SET category = 'post',
+               status = CASE WHEN summary = $2 THEN 'wartet_auf_ki' ELSE status END,
+               summary = CASE WHEN summary = $2 THEN NULL ELSE summary END WHERE id = $1`, [id, PLATZHALTER_AUS]);
+        } else if (d.wisch_vorher === "newsletter" && d.category !== "newsletter") {
+          await c.query(
+            `UPDATE documents SET category = 'newsletter', status = CASE WHEN status = 'wartet_auf_ki' THEN 'verarbeitet' ELSE status END,
+               summary = COALESCE(summary, 'Newsletter oder Werbung, automatisch aussortiert.') WHERE id = $1`, [id]);
+        }
+        await c.query("UPDATE documents SET gesehen_am = NULL, wisch = NULL, wisch_vorschlag = NULL, wisch_vorher = NULL WHERE id = $1", [id]);
+        const gelernt = await gelerntText(c, await lernen(c, req.userId!, d.sender_address));
+        return { ok: true, gelernt };
+      });
+    });
+
+    // Was Pearl über Absender weiß: von dir gesetzt oder aus dem Wischen gelernt. Alles sichtbar, alles löschbar.
+    priv.get("/api/absender-regeln", async (req) => asUser(pool, req.userId!, async (c) => {
+      const rows = (await c.query(
+        `SELECT r.sender_address, r.verdict, r.quelle, r.belege, r.created_at,
+                (SELECT unsubscribe_url FROM documents d WHERE r.verdict = 'newsletter' AND d.unsubscribe_url LIKE 'https://%'
+                    AND (d.sender_address = r.sender_address OR (r.sender_address LIKE '@%' AND d.sender_address LIKE '%' || r.sender_address))
+                  ORDER BY received_at DESC LIMIT 1) AS abmelden,
+                (SELECT original_name FROM documents d WHERE d.sender_address = r.sender_address AND d.original_name IS NOT NULL ORDER BY received_at DESC LIMIT 1) AS name
+           FROM sender_rules r ORDER BY r.created_at DESC LIMIT 200`)).rows;
+      return rows.map((r) => {
+        const name = r.sender_address.startsWith("@") ? null : absenderName(r.name, r.sender_address);
+        return { schluessel: r.sender_address, urteil: r.verdict, quelle: r.quelle, belege: Number(r.belege), seit: r.created_at, abmelden: r.abmelden,
+          name, text: regelText({ schluessel: r.sender_address, urteil: r.verdict, name }) };
+      });
+    }));
+    priv.delete("/api/absender-regeln", async (req) => {
+      const schluessel = String((req.query as Record<string, string>).schluessel ?? "").trim().toLowerCase();
+      if (!schluessel || schluessel.length > 320) throw new HttpError(400, "Absender fehlt");
+      // Eine gelernte Regel zu löschen heißt: Pearl vergisst das Muster und fängt bei diesem Absender neu an zu zählen.
+      const n = await asUser(pool, req.userId!, async (c) => {
+        const r = (await c.query("DELETE FROM sender_rules WHERE sender_address = $1 RETURNING quelle", [schluessel])).rows[0];
+        if (r?.quelle === "wischen") {
+          await c.query(`UPDATE documents SET wisch = NULL, wisch_vorschlag = NULL, wisch_vorher = NULL
+                          WHERE wisch IS NOT NULL AND ${schluessel.startsWith("@") ? "sender_address LIKE '%' || $1" : "sender_address = $1"}`, [schluessel]);
+        }
+        return r ? 1 : 0;
+      });
+      if (!n) throw new HttpError(404, "Nicht gefunden");
+      return { ok: true };
     });
 
     // Antwort entwerfen: Lotse schreibt, der Nutzer prüft und verschickt selbst. Nichts wird automatisch gesendet.
@@ -1693,7 +1838,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
            FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0]);
       if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
       if (ai.name === "platzhalter") throw new HttpError(503, "Antworten entwerfen kann ich, sobald mein KI-Schlüssel da ist.");
-      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl ab Lite.");
+      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl, sobald du Pearl gebucht hast.");
       if (!(await takeAi(sys, req.userId!, "entwurf"))) throw new HttpError(429, "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       let draft;
@@ -1751,7 +1896,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       // Schon erklärt: sofort zurück, ohne zweiten KI-Aufruf
       if (!frage && erst) return { sprache: s, text: erst.antwort, gespeichert: true };
       if (ai.name === "platzhalter" || !ai.erklaere) throw new HttpError(503, "Erklären kann ich, sobald mein KI-Schlüssel da ist.");
-      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl ab Lite.");
+      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl, sobald du Pearl gebucht hast.");
       if (!(await takeAi(sys, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute habe ich genug erklärt. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       if (!file && !d.text_content) throw new HttpError(422, "Diesen Brief kann ich nicht öffnen. Fotografier ihn bitte nochmal.");
@@ -1844,9 +1989,29 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await logAction(req.userId!, id, `freigabe_${decision}`, { title: result.proposal.title }, result.status);
       if (result.status === "freigegeben") {
         const executed = await execute(req.userId!, id);
-        return { status: executed };
+        // Vertrauen wächst im Moment: Nach dem zweiten Ja zu einem Termin von Pearl fragt die App einmal, ob Pearl das künftig selbst darf
+        let frage: string | null = null;
+        if (executed === "ausgefuehrt" && result.proposal.action_kind === "termin_eintragen" && result.proposal.payload?.von === "pearl") {
+          const r = (await als(pool, req.userId!).query(
+            `SELECT (preferences->'selbstGefragt'->>'termine') = 'true' AS gefragt, (preferences->'selbst'->>'termine') = 'true' AS selbst,
+                    (SELECT count(*)::int FROM proposals WHERE action_kind = 'termin_eintragen' AND status = 'ausgefuehrt' AND payload->>'von' = 'pearl') AS ja
+               FROM users WHERE id = $1`, [req.userId])).rows[0];
+          if (r && !r.gefragt && !r.selbst && r.ja >= 2) frage = "termine";
+        }
+        return { status: executed, frage, art: result.proposal.action_kind };
       }
       return { status: result.status };
+    });
+
+    /** Was Pearl selbst darf, je Art. Nach außen und Geld gibt es hier bewusst nicht: das bleibt immer bei der Person. */
+    priv.put("/api/selbst", async (req) => {
+      const b = (req.body ?? {}) as { art?: unknown; an?: unknown };
+      if (b.art !== "termine" || typeof b.an !== "boolean") throw new HttpError(400, "Das kann Pearl nicht selbst übernehmen.");
+      await als(pool, req.userId!).query(
+        `UPDATE users SET preferences = jsonb_set(jsonb_set(preferences, '{selbst}', coalesce(preferences->'selbst', '{}'::jsonb) || jsonb_build_object($2::text, $3::boolean)),
+           '{selbstGefragt}', coalesce(preferences->'selbstGefragt', '{}'::jsonb) || jsonb_build_object($2::text, true)) WHERE id = $1`, [req.userId, b.art, b.an]);
+      await logAction(req.userId!, null, "selbst_geaendert", { title: b.an ? "Pearl trägt Termine selbst ein" : "Pearl fragt vor Terminen", art: b.art, an: b.an }, "ok");
+      return { art: b.art, an: b.an };
     });
 
     priv.get("/api/actions", async (req) => {
@@ -2009,7 +2174,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
         reply = { text: SCHLAEFT, sources: [], provider: "schlaeft" };
       } else if (ai.name !== "platzhalter" && !(await takeAi(sys, req.userId!, "gespraech"))) {
-        reply = { text: "Für heute habe ich mein Gesprächslimit erreicht, damit die Kosten im Rahmen bleiben. Morgen bin ich wieder voll da. Deine Fristen und Post siehst du natürlich weiterhin.", sources: [], provider: ai.name };
+        reply = { text: (await imSparmodus(sys, req.userId!))
+          ? "Diesen Monat war viel los. Für heute habe ich mein Gesprächslimit erreicht, und bis zum Monatsende antworte ich etwas sparsamer. Ab dem 1. bin ich wieder ganz da. Fristen, Kalender und deine Dokumente siehst du wie gewohnt."
+          : "Für heute habe ich mein Gesprächslimit erreicht. Ab Mitternacht bin ich wieder da. Fristen, Kalender und deine Dokumente siehst du wie gewohnt.", sources: [], provider: ai.name };
       } else {
         try {
           // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
@@ -2124,7 +2291,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     zieleRoutes(priv, { pool, server: sys, ai, log: logAction, warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
 
-    priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(sys, req.userId!) }));
+    priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(sys, req.userId!), sparmodus: await imSparmodus(sys, req.userId!) }));
 
     // KI-Check für den Betreiber: einmal kurz anklopfen, ohne Nutzerdaten
     priv.post("/api/ki-check", async (req) => {
@@ -2174,10 +2341,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.patch("/api/admin/plan", async (req) => {
       await requireAdmin(req.userId!);
       const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
-      const { plan, preisgruppe } = (req.body ?? {}) as { plan?: unknown; preisgruppe?: unknown };
+      const { plan } = (req.body ?? {}) as { plan?: unknown };
       if (!isPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
-      if (preisgruppe !== undefined && !isPreisgruppe(preisgruppe)) throw new HttpError(400, "Unbekannte Preisgruppe.");
-      const r = await sys.query("UPDATE users SET plan = $2, preisgruppe = coalesce($3, preisgruppe) WHERE lower(email) = $1 RETURNING id", [email, plan, preisgruppe ?? null]);
+      const r = await sys.query("UPDATE users SET plan = $2 WHERE lower(email) = $1 RETURNING id", [email, plan]);
       if (!r.rowCount) throw new HttpError(404, "Kein Konto mit dieser Adresse.");
       await logAction(r.rows[0].id, null, "tarif_geaendert", { plan }, "ok");
       return { ok: true, plan };
@@ -2233,42 +2399,42 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // ---------- Bezahlen ----------
     const appBase = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
-    async function stripeKunde(userId: string): Promise<{ customerId: string; gruppe: "a" | "b"; probeBis: Date | null; aboAktiv: boolean }> {
-      const u = (await sys.query("SELECT email, display_name, preisgruppe, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
+    async function stripeKunde(userId: string): Promise<{ customerId: string; probeBis: Date | null; aboAktiv: boolean }> {
+      const u = (await sys.query("SELECT email, display_name, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
       let customerId: string = u.stripe_customer_id;
       if (!customerId) {
         customerId = await opts.zahlung!.kunde({ userId, email: u.email, name: u.display_name });
         await sys.query("UPDATE users SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1", [userId, customerId]);
       }
-      return { customerId, gruppe: u.preisgruppe, probeBis: u.probe_bis, aboAktiv: !!u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status) };
+      return { customerId, probeBis: u.probe_bis, aboAktiv: !!u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status) };
     }
 
     // Tarif buchen: führt zu Stripe Checkout. Wer schon ein Abo hat, wechselt im Kundenportal.
     priv.post("/api/abo/checkout", async (req) => {
       if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Pearl startet.");
-      const { plan } = (req.body ?? {}) as { plan?: unknown };
+      const { plan, intervall = "monat" } = (req.body ?? {}) as { plan?: unknown; intervall?: unknown };
       if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
+      if (!isIntervall(intervall)) throw new HttpError(400, "Bitte monatlich oder jährlich wählen.");
       if (faireAn() && (await sys.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
       const k = await stripeKunde(req.userId!);
       const base = appBase(req);
-      if (k.aboAktiv) return { url: (await opts.zahlung.portal({ customerId: k.customerId, gruppe: k.gruppe, returnUrl: `${base}/#mehr` })).url, portal: true };
+      if (k.aboAktiv) return { url: (await opts.zahlung.portal({ customerId: k.customerId, returnUrl: `${base}/#mehr` })).url, portal: true };
       const r = await opts.zahlung.checkout({
-        userId: req.userId!, customerId: k.customerId, plan, gruppe: k.gruppe,
-        gruender: process.env.GRUENDERPREIS !== "0",
+        userId: req.userId!, customerId: k.customerId, plan, intervall,
         partnerCode: (await partnerStand(req.userId!))?.code ?? null,
         trialEnd: k.probeBis,
         successUrl: `${base}/?abo=danke#mehr`, cancelUrl: `${base}/#mehr`,
       });
-      await logAction(req.userId!, null, "checkout_gestartet", { plan }, "ok");
+      await logAction(req.userId!, null, "checkout_gestartet", { plan, intervall }, "ok");
       return { url: r.url, portal: false };
     });
 
     // Kundenportal: Tarif wechseln, Zahlungsart, Rechnungen, kündigen
     priv.post("/api/abo/portal", async (req) => {
       if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
-      const u = (await sys.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
+      const u = (await sys.query("SELECT stripe_customer_id FROM users WHERE id = $1", [req.userId])).rows[0];
       if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
-      return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
+      return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, returnUrl: `${appBase(req)}/#mehr` })).url };
     });
 
     // ---------- Creator-Code ----------
@@ -2370,11 +2536,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Die eine Frage, die gerade dran ist (oder null). Nur für Beta-Tester.
     priv.get("/api/beta/frage", async (req) => asUser(pool, req.userId!, async (c) => {
       const frage = await naechsteFrage(c, req.userId!);
-      // Ab Tag 21 und ohne Reservierung: Hinweis auf den Gründerplatz
-      // Erste Tester (Welle 0) kommen im offenen Start und können direkt buchen, für sie gibt es keinen Gründerplatz
-      const g = (await c.query("SELECT beta_welle, beta_seit, beta_seit <= now() - interval '21 days' AS faellig, EXISTS (SELECT 1 FROM beta_reservierungen) AS hat FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
+      // Seit dem Preiskonzept vom 13.12.2026 gibt es keinen Gründerpreis mehr, also auch keinen Hinweis auf den Gründerplatz
+      const g = (await c.query("SELECT beta_welle, beta_seit FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
       // tester: ab Tag 1 bis Woche 5 ein leiser Weg für Rückmeldungen in Jetzt
-      return { frage, gruenderplatz: !!g?.faellig && !g?.hat && g.beta_welle !== ERSTE_WELLE, tester: !!g && betaTag(new Date(g.beta_seit)) >= 1 && betaTag(new Date(g.beta_seit)) <= 35 };
+      return { frage, gruenderplatz: false, tester: !!g && betaTag(new Date(g.beta_seit)) >= 1 && betaTag(new Date(g.beta_seit)) <= 35 };
     }));
 
     priv.post("/api/beta/antwort", async (req) => {
@@ -2415,22 +2580,22 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { rueckmeldungen: rows.map((r) => ({ id: r.id, text: r.text, ort: r.ort, at: r.created_at, name: r.display_name ?? null, email: r.email, welle: r.beta_welle })) };
     });
 
-    // Gründerplatz: Stufe reservieren, ohne Zahlung. Beta-Tester und Betreiber.
-    const RESERVIERBAR = ["lite", "standard", "suite"] as const;
+    // Pearl vormerken (früher Gründerplatz): ohne Zahlung, nur als Zeichen. Beta-Tester und Betreiber.
+    const RESERVIERBAR = ["pearl"] as const;
     async function reservierungStand(userId: string) {
-      const u = (await sys.query("SELECT beta_welle, is_admin, preisgruppe FROM users WHERE id = $1", [userId])).rows[0];
+      const u = (await sys.query("SELECT beta_welle, is_admin FROM users WHERE id = $1", [userId])).rows[0];
       const r = await asUser(pool, userId, async (c) => (await c.query("SELECT plan, updated_at FROM beta_reservierungen")).rows[0]);
       return {
         darf: u?.beta_welle != null || !!u?.is_admin,
         plan: r?.plan ?? null, seit: r?.updated_at ?? null,
-        plaene: plaene(isPreisgruppe(u?.preisgruppe) ? u.preisgruppe : "a").filter((p) => (RESERVIERBAR as readonly string[]).includes(p.id)).map((p) => ({ id: p.id, name: p.name, text: p.text, preis: p.preis, gruenderpreis: p.gruenderpreis, gruenderMonate: p.gruenderMonate })),
+        plaene: plaene().filter((p) => (RESERVIERBAR as readonly string[]).includes(p.id)).map((p) => ({ id: p.id, name: p.name, text: p.text, preis: p.preis, jahrespreis: p.jahrespreis })),
       };
     }
     priv.get("/api/beta/reservierung", async (req) => reservierungStand(req.userId!));
     priv.put("/api/beta/reservierung", async (req) => {
       const plan = str(req.body, "plan", { max: 20 })!;
       if (!(RESERVIERBAR as readonly string[]).includes(plan)) throw new HttpError(400, "Unbekannte Stufe.");
-      if (!(await reservierungStand(req.userId!)).darf) throw new HttpError(403, "Gründerplätze gibt es gerade nur in der Beta.");
+      if (!(await reservierungStand(req.userId!)).darf) throw new HttpError(403, "Vormerken gibt es gerade nur in der Beta.");
       await asUser(pool, req.userId!, (c) => c.query(
         "INSERT INTO beta_reservierungen (user_id, plan) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET plan = EXCLUDED.plan, updated_at = now()", [req.userId, plan]));
       await logAction(req.userId!, null, "gruenderplatz_reserviert", { plan }, "ok");

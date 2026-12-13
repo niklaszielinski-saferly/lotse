@@ -50,6 +50,11 @@ services:
       KI_BUDGET_FREE_MONAT_EUR: ${KI_BUDGET_FREE_MONAT_EUR:-25}
       # Tageslimit gelesener Dokumente pro Person (Standard 80)
       AI_LIMIT_LESEN: ${AI_LIMIT_LESEN:-80}
+      # Tageslimits Gespräch und Entwürfe pro Person (Standard 60 und 20)
+      AI_LIMIT_GESPRAECH: ${AI_LIMIT_GESPRAECH:-60}
+      AI_LIMIT_ENTWURF: ${AI_LIMIT_ENTWURF:-20}
+      # Monatsbudget KI je Konto in Euro, danach Sparmodus (0 = aus)
+      KI_BUDGET_KONTO_MONAT_EUR: ${KI_BUDGET_KONTO_MONAT_EUR:-0}
       # Kurs für die Umrechnung der Dollar-Preise
       KI_USD_EUR: ${KI_USD_EUR:-0.86}
       FEATURES: ${FEATURES:-}
