@@ -38,8 +38,11 @@ import { istWohin, lernen, regelFuer, regelText, vorschlag, type Bilanz, type Ge
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
-import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
+import { kiKontextHook, budgets, eurAusMikro, preisliste, kostenMikroEur } from "./ki-kosten.js";
 import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
+import { AUFRAEUMEN_SCHEMA, aktualisiere as aufraeumenAktualisiere, alsLauf, aufraeumenSystem, bildOhneKi, fuehreAus as aufraeumenAusfuehren, leseKi, plan as aufraeumenPlan,
+  regeln as aufraeumenRegeln, sammle as aufraeumenSammle, fortschritt as aufraeumenFortschritt, schaetzeMikroEur, uebersicht as aufraeumenUebersicht, zahlen as aufraeumenZahlen, zusammenhaengeOhneKi,
+  type Frage as AufraeumenFrage, type Schritt as AufraeumenSchritt } from "./aufraeumen.js";
 import { NEUIGKEITEN, ungelesen } from "./neuigkeiten.js";
 import { SPRECHWEISEN, BEISPIEL_FRAGE, MAX_EIGENE, istSprechweise, eigeneBeschreibung } from "./sprechweise.js";
 import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
@@ -98,7 +101,7 @@ export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
  * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
  * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
  */
-export const RESET_TABELLEN = ["episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+export const RESET_TABELLEN = ["aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
   "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
@@ -1336,6 +1339,157 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!r) throw new HttpError(404, "Diesen Punkt gibt es in der Runde von heute nicht.");
       return r;
     });
+    // ---------- Großes Aufräumen ----------
+    // Pearl schaut einmal über alles schon Gelesene, macht sich ein Bild, fragt nach und legt einen Plan vor.
+    // Ein Durchlauf ist ein KI-Aufruf auf Kurzfassungen, nichts wird neu gelesen. Ohne KI: Plan aus festen Regeln.
+    const KI_MODELL = () => ai.modell || process.env.BEDROCK_MODEL?.trim() || "eu.anthropic.claude-haiku-4-5";
+    const aufraeumenWer = async (userId: string) => {
+      const u = (await als(pool, userId).query("SELECT display_name, preferences FROM users WHERE id = $1", [userId])).rows[0];
+      return { name: u?.display_name ?? null, sie: u?.preferences?.anrede === "sie" };
+    };
+    /** Kann der nächste Durchlauf die KI nutzen? Wenn nicht, warum (ruhig formuliert). */
+    async function aufraeumenKi(userId: string): Promise<{ mitKi: boolean; grund: string | null; heute: { used: number; limit: number } }> {
+      const heute = (await usageToday(sys, userId)).aufraeumen;
+      if (!ai.aufraeumen || ai.name === "platzhalter") return { mitKi: false, grund: "Gerade ohne KI: ich ordne mit festen Regeln, was sich zählen lässt.", heute };
+      if ((await kiFuer(userId)) === "schlaeft") return { mitKi: false, grund: "Im Free-Tarif ordne ich mit festen Regeln. Mit Pearl schaue ich mir auch die Zusammenhänge an.", heute };
+      if (heute.used >= heute.limit) return { mitKi: false, grund: "Für heute habe ich genug aufgeräumt. Morgen schaue ich gern wieder mit ganzem Blick.", heute };
+      return { mitKi: true, grund: null, heute };
+    }
+    /** Was die Person in früheren Plänen so lassen wollte (letzte 180 Tage) und der letzte Plan für den Fortschritt. */
+    const aufraeumenVorher = async (c: pg.PoolClient) => {
+      const soLassen = (await c.query(
+        `SELECT DISTINCT s->>'titel' AS titel FROM aufraeumen a, jsonb_array_elements(a.schritte) s
+          WHERE a.created_at > now() - interval '180 days' AND s->>'status' = 'nein' LIMIT 40`)).rows.map((r) => r.titel as string);
+      const letzter = (await c.query("SELECT zahlen, schritte FROM aufraeumen ORDER BY created_at DESC LIMIT 1")).rows[0] ?? null;
+      return { soLassen, letzter };
+    };
+    const ladeLauf = (c: pg.PoolClient, id: string) => c.query("SELECT * FROM aufraeumen WHERE id = $1 FOR UPDATE", [id]).then((r) => r.rows[0]);
+
+    priv.get("/api/aufraeumen", async (req) => {
+      const uid = req.userId!;
+      const ki = await aufraeumenKi(uid);
+      const wer = await aufraeumenWer(uid);
+      return asUser(pool, uid, async (c) => {
+        let r = (await c.query("SELECT * FROM aufraeumen ORDER BY created_at DESC LIMIT 1")).rows[0];
+        if (r) {
+          const schritte = await aufraeumenAktualisiere(c, r.schritte);
+          if (JSON.stringify(schritte) !== JSON.stringify(r.schritte)) r = (await c.query("UPDATE aufraeumen SET schritte = $2 WHERE id = $1 RETURNING *", [r.id, JSON.stringify(schritte)])).rows[0];
+        }
+        const b = await aufraeumenSammle(c);
+        const text = aufraeumenUebersicht(b, aufraeumenRegeln(b));
+        const cent = ki.mitKi ? Math.max(0.1, Math.round(schaetzeMikroEur(aufraeumenSystem(wer).length, text.length, KI_MODELL()) / 1000) / 10) : 0;
+        return { letzter: r ? alsLauf(r) : null, vorschau: { ...ki, cent, zahlen: aufraeumenZahlen(b) } };
+      });
+    });
+
+    priv.post("/api/aufraeumen", async (req) => {
+      const uid = req.userId!;
+      // Von selbst (nach dem Ankommen): nur, wenn es noch nie gelaufen ist
+      if ((req.body as { auto?: unknown } | null)?.auto === true) {
+        const da = await asUser(pool, uid, async (c) => (await c.query("SELECT * FROM aufraeumen ORDER BY created_at DESC LIMIT 1")).rows[0]);
+        if (da) return { lauf: alsLauf(da), grund: null };
+      }
+      const ki = await aufraeumenKi(uid);
+      const wer = await aufraeumenWer(uid);
+      const { b, vorher } = await asUser(pool, uid, async (c) => ({ b: await aufraeumenSammle(c), vorher: await aufraeumenVorher(c) }));
+      const regel = aufraeumenRegeln(b, new Date(), vorher.soLassen);
+      const z = aufraeumenZahlen(b);
+      const seit = aufraeumenFortschritt(vorher.letzter, z);
+      let ergebnis: ReturnType<typeof leseKi> = null;
+      let kosten = 0;
+      if (ki.mitKi && (await takeAi(sys, uid, "aufraeumen"))) {
+        try {
+          const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), [], { soLassen: vorher.soLassen, seit }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
+          if (a) { ergebnis = leseKi(a.raw, b); if (a.usage) kosten = kostenMikroEur(a.usage, a.modell); }
+        } catch (err) {
+          app.log.warn({ err: (err as Error).message }, "Aufräumen mit KI fehlgeschlagen, Plan aus Regeln");
+        }
+      }
+      const schritte = aufraeumenPlan(regel, ergebnis?.schritte ?? []);
+      const fragen: AufraeumenFrage[] = (ergebnis?.fragen ?? []).map((f, i) => ({ ...f, nr: i + 1, antwort: null }));
+      const row = await asUser(pool, uid, async (c) => (await c.query(
+        `INSERT INTO aufraeumen (user_id, mit_ki, bild, zusammenhaenge, fragen, schritte, zahlen, fortschritt, kosten_mikroeur) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [uid, !!ergebnis, ergebnis?.bild ?? bildOhneKi(z), JSON.stringify(ergebnis?.zusammenhaenge.length ? ergebnis.zusammenhaenge : zusammenhaengeOhneKi(b)),
+          JSON.stringify(fragen), JSON.stringify(schritte), JSON.stringify(z), JSON.stringify(seit), kosten])).rows[0]);
+      await logAction(uid, null, "aufraeumen", { title: `Aufgeräumt: ${schritte.length === 1 ? "ein Schritt" : `${schritte.length} Schritte`} im Plan`, mitKi: !!ergebnis, kostenMikroEur: kosten }, "ok");
+      return { lauf: alsLauf(row), grund: ergebnis ? null : ki.mitKi ? "Mein genauer Blick hat gerade nicht geklappt. Das hier habe ich mit festen Regeln gefunden." : ki.grund };
+    });
+
+    priv.post("/api/aufraeumen/:id/schritt", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as { nr?: unknown; entscheidung?: unknown; ohne?: unknown };
+      const ent = b.entscheidung;
+      if (!Number.isInteger(b.nr) || !["ja", "erledigt", "spaeter", "nein", "offen"].includes(ent as string)) throw new HttpError(400, "Schritt oder Entscheidung fehlt.");
+      const ohne = new Set(Array.isArray(b.ohne) ? b.ohne.filter((x): x is string => typeof x === "string").slice(0, 50) : []);
+      const out = await asUser(pool, req.userId!, async (c) => {
+        const r = await ladeLauf(c, id);
+        if (!r) throw new HttpError(404, "Dieses Aufräumen gibt es nicht (mehr).");
+        const schritte = r.schritte as AufraeumenSchritt[];
+        const s = schritte.find((x) => x.nr === b.nr);
+        if (!s) throw new HttpError(404, "Diesen Schritt gibt es nicht.");
+        let geaendert = 0;
+        if (ent === "ja") {
+          if (s.art !== "freigabe" || !s.aktion) throw new HttpError(400, "Hier gibt es nichts freizugeben.");
+          if (s.status === "erledigt") throw new HttpError(409, "Das ist schon erledigt.");
+          geaendert = await aufraeumenAusfuehren(c, s, ohne);
+          s.status = "erledigt";
+        } else s.status = ent as AufraeumenSchritt["status"];
+        const neu = await aufraeumenAktualisiere(c, schritte);
+        await c.query("UPDATE aufraeumen SET schritte = $2 WHERE id = $1", [id, JSON.stringify(neu)]);
+        return { s, geaendert, neu };
+      });
+      if (ent === "ja") await logAction(req.userId!, null, "aufraeumen_freigabe", { title: out.s.titel, anzahl: out.geaendert, aktion: out.s.aktion?.typ }, "ok");
+      return { schritte: out.neu, geaendert: out.geaendert };
+    });
+
+    priv.post("/api/aufraeumen/:id/frage", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as { nr?: unknown; antwort?: unknown };
+      const antwort = typeof b.antwort === "string" ? b.antwort.replace(/\s+/g, " ").trim().slice(0, 200) : b.antwort === null ? null : undefined;
+      if (!Number.isInteger(b.nr) || antwort === undefined) throw new HttpError(400, "Frage oder Antwort fehlt.");
+      return asUser(pool, req.userId!, async (c) => {
+        const r = await ladeLauf(c, id);
+        if (!r) throw new HttpError(404, "Dieses Aufräumen gibt es nicht (mehr).");
+        const fragen = (r.fragen as AufraeumenFrage[]).map((f) => (f.nr === b.nr ? { ...f, antwort: antwort || null } : f));
+        await c.query("UPDATE aufraeumen SET fragen = $2 WHERE id = $1", [id, JSON.stringify(fragen)]);
+        return { fragen };
+      });
+    });
+
+    // Mit den Antworten auf die Rückfragen den Plan nachschärfen: ein weiterer KI-Aufruf, die festen Schritte bleiben, wie sie sind
+    priv.post("/api/aufraeumen/:id/anpassen", async (req) => {
+      const uid = req.userId!;
+      const id = uuidParam((req.params as { id: string }).id);
+      const lauf = await asUser(pool, uid, async (c) => (await c.query("SELECT * FROM aufraeumen WHERE id = $1", [id])).rows[0]);
+      if (!lauf) throw new HttpError(404, "Dieses Aufräumen gibt es nicht (mehr).");
+      const antworten = (lauf.fragen as AufraeumenFrage[]).filter((f) => f.antwort).map((f) => ({ frage: f.frage, antwort: f.antwort! }));
+      if (!antworten.length) throw new HttpError(400, "Beantworte erst eine der Fragen.");
+      const ki = await aufraeumenKi(uid);
+      if (!ki.mitKi) throw new HttpError(429, ki.grund ?? "Gerade geht das nicht.");
+      if (!(await takeAi(sys, uid, "aufraeumen"))) throw new HttpError(429, "Für heute habe ich genug aufgeräumt. Morgen gern wieder.");
+      const wer = await aufraeumenWer(uid);
+      const { b, vorher } = await asUser(pool, uid, async (c) => ({ b: await aufraeumenSammle(c), vorher: await aufraeumenVorher(c) }));
+      const alt = lauf.schritte as AufraeumenSchritt[];
+      const regel = alt.filter((s) => s.quelle === "regel");
+      let ergebnis: ReturnType<typeof leseKi> = null, kosten = 0;
+      try {
+        const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), antworten, { soLassen: vorher.soLassen, seit: lauf.fortschritt }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
+        if (a) { ergebnis = leseKi(a.raw, b); if (a.usage) kosten = kostenMikroEur(a.usage, a.modell); }
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "Aufräumen anpassen fehlgeschlagen");
+      }
+      if (!ergebnis) throw new HttpError(502, "Das Anpassen hat gerade nicht geklappt. Dein Plan bleibt, wie er ist.");
+      // Pearls neue Schritte ersetzen ihre alten; was schon erledigt war, bleibt im Plan stehen
+      const fertig = alt.filter((s) => s.quelle === "pearl" && s.status !== "offen");
+      const schritte = aufraeumenPlan(regel, [...fertig, ...ergebnis.schritte.filter((n) => !fertig.some((f) => f.titel === n.titel))]);
+      const row = await asUser(pool, uid, async (c) => (await c.query(
+        `UPDATE aufraeumen SET bild = $2, zusammenhaenge = CASE WHEN jsonb_array_length($3::jsonb) > 0 THEN $3::jsonb ELSE zusammenhaenge END, schritte = $4,
+                angepasst_am = now(), mit_ki = true, kosten_mikroeur = kosten_mikroeur + $5 WHERE id = $1 RETURNING *`,
+        [id, ergebnis!.bild, JSON.stringify(ergebnis!.zusammenhaenge), JSON.stringify(schritte), kosten])).rows[0]);
+      await logAction(uid, null, "aufraeumen_angepasst", { title: "Aufräum-Plan mit deinen Antworten angepasst", kostenMikroEur: kosten }, "ok");
+      return { lauf: alsLauf(row) };
+    });
+
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;

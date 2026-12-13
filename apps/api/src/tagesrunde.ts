@@ -140,7 +140,7 @@ export async function rundenEinreihen(server: pg.Pool, now = new Date()): Promis
 
 const wer = (kind: string): "pearl" | "du" | "begleitung" =>
   kind.startsWith("begleitung_") ? "begleitung"
-  : ["dokument_gelesen", "mails_abgeholt", "vorschlag_von_pearl", "tagesrunde_erstellt", "kennenlernen_aufgabe", "termin_eintragen", "entwurf_geschrieben", "brief_erklaert", "brief_nachgefragt", "bank_abgeglichen", "konto_ausgewertet"].includes(kind) ? "pearl"
+  : ["dokument_gelesen", "mails_abgeholt", "vorschlag_von_pearl", "tagesrunde_erstellt", "kennenlernen_aufgabe", "termin_eintragen", "entwurf_geschrieben", "brief_erklaert", "brief_nachgefragt", "bank_abgeglichen", "konto_ausgewertet", "aufraeumen", "aufraeumen_angepasst", "aufraeumen_freigabe"].includes(kind) ? "pearl"
   : "du";
 
 const TEXTE: Record<string, (d: Record<string, unknown>) => string> = {
@@ -163,6 +163,9 @@ const TEXTE: Record<string, (d: Record<string, unknown>) => string> = {
   vertrag_gekuendigt: (d) => `Als gekündigt markiert: ${d.name ?? ""}`.trim(),
   vertrag_geloescht: (d) => `Vertrag gelöscht: ${d.name ?? ""}`.trim(),
   kennenlernen_aufgabe: (d) => `Aus dem Kennenlernen notiert: ${d.title ?? ""}`.trim(),
+  aufraeumen: (d) => String(d.title ?? "Großes Aufräumen"),
+  aufraeumen_angepasst: () => "Aufräum-Plan mit deinen Antworten angepasst",
+  aufraeumen_freigabe: (d) => `Nach deinem Ja aufgeräumt: ${d.title ?? ""}`.trim(),
   onboarding: () => "Pearl eingerichtet",
   daten_exportiert: () => "Daten exportiert",
   pearl_zurueckgesetzt: () => "Pearl zurückgesetzt",
