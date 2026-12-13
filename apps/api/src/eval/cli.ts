@@ -17,9 +17,11 @@ if (ki.name !== "claude") {
   process.exit(1);
 }
 // --ohne-werkzeuge: Ablage wie vor Schritt 4, zum Vergleich
-const e = await mitKiKontext(() => laufeAblage(ki, undefined, { werkzeuge: !process.argv.includes("--ohne-werkzeuge"), pauseMs }));
+// --sprechweise=trocken: Testset mit einer Sprechweise (die Ablage darf dadurch nicht schlechter werden), Antworten werden mit ausgegeben
+const sprechweise = process.argv.find((a) => a.startsWith("--sprechweise="))?.slice(14) ?? null;
+const e = await mitKiKontext(() => laufeAblage(ki, undefined, { werkzeuge: !process.argv.includes("--ohne-werkzeuge"), pauseMs, sprechweise }));
 for (const x of e) {
-  console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.person}] ${x.satz}\n       erwartet: ${x.erwartet}  bekommen: ${x.bekommen}${x.ton.length ? `  Ton: ${x.ton.join(", ")}` : ""}${x.gemerkt.length ? `  gemerkt: ${x.gemerkt.join("; ")}` : ""}${x.merkenOk === false ? "  MERKEN FALSCH" : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}`);
+  console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.person}] ${x.satz}\n       erwartet: ${x.erwartet}  bekommen: ${x.bekommen}${x.ton.length ? `  Ton: ${x.ton.join(", ")}` : ""}${x.gemerkt.length ? `  gemerkt: ${x.gemerkt.join("; ")}` : ""}${x.merkenOk === false ? "  MERKEN FALSCH" : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}${sprechweise && x.antwort ? `\n       Pearl: ${x.antwort}` : ""}`);
 }
 const s = zusammenfassung(e);
 console.log(`\nAblage: ${s.richtig}/${s.faelle} richtig (${s.quote} %). Merken: ${s.merkenRichtig}/${s.merkenGeprueft}. Ton auffällig: ${s.tonAuffaellig}. Im Schnitt ${s.msSchnitt} ms je Antwort.`);

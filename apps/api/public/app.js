@@ -1,11 +1,12 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound, calm } from "/flow.js";
 import { setzeLook, lookAuswahl, LOOKS, setzeNetz, netzWahl, aktuellerLook } from "/looks.js";
-import { pearlPunkte, entrausche } from "/partikel.js";
+import { entrausche } from "/partikel.js";
 import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
+import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
   "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
@@ -621,7 +622,7 @@ const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? nu
 /** Netz: nur das Netz. Ergänzt wird es im Gespräch mit Pearl. */
 async function du() {
   netz?.destroy();
-  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button><span class="needs">Netz</span></div>
+  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button>${netzWahl() === "wolke" ? `<label class="netzlinien"><span>Netzlinien</span><input type="checkbox" role="switch" class="pkschalter" id="netzlinien"></label>` : `<span class="needs">Netz</span>`}</div>
     <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
       <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
@@ -632,10 +633,11 @@ async function du() {
   const ergaenzen = (bereich) => { haptic(); pendingQuestion = bereich ? `Ich möchte dir mehr über ${bereich} erzählen. Frag mich etwas dazu.` : "Lern mich besser kennen. Frag mich etwas über mein Leben."; go("gespraech"); };
   document.getElementById("netzpearl").onclick = () => ergaenzen(null);
   const info = document.getElementById("netzinfo");
-  const knoepfe = (label, istBereich) => istBereich ? `<button class="small" data-oeffnen="${esc(label)}">Öffnen</button><button class="small" data-ergaenzen="${esc(label)}">Ergänzen</button>` : "";
+  const knoepfe = (label, istBereich, verbindung) => verbindung ? `<button class="small" data-pearl="${esc(verbindung)}">Öffnen</button>` : istBereich ? `<button class="small" data-oeffnen="${esc(label)}">Öffnen</button><button class="small" data-ergaenzen="${esc(label)}">Ergänzen</button>` : "";
   const verdrahten = (el) => {
     el.querySelector("[data-oeffnen]")?.addEventListener("click", (e) => { haptic(); go(`bereich/${encodeURIComponent(e.currentTarget.dataset.oeffnen)}`); });
     el.querySelector("[data-ergaenzen]")?.addEventListener("click", (e) => ergaenzen(e.currentTarget.dataset.ergaenzen));
+    el.querySelector("[data-pearl]")?.addEventListener("click", (e) => { haptic(); go(`karte/p/${e.currentTarget.dataset.pearl}`); });
   };
   let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
@@ -646,18 +648,20 @@ async function du() {
       c.textContent = f ? "←" : "◎"; c.setAttribute("aria-label", f ? "Zurück zu dir" : "Zentrieren");
       pfad.hidden = !f;
       if (!f) return;
-      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${knoepfe(f.label, true)}`;
+      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.verbindung ? `${f.anzahl} geteilt` : `${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}`}</span>${knoepfe(f.label, true, f.verbindung)}`;
       pfad.querySelector("[data-raus]").onclick = () => { haptic(); netz.auftauchen(); };
       verdrahten(pfad);
     },
     onSelect: (n) => {
       info.hidden = !n;
       if (!n) return;
-      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>${knoepfe(n.label, n.type === "bereich")}`;
+      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}${n.gespraeche ? ` · ${n.gespraeche} ${n.gespraeche === 1 ? "Gespräch" : "Gespräche"}` : ""}</span>${knoepfe(n.label, n.type === "bereich", n.type === "pearl" ? n.verbindung : null)}`;
       verdrahten(info);
     },
   });
   document.getElementById("netzcenter").onclick = () => { haptic(); netz.recenter(); };
+  const linienSchalter = document.getElementById("netzlinien");
+  if (linienSchalter) { linienSchalter.checked = netz.linien; linienSchalter.onchange = () => { haptic(); netz.setLinien(linienSchalter.checked); }; }
   // Geheim: „Entwirren“ (Pearls Kugel lange halten)
   const sek = (ms) => (ms / 1000).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const center = document.getElementById("netzcenter");
@@ -794,6 +798,7 @@ async function duMore() {
   });
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
 }
 
 const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir" };
@@ -876,8 +881,10 @@ function sperrKarte(f, text) {
 /** Helfer für Ziele (ziele.js). */
 /** Wohin „Zurück“ aus Sammlungen führt: dorthin, wo man herkam (Übersicht, Bereich oder Suche). */
 let hub = "jetzt";
+/** Helfer für Deine Pearl (pearl.js). */
+const pctx = () => ({ $app, api, esc, haptic, go });
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
-const views = { aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -887,10 +894,12 @@ function go(tab) {
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
+  const pkv = tab.match(/^karte\/p\/([0-9a-f-]{36})$/), pkc = tab.match(/^pk\/([A-Za-z0-9]{6})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
   const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
+    : pkv ? () => pearlVerbindung(pctx(), pkv[1]) : pkc ? () => pearlCode(pctx(), pkc[1].toUpperCase())
     : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   const nr = ++ansichtNr;
   view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
@@ -914,6 +923,9 @@ async function start() {
   // Creator-Link #code/LENA: merken, bis jemand ein Konto hat oder bucht
   const cl = location.hash.match(/^#code\/([A-Za-z0-9]{3,20})$/);
   if (cl) { try { localStorage.setItem("creatorCode", cl[1].toUpperCase()); } catch {} history.replaceState(null, "", location.pathname + location.search); }
+  // Pearl-Link #pk/CODE: merken, bis jemand angemeldet ist
+  const pkl = location.hash.match(/^#pk\/([A-Za-z0-9]{6})$/);
+  if (pkl) { try { localStorage.setItem("pkCode", pkl[1].toUpperCase()); } catch {} }
   try { me = await api("/api/me"); setzeBereichArten(me.bereichArten); } catch { return; }
   await creatorCodeUebernehmen();
   sound.on = me.preferences?.toene !== false;
@@ -929,7 +941,9 @@ async function start() {
   const bankBack = h.match(/^vertraege\?bank=(\w+)/);
   if (bankBack) { pendingBank = bankBack[1]; history.replaceState(null, "", "#vertraege"); }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  go(location.hash.slice(1) || "jetzt");
+  let pkCode = null;
+  try { pkCode = localStorage.getItem("pkCode"); localStorage.removeItem("pkCode"); } catch {}
+  go(pkCode ? `pk/${pkCode}` : location.hash.slice(1) || "jetzt");
 }
 
 
@@ -970,7 +984,7 @@ async function jetzt() {
   badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Übersicht")}
-    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<canvas class="pearlpunkte" aria-hidden="true"></canvas><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
+    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     <div id="rundejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
@@ -978,7 +992,7 @@ async function jetzt() {
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
-  if (aktuellerLook() === "unnoise") { pearlPunkte($app.querySelector(".pearlpunkte")); entrausche(document.getElementById("gruss"), { proZeichen: 35, verzoegerung: 150 }); }
+  if (aktuellerLook() === "unnoise") { startPearl(pctx(), document.getElementById("startpearl")); entrausche(document.getElementById("gruss"), { proZeichen: 35, verzoegerung: 150 }); }
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
   if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
@@ -1175,7 +1189,7 @@ function wireAblage(root) {
 
 async function gespraech() {
   const msgs = await api("/api/chat");
-  $app.innerHTML = `<div class="top chathead"><div class="row"><div class="orb mini" aria-hidden="true"></div><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
+  $app.innerHTML = `<div class="top chathead"><div class="row"><button class="orb mini orbtap" id="orbtap" aria-label="Deine Pearl öffnen"></button><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
     ${kiNote(me?.ki)}
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
@@ -1184,6 +1198,7 @@ async function gespraech() {
       <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
     </div>`;
+  document.getElementById("orbtap").onclick = () => { haptic(); go("karte"); };
   const chat = document.getElementById("chat");
   const form = document.getElementById("send");
   const down = () => window.scrollTo(0, document.body.scrollHeight);
@@ -1736,12 +1751,14 @@ async function mehr() {
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Einstellungen")}<div class="einstellungen">
     <div class="card profil"><span class="pinitial" aria-hidden="true">${esc((me.displayName || me.email || "?").trim().charAt(0).toUpperCase())}</span><div><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div></div>
+    <div id="pkzeile"></div>
     ${neu ? `<button class="card neu-zeile" data-go="neu"><span class="grow"><b>Neu bei Pearl</b><span class="muted">${esc(neu.eintraege[0].titel)}</span></span>${neu.ungelesen ? `<span class="neu-zahl">${neu.ungelesen} neu</span>` : ""}<svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
     ${zugangKarte()}
     <h2 class="plain">Aussehen</h2>
     ${lookAuswahl(esc)}
     <h2 class="plain">Pearl</h2>
     <div id="freiheit"></div>
+    <div id="sprechweise"></div>
     <div id="gedaechtnis"></div>
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     ${einr ? einrichtKarte(einr) : ""}
@@ -1855,7 +1872,9 @@ async function mehr() {
   });
   wireEinwilligung().catch(() => {});
   freiheitKarte(document.getElementById("freiheit"));
+  pearlZeile(pctx(), document.getElementById("pkzeile"));
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   const mf = document.getElementById("mailform");
   if (mf) mf.onsubmit = async (e) => {
@@ -2139,6 +2158,45 @@ async function protokoll() {
       : `<div class="card"><p class="muted">Noch nichts passiert.</p></div>`}
     <div class="actions"><button data-go="mehr">Zurück</button></div>`;
   wireCommon();
+}
+
+/** Wie Pearl spricht: Auswahl mit einem Beispiel, das sich sofort ändert. Gilt nur fürs Gespräch. */
+async function sprechweiseKarte(host) {
+  if (!host) return;
+  const { frage, sprechweisen, maxEigene } = await api("/api/sprechweisen");
+  let gewaehlt = sprechweisen.some((s) => s.id === me.preferences?.sprechweise) ? me.preferences.sprechweise : "neutral";
+  const speichere = (body) => api("/api/vorlieben", { method: "PATCH", body }).then(() => { me.preferences = { ...me.preferences, ...body }; });
+  const render = () => {
+    const s = sprechweisen.find((x) => x.id === gewaehlt);
+    const eigen = gewaehlt === "eigene";
+    const text = me.preferences?.sprechweiseText ?? "";
+    host.innerHTML = `<div class="card sprechcard"><h3>Wie Pearl spricht</h3>
+      <p class="muted small">Gilt nur für das Gespräch. Bei ernsten Themen bleibt Pearl in jeder Sprechweise sachlich.</p>
+      <div class="sprechwahl" role="radiogroup" aria-label="Sprechweise">${sprechweisen.map((x) => `<button role="radio" aria-checked="${x.id === gewaehlt}" class="sprechopt ${x.id === gewaehlt ? "on" : ""}" data-sw="${esc(x.id)}"><b>${esc(x.name)}</b><span class="muted small">${esc(x.kurz)}</span></button>`).join("")}</div>
+      ${eigen ? `<form class="sprecheigen" id="sprecheigen"><label class="muted small" for="sweigen">Zum Beispiel: „Kurz und direkt, gern mit trockenem Humor, und sag mir ehrlich, wenn ich mich verzettle.“</label>
+          <textarea id="sweigen" maxlength="${maxEigene}" rows="3" placeholder="So soll Pearl mit mir sprechen …">${esc(text)}</textarea>
+          <div class="row spread"><span class="muted small" id="swzahl">${text.length} / ${maxEigene}</span><button class="primary" type="submit">Speichern</button></div>
+          <div class="err" id="sweerr"></div></form>`
+        : `<div class="sprechbeispiel" aria-live="polite"><div class="sb-du">${esc(frage)}</div><div class="sb-pearl">${esc(s.beispiel)}</div></div>`}</div>`;
+    host.querySelectorAll("[data-sw]").forEach((b) => b.onclick = () => {
+      if (b.dataset.sw === gewaehlt) return;
+      haptic(); gewaehlt = b.dataset.sw; render();
+      // Eigene Beschreibung zählt erst, wenn ein Text gespeichert ist; bis dahin spricht Pearl wie bisher
+      speichere({ sprechweise: gewaehlt }).catch((e) => alert(e.message));
+      if (gewaehlt === "eigene") host.querySelector("#sweigen")?.focus();
+    });
+    const f = host.querySelector("#sprecheigen");
+    if (f) {
+      const ta = f.querySelector("#sweigen");
+      ta.oninput = () => { f.querySelector("#swzahl").textContent = `${ta.value.length} / ${maxEigene}`; };
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        try { await speichere({ sprechweiseText: ta.value.trim() }); haptic(); f.querySelector("#sweerr").textContent = ""; f.querySelector("button[type=submit]").textContent = "Gespeichert"; }
+        catch (err) { f.querySelector("#sweerr").textContent = err.message; }
+      };
+    }
+  };
+  render();
 }
 
 /** Neu bei Unnoise: was sich geändert hat, dauerhaft in den Einstellungen. */
@@ -2821,6 +2879,38 @@ async function vorhaben() {
     } catch (err) { document.getElementById("vherr").textContent = err.message; }
   };
 }
+/** Album im Vorhaben: Fotos nur für die, die dabei sind. */
+async function vhAlbum(vid, leute) {
+  const box = document.getElementById("vhalbum");
+  if (!box) return;
+  let d;
+  try { d = await api(`/api/vorhaben/${vid}/fotos`); } catch (e) { box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`; return; }
+  if (!document.body.contains(box)) return;
+  box.innerHTML = `${d.fotos.length ? `<div class="vhfotos">${d.fotos.map((f) => `<button class="vhfoto" data-foto="${esc(f.id)}" data-mein="${f.vonMir ? 1 : 0}" aria-label="Foto ansehen"><img src="/api/vorhaben/fotos/${esc(f.id)}" alt="" loading="lazy"></button>`).join("")}</div>` : ""}
+    <div class="row vhalbumfuss"><span class="muted small grow">${d.fotos.length ? `${d.fotos.length} ${d.fotos.length === 1 ? "Foto" : "Fotos"} · ` : ""}${leute > 1 ? "nur für euch sichtbar" : "nur für die, die dabei sind"}</span>
+      <label class="chip vhfotoplus">Fotos hinzufügen<input type="file" accept="image/*" multiple hidden id="vhfotoin"></label></div><div class="err" id="vhfotoerr"></div>`;
+  document.getElementById("vhfotoin").onchange = async (e) => {
+    const files = [...e.target.files].slice(0, 30);
+    const label = box.querySelector(".vhfotoplus");
+    for (let i = 0; i < files.length; i++) {
+      label.firstChild.textContent = `Lädt ${i + 1} von ${files.length} …`;
+      const fd = new FormData(); fd.append("file", files[i]);
+      const res = await fetch(`/api/vorhaben/${vid}/fotos`, { method: "POST", headers: { "x-lotse": "1" }, body: fd });
+      if (!res.ok) { document.getElementById("vhfotoerr").textContent = (await res.json().catch(() => ({}))).error ?? "Das Foto ließ sich nicht hochladen."; break; }
+    }
+    haptic(); vhAlbum(vid, leute);
+  };
+  for (const b of box.querySelectorAll("[data-foto]")) b.onclick = () => {
+    haptic();
+    const o = document.createElement("div");
+    o.className = "vhgross";
+    o.innerHTML = `<img src="/api/vorhaben/fotos/${esc(b.dataset.foto)}" alt=""><div class="row">${b.dataset.mein === "1" ? `<button class="ghost" data-weg>Löschen</button>` : ""}<button class="primary" data-zu>Schließen</button></div>`;
+    document.body.appendChild(o);
+    o.querySelector("[data-zu]").onclick = () => o.remove();
+    o.querySelector("[data-weg]")?.addEventListener("click", async () => { await api(`/api/vorhaben/fotos/${b.dataset.foto}`, { method: "DELETE" }); o.remove(); vhAlbum(vid, leute); });
+  };
+}
+
 async function vorhabenDetail(vid, state) {
   const r = state ?? await api(`/api/vorhaben/${encodeURIComponent(vid)}`);
   const v = r.vorhaben;
@@ -2861,6 +2951,8 @@ async function vorhabenDetail(vid, state) {
             <label>Wer?<select name="zustaendig"><option value="">offen</option>${r.mitglieder.map((m) => `<option value="${esc(m.id)}">${esc(m.ich ? "Ich" : m.name)}</option>`).join("")}</select></label></div>
           <button class="primary">Hinzufügen</button></form></details></section>
     ${erledigt.length ? `<details class="vherledigt"><summary class="muted">${erledigt.length} erledigt</summary><section class="card list">${erledigt.map(schritt).join("")}</section></details>` : ""}
+    <h2 class="plain">Album</h2>
+    <section class="card vhalbum" id="vhalbum"><p class="muted small">Lädt …</p></section>
     <h2 class="plain">Kosten</h2>
     <section class="card hhgeld">
       <div class="vsum small"><b>${esc(eur(r.summeCents))}</b><span>zusammen</span></div>
@@ -2880,6 +2972,7 @@ async function vorhabenDetail(vid, state) {
   const err = (e) => { document.getElementById("vherr").textContent = e.message; };
   const run = async (fn) => { try { haptic(); vorhabenDetail(v.id, await fn()); } catch (e) { err(e); } };
   document.getElementById("back").onclick = () => go("vorhaben");
+  vhAlbum(v.id, r.mitglieder.length);
   document.getElementById("vhgespr")?.addEventListener("toggle", async (e) => {
     const box = document.getElementById("vhchat");
     if (!e.currentTarget.open || box.dataset.da) return;

@@ -54,6 +54,8 @@ class TestAi extends PlaceholderProvider {
   erklaerungen: ErklaerInput[] = [];
   erklaerResult: string | null = "Bu bir fatura. 80 Euro ödemen gerekiyor (Mahnung).";
   async erklaere(input: ErklaerInput) { this.erklaerungen.push(input); return this.erklaerResult; }
+  fragen: { system: string; text: string }[] = [];
+  async frag(p: { system: string; text: string }) { this.fragen.push(p); return "Dazu hat sie nichts freigegeben. Auf ihrer Wunschliste steht ein Kochkurs."; }
 }
 import type { WerkzeugAusfuehrer, WerkzeugErgebnis } from "../src/werkzeuge.js";
 const testAi = new TestAi();
@@ -903,7 +905,7 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   )).rows[0].id;
 
   // Ohne KI-Schlüssel bleibt alles liegen
-  assert.deepEqual(await readPending(serverPool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0 });
+  assert.deepEqual(await readPending(serverPool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0, imLimit: 0 });
 
   const seen: ReadInput[] = [];
   const leser = new (class extends PlaceholderProvider {
@@ -949,6 +951,16 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   // Fremde Dokumente kann man nicht neu lesen lassen
   const other = await register("xena@test.de");
   assert.equal((await app.inject({ method: "POST", url: `/api/documents/${brief}/lesen`, headers: { ...H, cookie: other } })).statusCode, 404);
+  // Über dem Tageslimit wartet ein Dokument, ohne dass das als Fehler oder Versuch zählt
+  await pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', 'm-limit', 'Limit', 'Text', 'wartet_auf_ki')", [uid]);
+  process.env.AI_LIMIT_LESEN = "0";
+  try {
+    const r = await readPending(serverPool, leser, filesDir);
+    assert.equal(r.fehler, 0);
+    assert.ok(r.imLimit >= 1);
+  } finally { delete process.env.AI_LIMIT_LESEN; }
+  const lim = (await pool.query("SELECT status, read_attempts, read_error FROM documents WHERE user_id = $1 AND source_ref = 'm-limit'", [uid])).rows[0];
+  assert.deepEqual([lim.status, lim.read_attempts, lim.read_error], ["wartet_auf_ki", 0, null]);
 });
 
 test("Gelesenes wird geprüft, bevor es gespeichert wird", () => {
@@ -3381,4 +3393,190 @@ test("Werkzeuge: Pearl sucht, liest und schlägt vor, nur in eigenen Daten; Vors
     testAi.werkzeugAufrufe = null;
     kiAn(false);
   }
+});
+
+test("Pearl-Karte: Code, Verbinden, Privates bleibt draußen, freie Zeiten, Vorschlag, gemeinsames Vorhaben", async () => {
+  const anna = await register("pk-anna@example.de"), ben = await register("pk-ben@example.de"), cara = await register("pk-cara@example.de");
+  const get = (c: string, url: string) => app.inject({ method: "GET", url, headers: { ...H, cookie: c } });
+  const send = (c: string, method: "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object) => app.inject({ method, url, headers: { ...H, cookie: c }, payload: payload ?? {} });
+  // Annas Bereiche: Arbeit mit Inhalt, Gesundheit (immer privat), ein Bereich mit fast nur Privatem
+  const annaId = (await pool.query("SELECT id FROM users WHERE email = 'pk-anna@example.de'")).rows[0].id;
+  await als(pool, annaId).query("INSERT INTO life_areas (user_id, name, grundart) VALUES ($1, 'Arbeit', 'arbeit'), ($1, 'Gesundheit', 'gesundheit'), ($1, 'Partnerschaft', 'menschen')", [annaId]);
+  const area = async (n: string) => (await als(pool, annaId).query("SELECT id FROM life_areas WHERE user_id = $1 AND name = $2", [annaId, n])).rows[0].id;
+  const [arbeit, gesund, partner] = [await area("Arbeit"), await area("Gesundheit"), await area("Partnerschaft")];
+  await als(pool, annaId).query("INSERT INTO actors (user_id, name, kind, life_area_id) VALUES ($1, 'Firma', 'organisation', $2), ($1, 'Kollegin', 'person', $2), ($1, 'Praxis', 'organisation', $3)", [annaId, arbeit, gesund]);
+  await als(pool, annaId).query("INSERT INTO gedaechtnis (user_id, text, privat, life_area_id, quelle) VALUES ($1, 'Verlobt', true, $2, 'du'), ($1, 'Hochzeit geplant', true, $2, 'du'), ($1, 'Mag Kino', false, $2, 'du')", [annaId, partner]);
+
+  const k = await get(anna, "/api/karte");
+  assert.equal(k.statusCode, 200, k.body);
+  const b = k.json().bereiche as { name: string; n: number; privat: boolean }[];
+  assert.deepEqual(b.find((x) => x.name === "Arbeit"), { name: "Arbeit", grundart: "arbeit", n: 2, privat: false });
+  assert.equal(b.find((x) => x.name === "Gesundheit")!.privat, true);
+  assert.equal(b.find((x) => x.name === "Partnerschaft")!.privat, true);
+
+  // Gestalten: Unbekanntes wird auf Standard gesetzt
+  const e = await send(anna, "PUT", "/api/karte", { form: "ringe", look: "gibtsnicht", aus: ["Arbeit"], namen: false, zeile: "  Hallo   Welt " });
+  assert.deepEqual(e.json().einstellungen, { form: "ringe", look: "unnoise", aus: ["Arbeit"], namen: false, zeile: "Hallo Welt" });
+  await send(anna, "PUT", "/api/karte", { form: "linien", look: "papier", aus: [], namen: true, zeile: "" });
+
+  // Code zeigen, Ben gibt ihn ein
+  const c = await send(anna, "POST", "/api/karte/code");
+  assert.equal(c.statusCode, 200, c.body);
+  const code = c.json().code as string;
+  assert.match(code, /^[A-HJ-NP-Z2-9]{3} [A-HJ-NP-Z2-9]{3}$/);
+  assert.equal((await get(ben, "/api/karte/code/AAAAAA")).statusCode, 404);
+  const blick = await get(ben, `/api/karte/code/${code.replace(" ", "")}`);
+  assert.equal(blick.statusCode, 200, blick.body);
+  const karte = blick.json().karte;
+  assert.equal(karte.titel, "pk-anna");
+  assert.deepEqual(karte.bereiche, [{ name: "Arbeit", grundart: "arbeit", n: 2 }], "Gesundheit und Privates kommen nie auf die Karte");
+  assert.equal(JSON.stringify(karte).includes("Verlobt"), false);
+  assert.equal((await send(anna, "POST", "/api/karte/verbinden", { code })).statusCode, 400, "eigener Code");
+  const v = await send(ben, "POST", "/api/karte/verbinden", { code: code.toLowerCase() });
+  assert.equal(v.statusCode, 201, v.body);
+  const vid = v.json().id;
+  assert.equal((await send(ben, "POST", "/api/karte/verbinden", { code })).json().id, vid, "doppelt verbinden ergibt dieselbe Verbindung");
+
+  // Beide sehen die Verbindung, Cara nicht
+  assert.equal((await get(anna, "/api/karte")).json().verbindungen.length, 1);
+  assert.equal((await get(ben, "/api/karte")).json().verbindungen[0].karte.titel, "pk-anna");
+  assert.equal((await get(cara, `/api/karte/p/${vid}`)).statusCode, 404);
+  assert.equal((await send(cara, "DELETE", `/api/karte/p/${vid}`)).statusCode, 404);
+
+  // Im Netz: Anna erscheint bei Ben als eigene Wolke, nur mit Farben (Name, Grundart, Menge), ohne Inhalte; Cara sieht nichts
+  const bn = (await get(ben, "/api/netz")).json();
+  const pn = bn.nodes.find((n: { type: string }) => n.type === "pearl");
+  assert.equal(pn?.label, "pk-anna");
+  assert.equal(pn.verbindung, vid);
+  for (const f of pn.farben) assert.deepEqual(Object.keys(f).sort(), ["grundart", "n", "name"]);
+  assert.equal((await get(cara, "/api/netz")).json().nodes.filter((n: { type: string }) => n.type === "pearl").length, 0);
+
+  // Frei oder belegt ist zuerst aus: jede Seite schaltet es selbst ein
+  assert.equal((await get(ben, `/api/karte/p/${vid}`)).json().ichKalender, false);
+  assert.equal((await get(ben, `/api/karte/p/${vid}/frei`)).json().gesperrt, "ich");
+  await send(ben, "PATCH", `/api/karte/p/${vid}`, { kalender: true });
+  assert.equal((await get(ben, `/api/karte/p/${vid}/frei`)).json().gesperrt, "sie");
+  await send(anna, "PATCH", `/api/karte/p/${vid}`, { kalender: true });
+
+  // Freie Zeiten: ein Termin bei Anna blockiert, Titel fließen nicht mit
+  const f = await get(ben, `/api/karte/p/${vid}/frei`);
+  assert.equal(f.statusCode, 200, f.body);
+  const fenster = f.json().fenster as { beginn: string; ende: string }[];
+  assert.ok(fenster.length > 0);
+  await als(pool, annaId).query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, 'termin', 'Geheimer Arzttermin', $2)", [annaId, fenster[0].beginn]);
+  const f2 = await get(ben, `/api/karte/p/${vid}/frei`);
+  assert.notEqual(f2.json().fenster[0].beginn, fenster[0].beginn);
+  assert.equal(f2.body.includes("Arzt"), false);
+  // Ben sperrt seinen Kalender: keine Zeiten mehr
+  assert.equal((await send(ben, "PATCH", `/api/karte/p/${vid}`, { kalender: false })).json().ichKalender, false);
+  assert.equal((await get(anna, `/api/karte/p/${vid}/frei`)).json().gesperrt, "sie");
+  await send(ben, "PATCH", `/api/karte/p/${vid}`, { kalender: true });
+
+  // Vorschlag und Zusage: Termin steht bei beiden
+  const w = fenster[1];
+  assert.equal((await send(ben, "POST", `/api/karte/p/${vid}/vorschlag`, { beginn: w.beginn, ende: w.ende, titel: "Kaffee" })).statusCode, 201);
+  const lage = (await get(anna, `/api/karte/p/${vid}`)).json();
+  assert.equal(lage.vorschlaege.length, 1);
+  assert.equal(lage.vorschlaege[0].vonMir, false);
+  assert.equal((await send(ben, "POST", `/api/karte/vorschlag/${lage.vorschlaege[0].id}`, { zusagen: true })).statusCode, 400, "eigener Vorschlag");
+  assert.equal((await send(cara, "POST", `/api/karte/vorschlag/${lage.vorschlaege[0].id}`, { zusagen: true })).statusCode, 404);
+  assert.equal((await send(anna, "POST", `/api/karte/vorschlag/${lage.vorschlaege[0].id}`, { zusagen: true })).json().status, "zugesagt");
+  const benId = (await pool.query("SELECT id FROM users WHERE email = 'pk-ben@example.de'")).rows[0].id;
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE kind = 'termin' AND title LIKE 'Kaffee mit %' AND user_id = ANY($1)", [[annaId, benId]])).rows[0].n, 2);
+
+  // Gemeinsames Vorhaben ohne Link
+  const vh = await send(anna, "POST", `/api/karte/p/${vid}/vorhaben`, { typ: "umzug", titel: "Umzug Ben" });
+  assert.equal(vh.statusCode, 201, vh.body);
+  assert.equal((await get(ben, `/api/vorhaben/${vh.json().id}`)).statusCode, 200);
+  assert.equal((await get(anna, `/api/karte/p/${vid}`)).json().gemeinsam[0].titel, "Umzug Ben");
+
+  // Lösen
+  assert.equal((await send(ben, "DELETE", `/api/karte/p/${vid}`)).statusCode, 200);
+  assert.equal((await get(anna, "/api/karte")).json().verbindungen.length, 0);
+});
+
+test("Freigegeben: nichts von selbst, nur für Verbundene, Wunsch anonym verschenkt, Frag meine Pearl, Album im Vorhaben", async () => {
+  const dora = await register("fg-dora@example.de"), emil = await register("fg-emil@example.de"), fritz = await register("fg-fritz@example.de");
+  const get = (c: string, url: string) => app.inject({ method: "GET", url, headers: { ...H, cookie: c } });
+  const send = (c: string, method: "POST" | "PUT" | "DELETE", url: string, payload?: object) => app.inject({ method, url, headers: { ...H, cookie: c }, payload: payload ?? {} });
+  const verbinden = async (a: string, b: string) => { const code = (await send(a, "POST", "/api/karte/code")).json().code; return (await send(b, "POST", "/api/karte/verbinden", { code })).json().id as string; };
+  const de = await verbinden(dora, emil), df = await verbinden(dora, fritz);
+
+  // Von selbst ist nichts sichtbar
+  let g = (await get(emil, `/api/karte/p/${de}/freigegeben`)).json();
+  assert.deepEqual([g.zeit, g.arbeit, g.wuensche, g.empfehlungen, g.gut, g.frag], [null, null, null, null, null, false]);
+  assert.equal((await get(dora, "/api/freigabe")).json().freigabe.zeit, false);
+
+  // Dora gibt frei; Unsinn wird bereinigt
+  const w = (await send(dora, "POST", "/api/freigabe/wuensche", { titel: "  Kochkurs   vegetarisch " })).json();
+  assert.equal(w.titel, "Kochkurs vegetarisch");
+  const put = await send(dora, "PUT", "/api/freigabe", { zeit: true, arbeit: { an: true, text: "Abgabe der Diss" }, wuensche: true, gut: { an: true, liste: ["Isst vegetarisch", 5, ""] }, frag: true, fuer: "alle" });
+  assert.equal(put.statusCode, 200, put.body);
+  assert.deepEqual(put.json().freigabe.gut.liste, ["Isst vegetarisch"]);
+  g = (await get(emil, `/api/karte/p/${de}/freigegeben`)).json();
+  assert.equal(g.arbeit, "Abgabe der Diss");
+  assert.equal(g.zeit.length, 5);
+  assert.equal(g.empfehlungen, null, "Empfehlungen bleiben aus");
+  assert.deepEqual(g.wuensche.map((x: { titel: string; vergeben: boolean }) => [x.titel, x.vergeben]), [["Kochkurs vegetarisch", false]]);
+
+  // Emil verschenkt den Wunsch: Fritz sieht „vergeben“, aber nicht von wem; Dora sieht es gar nicht
+  assert.equal((await send(emil, "POST", `/api/karte/p/${de}/wunsch/${w.id}`, { vergeben: true })).statusCode, 200);
+  const gf = (await get(fritz, `/api/karte/p/${df}/freigegeben`)).json();
+  assert.deepEqual([gf.wuensche[0].vergeben, gf.wuensche[0].vonMir], [true, false]);
+  assert.equal((await send(fritz, "POST", `/api/karte/p/${df}/wunsch/${w.id}`, { vergeben: true })).statusCode, 409);
+  assert.ok(!JSON.stringify((await get(dora, "/api/freigabe")).json()).includes("vergeben"), "Dora erfährt nichts über das Verschenken");
+  assert.equal((await send(fritz, "POST", `/api/karte/p/${de}/wunsch/${w.id}`, { vergeben: true })).statusCode, 404, "fremde Verbindung");
+
+  // Nur für Einzelne: Fritz sieht dann nichts mehr
+  await send(dora, "PUT", "/api/freigabe", { fuer: [de] });
+  assert.equal((await get(fritz, `/api/karte/p/${df}/freigegeben`)).json().arbeit, null);
+  assert.equal((await get(emil, `/api/karte/p/${de}/freigegeben`)).json().arbeit, "Abgabe der Diss");
+  assert.equal((await send(fritz, "POST", `/api/karte/p/${df}/frage`, { frage: "Was mag sie?" })).statusCode, 403);
+
+  // Frag meine Pearl: die KI bekommt nur Freigegebenes
+  const doraId = (await pool.query("SELECT id FROM users WHERE email = 'fg-dora@example.de'")).rows[0].id;
+  await als(pool, doraId).query("INSERT INTO gedaechtnis (user_id, text, privat, quelle) VALUES ($1, 'Geheimes Hobby', true, 'du')", [doraId]);
+  assert.equal((await send(emil, "POST", `/api/karte/p/${de}/frage`, { frage: "Was schenke ich ihr?" })).statusCode, 503, "ohne KI");
+  kiAn(true);
+  try {
+    testAi.fragen = [];
+    const f = await send(emil, "POST", `/api/karte/p/${de}/frage`, { frage: "Was schenke ich ihr?" });
+    assert.equal(f.statusCode, 200, f.body);
+    assert.ok(f.json().antwort.length > 0);
+    const p = testAi.fragen[0];
+    assert.ok(p.text.includes("Abgabe der Diss") && p.text.includes("Isst vegetarisch"));
+    assert.ok(!p.text.includes("Kochkurs"), "vergebene Wünsche nennt Pearl nicht");
+    assert.ok(!p.text.includes("Geheimes Hobby"), "Privates fließt nie ein");
+  } finally { kiAn(false); }
+
+  // Album im gemeinsamen Vorhaben: nur für die, die dabei sind
+  const vh = (await send(dora, "POST", `/api/karte/p/${de}/vorhaben`, { typ: "urlaub", titel: "Lissabon" })).json();
+  const bild = (c: string) => ({ headers: { ...H, cookie: c, "content-type": "multipart/form-data; boundary=X" },
+    payload: `--X\r\nContent-Disposition: form-data; name="file"; filename="a.jpg"\r\nContent-Type: image/jpeg\r\n\r\nJPEGDATA\r\n--X--\r\n` });
+  const up = await app.inject({ method: "POST", url: `/api/vorhaben/${vh.id}/fotos`, ...bild(dora) });
+  assert.equal(up.statusCode, 201, up.body);
+  const fid = up.json().id;
+  assert.equal((await get(emil, `/api/vorhaben/fotos/${fid}`)).body, "JPEGDATA");
+  assert.equal((await get(fritz, `/api/vorhaben/fotos/${fid}`)).statusCode, 404);
+  assert.equal((await app.inject({ method: "POST", url: `/api/vorhaben/${vh.id}/fotos`, ...bild(fritz) })).statusCode, 404);
+  assert.equal((await send(emil, "DELETE", `/api/vorhaben/fotos/${fid}`)).statusCode, 403, "nur wer hochgeladen hat");
+  const key = (await pool.query("SELECT storage_key FROM vorhaben_fotos WHERE id = $1", [fid])).rows[0].storage_key;
+  const roh = fs.readFileSync(path.join(filesDir, key));
+  assert.ok(!roh.includes(Buffer.from("JPEGDATA")), "verschlüsselt abgelegt");
+  // Gehen alle, verschwindet das Album samt Datei
+  await send(emil, "POST", `/api/vorhaben/${vh.id}/verlassen`);
+  await send(dora, "POST", `/api/vorhaben/${vh.id}/verlassen`);
+  assert.equal(fs.existsSync(path.join(filesDir, key)), false);
+});
+
+test("Pearl-Karte: freie Fenster in Berliner Zeit", async () => {
+  const { freieFenster, neuerCode, istCode } = await import("../src/pearlkarte.js");
+  const jetzt = new Date("2026-12-14T07:00:00Z"); // Montag 8 Uhr in Berlin
+  const f = freieFenster([], jetzt, 1);
+  assert.deepEqual(f.map((x) => x.beginn), ["2026-12-14T09:00:00.000Z", "2026-12-14T13:00:00.000Z", "2026-12-14T17:00:00.000Z"]);
+  const g = freieFenster([{ beginn: new Date("2026-12-14T13:30:00Z") }], jetzt, 1);
+  assert.deepEqual(g.map((x) => x.beginn), ["2026-12-14T09:00:00.000Z", "2026-12-14T17:00:00.000Z"]);
+  const sommer = freieFenster([], new Date("2026-07-06T06:00:00Z"), 1); // Sommerzeit
+  assert.equal(sommer[0].beginn, "2026-07-06T08:00:00.000Z");
+  assert.ok(istCode(neuerCode()));
 });

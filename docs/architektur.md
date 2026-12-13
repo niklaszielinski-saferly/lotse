@@ -101,3 +101,9 @@ Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kont
 - Der Takt `einbetten` holt alle 10 Minuten bis zu 48 Dokumente ohne Vektor nach (keine Newsletter). Liest Pearl ein Dokument neu, wird der Vektor gelöscht und neu erzeugt.
 - Pearls Werkzeug `suchen` und die Suche in der App ergänzen die Wort-Treffer um inhaltlich passende Dokumente (Kosinus-Nähe ab 0,35), markiert als „passt inhaltlich“. Gesucht wird immer im Namen der Person (RLS), nur unter Vektoren desselben Modells.
 - Für ein paar hundert Dokumente je Person reicht die Suche ohne Index; ein HNSW-Index kommt, wenn es nötig wird.
+
+## Wie Pearl spricht
+
+- `src/sprechweise.ts`: wählbare Sprechweisen (Ruhig und klar als Standard, Nur das Nötige, Trocken mit etwas Humor, Warm und zugewandt, Ausführlich erklärt) und eine eigene Beschreibung (höchstens 300 Zeichen, bereinigt).
+- Die Anweisung steht im persönlichen Teil des Kontexts, der gemeinsame Systemprompt bleibt für alle gleich. Der Standard fügt nichts hinzu. Jede Sprechweise gilt nur für `antwort`: Neutralität, Leitplanken, Belege, Ablage, Merken und Freigaben bleiben unverändert, bei ernsten Themen kein Humor, keine Anleihen bei Filmen oder Figuren. Die eigene Beschreibung steht in «…» und ist ausdrücklich nur ein Stilwunsch.
+- Einstellungen → Pearl → „Wie Pearl spricht“, mit Beispielantwort je Sprechweise. Testset: `node dist/eval/cli.js --sprechweise=trocken` gibt die Antworten mit aus; die Ablage darf dadurch nicht schlechter werden.

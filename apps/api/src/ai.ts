@@ -2,6 +2,7 @@ import { GRUNDARTEN, isGrundart, type Grundart } from "./bereiche.js";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
+import { sprechweiseAnweisung } from "./sprechweise.js";
 import { PLAN_REGELN, PLAN_SCHEMA, parsePlan, planText, type PlanInput, type ZielPlan } from "./ziele.js";
 import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
 import { verbuche, type KiVerbrauch } from "./ki-kosten.js";
@@ -40,6 +41,10 @@ export interface ChatContext {
   werkzeuge?: boolean;
   /** true: Pearl darf heute einmal beiläufig nachfragen, um das Netz zu ergänzen */
   nachfragen?: boolean;
+  /** Gewählte Sprechweise (src/sprechweise.ts). Leer oder neutral = Standard */
+  sprechweise?: string | null;
+  /** Eigene Beschreibung, wenn sprechweise = eigene */
+  sprechweiseText?: string | null;
 }
 
 export interface ChatReply {
@@ -95,6 +100,8 @@ export interface AiProvider {
   plan?(input: PlanInput): Promise<ZielPlan | null>;
   /** Erklärt einen Brief in einfacher Sprache oder einer anderen Sprache, oder beantwortet eine Rückfrage. Fehlt = keine KI. */
   erklaere?(input: ErklaerInput): Promise<string | null>;
+  /** Beantwortet eine Frage nur aus mitgegebenem Text (z. B. „Frag meine Pearl“). Fehlt = keine KI. */
+  frag?(p: { system: string; text: string }): Promise<string | null>;
   /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
   ping(): Promise<{ ok: boolean; detail: string; model?: string }>;
 }
@@ -440,6 +447,12 @@ export class ClaudeProvider implements AiProvider {
     return erklaere(this.transport, input);
   }
 
+  async frag(p: { system: string; text: string }): Promise<string | null> {
+    const r = await this.transport.create({ system: p.system, maxTokens: 400, messages: [{ role: "user", content: p.text }] });
+    if (r.stop === "refusal") return null;
+    return r.text.trim() || null;
+  }
+
   async ping() {
     try {
       const r = await this.transport.create({ system: "Antworte knapp.", maxTokens: 16, messages: [{ role: "user", content: "Antworte nur mit: OK" }] });
@@ -732,6 +745,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     "Persönlich – was nur diese Person betrifft:",
     `Heute ist ${ctx.today}. Du sprichst mit ${ctx.displayName ?? "jemandem, dessen Namen du noch nicht kennst"}.`,
     sprachAnweisung(ctx.sprache) ?? "",
+    sprechweiseAnweisung(ctx.sprechweise, ctx.sprechweiseText) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     ctx.nachfragen ? NACHFRAGEN : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
