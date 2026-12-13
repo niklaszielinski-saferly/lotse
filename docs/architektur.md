@@ -88,3 +88,9 @@ Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kont
 - Ab 5 Uhr (Berlin) reiht der Takt `tagesrunde` für jede Person, die in den letzten 30 Tagen da war, einen Auftrag `tagesrunde_nutzer` ein. Wer früher öffnet, bekommt die Runde beim ersten Abruf. Die Runde bleibt den Tag über gleich; was woanders erledigt wird, zählt automatisch als erledigt.
 - In der Übersicht steht „Deine Runde heute“, durchgegangen wird im ruhigen Vollbild wie beim Fokus: Ja oder Ansehen bei Freigaben, Erledigt bei Fristen, Gesehen bei Post, oder Morgen. Nach außen passiert weiter nur etwas mit Ja.
 - `/api/aktivitaet` macht aus dem `action_log` lesbare Sätze mit „Pearl“, „Du“ oder „Begleitung“, nach Tagen gruppiert (letzte 30 Tage). Die alte Ansicht „Aktionsprotokoll“ heißt jetzt „Aktivität“.
+
+## Neu bei Unnoise
+
+- `src/neuigkeiten.ts` hält die Einträge (neueste zuerst, feste id, kurzer ruhiger Text, optional ein Ziel in der App). Ein Eintrag kommt erst dazu, wenn die Sache live ist.
+- `/api/neuigkeiten` liefert die Liste und wie viele neu sind; beim Öffnen merkt sich die App die neueste id in `preferences.neuGesehen`. Wer noch nie geschaut hat, sieht höchstens drei als neu.
+- In den Einstellungen steht die Zeile „Neu bei Unnoise“ direkt unter dem Profil, für alle Tarife.

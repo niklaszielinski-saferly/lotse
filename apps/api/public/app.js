@@ -883,7 +883,7 @@ function sperrKarte(f, text) {
 /** Wohin „Zurück“ aus Sammlungen führt: dorthin, wo man herkam (Übersicht, Bereich oder Suche). */
 let hub = "jetzt";
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
-const views = { aktivitaet: () => protokoll(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -1732,6 +1732,7 @@ async function mehr() {
   const push = await api("/api/push");
   const nutzung = await api("/api/ki-nutzung").catch(() => null);
   const einr = await api("/api/einrichtung").catch(() => null);
+  const neu = await api("/api/neuigkeiten").catch(() => null);
   const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const sub = canPush ? await Promise.race([
     navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()),
@@ -1741,6 +1742,7 @@ async function mehr() {
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Einstellungen")}<div class="einstellungen">
     <div class="card profil"><span class="pinitial" aria-hidden="true">${esc((me.displayName || me.email || "?").trim().charAt(0).toUpperCase())}</span><div><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div></div>
+    ${neu ? `<button class="card neu-zeile" data-go="neu"><span class="grow"><b>Neu bei Unnoise</b><span class="muted">${esc(neu.eintraege[0].titel)}</span></span>${neu.ungelesen ? `<span class="neu-zahl">${neu.ungelesen} neu</span>` : ""}<svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
     ${zugangKarte()}
     <h2 class="plain">Aussehen</h2>
     ${lookAuswahl(esc)}
@@ -2118,6 +2120,20 @@ async function protokoll() {
       : `<div class="card"><p class="muted">Noch nichts passiert.</p></div>`}
     <div class="actions"><button data-go="mehr">Zurück</button></div>`;
   wireCommon();
+}
+
+/** Neu bei Unnoise: was sich geändert hat, dauerhaft in den Einstellungen. */
+async function neuBeiUnnoise() {
+  const { eintraege, ungelesen } = await api("/api/neuigkeiten");
+  const datumLang = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
+  $app.innerHTML = `${top("Neu bei Unnoise")}<p class="muted">Was sich zuletzt geändert hat.</p>
+    <div class="neuliste">${eintraege.map((n, i) => `<article class="card neu-eintrag${i < ungelesen ? " ungelesen" : ""}">
+      <div class="muted small">${esc(datumLang(n.datum))}${i < ungelesen ? " · neu" : ""}</div>
+      <h3>${esc(n.titel)}</h3><p>${esc(n.text)}</p>
+      ${n.wo ? `<button class="quiet" data-go="${esc(n.wo)}">Ansehen</button>` : ""}</article>`).join("")}</div>
+    <div class="actions"><button data-go="mehr">Zurück</button></div>`;
+  wireCommon();
+  if (ungelesen) api("/api/neuigkeiten/gesehen", { method: "POST" }).catch(() => {});
 }
 
 // ---------- Tägliche Runde ----------

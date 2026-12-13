@@ -11,6 +11,7 @@ import { buildApp } from "../src/app.js";
 import { APP_ROLE, SERVER_ROLE } from "../src/db.js";
 import { PlaceholderProvider } from "../src/ai.js";
 import { aktivitaetText, rundenEinreihen, MAX_PUNKTE } from "../src/tagesrunde.js";
+import { NEUIGKEITEN, ungelesen } from "../src/neuigkeiten.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -128,4 +129,19 @@ test("Aktivität: Sätze statt Kürzel, wer es getan hat", () => {
   assert.equal(aktivitaetText("freigabe_ja", { title: "Termin" }).wer, "du");
   assert.equal(aktivitaetText("begleitung_angesehen", { title: "Sam" }).wer, "begleitung");
   assert.equal(aktivitaetText("etwas_neues", { title: "X" }).text, "Etwas neues: X");
+});
+
+test("Neu bei Unnoise: neueste zuerst, eindeutige ids, gesehen wird gemerkt", async () => {
+  assert.equal(new Set(NEUIGKEITEN.map((n) => n.id)).size, NEUIGKEITEN.length);
+  assert.deepEqual([...NEUIGKEITEN].sort((a, b) => b.datum.localeCompare(a.datum)).map((n) => n.id), NEUIGKEITEN.map((n) => n.id));
+  for (const n of NEUIGKEITEN) assert.doesNotMatch(n.text + n.titel, /\p{Extended_Pictographic}/u, "keine Emojis");
+  assert.equal(ungelesen(undefined), Math.min(3, NEUIGKEITEN.length));
+  assert.equal(ungelesen(NEUIGKEITEN[0].id), 0);
+  assert.equal(ungelesen(NEUIGKEITEN[2].id), 2);
+  const cookie = await register("neu@example.org");
+  assert.equal((await call(cookie, "GET", "/api/neuigkeiten")).json().ungelesen, 3);
+  await call(cookie, "POST", "/api/neuigkeiten/gesehen");
+  const r = (await call(cookie, "GET", "/api/neuigkeiten")).json();
+  assert.equal(r.ungelesen, 0);
+  assert.equal(r.eintraege[0].id, NEUIGKEITEN[0].id);
 });
