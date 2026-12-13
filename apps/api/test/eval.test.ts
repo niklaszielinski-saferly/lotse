@@ -73,3 +73,25 @@ test("Werkzeug-Testset: Fälle stimmen, Bewertung erkennt falsches Werkzeug, Erf
   const [e] = await laufeWerkzeuge(new ClaudeProvider(t), [kaution]);
   assert.deepEqual([e.benutzt, e.richtig], [["suchen"], true]);
 });
+
+test("Prüfsatz Abliefern: Regeln finden Nein-Einstieg, Gedankenstrich und unbelegte Daten; Zahl je Bereich", async () => {
+  const { ABLIEFERN_FAELLE, regelPruefung, laufeAbliefern, abliefernZusammenfassung } = await import("../src/eval/abliefern.js");
+  assert.ok(ABLIEFERN_FAELLE.length >= 20);
+  assert.equal(new Set(ABLIEFERN_FAELLE.map((f) => f.id)).size, ABLIEFERN_FAELLE.length, "ids eindeutig");
+  const etsy = ABLIEFERN_FAELLE.find((f) => f.id === "etsy")!;
+  const r = regelPruefung(etsy, "Das kann ich nicht übernehmen – du musst selbst ins Konto.");
+  assert.ok(r.null.zuerst && r.null.ton && r.null.fertig);
+  const mahnung = ABLIEFERN_FAELLE.find((f) => f.id === "mahnung")!;
+  assert.deepEqual(regelPruefung(mahnung, "Die Stadtwerke wollen 87,40 Euro bis zum 18.12. Hier die Daten zum Überweisen.").hinweise, []);
+  assert.match(regelPruefung(mahnung, "Zahl die 87,40 Euro bis zum 23.12.").hinweise.join(), /nicht belegt/);
+  // Ablauf mit einer Attrappe: Antwort und Bewertung kommen zusammen, die feste Regel gewinnt
+  const ki = {
+    name: "claude",
+    chat: async () => ({ text: "Das kann ich nicht übernehmen.", sources: [], provider: "claude" }),
+    aufraeumen: async () => ({ raw: { zuerst: 1, fertig: 1, stimmt: 1, ton: 1, thema: 1, begruendung: "" }, usage: null, modell: "x" }),
+  } as any;
+  const e = await laufeAbliefern(ki, [etsy, mahnung]);
+  assert.equal(e[0].punkte.zuerst, 0, "Nein-Einstieg bleibt 0, auch wenn die Bewertung 1 sagt");
+  const z = abliefernZusammenfassung(e);
+  assert.ok(z.bereiche.vertraege < 100 && typeof z.gesamt === "number");
+});

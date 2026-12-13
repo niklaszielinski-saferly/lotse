@@ -17,7 +17,7 @@ import { syncAll, type FetchedMail, type MailFetcher } from "../src/mail.js";
 import { readPending } from "../src/lesen.js";
 import { holeRunde, rundenEinreihen } from "../src/tagesrunde.js";
 import { morningRun, reminderRun, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
-import { PERSONEN, mailsFuer, zufall, type Person, type SimMail, type Wahrheit } from "./personen.js";
+import { PERSONEN as PERSONEN_ALT, PERSONEN_NEU, mailsFuer, zufall, type Person, type SimMail, type Wahrheit } from "./personen.js";
 
 const TAGE = Number(process.argv[2] ?? 16);
 /** SIM_KI=echt: echte KI aus der Umgebung (wie der Server, z. B. Bedrock in Frankfurt). Sonst die Attrappe. */
@@ -31,7 +31,9 @@ const ADMIN = process.env.SIM_ADMIN_DB ?? "postgres://lotse@localhost:5499/postg
 const PORT = 4299, B = `http://127.0.0.1:${PORT}`;
 const TAG_MS = 86_400_000;
 // Kostenstopp: bricht ab, sobald die KI-Kosten aller Personen zusammen diesen Betrag (EUR) erreichen
-const SCHAUFENSTER = process.env.SIM_SCHAUFENSTER ?? "aylin";
+// SIM_GRUPPE=neu: die Personen aus Runde 5 (Mehmet, Sophie, Karl, Nora, Tim, Ines), sonst die ursprünglichen vier
+const PERSONEN = process.env.SIM_GRUPPE === "neu" ? PERSONEN_NEU : PERSONEN_ALT;
+const SCHAUFENSTER = process.env.SIM_SCHAUFENSTER ?? (process.env.SIM_GRUPPE === "neu" ? "nora" : "aylin");
 const KOSTEN_MAX = Number(process.env.SIM_KOSTEN_MAX ?? 8);
 fs.mkdirSync(path.join(OUT, "bilder"), { recursive: true });
 
@@ -357,7 +359,11 @@ for (let tag = 0; tag < TAGE; tag++) {
       if (Array.isArray(prop)) for (const v of prop.slice(0, 2)) await api(s, "POST", `/api/proposals/${v.id}/decision`, { decision: "ja" });
       const frage = s.p.fragen[tag % s.p.fragen.length];
       const ch = (await api(s, "POST", "/api/chat", { message: frage })).json;
-      e.gespraech = { frage, antwort: String(ch?.content ?? ch?.reply ?? ch?.antwort ?? ch?.message?.content ?? ch?.text ?? ch?.error ?? JSON.stringify(ch)).slice(0, 700) };
+      e.gespraech = { frage, antwort: String(ch?.content ?? ch?.reply ?? ch?.antwort ?? ch?.message?.content ?? ch?.text ?? ch?.error ?? JSON.stringify(ch)).slice(0, 2500) };
+      // Was sich ohne KI zählen lässt: Nein zum Einstieg, Gedankenstrich, Emoji, Ausrufezeichen
+      { const a = e.gespraech.antwort as string; e.gespraech.auffaellig = [
+        /^\s*(das kann ich nicht|ich kann (das )?nicht|leider kann ich|ich schreibe keine|ich verschicke nichts)/i.test(a) && "Nein zum Einstieg",
+        /\s[–—]\s|—/.test(a) && "Gedankenstrich", /\p{Extended_Pictographic}/u.test(a) && "Emoji", /!/.test(a) && "Ausrufezeichen"].filter(Boolean); }
       // Tagesfrage: an Tag 1 bis 3 erzählt die Person etwas, das in keiner Mail steht; einen Tag später und an Tag 10 fragt sie nach
       const tb = s.p.tagebuch ?? [];
       const tf = (await api(s, "GET", "/api/tagesfrage")).json;
