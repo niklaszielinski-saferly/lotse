@@ -973,7 +973,6 @@ async function jetzt() {
   const w = b.woche;
   const erst = !b.counts.dokumente && !n && !f;
   badge(b.zahlen.heute);
-  if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Übersicht")}
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
@@ -2029,7 +2028,7 @@ async function einrichtung(i = null) {
   }
   if (i === null) { i = schritte.findIndex((x) => x.verfuegbar && !x.erledigt); if (i < 0) i = schritte.length; }
   const weiter = () => { haptic(); einrichtung(i + 1); };
-  const kopf = `<div class="top"><button class="back" id="einrzurueck" aria-label="Zurück">‹ ${i > 0 ? "Zurück" : "Mehr"}</button><b>Einrichtung</b><span></span></div>
+  const kopf = `<div class="top"><button class="back" id="einrzurueck" aria-label="Zurück">‹ ${i > 0 ? "Zurück" : "Einstellungen"}</button><b>Einrichtung</b><span></span></div>
     <div class="einrichtpunkte gross" aria-label="Schritt ${Math.min(i + 1, schritte.length)} von ${schritte.length}">${schritte.map((x, k) => `<i class="${x.erledigt ? "on" : ""} ${k === i ? "jetzt" : ""}"></i>`).join("")}</div>`;
 
   // Ende: Überblick und ein leiser Satz zum Tarif
@@ -2392,7 +2391,7 @@ async function vertraege() {
   if (pendingBank) {
     const st = pendingBank; pendingBank = null;
     if (st === "ok") { const l = bk.links.at(-1); reward("Bank verbunden.", "Ich schaue gleich nach Abos und Fixkosten.", { after: async () => { if (l) vorschlaegeZeigen(await api(`/api/bank/${l.id}/abgleich`, { method: "POST" }).catch((e) => { alert(e.message); return null; }), r.kategorien, "Bankabgleich"); } }); }
-    else alert(st === "tarif" ? "Bank verbinden gibt es mit Pearl. Unter Mehr findest du den Tarif." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
+    else alert(st === "tarif" ? "Bank verbinden gibt es mit Pearl. Den Tarif findest du in den Einstellungen." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
   }
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
   if (pendingVertrag) { const id = pendingVertrag; pendingVertrag = null; const v = r.vertraege.find((x) => x.id === id); if (v) vertragForm(v, r.kategorien); }
