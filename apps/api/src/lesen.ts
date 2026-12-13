@@ -144,9 +144,13 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
     }
     // Hat der Nutzer den Absender ausdrücklich als Post markiert, bleibt es Post
     const rule = (await c.query(
-      "SELECT r.verdict FROM documents d JOIN sender_rules r ON r.sender_address = d.sender_address WHERE d.id = $1", [docId],
+      `SELECT r.verdict FROM documents d JOIN sender_rules r
+          ON r.sender_address = d.sender_address OR (r.sender_address LIKE '@%' AND d.sender_address LIKE '%' || r.sender_address)
+        WHERE d.id = $1 ORDER BY (r.sender_address = d.sender_address) DESC LIMIT 1`, [docId],
     )).rows[0]?.verdict;
-    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
+    // Wer die Mail beim Durchsehen behalten hat, dem sortiert Pearl sie nicht nachträglich aus
+    const behalten = (await c.query("SELECT wisch FROM documents WHERE id = $1", [docId])).rows[0]?.wisch === "behalten";
+    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post" && !behalten;
     await c.query(
       `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
               read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
