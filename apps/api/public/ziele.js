@@ -38,24 +38,6 @@ export function zieleTeaser(c, zl) {
     ${z?.stand.anteil != null ? `<span class="vbar zmini" style="--p:${Math.max(0.02, z.stand.anteil)}"><i></i></span>` : ""}<span class="muted small">${esc(sub)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 
-/** Jetzt: eine leise Karte für eine Gewohnheit, die heute noch offen ist. Ein Tipp trägt sie ein. */
-export async function zieleJetzt(c, host) {
-  if (!host) return;
-  let zl;
-  try { zl = await c.api("/api/ziele"); } catch { return; }
-  const z = zl.ziele.find((x) => x.art === "gewohnheit" && !x.archiviert && !x.erreicht && !x.stand.woche.heute && x.stand.woche.geschafft < x.stand.woche.soll);
-  if (!z || !document.body.contains(host)) return;
-  const w = z.stand.woche;
-  host.innerHTML = `<section class="card zjetzt"><div class="row spread"><span class="label">Dranbleiben</span><span class="muted small">${w.geschafft} von ${w.soll} diese Woche</span></div>
-    <h3>${c.esc(z.titel)}</h3><div class="decide"><button class="primary" data-zheute>Heute gemacht</button><button class="quiet" data-zopen>Ansehen</button></div></section>`;
-  host.querySelector("[data-zheute]").onclick = async (e) => {
-    e.target.disabled = true;
-    try { await c.api(`/api/ziele/${z.id}/eintraege`, { method: "POST", body: {} }); c.reward("Eingetragen.", w.geschafft + 1 >= w.soll ? "Für diese Woche hast du dein Soll." : `${w.geschafft + 1} von ${w.soll} diese Woche.`); host.innerHTML = ""; }
-    catch (err) { e.target.disabled = false; alert(err.message); }
-  };
-  host.querySelector("[data-zopen]").onclick = () => { c.haptic(); c.go(`ziele/${z.id}`); };
-}
-
 /** Zeile für den Wochenrückblick, null wenn nichts war. */
 export function zieleRueckblick(zl) {
   if (!zl?.woche) return null;

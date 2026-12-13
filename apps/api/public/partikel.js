@@ -82,28 +82,11 @@ export function pearlPunkte(cv, { radius = 0.42 } = {}) {
 }
 
 /**
- * Text kommt aus dem Rauschen: Zeichen, die noch nicht da sind, stehen als leise Punkte.
- * Nur für kurze Zeilen und Pearls Antworten. Ruhig: Text ist sofort ganz da.
+ * Text kommt aus dem Rauschen: weich und langsam eingeblendet, als Ganzes, nie Zeichen für Zeichen.
+ * Ruhig (weniger Bewegung): Text ist sofort ganz da.
  */
-export function entrausche(el, { proZeichen = 5, verzoegerung = 0 } = {}) {
-  if (!el || calm()) return;
-  const text = el.textContent;
-  if (!text || text.length > 1200) return;
-  el.setAttribute("aria-label", text);
-  const G = "··:·.·";
-  const fertig = document.createElement("span"), rest = document.createElement("span");
-  rest.className = "rauschen"; rest.setAttribute("aria-hidden", "true"); fertig.setAttribute("aria-hidden", "true");
-  el.textContent = ""; el.append(fertig, rest);
-  const t0 = performance.now() + verzoegerung;
-  const schritt = () => {
-    if (!el.isConnected) return;
-    const now = performance.now();
-    const n = Math.max(0, Math.min(text.length, Math.floor((now - t0) / proZeichen)));
-    const tb = Math.floor(now / 120);
-    fertig.textContent = text.slice(0, n);
-    rest.textContent = text.slice(n).replace(/\S/g, (c, o) => G[(o * 7 + tb * 3) % G.length]);
-    if (n < text.length) requestAnimationFrame(schritt);
-    else { el.textContent = text; el.removeAttribute("aria-label"); }
-  };
-  requestAnimationFrame(schritt);
+export function entrausche(el, { verzoegerung = 0 } = {}) {
+  // Früher Zeichen für Zeichen aus Punkten; das wirkte hektisch. Jetzt kommt der Text als Ganzes, weich und langsam.
+  if (!el || calm() || !el.animate) return;
+  el.animate([{ opacity: 0, filter: "blur(3px)" }, { opacity: 1, filter: "blur(0)" }], { duration: 900, delay: verzoegerung, easing: "cubic-bezier(.25,.1,.25,1)", fill: "backwards" });
 }

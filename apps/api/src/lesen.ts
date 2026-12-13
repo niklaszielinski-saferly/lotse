@@ -1,3 +1,4 @@
+import { fristBelegt } from "./frist.js";
 import fs from "node:fs";
 import path from "node:path";
 import type pg from "pg";
@@ -37,11 +38,21 @@ export function alterInTagen(empfangen: Date, now: Date): number {
   return Math.max(0, (now.getTime() - empfangen.getTime()) / TAG_MS);
 }
 
-/** Bei alter Post zählen nur Aufgaben, deren Frist heute oder später ist. Der Rest steht weiter in der Zusammenfassung. */
+/**
+ * Was aus älterer Post noch zählt. Ab FRISCH_TAGE: keine Aufgabe mit abgelaufener Frist (die ist vorbei, die Mail liegt still im Archiv).
+ * Ab ALT_TAGE: nur noch Aufgaben mit Frist ab heute. Der Rest steht weiter in der Zusammenfassung.
+ */
 export function nochRelevant<T extends { due: string | null }>(tasks: T[], empfangen: Date, now: Date): T[] {
-  if (alterInTagen(empfangen, now) < ALT_TAGE) return tasks;
+  const alter = alterInTagen(empfangen, now);
+  if (alter < FRISCH_TAGE) return tasks;
   const heute = berlinTag(now);
+  if (alter < ALT_TAGE) return tasks.filter((t) => !t.due || t.due >= heute);
   return tasks.filter((t) => !!t.due && t.due >= heute);
+}
+
+/** Fristen nur, wenn sie im Schreiben stehen. Geschätzte Daten werden zu einer Aufgabe ohne Datum. */
+export function nurBelegteFristen<T extends { due: string | null; excerpt?: string | null }>(tasks: T[], text: string | null, brief: Date): T[] {
+  return tasks.map((t) => (t.due && !fristBelegt(t.due, [text, t.excerpt], brief) ? { ...t, due: null } : t));
 }
 
 /**
@@ -333,13 +344,16 @@ export async function saveReading(
     const werbung = r.werbung && r.tasks.length === 0 && rule !== "post" && !behalten;
     // Alte Post: abgelaufene oder fristlose Aufgaben entstehen nicht mehr, und ohne offene Aufgabe ist sie nicht dringend
     const now = opts.now ?? new Date();
-    const tasks = opts.empfangen ? nochRelevant(r.tasks, opts.empfangen, now) : r.tasks;
-    const alt = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= ALT_TAGE;
-    const urgency = alt && !tasks.length ? "gruen" : r.urgency;
-    // Was Pearl bei alter Post nicht sicher einordnen kann, legt sie mit Grund in den Stapel zum Durchsehen, statt sich zu melden
-    const pruefenGrund = pruefGrund(r, tasks, alt, werbung);
     // Für Handlungen aus der App: Bezug und Antwortadresse aus dem Gelesenen, sonst aus dem Text (ohne KI)
     const roh = (await c.query("SELECT text_content FROM documents WHERE id = $1", [docId])).rows[0]?.text_content as string | null;
+    // Eine Frist nur, wenn sie im Schreiben steht; geschätzte Daten fallen weg, die Aufgabe bleibt ohne Datum
+    const belegt = nurBelegteFristen(r.tasks, roh, opts.empfangen ?? now);
+    const tasks = opts.empfangen ? nochRelevant(belegt, opts.empfangen, now) : belegt;
+    const alt = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= ALT_TAGE;
+    // Ältere Post ohne offene Aufgabe ist nicht mehr dringend, auch wenn sie damals so klang
+    const urgency = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= FRISCH_TAGE && !tasks.length ? "gruen" : r.urgency;
+    // Was Pearl bei alter Post nicht sicher einordnen kann, legt sie mit Grund in den Stapel zum Durchsehen, statt sich zu melden
+    const pruefenGrund = pruefGrund({ urgency: r.urgency, tasks: belegt }, tasks, alt, werbung);
     const bezug = r.bezug || findeBezug(roh);
     const antwortAn = adressePruefen(r.antwortAn) ?? adressePruefen(findeAntwortAdresse(roh));
     await c.query(

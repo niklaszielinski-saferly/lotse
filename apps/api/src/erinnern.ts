@@ -127,7 +127,7 @@ export async function festigeNutzer(pool: pg.Pool, ai: AiProvider, userId: strin
     const f = await ai.festige({ nachrichten, gedaechtnis: ged });
     if (!f) continue;
     await asUser(pool, userId, async (c) => {
-      await c.query("UPDATE episoden SET thema = $2, essenz = $3, gefestigt_am = now(), embedding = NULL WHERE id = $1", [ep.id, f.thema.slice(0, 80) || null, f.essenz.slice(0, 600) || null]);
+      await c.query("UPDATE episoden SET thema = coalesce(thema, $2), essenz = $3, gefestigt_am = now(), embedding = NULL WHERE id = $1", [ep.id, f.thema.slice(0, 80) || null, f.essenz.slice(0, 600) || null]);
       for (const m of f.merken) {
         const id = (await c.query("INSERT INTO gedaechtnis (user_id, text, quelle, quelle_episode, privat) VALUES ($1, $2, 'festigen', $3, $4) RETURNING id",
           [userId, m.text, ep.id, m.privat])).rows[0].id;

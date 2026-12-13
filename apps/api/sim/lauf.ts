@@ -4,6 +4,7 @@
  * Ein Tag vergeht, indem alle Zeitstempel in der Datenbank um 24 Stunden zurückrücken. Die KI ist eine Attrappe,
  * die zu jeder Mail die vorher festgelegte Wahrheit liefert: Gemessen werden Abläufe, Mengen, Grenzen und Anzeigen, nicht die Güte der KI.
  */
+import { fristBelegt } from "../src/frist.js";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import crypto from "node:crypto";
 import pg from "pg";
 import { createRequire } from "node:module";
@@ -16,7 +17,7 @@ import { syncAll, type FetchedMail, type MailFetcher } from "../src/mail.js";
 import { readPending } from "../src/lesen.js";
 import { holeRunde, rundenEinreihen } from "../src/tagesrunde.js";
 import { morningRun, reminderRun, type PushSender, type PushTarget, type PushMessage } from "../src/push.js";
-import { PERSONEN, mailsFuer, zufall, type Person, type SimMail, type Wahrheit } from "./personen.js";
+import { PERSONEN as PERSONEN_ALT, PERSONEN_NEU, mailsFuer, zufall, type Person, type SimMail, type Wahrheit } from "./personen.js";
 
 const TAGE = Number(process.argv[2] ?? 16);
 /** SIM_KI=echt: echte KI aus der Umgebung (wie der Server, z. B. Bedrock in Frankfurt). Sonst die Attrappe. */
@@ -30,7 +31,9 @@ const ADMIN = process.env.SIM_ADMIN_DB ?? "postgres://lotse@localhost:5499/postg
 const PORT = 4299, B = `http://127.0.0.1:${PORT}`;
 const TAG_MS = 86_400_000;
 // Kostenstopp: bricht ab, sobald die KI-Kosten aller Personen zusammen diesen Betrag (EUR) erreichen
-const SCHAUFENSTER = process.env.SIM_SCHAUFENSTER ?? "aylin";
+// SIM_GRUPPE=neu: die Personen aus Runde 5 (Mehmet, Sophie, Karl, Nora, Tim, Ines), sonst die ursprünglichen vier
+const PERSONEN = process.env.SIM_GRUPPE === "neu" ? PERSONEN_NEU : PERSONEN_ALT;
+const SCHAUFENSTER = process.env.SIM_SCHAUFENSTER ?? (process.env.SIM_GRUPPE === "neu" ? "nora" : "aylin");
 const KOSTEN_MAX = Number(process.env.SIM_KOSTEN_MAX ?? 8);
 fs.mkdirSync(path.join(OUT, "bilder"), { recursive: true });
 
@@ -93,7 +96,15 @@ class SimPostfach implements MailFetcher {
     const liste = this.konten.get(email) ?? []; this.konten.set(email, liste);
     const date = new Date(Date.now() - m.tageAlt * TAG_MS - Math.floor(Math.random() * 20) * 3600_000);
     const id = `<sim${++this.uid}@sim>`;
-    liste.push({ uid: this.uid, messageId: id, from: m.from, subject: m.subject, date, text: m.text, headers: m.news ? { "list-unsubscribe": "<https://example.org/abmelden>" } : {}, simTag: ankunftTag } as FetchedMail & { simTag: number });
+    // Wie echte Schreiben: Fristen, Zahlungen und Kündigungen nennen ihr Datum im Text, Antworten und Termine oft nicht.
+    // Was dann nicht im Text steht, schätzt die KI-Attrappe trotzdem (wie eine KI es tun könnte) und Pearl muss es verwerfen.
+    let text = m.text;
+    for (const t of m.wahr?.tasks ?? []) {
+      if (t.inTagen == null || !["frist", "zahlung", "kuendigung"].includes(t.kind)) continue;
+      const due = isoIn(ankunftTag - m.tageAlt - simTag + t.inTagen);
+      if (!fristBelegt(due, [text], date)) text += ` Bitte bis zum ${due.slice(8, 10)}.${due.slice(5, 7)}.${due.slice(0, 4)}.`;
+    }
+    liste.push({ uid: this.uid, messageId: id, from: m.from, subject: m.subject, date, text, headers: m.news ? { "list-unsubscribe": "<https://example.org/abmelden>" } : {}, simTag: ankunftTag } as FetchedMail & { simTag: number });
     if (m.wahr) wahrheiten.set(m.subject, { w: m.wahr, ankunft: ankunftTag - m.tageAlt });
     wichtig.set(id, !!m.wahr?.tasks?.length);
   }
@@ -304,6 +315,23 @@ for (let tag = 0; tag < TAGE; tag++) {
     const obl = (await api(s, "GET", "/api/obligations")).json;
     const offen = Array.isArray(obl) ? obl.filter((o: any) => o.status === "offen") : [];
     e.aufgaben = { offen: offen.length, ueberfaellig: offen.filter((o: any) => o.dueAt && new Date(o.dueAt) < new Date()).length, arten: offen.reduce((m: any, o: any) => ((m[o.kind] = (m[o.kind] ?? 0) + 1), m), {}) };
+    // Fristen: stehen sie im Schreiben, oder hat Pearl sie geschätzt? Und abgelaufene Fristen aus älterer Post
+    const fr = (await admin.query(
+      `SELECT to_char(o.due_at AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD') AS due, o.source_excerpt, d.text_content, d.received_at,
+              (o.due_at < date_trunc('day', o.created_at) AND d.received_at < o.created_at - interval '3 days') AS alt_abgelaufen, o.created_at > now() - interval '20 hours' AS neu
+         FROM obligations o JOIN users u ON u.id = o.user_id LEFT JOIN documents d ON d.id = o.source_document_id
+        WHERE u.email = $1 AND o.status = 'offen' AND o.source_document_id IS NOT NULL`, [s.p.email])).rows;
+    e.fristen = {
+      mitDatum: fr.filter((f: any) => f.due).length, ohneDatum: fr.filter((f: any) => !f.due).length,
+      geschaetzt: fr.filter((f: any) => f.neu && f.due && !fristBelegt(f.due, [f.text_content, f.source_excerpt], new Date(f.received_at ?? Date.now()))).length,
+      altAbgelaufen: fr.filter((f: any) => f.alt_abgelaufen).length,
+    };
+    // Seit dem Kennenlernen ohne Chaos: was offen ist, was nur vorgemerkt ist, und welche Bereiche Pearl gebildet hat
+    { const st = (await admin.query(
+        `SELECT count(*) FILTER (WHERE o.status = 'offen')::int AS offen, count(*) FILTER (WHERE o.status = 'vorgemerkt')::int AS vorgemerkt
+           FROM obligations o JOIN users u ON u.id = o.user_id WHERE u.email = $1`, [s.p.email])).rows[0];
+      const ber = (await admin.query("SELECT a.name FROM life_areas a JOIN users u ON u.id = a.user_id WHERE u.email = $1 ORDER BY a.name", [s.p.email])).rows.map((x: any) => x.name);
+      e.posten = { offen: st.offen, vorgemerkt: st.vorgemerkt, bereiche: ber }; }
     // Aufgaben, die nichts außer „Erledigt“ anbieten (keine Vorlage, keine Zahlung, kein Vertrag)
     let nurErledigt = 0;
     for (const o of offen) {
@@ -337,7 +365,11 @@ for (let tag = 0; tag < TAGE; tag++) {
       if (Array.isArray(prop)) for (const v of prop.slice(0, 2)) await api(s, "POST", `/api/proposals/${v.id}/decision`, { decision: "ja" });
       const frage = s.p.fragen[tag % s.p.fragen.length];
       const ch = (await api(s, "POST", "/api/chat", { message: frage })).json;
-      e.gespraech = { frage, antwort: String(ch?.content ?? ch?.reply ?? ch?.antwort ?? ch?.message?.content ?? ch?.text ?? ch?.error ?? JSON.stringify(ch)).slice(0, 700) };
+      e.gespraech = { frage, antwort: String(ch?.content ?? ch?.reply ?? ch?.antwort ?? ch?.message?.content ?? ch?.text ?? ch?.error ?? JSON.stringify(ch)).slice(0, 2500) };
+      // Was sich ohne KI zählen lässt: Nein zum Einstieg, Gedankenstrich, Emoji, Ausrufezeichen
+      { const a = e.gespraech.antwort as string; e.gespraech.auffaellig = [
+        /^\s*(das kann ich nicht|ich kann (das )?nicht|leider kann ich|ich schreibe keine|ich verschicke nichts)/i.test(a) && "Nein zum Einstieg",
+        /\s[–—]\s|—/.test(a) && "Gedankenstrich", /\p{Extended_Pictographic}/u.test(a) && "Emoji", /!/.test(a) && "Ausrufezeichen"].filter(Boolean); }
       // Tagesfrage: an Tag 1 bis 3 erzählt die Person etwas, das in keiner Mail steht; einen Tag später und an Tag 10 fragt sie nach
       const tb = s.p.tagebuch ?? [];
       const tf = (await api(s, "GET", "/api/tagesfrage")).json;

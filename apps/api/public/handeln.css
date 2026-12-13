@@ -3,7 +3,7 @@
 .hd-titel { margin-bottom: 6px; }
 .hd-spur { display: inline-block; margin: -6px 0 14px; padding: 5px 10px; border-radius: 10px; font-size: 13px; color: var(--quiet);
   background: color-mix(in srgb, var(--quiet) 9%, transparent); }
-.card .hd-spur, .task-card .hd-spur { margin: 8px 0 0; }
+.card .hd-spur { margin: 8px 0 0; }
 
 /* Knopf an Aufgaben in Listen */
 .hd-chip { flex: none; min-height: 34px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600;

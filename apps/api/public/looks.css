@@ -74,9 +74,8 @@
 :root[data-look="aurora"] .atmo i { filter: saturate(1.3); }
 :root[data-look="aurora"] .atmo i:nth-child(2) { top: 18vh; }
 @media (prefers-color-scheme: dark) { :root[data-look="aurora"] .atmo { --a: 42%; } }
-:root[data-look="aurora"] .card, :root[data-look="aurora"] .netzinfo, :root[data-look="aurora"] .netzcenter, :root[data-look="aurora"] nav#tabs {
+:root[data-look="aurora"] .card, :root[data-look="aurora"] .netzinfo, :root[data-look="aurora"] .netzcenter {
   -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); }
-:root[data-look="aurora"] nav#tabs { background: color-mix(in srgb, var(--bg) 55%, transparent); }
 :root[data-look="aurora"] button.primary, :root[data-look="aurora"] a.button.primary { background: linear-gradient(120deg, var(--p-blue), var(--p-lav) 55%, var(--p-rose)); border-color: transparent; color: #fff; }
 :root[data-look="aurora"] .netzwrap { background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--p-lav) 22%, transparent) 0%, transparent 70%); border-bottom: 0; }
 

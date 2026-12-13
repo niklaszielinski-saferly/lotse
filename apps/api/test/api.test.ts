@@ -4043,7 +4043,7 @@ test("Ankommen: Startschwung, Wichtiges zuerst, Stand fürs Kennenlernen, eine M
     async read(doc: ReadInput): Promise<DocReading | null> {
       reihenfolge.push(doc.title ?? "");
       return { title: doc.title ?? "", summary: "Gelesen.", sender: null, area: null, urgency: "gruen", werbung: false,
-        tasks: doc.title?.includes("Mahnung") ? [{ kind: "zahlung", title: "Rechnung zahlen", due: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), amountCents: 5000, excerpt: "" }] : [] };
+        tasks: doc.title?.includes("Mahnung") ? [{ kind: "zahlung", title: "Rechnung zahlen", due: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), amountCents: 5000, excerpt: `Bitte zahlen Sie bis zum ${new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10)}.` }] : [] };
     }
   })();
   (leser as unknown as { name: string }).name = "claude";
@@ -4079,7 +4079,7 @@ test("0.3: Bereich als Ordner, Übersicht ohne überholte Schreiben, Lage seit d
       `INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', $2, $3, 'Text', 'wartet_auf_ki', now() - make_interval(days => $4)) RETURNING id`, [uid, ref, titel, tageAlt])).rows[0].id;
     await saveReading(serverPool, uid, doc, {
       title: titel, summary: `${titel} über ${betrag / 100} Euro.`, sender: { name, kind: "organisation" }, area: "Geld", urgency: "gelb", werbung: false, bezug: null, antwortAn: null,
-      tasks: [{ kind: "zahlung", title: `${titel} bezahlen`, due: new Date(Date.now() + (10 - tageAlt) * 86_400_000).toISOString().slice(0, 10), amountCents: betrag, excerpt: "" }],
+      tasks: [{ kind: "zahlung", title: `${titel} bezahlen`, due: new Date(Date.now() + (10 - tageAlt) * 86_400_000).toISOString().slice(0, 10), amountCents: betrag, excerpt: `Fällig am ${new Date(Date.now() + (10 - tageAlt) * 86_400_000).toISOString().slice(0, 10)}` }],
     });
   };
   await lies("o-1", 20, "Beispielbank", 6490, "Rechnung");
@@ -4104,4 +4104,83 @@ test("0.3: Bereich als Ordner, Übersicht ohne überholte Schreiben, Lage seit d
   // Fremde sehen nichts
   assert.equal((await app.inject({ method: "GET", url: "/api/bereich/Geld/ordner", headers: { cookie: fremd } })).statusCode, 404);
   assert.equal((await app.inject({ method: "GET", url: "/api/lage", headers: { cookie: fremd } })).json().neu, 0);
+});
+
+test("Chat: Anhang-Stand eines Dokuments für das Gespräch, nur eigene", async () => {
+  const c = await register("anhang@test.de");
+  const fremd = await register("anhang-fremd@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'anhang@test.de'")).rows[0].id;
+  const doc = (await pool.query(
+    "INSERT INTO documents (user_id, source, title, text_content, status) VALUES ($1, 'foto', 'Foto', 'Text', 'wartet_auf_ki') RETURNING id", [uid])).rows[0].id;
+  const vorher = (await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: c } })).json();
+  assert.equal(vorher.gelesen, false);
+  await saveReading(serverPool, uid, doc, {
+    title: "Jahresabrechnung", summary: "Du bekommst Geld zurück.", sender: { name: "Beispielwerke", kind: "organisation" }, area: "Wohnen", urgency: "gruen", werbung: false, bezug: null, antwortAn: null,
+    tasks: [{ kind: "frist", title: "Zählerstand prüfen", due: new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10), amountCents: null, excerpt: "" }],
+  });
+  const k = (await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: c } })).json();
+  assert.equal(k.gelesen, true);
+  assert.equal(k.summary, "Du bekommst Geld zurück.");
+  assert.equal(k.bereich, "Wohnen");
+  assert.equal(k.von, "Beispielwerke");
+  assert.equal(k.aufgaben.length, 1);
+  assert.equal((await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: fremd } })).statusCode, 404);
+});
+
+test("Ankommen als Gespräch: Verlauf wird einmal der Anfang des Chats, nur eigene, begrenzt", async () => {
+  const c = await register("ankverlauf@test.de");
+  const fremd = await register("ankverlauf-fremd@test.de");
+  const post = (cookie: string, nachrichten: unknown) => app.inject({ method: "POST", url: "/api/ankommen/verlauf", headers: { ...H, cookie }, payload: { nachrichten } });
+  const r = (await post(c, [{ rolle: "pearl", text: "Ich bin Pearl." }, { rolle: "ich", text: "Postfach verbinden" }, { rolle: "system", text: "x" }, { rolle: "pearl", text: "  " }, { rolle: "pearl", text: "y".repeat(3000) }])).json();
+  assert.deepEqual(r, { ok: true, gespeichert: 3 });
+  const chat = (await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: c } })).json() as { role: string; content: string }[];
+  assert.deepEqual(chat.map((m) => m.role), ["assistant", "user", "assistant"]);
+  assert.equal(chat[0].content, "Ich bin Pearl.");
+  assert.equal(chat[2].content.length, 1500);
+  // Ein zweites Mal geht nicht: der Anfang bleibt, wie er war
+  assert.deepEqual((await post(c, [{ rolle: "pearl", text: "Noch einmal" }])).json(), { ok: false, gespeichert: 0 });
+  assert.equal(((await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: c } })).json() as unknown[]).length, 3);
+  // Andere sehen davon nichts
+  assert.equal(((await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: fremd } })).json() as unknown[]).length, 0);
+});
+
+test("Kapitel: neues Thema bekommt eigene Episode, Liste und Nachlesen nur eigene; Anhang geht mit ins Gespräch", async () => {
+  const mock = new MockTransport();
+  const app5 = await buildApp({ pool: appPool, server: serverPool, ai: new ClaudeProvider(mock), filesDir, inviteCode: "einladung-123" });
+  try {
+    const reg = async (email: string) => {
+      const r = await app5.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", zustimmung: true, displayName: "K", inviteCode: "einladung-123" } });
+      assert.equal(r.statusCode, 201, r.body);
+      return `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    };
+    const a = await reg("kapitel-a@test.de"), b = await reg("kapitel-b@test.de");
+    await pool.query("UPDATE users SET plan = 'pearl' WHERE email IN ('kapitel-a@test.de', 'kapitel-b@test.de')");
+    const chat = (payload: unknown, cookie = a) => app5.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie }, payload: payload as Record<string, unknown> });
+    const antwort = (thema: string, neu: boolean, extra: Record<string, unknown> = {}) => ({ text: JSON.stringify({ antwort: "Gut.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [], anhang_ablegen: false, kapitel: { thema, neu }, ...extra }) });
+    mock.dann(antwort("Umzug im Februar", false), antwort("Umzug im Februar", false), antwort("Physik, Aufgabe 3", true));
+    const r1 = (await chat({ message: "Ich ziehe im Februar um" })).json();
+    const r2 = (await chat({ message: "Was muss ich zuerst machen?" })).json();
+    assert.equal(r1.episode, r2.episode, JSON.stringify(r2));
+    assert.ok(r2.kapitel, JSON.stringify(r2)); assert.equal(r2.kapitel.neu, false);
+    const r3 = (await chat({ message: "Ganz was anderes: Physik Aufgabe 3?" })).json();
+    assert.notEqual(r3.episode, r2.episode, "neues Thema, neues Kapitel");
+    assert.ok(r3.kapitel, JSON.stringify(r3)); assert.equal(r3.kapitel.neu, true);
+    const liste = (await app5.inject({ method: "GET", url: "/api/kapitel", headers: { cookie: a } })).json() as { id: string; thema: string; anzahl: number }[];
+    const umzug = liste.find((k) => k.id === r1.episode)!;
+    assert.equal(umzug.thema, "Umzug im Februar");
+    assert.equal(umzug.anzahl, 4);
+    const verlauf = (await app5.inject({ method: "GET", url: "/api/chat", headers: { cookie: a } })).json() as { episode: string }[];
+    assert.ok(verlauf.every((m) => m.episode));
+    const nach = (await app5.inject({ method: "GET", url: `/api/kapitel/${r1.episode}`, headers: { cookie: a } })).json();
+    assert.equal(nach.nachrichten.length, 4);
+    assert.equal((await app5.inject({ method: "GET", url: `/api/kapitel/${r1.episode}`, headers: { cookie: b } })).statusCode, 404);
+    // Anhang: das Bild geht als Block mit in die Anfrage, wird nicht gespeichert, Ablegen nur auf Pearls Wort
+    mock.dann(antwort("Physik, Aufgabe 3", false, { anhang_ablegen: false }));
+    const r4 = await chat({ message: "", anhang: { mime: "image/png", daten: Buffer.from("bild").toString("base64") } });
+    assert.equal(r4.statusCode, 200, r4.body);
+    assert.equal(r4.json().anhangAblegen, false);
+    const letzte = mock.anfragen.at(-1)!.messages.at(-1)!.content as { type: string }[];
+    assert.deepEqual(letzte.map((x) => x.type), ["image", "text"]);
+    assert.equal((await chat({ message: "x", anhang: { mime: "text/html", daten: "YWJj" } })).statusCode, 400);
+  } finally { await app5.close(); }
 });

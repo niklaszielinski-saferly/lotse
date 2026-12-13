@@ -1,20 +1,20 @@
-// Ankommen: der erste Weg nach der Registrierung. Leitmotiv „Rauschen wird Ordnung“:
-// Aus Punkten entsteht die Pearl, jeder Bereich, den du antippst, fließt als Farbe in ihre Wolke.
-// Bewusst ohne KI-Aufrufe: Kennenlernen passiert danach im Gespräch, nicht in einem Fragebogen.
-// Bekommt die Helfer der App über ctx: { $app, $tabs, api, esc, haptic, chime, me, fertig }.
-import { kugel, hinueber } from "/kugel.js";
-import { bereichHue, bereichVon } from "/farben.js";
+// Ankommen als Gespräch: Wer neu ist, landet direkt im Chat mit Pearl. Sie stellt sich in zwei Sätzen vor, das Postfach
+// wird im Gespräch verbunden (das Formular kommt als ruhiges Blatt von unten), sie fragt das Wenige, was sie braucht,
+// als Auswahl mit Empfehlung, und lernt dich dann kennen. Ihre erste richtige Nachricht danach ist, was sie gefunden hat.
+// Was hier gesagt wurde, wird der Anfang deines Chats (POST /api/ankommen/verlauf). Ohne eigene KI-Aufrufe.
+// Bekommt die Helfer der App über ctx: { $app, api, esc, haptic, chime, me, start, pushAn, fertig }.
+import { kugel } from "/kugel.js";
+import { bereichHue } from "/farben.js";
 import { LOOKS, aktuellerLook } from "/looks.js";
 import { entrausche } from "/partikel.js";
 import { calm } from "/flow.js";
 
-/** Bereiche aus ganz verschiedenen Leben. Kurze Wörter statt Sätze; der Name wird so angelegt, wie er hier steht. */
+/** Bereiche aus ganz verschiedenen Leben, falls jemand ohne Postfach anfängt. */
 export const BEREICHE = [
   "Arbeit", "Studium", "Firma", "Schule", "Familie", "Kinder", "Partnerschaft", "Freunde", "Zuhause", "Umzug",
   "Geld", "Sport", "Gesundheit", "Musik", "Reisen", "Haustier", "Verein", "Garten", "Pflege", "Auto",
 ];
 const MAX = 10;
-
 const BEISPIELE = [
   "z. B. Abgabe der Masterarbeit im März",
   "z. B. Kita-Platz finden und Umzug planen",
@@ -23,21 +23,11 @@ const BEISPIELE = [
   "z. B. Geburtstage in der Familie nicht vergessen",
   "z. B. erste eigene Wohnung einrichten",
 ];
-
-const svg = (d) => `<svg viewBox="0 0 28 28" aria-hidden="true">${d}</svg>`;
-const ICON = {
-  ort: svg('<rect x="4.5" y="6.5" width="19" height="15" rx="4"/><path d="M4.5 15h5.5l1.5 2.5h5l1.5-2.5h5.5"/>'),
-  ordnung: svg('<circle cx="14" cy="14" r="9.5"/><circle cx="11" cy="12" r="1.6"/><circle cx="17" cy="11" r="1.6"/><circle cx="15.5" cy="17" r="1.6"/>'),
-  ja: svg('<rect x="6.5" y="12.5" width="15" height="10.5" rx="3"/><path d="M10 12.5V9.5a4 4 0 0 1 8 0v3"/>'),
-  post: svg('<rect x="4.5" y="7" width="19" height="14" rx="3.5"/><path d="M5.5 8.5l8.5 6.5 8.5-6.5"/>'),
-  kal: svg('<rect x="4.5" y="6.5" width="19" height="16" rx="3.5"/><path d="M4.5 11.5h19M10 4.5v4M18 4.5v4"/>'),
-  brief: svg('<path d="M8 4.5h8.5l4 4v15h-12.5z"/><path d="M16.5 4.5v4h4M11 14h6M11 18h4"/>'),
-};
-const HAKEN = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
-const PLUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>`;
+const DOK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>`;
 const SCHLOSS = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="11" width="12" height="9" rx="2.5"/><path d="M9 11V8.5a3 3 0 0 1 6 0V11"/></svg>`;
-const privat = (n) => bereichVon(n) === "Gesundheit";
-
+const privat = (n) => n === "Gesundheit";
+const zahl = (n) => Number(n).toLocaleString("de-DE");
+const pause = (ms) => new Promise((ok) => setTimeout(ok, calm() ? 0 : ms));
 
 /** Farbton eines Bereichs, Unbekanntes bekommt einen festen Ton aus dem Namen (wie auf der Karte). */
 export function farbton(name) {
@@ -48,329 +38,383 @@ export function farbton(name) {
 }
 
 export async function ankommen(c) {
-  const { $app, $tabs, esc, haptic, chime, me } = c;
-  $tabs.hidden = true;
-  document.documentElement.classList.add("ank-an");
+  const { $app, api, esc, haptic, chime, me } = c;
+  document.body.dataset.view = "gespraech";
   const kraft = LOOKS[aktuellerLook()]?.kraft ?? 0.85;
   const name = (me.displayName ?? "").trim().split(/\s+/)[0] || "";
-  const wahl = { bereiche: [], eigene: [], anliegen: "", anrede: "du", ruhe: "normal", tier: "organisiert" }; // ablegen, eintragen, vorschlagen; nach außen nur mit Ja
+  const wahl = { bereiche: [], anliegen: "", ruhe: "normal" };
+  /** Was gesagt wurde, in Reihenfolge. Wird am Ende der Anfang des Chats. */
+  const verlauf = [];
+  let gespeichert = false;
 
-  $app.innerHTML = `<div class="ank" data-schritt="0">
-    <div class="ank-kugel" id="ankkugel"><canvas></canvas></div>
-    <div class="ank-buehne" id="ankbuehne"></div>
-  </div>`;
-  const wurzel = $app.querySelector(".ank"), buehne = document.getElementById("ankbuehne"), kugelEl = document.getElementById("ankkugel");
-  // Scrollt der Inhalt nach oben, tritt die Kugel leise zurück, damit nichts übereinander liegt
-  buehne.addEventListener("scroll", () => { kugelEl.style.opacity = String(Math.max(0, 1 - buehne.scrollTop / 120)); }, { passive: true });
-  // Während du antippst: Farben deiner Bereiche. Am Ende: deine echte Wolke aus dem Netz, wie auf der Startseite.
-  let quellen = () => wahl.bereiche.map((n) => ({ hue: farbton(n), n: 1, wer: 0 }));
+  $app.innerHTML = `<div class="top chathead ak-kopf"><div class="chatkopf"><span class="pearlpunkte kopfpearl" id="akkopfpearl"><canvas></canvas></span><span><b>Pearl</b><span class="kennt" id="akkennt">lernt dich kennen</span></span></div></div>
+    <div class="chat ak-chat" id="chat" aria-live="polite">
+      <div class="ak-intro"><div class="ak-pearl" id="akpearl"><canvas></canvas></div><h1 id="akhallo">${name ? `Hallo, ${esc(name)}.` : "Hallo."}</h1></div>
+    </div>
+    <div class="composer2 pg-schreiben ak-unten"><div class="pg-vorschlaege" id="pgvorschlaege"></div>
+      <form class="row nowrap" id="aksend"><label class="sr" for="akm">Nachricht an Pearl</label><input id="akm" dir="auto" placeholder="Pearl schreibt …" autocomplete="off" enterkeyhint="send" disabled>
+        <button class="pg-senden" aria-label="Senden" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
+    </div>`;
+  const chat = document.getElementById("chat"), leiste = document.getElementById("pgvorschlaege");
+  const form = document.getElementById("aksend"), feld = document.getElementById("akm");
+  const kennt = document.getElementById("akkennt"), kopf = $app.querySelector(".ak-kopf");
   const hue = (b) => bereichHue(b.name, b.grundart) ?? farbton(b.name || b.grundart || "");
-  const pk = kugel(document.querySelector("#ankkugel canvas"), [], { kraft, leer: true, intro: true, hue });
+  // Die große Pearl oben ist der Anfang des Gesprächs. Scrollt sie weg, übernimmt die kleine im Kopf.
+  const gross = kugel(document.querySelector("#akpearl canvas"), [], { kraft, leer: true, intro: true, hue });
+  const klein = kugel(document.querySelector("#akkopfpearl canvas"), [], { kraft, leer: true, intro: false, hue });
+  let quellen = [];
+  const fuellen = (q) => { quellen = q; gross.quellen(q); klein.quellen(q); };
+  const farbenAusBereichen = () => fuellen(wahl.bereiche.map((n) => ({ hue: farbton(n), n: 1, wer: 0 })));
+  if ("IntersectionObserver" in window) new IntersectionObserver(([e]) => kopf.classList.toggle("zeigt", !e.isIntersecting), { rootMargin: "-60px 0px 0px 0px" }).observe(document.getElementById("akpearl"));
+  const schwebt = () => { if (!document.body.contains(chat)) return window.removeEventListener("scroll", schwebt); kopf.classList.toggle("schwebt", window.scrollY > 4); };
+  window.addEventListener("scroll", schwebt, { passive: true });
 
-  /** Ein Schritt: Inhalt weich austauschen, Kugel an ihren Platz für diesen Schritt. */
-  const zeige = async (nr, html, wire) => {
-    const alt = buehne.firstElementChild;
-    if (alt && !calm()) { alt.classList.add("weg"); await new Promise((r) => setTimeout(r, 260)); }
-    wurzel.dataset.schritt = String(nr);
-    buehne.innerHTML = `<section class="ank-seite">${html}</section>`;
-    buehne.scrollTop = 0; kugelEl.style.opacity = "";
-    wire(buehne.firstElementChild);
+  const unten = () => requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: calm() ? "auto" : "smooth" }));
+  /** Pearl tippt kurz, dann steht ihre Nachricht da. Längere Sätze brauchen etwas länger, nie hektisch. */
+  const tippt = async (ms) => {
+    if (calm() || !ms) return;
+    const t = document.createElement("div"); t.className = "pg-msg pearl tippt"; t.innerHTML = `<span class="dots" aria-label="Pearl schreibt"><i></i><i></i><i></i></span>`;
+    chat.appendChild(t); unten(); await new Promise((ok) => setTimeout(ok, ms)); t.remove();
   };
-  const knoepfe = (haupt, neben = "") => `<div class="ank-unten"><button class="ank-haupt" data-weiter>${haupt}</button>${neben ? `<button class="ank-neben" data-neben>${neben}</button>` : ""}</div>`;
-
-  // 0 · Erwachen: die Punkte finden zur Pearl
-  const erwachen = () => zeige(0, `
-      <div class="ank-text mitte"><h1 id="ankhallo">${name ? `Hallo, ${esc(name)}.` : "Hallo."}</h1>
-      <p class="ank-lead spaet">Ich bin Pearl. Ich ordne, was in deinem Leben ansteht, und richte mich dabei nach dir.</p></div>
-      ${knoepfe("Weiter")}`, (s) => {
-    if (!calm()) entrausche(s.querySelector("#ankhallo"), { proZeichen: 40, verzoegerung: 700 });
-    s.querySelector("[data-weiter]").onclick = () => { haptic(); versprechen(); };
-  });
-
-  // 1 · Was Pearl tut, in drei Zeilen
-  const versprechen = () => zeige(1, `
-      <div class="ank-text"><h1>So arbeite ich</h1></div>
-      <ul class="ank-zeilen">
-        <li>${ICON.ort}<div><b>Alles an einem Ort</b><span>Ein Gedanke, ein Termin, ein Foto, eine Mail. Gib mir einfach, was gerade ansteht.</span></div></li>
-        <li>${ICON.ordnung}<div><b>Geordnet nach deinem Leben</b><span>Ich lege alles in deine Bereiche. Sie entstehen aus deinem Alltag, nicht aus einer Vorlage.</span></div></li>
-        <li>${ICON.ja}<div><b>Nichts ohne dein Ja</b><span>Nach außen passiert nur, was du freigibst. Deine Daten kannst du jederzeit mitnehmen oder löschen.</span></div></li>
-      </ul>
-      ${knoepfe("Weiter")}`, (s) => {
-    s.querySelector("[data-weiter]").onclick = () => { haptic(); bereiche(); };
-  });
-
-  // 2 · Dein Leben: Bereiche antippen, die Pearl füllt sich
-  const bereiche = () => {
-    const alle = [...new Set([...BEREICHE, ...wahl.eigene])];
-    const chip = (n) => { const an = wahl.bereiche.includes(n); return `<button class="ank-chip${an ? " an" : ""}${privat(n) ? " privat" : ""}" data-b="${esc(n)}" style="--h:${farbton(n)}" aria-pressed="${an}"><i></i>${privat(n) ? SCHLOSS : ""}${esc(n)}</button>`; };
-    return zeige(2, `
-      <div class="ank-text"><h1>Was gehört zu deinem Leben?</h1><p class="ank-lead">Tipp an, was passt. Jeder Bereich wird ein Teil deiner Pearl.</p></div>
-      <div class="ank-chips" id="ankchips">${alle.map(chip).join("")}<button class="ank-chip eigen" data-eigen>${PLUS}Eigener Bereich</button></div>
-      <form class="ank-eigen" id="ankeigen" hidden><input name="n" maxlength="40" placeholder="z. B. Promotion, Band, Ehrenamt" autocomplete="off" enterkeyhint="done"><button>Hinzufügen</button></form>
-      <p class="ank-fein" id="ankzahl"></p>
-      ${knoepfe("Weiter")}`, (s) => {
-      const haupt = s.querySelector("[data-weiter]"), zahl = s.querySelector("#ankzahl");
-      const stand = () => {
-        haupt.textContent = wahl.bereiche.length ? "Weiter" : "Überspringen";
-        zahl.textContent = wahl.bereiche.length >= MAX ? `Für den Anfang reichen ${MAX}. Weitere kommen im Gespräch dazu.`
-          : wahl.bereiche.some(privat) ? "Gesundheit bleibt privat und erscheint nie auf deiner Karte für andere." : "";
-      };
-      const umschalten = (b) => {
-        const n = b.dataset.b, an = wahl.bereiche.includes(n);
-        if (!an && wahl.bereiche.length >= MAX) { stand(); return; }
-        wahl.bereiche = an ? wahl.bereiche.filter((x) => x !== n) : [...wahl.bereiche, n];
-        b.classList.toggle("an", !an); b.setAttribute("aria-pressed", String(!an));
-        haptic(); if (!an) chime("tick");
-        pk.quellen(quellen()); stand();
-      };
-      s.querySelector("#ankchips").onclick = (e) => {
-        const b = e.target.closest("[data-b]"); if (b) return umschalten(b);
-        if (e.target.closest("[data-eigen]")) { const f = s.querySelector("#ankeigen"); f.hidden = false; f.n.focus(); }
-      };
-      s.querySelector("#ankeigen").onsubmit = (e) => {
-        e.preventDefault();
-        const n = e.target.n.value.replace(/\s+/g, " ").trim();
-        e.target.n.value = ""; e.target.hidden = true;
-        if (n.length < 2) return;
-        const da = [...s.querySelectorAll("[data-b]")].find((x) => x.dataset.b.toLowerCase() === n.toLowerCase());
-        if (da) { if (!da.classList.contains("an")) umschalten(da); return; }
-        wahl.eigene.push(n);
-        s.querySelector("[data-eigen]").insertAdjacentHTML("beforebegin", chip(n));
-        umschalten(s.querySelector(`[data-b="${CSS.escape(n)}"]`));
-      };
-      haupt.onclick = () => { haptic(); anliegen(); };
-      stand();
+  const sag = async (text, { cls = "", merken = true, warte } = {}) => {
+    await tippt(warte ?? Math.min(1500, 450 + text.length * 9));
+    const d = document.createElement("div"); d.className = `pg-msg pearl ${cls}`.trim(); d.innerHTML = `<p>${esc(text)}</p>`;
+    chat.appendChild(d); unten();
+    if (merken) verlauf.push({ rolle: "pearl", text });
+    await pause(260);
+    return d;
+  };
+  const ich = (text, { merken = true, html } = {}) => {
+    const d = document.createElement("div"); d.className = "pg-msg ich"; d.innerHTML = html ?? `<p>${esc(text)}</p>`;
+    chat.appendChild(d); unten(); haptic();
+    if (merken) verlauf.push({ rolle: "ich", text });
+    return d;
+  };
+  /** Eine Entscheidung wie im Chat: jede Möglichkeit mit einem Satz, was dann passiert, die empfohlene oben. */
+  const waehle = (optionen) => new Promise((ok) => {
+    const box = document.createElement("div"); box.className = "pg-entscheid"; box.setAttribute("role", "group");
+    const sortiert = [...optionen.filter((o) => o.empfohlen), ...optionen.filter((o) => !o.empfohlen)];
+    box.innerHTML = sortiert.map((o, i) => `<button class="pg-option${o.empfohlen ? " empfohlen" : ""}" data-i="${i}"><span class="pg-otext"><b>${esc(o.text)}</b>${o.folge ? `<span>${esc(o.folge)}</span>` : ""}</span>${o.empfohlen ? `<span class="pg-oempf">Empfohlen</span>` : ""}</button>`).join("");
+    chat.appendChild(box); unten();
+    box.querySelectorAll(".pg-option").forEach((el) => el.onclick = () => {
+      if (box.classList.contains("entschieden")) return;
+      haptic(); box.classList.add("entschieden");
+      box.querySelectorAll(".pg-option").forEach((x) => { if (x !== el) x.remove(); });
+      el.disabled = true;
+      const o = sortiert[Number(el.dataset.i)];
+      verlauf.push({ rolle: "ich", text: o.text });
+      ok(o);
     });
-  };
-
-  // 3 · Was gerade ansteht: ein Satz, den Pearl im Gespräch aufgreift
-  const anliegen = () => zeige(3, `
-      <div class="ank-text"><h1>Was steht gerade an?</h1><p class="ank-lead">Ein Satz reicht. Wir fangen gleich damit an.</p></div>
-      <textarea class="ank-feld" id="ankfeld" rows="3" maxlength="2000" placeholder="${esc(BEISPIELE[Math.floor(Math.random() * BEISPIELE.length)])}">${esc(wahl.anliegen)}</textarea>
-      ${knoepfe("Weiter", "Gerade nichts")}`, (s) => {
-    const f = s.querySelector("#ankfeld"), haupt = s.querySelector("[data-weiter]");
-    const stand = () => { haupt.textContent = f.value.trim() ? "Weiter" : "Überspringen"; };
-    f.oninput = stand; stand();
-    haupt.onclick = () => { haptic(); wahl.anliegen = f.value.trim(); einstellen(); };
-    s.querySelector("[data-neben]").onclick = () => { haptic(); wahl.anliegen = ""; einstellen(); };
+  });
+  /** Antwortvorschläge als schlichte Zeile über der Eingabe, wie im Chat. */
+  const vorschlaege = (liste) => new Promise((ok) => {
+    leiste.innerHTML = `<div class="pg-antworten"><div class="pg-wahl">${liste.map((a, i) => `<button class="${a.haupt ? "haupt" : ""}" data-i="${i}">${esc(a.text)}</button>`).join("")}</div></div>`;
+    leiste.querySelectorAll("button").forEach((b) => b.onclick = () => { leiste.innerHTML = ""; ok(liste[Number(b.dataset.i)]); });
+    unten();
+  });
+  /** Pearl fragt frei: die Eingabe unten wird wach, ein Vorschlag steht darüber. */
+  const frei = (platzhalter, ausweg) => new Promise((ok) => {
+    feld.disabled = false; form.querySelector("button").disabled = false; feld.placeholder = platzhalter;
+    const ende = (t) => {
+      feld.disabled = true; form.querySelector("button").disabled = true; feld.placeholder = "Pearl schreibt …"; feld.value = ""; feld.blur();
+      leiste.innerHTML = ""; form.onsubmit = null; ok(t);
+    };
+    form.onsubmit = (e) => { e.preventDefault(); const t = feld.value.trim(); if (t) ende(t.slice(0, 2000)); };
+    if (ausweg) vorschlaege([{ text: ausweg }]).then(() => { if (form.onsubmit) ende(null); });
+    if (!matchMedia("(pointer: coarse)").matches) feld.focus();
   });
 
-  // 4 · Wie Pearl sein soll: eine Seite statt drei Fragen
-  const einstellen = () => {
-    const seg = (feld, opts) => `<div class="ank-seg" data-feld="${feld}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${wahl[feld] === v ? "an" : ""}">${l}</button>`).join("")}</div>`;
-    return zeige(4, `
-      <div class="ank-text"><h1>Wie soll ich sein?</h1><p class="ank-lead">Alles lässt sich später in den Einstellungen ändern.</p></div>
-      <div class="ank-gruppe">
-        <div class="ank-reihe"><span>Anrede</span>${seg("anrede", [["du", "Du"], ["sie", "Sie"]])}</div>
-        <div class="ank-reihe"><span>Melden</span>${seg("ruhe", [["wenig", "Selten"], ["normal", "Normal"], ["viel", "Öfter"]])}</div>
-      </div>
-      <p class="ank-fein">Nach außen passiert nichts ohne dein Ja. Wie frei ich sonst sein darf, stellst du jederzeit in den Einstellungen ein.</p>
-      ${knoepfe("Weiter")}`, (s) => {
-      s.querySelectorAll(".ank-seg").forEach((g) => g.onclick = (e) => {
-        const b = e.target.closest("[data-v]"); if (!b) return;
-        haptic(); wahl[g.dataset.feld] = b.dataset.v;
-        g.querySelectorAll("button").forEach((x) => x.classList.toggle("an", x === b));
-      });
-      const haupt = s.querySelector("[data-weiter]");
-      haupt.onclick = async () => {
-        haptic(); haupt.disabled = true; haupt.textContent = "Einen Moment …";
-        try {
-          await c.api("/api/onboarding", { method: "POST", body: { situations: [], eigene: wahl.bereiche, antworten: {}, anliegen: "", tier: wahl.tier, ruhe: wahl.ruhe, anrede: wahl.anrede, displayName: me.displayName ?? "" } });
-          // Was ansteht, bleibt auf dem Gerät, bis du es Pearl auf der Übersicht gibst: dann antwortet sie wirklich darauf
-          // Die echte Wolke aus dem Netz holen, damit die Kugel am Ende genau so aussieht wie gleich auf der Startseite
-          const netz = await c.api("/api/netz").catch(() => null);
-          if (netz?.nodes?.some((n) => n.type === "bereich")) { const w = netz; quellen = () => w; pk.quellen(w); }
-          try { if (wahl.anliegen) localStorage.setItem("pearl-erstes-anliegen", wahl.anliegen); else localStorage.removeItem("pearl-erstes-anliegen"); } catch {}
-          verbinden();
-        } catch (err) { haupt.disabled = false; haupt.textContent = "Nochmal versuchen"; s.querySelector(".ank-unten").insertAdjacentHTML("afterbegin", `<p class="ank-fein err">${esc(err.message)}</p>`); }
-      };
-    });
+  /** Einmal speichern, was Pearl wissen muss (Bereiche, wie oft sie sich meldet). Danach gilt man als angekommen. */
+  const speichern = async () => {
+    await api("/api/onboarding", { method: "POST", body: { situations: [], eigene: wahl.bereiche, antworten: {}, anliegen: "", tier: "organisiert", ruhe: wahl.ruhe, anrede: "du", displayName: me.displayName ?? "" } });
+    gespeichert = true;
   };
 
-  // 6 · Verbinden: was Pearl sich ansehen darf. Ehrlich, was jede Verbindung bringt; alles lässt sich überspringen.
-  const verbunden = { postfach: false, kalender: false, briefe: 0 };
-  const verbinden = () => zeige(6, `
-      <div class="ank-text"><h1>Was darf ich mir ansehen?</h1>
-      <p class="ank-lead">Je mehr ich von Anfang an sehe, desto mehr kann ich dir abnehmen. Alles geht auch später und lässt sich jederzeit trennen.</p></div>
-      <div class="ank-verb">
-        <section class="ank-vk" id="vkpost">${ICON.post}<div class="grow"><b>Postfach</b><span>Ich lese deine iCloud-Mails der letzten 30 Tage, finde Rechnungen, Fristen und Verträge und sortiere Werbung aus. Ich markiere nichts als gelesen und verschicke nichts.</span>
-          <button class="ank-vk-knopf" data-vk="post">Verbinden</button>
-          <form class="ank-vk-form" id="vkpostform" hidden><input name="email" type="email" placeholder="deine@icloud.com" required autocomplete="email"><input name="appPassword" placeholder="App-Passwort" autocomplete="off" required>
-            <p class="ank-fein">Das App-Passwort erstellst du auf <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> unter „Anmeldung und Sicherheit“. Dein normales Passwort brauche ich nicht.</p>
-            <button class="ank-vk-knopf an">Postfach verbinden</button><p class="ank-fein err" id="vkposterr"></p></form></div></section>
-        <section class="ank-vk" id="vkkal">${ICON.kal}<div class="grow"><b>Kalender</b><span>Deine Fristen und Termine erscheinen in Apple oder Google Kalender, mit Erinnerung am Vortag.</span>
-          <button class="ank-vk-knopf" data-vk="kal">Verbinden</button><div id="vkkalbox"></div></div></section>
-        <section class="ank-vk" id="vkbrief">${ICON.brief}<div class="grow"><b>Ein Brief, der gerade wichtig ist</b><span>Fotografier ihn oder lade ein PDF hoch. Ich lese ihn sofort.</span>
-          <button class="ank-vk-knopf" data-vk="brief">Fotografieren</button><input type="file" id="vkdatei" accept="image/*,application/pdf" hidden></div></section>
-      </div>
-      <p class="ank-fein" id="vkfein">Mit deinem Postfach habe ich in wenigen Minuten ein erstes Bild. Ohne fange ich mit dem an, was du mir gibst.</p>
-      ${knoepfe("Später")}`, (s) => {
-    const haupt = s.querySelector("[data-weiter]");
-    const stand = () => {
-      const etwas = verbunden.postfach || verbunden.kalender || verbunden.briefe > 0;
-      haupt.textContent = etwas ? "Weiter" : "Später";
-    };
-    const fertigMarke = (id, text) => {
-      const k = s.querySelector(`#${id} .ank-vk-knopf[data-vk]`);
-      if (k) k.outerHTML = `<p class="ank-vk-ok">${HAKEN}<span>${esc(text)}</span></p>`;
-      s.querySelector(`#${id}`).classList.add("ok"); chime("tick"); haptic(); stand();
-    };
-    s.querySelector("[data-vk=post]").onclick = (e) => { e.target.hidden = true; const f = s.querySelector("#vkpostform"); f.hidden = false; f.email.focus(); };
-    s.querySelector("#vkpostform").onsubmit = async (e) => {
+  // ---------- Das Postfach-Blatt: kommt von unten wie in iOS, Abbrechen oben links ----------
+  const postfachBlatt = () => new Promise((ok) => {
+    const hg = document.createElement("div"); hg.className = "ak-blatt-hg";
+    hg.innerHTML = `<form class="ak-blatt" role="dialog" aria-modal="true" aria-labelledby="akblatttitel" novalidate>
+        <span class="ak-griff" aria-hidden="true"></span>
+        <div class="ak-blatt-nav"><button type="button" class="ak-ab" data-ab>Abbrechen</button><b id="akblatttitel">Postfach verbinden</b><span></span></div>
+        <p class="ak-blatt-text">Ich lese deine iCloud-Mails der letzten 30 Tage. Ich markiere nichts als gelesen und verschicke nichts. Trennen kannst du jederzeit.</p>
+        <div class="ak-gruppe"><input name="email" type="email" inputmode="email" placeholder="deine@icloud.com" autocomplete="email" required>
+          <input name="appPassword" placeholder="App-Passwort" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+        <details class="ak-hilfe"><summary>So bekommst du ein App-Passwort</summary>
+          <ol><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen.</li><li>Einen Namen wie „Pearl“ vergeben und das Passwort hier einfügen.</li></ol>
+          <p>Dein normales Apple-Passwort brauche ich nicht.</p></details>
+        <p class="ak-fehler" id="akblattfehler" role="alert"></p>
+        <button class="ak-los">Verbinden</button>
+      </form>`;
+    document.body.appendChild(hg);
+    const f = hg.querySelector("form"), los = f.querySelector(".ak-los"), fehler = hg.querySelector("#akblattfehler");
+    requestAnimationFrame(() => requestAnimationFrame(() => hg.classList.add("auf")));
+    setTimeout(() => f.email.focus(), calm() ? 0 : 380);
+    const zu = (wert) => { hg.classList.remove("auf"); setTimeout(() => hg.remove(), calm() ? 0 : 420); ok(wert); };
+    hg.addEventListener("click", (e) => { if (e.target === hg) zu(null); });
+    f.querySelector("[data-ab]").onclick = () => { haptic(); zu(null); };
+    hg.addEventListener("keydown", (e) => { if (e.key === "Escape") zu(null); });
+    f.onsubmit = async (e) => {
       e.preventDefault();
-      const f = e.target, b = f.querySelector("button"), err = s.querySelector("#vkposterr");
-      b.disabled = true; b.textContent = "Ich verbinde …"; err.textContent = "";
+      const email = f.email.value.trim(), pw = f.appPassword.value.trim();
+      if (!email || !pw) { fehler.textContent = !email ? "Deine iCloud-Adresse fehlt noch." : "Das App-Passwort fehlt noch."; return; }
+      los.disabled = true; los.textContent = "Ich verbinde …"; fehler.textContent = "";
       try {
-        await c.api("/api/mail-accounts", { method: "POST", body: { email: f.email.value, appPassword: f.appPassword.value } });
-        verbunden.postfach = true; f.remove(); fertigMarke("vkpost", "Verbunden. Ich hole gerade deine Mails.");
-      } catch (x) { b.disabled = false; b.textContent = "Postfach verbinden"; err.textContent = x.message; }
+        const r = await api("/api/mail-accounts", { method: "POST", body: { email, appPassword: pw } });
+        chime("tick"); haptic(); zu(r.email ?? email);
+      } catch (x) { los.disabled = false; los.textContent = "Verbinden"; fehler.textContent = x.message; }
     };
-    s.querySelector("[data-vk=kal]").onclick = async (e) => {
-      const b = e.target; b.disabled = true;
-      try {
-        const r = await c.api("/api/calendar/token", { method: "POST" });
-        verbunden.kalender = true; fertigMarke("vkkal", "Verbunden.");
-        s.querySelector("#vkkalbox").innerHTML = `<a class="ank-vk-knopf" href="${esc(r.webcal)}">In Apple Kalender abonnieren</a>
-          <p class="ank-fein">Für Google Kalender: „Andere Kalender“, „Per URL“ und den Link aus den Einstellungen einfügen.</p>`;
-      } catch (x) { b.disabled = false; s.querySelector("#vkfein").textContent = x.message; }
-    };
-    const datei = s.querySelector("#vkdatei");
-    s.querySelector("[data-vk=brief]").onclick = () => datei.click();
-    datei.onchange = async () => {
-      const f = datei.files?.[0]; if (!f) return;
-      const b = s.querySelector("[data-vk=brief]"); if (b) { b.disabled = true; b.textContent = "Ich lade hoch …"; }
-      try {
-        const fd = new FormData(); fd.append("file", f, f.name || "Brief.jpg");
-        await c.api("/api/documents", { method: "POST", form: fd });
-        verbunden.briefe++;
-        if (verbunden.briefe === 1) fertigMarke("vkbrief", "Hochgeladen. Noch einer?");
-        s.querySelector("#vkbrief .ank-vk-ok").innerHTML = `${HAKEN}<span>${verbunden.briefe === 1 ? "Ein Brief" : `${verbunden.briefe} Briefe`} hochgeladen.</span> <button class="link" id="vknoch">Noch einer</button>`;
-        s.querySelector("#vknoch").onclick = () => datei.click();
-      } catch (x) { if (b) { b.disabled = false; b.textContent = "Fotografieren"; } s.querySelector("#vkfein").textContent = x.message; }
-      datei.value = "";
-    };
-    haupt.onclick = () => { haptic(); (verbunden.postfach || verbunden.briefe) ? lernen() : fertig(); };
-    stand();
   });
 
-  // 7 · Kennenlernen: Pearl liest das Wichtige zuerst und zeigt ehrlich, wie weit sie ist. In die App geht es erst, wenn das
-  // erste Bild steht. Damit niemand festhängt: Stockt es mehrere Minuten oder antwortet der Server nicht, darf man trotzdem rein.
-  // Man kann die App jederzeit schließen; mit Mitteilungen sagt Pearl Bescheid, sobald sie fertig ist.
-  let ergebnis = null;
-  const lernen = () => zeige(7, `
-      <div class="ank-text mitte"><h1 id="lerntitel">Ich lerne dich gerade kennen</h1>
-      <p class="ank-lead" id="lernsatz">Ich hole deine Mails und lese das Wichtige zuerst.</p></div>
-      <div class="ank-lern" aria-live="polite">
-        <div class="ank-lern-balken"><i id="lernbalken"></i></div>
-        <div class="ank-lern-zahlen" id="lernzahlen"></div>
-        <div class="ank-lern-beispiele" id="lernbeispiele"></div>
-      </div>
-      ${knoepfe("Weiter", c.pushAn ? "Bescheid geben, wenn du fertig bist" : "")}
-      <p class="ank-fein mitte" id="lernfein">Das dauert meist ein paar Minuten. Du kannst die App solange auch schließen.</p>`, (s) => {
-    const haupt = s.querySelector("[data-weiter]"), neben = s.querySelector("[data-neben]"), fein = s.querySelector("#lernfein");
-    haupt.hidden = true;
-    let aus = false, runde = 0, fehlversuche = 0, letzterStand = -1, seit = Date.now();
-    const start = Date.now();
-    const notausgang = (text) => {
-      if (!haupt.hidden) return;
-      haupt.textContent = "Schon mal umsehen"; haupt.hidden = false;
-      fein.textContent = text;
+  // ---------- Ein Brief statt Postfach ----------
+  const briefWaehlen = () => new Promise((ok) => {
+    const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/*,application/pdf"; inp.hidden = true;
+    document.body.appendChild(inp);
+    let fertig = false;
+    const ende = (f) => { if (fertig) return; fertig = true; inp.remove(); ok(f); };
+    inp.onchange = () => ende(inp.files?.[0] ?? null);
+    inp.addEventListener("cancel", () => ende(null));
+    // Ältere Browser melden Abbrechen nicht: Kommt das Fenster ohne Datei zurück, gilt es als abgebrochen
+    window.addEventListener("focus", () => setTimeout(() => { if (!inp.files?.length) ende(null); }, 1200), { once: true });
+    inp.click();
+  });
+
+  // ---------- Kennenlernen: eine Nachricht von Pearl, die ruhig mitlebt ----------
+  let lernStatus = null;
+  const lernen = (art) => {
+    const d = document.createElement("div"); d.className = "pg-msg pearl ak-lern";
+    d.innerHTML = `<p class="ak-satz"><span class="ak-puls" aria-hidden="true"></span><span id="aksatz">${art === "brief" ? "Ich lese deinen Brief." : "Ich hole gerade deine Mails."}</span></p>
+      <p class="ak-zahlen" id="akzahlen"></p><p class="ak-gesehen" id="akgesehen"></p>
+      ${c.pushAn ? `<button class="ak-bescheid" id="akbescheid">Sag mir Bescheid, wenn du fertig bist</button>` : ""}`;
+    chat.appendChild(d); unten();
+    kennt.textContent = "liest gerade";
+    lernStatus = d;
+    const satzEl = d.querySelector("#aksatz"), zahlenEl = d.querySelector("#akzahlen"), gesehenEl = d.querySelector("#akgesehen");
+    const setze = (el, text) => {
+      if (el.dataset.t === text) return; el.dataset.t = text;
+      if (calm() || !el.textContent) { el.textContent = text; return; }
+      el.classList.add("wechsel"); setTimeout(() => { el.textContent = text; el.classList.remove("wechsel"); }, 260);
     };
-    if (neben) neben.onclick = async () => {
-      haptic(); neben.disabled = true;
+    const bescheid = d.querySelector("#akbescheid");
+    if (bescheid) bescheid.onclick = async () => {
+      haptic(); bescheid.disabled = true;
       const ok = await c.pushAn().catch(() => false);
-      if (ok) { neben.remove(); fein.textContent = "Ich sage dir Bescheid, sobald ich fertig bin. Du kannst die App jetzt schließen."; }
-      else { neben.disabled = false; fein.textContent = "Mitteilungen sind für Pearl in den Einstellungen des Geräts ausgeschaltet. Schau einfach später wieder rein."; }
+      bescheid.outerHTML = `<p class="ak-gesehen">${ok ? "Mache ich. Du kannst die App solange schließen." : "Mitteilungen sind für Pearl auf diesem Gerät aus. Schau einfach später wieder rein."}</p>`;
     };
-    const zahl = (n) => Number(n).toLocaleString("de-DE");
-    const zeile = (n, text) => `<div><b>${zahl(n)}</b><span>${esc(text)}</span></div>`;
-    const tick = async () => {
-      if (aus || !document.body.contains(s)) return;
-      let st; try { st = await c.api("/api/ankommen/stand"); fehlversuche = 0; } catch { st = null; fehlversuche++; }
-      if (!st && fehlversuche >= 5) notausgang("Ich erreiche gerade den Server nicht. Du kannst schon rein, ich lese im Hintergrund weiter.");
-      if (st && !st.fertig) {
-        const fortschritt = st.gelesen + st.post + st.aussortiert;
-        if (fortschritt !== letzterStand) { letzterStand = fortschritt; seit = Date.now(); }
-        if (Date.now() - seit > 3 * 60_000 || Date.now() - start > 15 * 60_000) notausgang("Das dauert länger als gedacht. Du kannst schon rein, ich lese im Hintergrund weiter und sage dir Bescheid.");
-      }
-      if (st) {
-        const abgeholt = st.post + st.aussortiert;
-        const teil = st.ziel ? Math.min(100, Math.round((st.gelesen / st.ziel) * 100)) : 0;
-        s.querySelector("#lernbalken").style.width = `${st.fertig ? 100 : Math.max(4, teil)}%`;
-        s.querySelector("#lernsatz").textContent = st.fertig ? "Fertig für den Anfang. Das habe ich gefunden."
-          : !abgeholt ? (st.postfaecher ? "Ich hole gerade deine Mails der letzten 30 Tage." : "Ich lese deinen Brief.")
-          : `Ich lese das Wichtige zuerst. ${zahl(st.gelesen)} von ${zahl(st.ziel)} sind fertig.`;
-        s.querySelector("#lernzahlen").innerHTML = [
-          abgeholt ? zeile(abgeholt, abgeholt === 1 ? "Mail und Brief da" : "Mails und Briefe da") : "",
-          st.aussortiert ? zeile(st.aussortiert, "Werbung aussortiert") : "",
-          zeile(st.gelesen, "geordnet"),
-          zeile(st.fristen, st.fristen === 1 ? "Frist gefunden" : "Fristen gefunden"),
-          st.absender ? zeile(st.absender, "Absender kennengelernt") : "",
-        ].join("");
-        s.querySelector("#lernbeispiele").innerHTML = st.beispiele?.length ? `<p class="ank-fein">Schon erkannt</p>${st.beispiele.map((t) => `<p class="ank-lern-bsp">${esc(t)}</p>`).join("")}` : "";
-        if (++runde % 4 === 1) c.api("/api/netz").then((w) => { if (w?.nodes?.length) { quellen = () => w; pk.quellen(w); } }).catch(() => {});
-        if (st.fertig) {
-          ergebnis = st; aus = true; chime("fertig"); haptic("stark");
-          s.querySelector("#lerntitel").textContent = "Ich kenne dich jetzt ein Stück";
-          haupt.textContent = "Weiter"; haupt.hidden = false; neben?.remove();
-          s.querySelector("#lernfein").textContent = st.wartet ? `Den Rest (${zahl(st.wartet)}) lese ich ${st.heuteRest ? "gleich" : "ab morgen"} in Ruhe weiter.` : "";
-          return;
+    // Kleine Zahlen zählen weich hoch statt zu springen
+    const anzeige = { geholt: 0, abgelegt: 0, gelesen: 0, fristen: 0 }, ziel = { ...anzeige };
+    const zahlenText = () => [
+      ziel.geholt ? `${zahl(anzeige.geholt)} ${art === "brief" && ziel.geholt === 1 ? "Brief" : "Mails"}` : "",
+      ziel.abgelegt ? `${zahl(anzeige.abgelegt)} still abgelegt` : "",
+      ziel.gelesen ? `${zahl(anzeige.gelesen)} gelesen` : "",
+      ziel.fristen ? `${zahl(anzeige.fristen)} ${ziel.fristen === 1 ? "Frist" : "Fristen"}` : "",
+    ].filter(Boolean).join("  ·  ");
+    let zaehlt = false;
+    const zaehle = () => {
+      if (zaehlt) return; zaehlt = true;
+      const schritt = () => {
+        let fertigGezaehlt = true;
+        for (const k of Object.keys(ziel)) {
+          const diff = ziel[k] - anzeige[k];
+          if (diff) { anzeige[k] += calm() ? diff : Math.sign(diff) * Math.max(1, Math.round(Math.abs(diff) * 0.12)); fertigGezaehlt = false; }
         }
+        zahlenEl.textContent = zahlenText();
+        if (fertigGezaehlt || !document.body.contains(zahlenEl)) { zaehlt = false; return; }
+        requestAnimationFrame(schritt);
+      };
+      requestAnimationFrame(schritt);
+    };
+    let aus = false, runde = 0, fehlversuche = 0, letzterStand = -1, seit = Date.now(), start = Date.now(), letzterStand2 = null;
+    let loesen; const ergebnis = new Promise((ok) => { loesen = ok; });
+    const tick = async () => {
+      if (aus || !document.body.contains(d)) return;
+      let st; try { st = await api("/api/ankommen/stand"); fehlversuche = 0; } catch { st = null; fehlversuche++; }
+      if (!st && fehlversuche >= 5) { aus = true; return loesen({ haengt: "server", st: letzterStand2 }); }
+      if (st) {
+        letzterStand2 = st;
+        const abgeholt = st.post + st.aussortiert;
+        const fortschritt = st.gelesen + abgeholt;
+        if (fortschritt !== letzterStand) { letzterStand = fortschritt; seit = Date.now(); }
+        Object.assign(ziel, { geholt: abgeholt, abgelegt: st.aussortiert, gelesen: st.gelesen, fristen: st.fristen }); zaehle();
+        setze(satzEl, st.fertig ? "Fertig für den Anfang."
+          : !abgeholt ? (st.postfaecher ? "Ich hole gerade deine Mails." : "Ich lese deinen Brief.")
+          : st.gelesen < 3 ? "Ich sortiere aus, was nur Rauschen ist."
+          : "Ich lese das Wichtige zuerst.");
+        if (st.beispiele?.length && !st.fertig) setze(gesehenEl, `Gerade gesehen: ${st.beispiele[runde % st.beispiele.length]}`);
+        if (++runde % 4 === 1) api("/api/netz").then((w) => { if (w?.nodes?.some((n) => n.type === "bereich")) fuellen(w); }).catch(() => {});
+        if (st.fertig) {
+          aus = true; d.classList.add("fertig"); gesehenEl.textContent = ""; d.querySelector(".ak-bescheid")?.remove(); d.querySelector(".ak-gesehen")?.remove();
+          chime("fertig"); haptic("stark"); kennt.textContent = "kennt dich jetzt ein Stück";
+          return loesen({ st });
+        }
+        if (Date.now() - seit > 3 * 60_000 || Date.now() - start > 15 * 60_000) { aus = true; return loesen({ haengt: "langsam", st }); }
       }
       setTimeout(tick, 2000);
     };
-    haupt.onclick = () => { haptic(); aus = true; enthuellen(); };
     tick();
-  });
-
-  // 8 · Die Enthüllung: was Pearl über dein Leben herausgefunden hat. Jede Aussage belegt, antippen zeigt woraus.
-  // Danach drei Dinge, die schon vorbereitet sind. Gibt es zu wenig zu sagen, geht es direkt weiter.
-  const enthuellen = async () => {
-    const [en, netz] = await Promise.all([c.api("/api/enthuellung").catch(() => null), c.api("/api/netz").catch(() => null)]);
-    if (!en || (en.erkenntnisse?.length ?? 0) < 2) return fertig();
-    // Die Kugel ordnet sich: aus den Farben der Bereiche wird die echte Wolke
-    if (netz?.nodes?.some((n) => n.type === "bereich")) { quellen = () => netz; pk.quellen(netz); }
-    const kurz = (t) => new Date(`${t}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
-    const beleg = (b) => `<li>${esc(b.titel)}${b.datum ? `<span> · ${esc(kurz(b.datum))}</span>` : ""}</li>`;
-    zeige(8, `
-      <div class="ank-text"><h1>Das habe ich herausgefunden.</h1><p class="ank-lead">Aus deiner Post, Satz für Satz belegt. Tipp einen an, dann siehst du, woraus.</p></div>
-      <ol class="ank-funde">${en.erkenntnisse.map((e, i) => `<li class="ank-fund" style="--i:${i}" ${e.belege.length ? `data-fund="${i}" role="button" tabindex="0" aria-expanded="false"` : ""}>
-          <p>${esc(e.text)}</p>${e.belege.length ? `<ul class="ank-belege" hidden>${e.belege.map(beleg).join("")}</ul>` : ""}</li>`).join("")}</ol>
-      ${en.vorbereitet.length ? `<h2 class="ank-zwischen" style="--i:${en.erkenntnisse.length}">${en.vorbereitet.length === 1 ? "Eins habe ich schon vorbereitet" : `${en.vorbereitet.length === 2 ? "Zwei" : "Drei"} Dinge habe ich schon vorbereitet`}</h2>
-      <div class="ank-vorbereitet" style="--i:${en.erkenntnisse.length + 1}">${en.vorbereitet.map((v) => `<button class="ank-bereit" data-bereit="${esc(v.id)}"><span><b>${esc(v.titel)}</b><small>${esc(v.handlung)}${v.von ? ` · ${esc(v.von)}` : ""}</small></span><i aria-hidden="true">›</i></button>`).join("")}</div>
-      <p class="ank-fein" style="--i:${en.erkenntnisse.length + 2}">Du schaust drüber und gibst frei. Nach außen geht nichts ohne dein Ja.</p>` : ""}
-      ${knoepfe("Weiter")}`, (s) => {
-      haptic("stark"); chime("fertig");
-      s.querySelectorAll("[data-fund]").forEach((el) => {
-        const auf = () => { const ul = el.querySelector(".ank-belege"); const zu = ul.hidden; ul.hidden = !zu; el.setAttribute("aria-expanded", String(zu)); haptic(); };
-        el.onclick = auf; el.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); auf(); } };
-      });
-      // Ein vorbereitetes Ding antippen: Ankommen abschließen und direkt dort weitermachen
-      s.querySelectorAll("[data-bereit]").forEach((el) => el.onclick = () => {
-        haptic(); document.documentElement.classList.remove("ank-an"); pk.stop(); c.fertig(`handeln/${el.dataset.bereit}`);
-      });
-      s.querySelector("[data-weiter]").onclick = () => { haptic(); fertig(); };
-    });
+    return { ergebnis, weiter: () => { aus = false; seit = Date.now(); start = Date.now(); const neu = new Promise((ok) => { loesen = ok; }); tick(); return neu; } };
   };
 
-  // 5 · Fertig: die Pearl mit deinen Farben, dann fliegt sie an ihren Platz
-  const fertig = () => zeige(5, `
-      <div class="ank-text mitte"><h1>Deine Pearl ist bereit.</h1>
-      <p class="ank-lead">${ergebnis ? `Ich habe ${Number(ergebnis.gelesen).toLocaleString("de-DE")} Mails und Briefe gelesen${ergebnis.fristen ? ` und ${ergebnis.fristen === 1 ? "eine Frist" : `${ergebnis.fristen} Fristen`} gefunden` : ""}. ` : ""}${wahl.bereiche.length ? `${wahl.bereiche.length === 1 ? "Ein Bereich" : `${wahl.bereiche.length} Bereiche`} für den Anfang. Sie wächst mit allem, was du ihr gibst.` : ergebnis ? "Sie wächst mit allem, was du ihr gibst." : "Noch ist sie leer. Sie füllt sich mit allem, was du ihr gibst."}</p>
-      ${wahl.bereiche.length ? `<div class="ank-namen">${wahl.bereiche.map((n) => `<span style="--h:${farbton(n)}"><i></i>${esc(n)}</span>`).join("")}</div>` : ""}</div>
-      ${knoepfe("Los geht’s")}`, (s) => {
-    haptic("stark"); chime("fertig");
-    s.querySelector("[data-weiter]").onclick = () => {
-      haptic();
-      const wartet = location.hash.match(/^#(vorhaben\/[0-9a-f-]{36})$/)?.[1];
-      const ziel = wartet ?? "jetzt";
-      const knopf = kugelEl;
-      const ende = () => { document.documentElement.classList.remove("ank-an"); pk.stop(); c.fertig(ziel); };
-      if (wartet || calm()) return ende();
-      hinueber(knopf, quellen(), ende, "#kopfpearl, #startpearl", { kraft, hue });
+  /** Steckt es fest, sagt Pearl das ehrlich und lässt dich schon rein. Sie liest im Hintergrund weiter. */
+  const abwarten = async (lauf) => {
+    let r = await lauf.ergebnis;
+    while (r.haengt) {
+      await sag(r.haengt === "server" ? "Ich erreiche gerade den Server nicht. Du kannst dich schon umsehen, ich lese im Hintergrund weiter." : "Das dauert länger als gedacht. Du kannst dich schon umsehen, ich lese im Hintergrund weiter und sage dir Bescheid.");
+      const w = await waehle([{ k: "rein", text: "Schon mal umsehen", folge: "Ich lese weiter, du findest alles im Gespräch.", empfohlen: true }, { k: "warten", text: "Ich warte noch", folge: "Ich bleibe hier und sage, wenn ich fertig bin." }]);
+      if (w.k === "rein") return null;
+      chat.appendChild(lernStatus); unten();
+      r = await lauf.weiter();
+    }
+    return r.st;
+  };
+
+  /** Die Fragen, die Pearl wirklich braucht: wie oft sie sich melden soll, und was dich gerade beschäftigt. */
+  const fragen = async (einleitung, { liest = true } = {}) => {
+    await sag(`${einleitung}Wie oft soll ich mich bei dir melden?`);
+    const r = await waehle([
+      { k: "normal", text: "Wenn es zählt", folge: "Bei Fristen, Antworten und allem, was dich betrifft. Sonst bin ich still.", empfohlen: true },
+      { k: "wenig", text: "Selten", folge: "Nur, wenn etwas wirklich dringend ist." },
+      { k: "viel", text: "Öfter", folge: "Auch bei Kleinigkeiten, damit du immer auf dem Stand bist." },
+    ]);
+    wahl.ruhe = r.k;
+    const quittung = { normal: "Gut, dann melde ich mich nur, wenn es zählt.", wenig: "Gut, ich bleibe meistens still.", viel: "Gut, dann hörst du öfter von mir." }[r.k];
+    await sag(`${quittung} Und was beschäftigt dich gerade? Ein Satz reicht.`);
+    const t = await frei(BEISPIELE[Math.floor(Math.random() * BEISPIELE.length)], "Gerade nichts Bestimmtes");
+    if (t) {
+      // Das Anliegen geht am Ende als echte erste Nachricht an Pearl, darum hier nicht in den gespeicherten Verlauf
+      ich(t, { merken: false }); wahl.anliegen = t;
+      await sag(liest ? "Notiert. Darauf komme ich zurück, sobald ich durch bin." : "Notiert. Damit fangen wir gleich an.");
+    } else { ich("Gerade nichts Bestimmtes"); await sag(liest ? "Auch gut. Dann schauen wir gleich, was ich finde." : "Auch gut."); }
+  };
+
+  /** Was Pearl gefunden hat: ihre erste richtige Nachricht. Konkret, mit Zahlen, jede Aussage belegt, dann womit sie anfangen würde. */
+  const enthuellen = async (st) => {
+    const [en, netz] = await Promise.all([api("/api/enthuellung").catch(() => null), api("/api/netz").catch(() => null)]);
+    if (netz?.nodes?.some((n) => n.type === "bereich")) fuellen(netz);
+    const kurz = (t) => new Date(`${t}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+    const durch = st ? st.post + st.aussortiert : 0;
+    const funde = en?.erkenntnisse ?? [];
+    await pause(500);
+    if (funde.length >= 2) {
+      await sag(`So, ich bin durch. ${durch > 1 ? `${zahl(durch)} Mails und Briefe habe ich mir angesehen. ` : ""}Das ist mir aufgefallen:`, { warte: 1100 });
+      for (const e of funde) {
+        const d = await sag(e.text, { warte: Math.min(1700, 700 + e.text.length * 6) });
+        if (e.belege?.length) {
+          const b = document.createElement("button"); b.className = "pg-anhang ak-woraus"; b.setAttribute("aria-expanded", "false");
+          b.innerHTML = `${DOK}<span>Woraus: ${e.belege.length === 1 ? "ein Schreiben" : `${e.belege.length} ${e.belege.every((x) => x.art === "vertrag") ? "Verträge" : "Schreiben"}`}</span>`;
+          const ul = document.createElement("ul"); ul.className = "ak-belege"; ul.hidden = true;
+          ul.innerHTML = e.belege.map((x) => `<li>${esc(x.titel)}${x.datum ? `<span> · ${esc(kurz(x.datum))}</span>` : ""}</li>`).join("");
+          b.onclick = () => { haptic(); ul.hidden = !ul.hidden; b.setAttribute("aria-expanded", String(!ul.hidden)); };
+          d.append(b, ul);
+        }
+      }
+    } else if (st && durch) {
+      await sag(`So, ich bin durch. ${zahl(durch)} ${durch === 1 ? "Schreiben habe ich gelesen" : "Mails und Briefe habe ich mir angesehen"}${st.fristen ? ` und ${st.fristen === 1 ? "eine Frist" : `${zahl(st.fristen)} Fristen`} gefunden` : ""}.${st.wartet ? ` Den Rest lese ich ${st.heuteRest ? "gleich" : "ab morgen"} in Ruhe weiter.` : ""}`, { warte: 1100 });
+    }
+    const vb = en?.vorbereitet ?? [];
+    if (vb.length) {
+      await sag(`${vb.length === 1 ? "Eine Sache habe ich schon vorbereitet" : `${vb.length === 2 ? "Zwei" : "Drei"} Dinge habe ich schon vorbereitet`}. Du schaust drüber und gibst frei, nach außen geht nichts ohne dein Ja. Womit fangen wir an?`);
+      const w = await waehle([...vb.map((v, i) => ({ k: v.id, text: v.titel, folge: `${v.handlung}${v.von ? ` · ${v.von}` : ""}`, empfohlen: i === 0 })),
+        { k: "", text: "Erst mal umsehen", folge: "Ich zeige dir im Gespräch, was gerade ansteht." }]);
+      return abschluss(w.k ? `handeln/${w.k}` : "jetzt");
+    }
+    await sag(wahl.anliegen ? "Das war’s für den Anfang. Jetzt zu dem, was dich beschäftigt." : "Das war’s für den Anfang. Ab jetzt schreibst du mir einfach, wenn etwas ansteht.");
+    await vorschlaege([{ text: "Los geht’s", haupt: true }]);
+    return abschluss("jetzt");
+  };
+
+  /** Ende des Ankommens: speichern, das Gesagte wird der Anfang des Chats, dann weiter im echten Gespräch. */
+  const abschluss = async (ziel) => {
+    try { if (!gespeichert) await speichern(); } catch {}
+    try { await api("/api/ankommen/verlauf", { method: "POST", body: { nachrichten: verlauf } }); } catch {}
+    // Pearl hat heute schon begrüßt: Im Gespräch knüpft sie an, statt noch einmal Hallo zu sagen
+    try { localStorage.setItem("pearl-begruesst", new Date().toDateString()); localStorage.removeItem("pearl-erstes-anliegen"); } catch {}
+    gross.stop(); klein.stop();
+    $app.querySelector(".ak-chat")?.classList.add("geht");
+    await pause(320);
+    c.fertig(ziel, { frage: ziel === "jetzt" ? wahl.anliegen : "" });
+  };
+
+  // ---------- Ohne Postfach: Bereiche antippen, die Pearl färbt sich ----------
+  const bereicheWaehlen = () => new Promise((ok) => {
+    const box = document.createElement("div"); box.className = "ak-chips";
+    const chip = (n) => `<button class="ak-chip${privat(n) ? " privat" : ""}" data-b="${esc(n)}" style="--h:${farbton(n)}" aria-pressed="false"><i></i>${privat(n) ? SCHLOSS : ""}${esc(n)}</button>`;
+    box.innerHTML = BEREICHE.map(chip).join("");
+    chat.appendChild(box); unten();
+    const knopf = () => vorschlaege([{ text: wahl.bereiche.length ? "Fertig" : "Überspringen", haupt: wahl.bereiche.length > 0 }]).then(() => { box.classList.add("entschieden"); ok(); });
+    let warten = knopf();
+    box.onclick = (e) => {
+      const b = e.target.closest("[data-b]"); if (!b || box.classList.contains("entschieden")) return;
+      const n = b.dataset.b, an = wahl.bereiche.includes(n);
+      if (!an && wahl.bereiche.length >= MAX) return;
+      wahl.bereiche = an ? wahl.bereiche.filter((x) => x !== n) : [...wahl.bereiche, n];
+      b.classList.toggle("an", !an); b.setAttribute("aria-pressed", String(!an));
+      haptic(); if (!an) chime("tick");
+      farbenAusBereichen();
+      const t = leiste.querySelector("button"); if (t) { t.textContent = wahl.bereiche.length ? "Fertig" : "Überspringen"; t.classList.toggle("haupt", wahl.bereiche.length > 0); }
     };
+    void warten;
   });
 
-  // Wer die App während des Kennenlernens geschlossen hat, landet beim Öffnen wieder hier
-  if (c.start === "lernen") lernen(); else if (c.start === "enthuellung") enthuellen(); else erwachen();
+  // ---------- Der Ablauf ----------
+  const quelle = async () => {
+    const w = await waehle([
+      { k: "post", text: "Postfach verbinden", folge: "Mit deiner iCloud-Adresse und einem App-Passwort. Dauert etwa eine Minute.", empfohlen: true },
+      { k: "brief", text: "Einen Brief fotografieren", folge: "Ich lese ihn sofort und fange damit an." },
+      { k: "ohne", text: "Erst mal ohne", folge: "Wir fangen mit dem an, was du mir erzählst." },
+    ]);
+    if (w.k === "brief") {
+      const f = await briefWaehlen();
+      if (!f) { verlauf.pop(); await sag("Kein Problem. Womit wollen wir anfangen?", { merken: false }); return quelle(); }
+      const bild = f.type.startsWith("image/");
+      ich("", { merken: false, html: bild ? `<img class="pg-bild" alt="" src="${URL.createObjectURL(f)}">` : `<span class="pg-anhang ich">${DOK}<span>${esc(f.name || "Dokument")}</span></span>` });
+      try { const fd = new FormData(); fd.append("file", f, f.name || "Brief.jpg"); await api("/api/documents", { method: "POST", form: fd }); }
+      catch (x) { await sag(x.status === 413 || x.status === 415 ? x.message : "Das Hochladen hat gerade nicht geklappt. Versuchen wir es noch einmal?", { merken: false }); return quelle(); }
+      await speichern().catch(() => {});
+      await sag("Danke. Ich lese ihn gerade.");
+      const lauf = lernen("brief");
+      await fragen("Solange: ");
+      if (lernStatus && !lernStatus.classList.contains("fertig")) { chat.appendChild(lernStatus); unten(); }
+      const st = await abwarten(lauf);
+      return st ? enthuellen(st) : abschluss("jetzt");
+    }
+    if (w.k === "post") {
+      const email = await postfachBlatt();
+      if (!email) { verlauf.pop(); await sag("Kein Problem. Das geht auch später in den Einstellungen. Womit wollen wir anfangen?", { merken: false }); return quelle(); }
+      ich(`${email} ist verbunden.`);
+      await speichern().catch(() => {});
+      await sag("Danke. Ich hole jetzt deine Mails und lese das Wichtige zuerst. Das dauert meist ein paar Minuten.");
+      const lauf = lernen("post");
+      await pause(900);
+      await fragen("Während ich lese, zwei kurze Fragen. ");
+      // Fertig mit den Fragen, Pearl liest noch: ihre Statusnachricht rückt nach unten, damit man sieht, wie weit sie ist
+      if (lernStatus && !lernStatus.classList.contains("fertig")) { chat.appendChild(lernStatus); unten(); }
+      const st = await abwarten(lauf);
+      return st ? enthuellen(st) : abschluss("jetzt");
+    }
+    // Ohne Postfach
+    await sag("Gut. Dann erzähl mir ein bisschen: Was gehört zu deinem Leben? Tipp an, was passt.");
+    await bereicheWaehlen();
+    if (wahl.bereiche.length) verlauf.push({ rolle: "ich", text: wahl.bereiche.join(", ") });
+    await fragen(wahl.bereiche.length ? `${wahl.bereiche.length === 1 ? "Ein Bereich" : `${wahl.bereiche.length} Bereiche`}, das ist ein guter Anfang. ` : "", { liest: false });
+    await speichern().catch(() => {});
+    await sag("Mehr brauche ich für den Anfang nicht. Schreib mir einfach, was ansteht, oder schick mir ein Foto von einem Brief. Dein Postfach kannst du jederzeit in den Einstellungen verbinden.");
+    await vorschlaege([{ text: "Los geht’s", haupt: true }]);
+    return abschluss("jetzt");
+  };
+
+  // Wer die App während des Kennenlernens geschlossen hat, landet wieder hier, im selben Gespräch
+  if (c.start === "lernen") {
+    document.getElementById("akhallo").textContent = name ? `Da bist du wieder, ${name}.` : "Da bist du wieder.";
+    gespeichert = true;
+    await pause(700);
+    await sag("Ich bin noch dabei, dich kennenzulernen.");
+    const st = await abwarten(lernen("post"));
+    return st ? enthuellen(st) : abschluss("jetzt");
+  }
+
+  if (!calm()) entrausche(document.getElementById("akhallo"), { proZeichen: 40, verzoegerung: 600 });
+  await pause(1700);
+  await sag("Ich bin Pearl. Ich behalte im Blick, was in deinem Leben ansteht, und nehme dir ab, was ich kann.");
+  await sag("Dafür lerne ich dich zuerst kennen. Am schnellsten geht das über dein Postfach: Ich lese die letzten 30 Tage, das Wichtige zuerst. Ich markiere nichts als gelesen und schicke nichts ab.");
+  return quelle();
 }
