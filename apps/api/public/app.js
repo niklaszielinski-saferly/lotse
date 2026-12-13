@@ -6,6 +6,8 @@ import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
+import { ankommen } from "/ankommen.js";
+import { kugel } from "/kugel.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -375,7 +377,7 @@ function showAuth(mode, msg = "") {
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
   }
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Pearl von Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl hilft dir, den Überblick zu behalten: über das, was ansteht, und das, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div></div>
+    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl von Unnoise</div><h1>${reg ? "Willkommen bei Pearl." : "Schön, dass du da bist."}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Ein ruhiger Ort für alles, was in deinem Leben ansteht. Pearl ordnet es und richtet sich nach dir.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div>
     ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
@@ -390,6 +392,7 @@ function showAuth(mode, msg = "") {
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : offen ? "Neu hier? Kostenlos starten" : "Ich habe eine Einladung"}</button>
       ${reg ? "" : `<button type="button" class="link small" id="vergessen">Passwort vergessen?</button>`}
     </form></div>`;
+  authKugel();
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth(reg ? "login" : "register");
   document.getElementById("vergessen")?.addEventListener("click", () => showAuth("vergessen"));
@@ -414,6 +417,12 @@ function showAuth(mode, msg = "") {
   };
 }
 
+/** Vor der Anmeldung: die Pearl als leere Hülle. Sie dreht sich, in ihr liegt noch nichts. */
+function authKugel() {
+  const cv = document.querySelector(".authkugel canvas");
+  if (cv) kugel(cv, [], { leer: true, kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 });
+}
+
 /** Pflicht-Häkchen bei jeder Registrierung: AGB und Datenschutz, bei Beta zusätzlich die Beta-Bedingungen */
 function zustimmungHtml(beta) {
   const r = authStart?.recht ?? {};
@@ -424,7 +433,7 @@ function zustimmungHtml(beta) {
 
 function showVergessen(msg = "") {
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Pearl</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl</div><h1>Neues Passwort.</h1></div>
     <form id="f">
       <p class="muted">${authStart?.mail === false ? "Der Versand ist gerade noch nicht eingerichtet. Schreib uns kurz an hallo@unnoise.app, dann helfen wir dir." : "Gib deine E-Mail-Adresse ein. Wenn es dazu ein Konto gibt, schicken wir dir einen Link, mit dem du ein neues Passwort festlegst."}</p>
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
@@ -432,6 +441,7 @@ function showVergessen(msg = "") {
       <button class="primary">Link schicken</button>
       <button type="button" id="switch">Zurück zur Anmeldung</button>
     </form></div>`;
+  authKugel();
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth("login");
   f.onsubmit = async (e) => {
@@ -446,12 +456,13 @@ function showVergessen(msg = "") {
 
 function showReset(token) {
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Pearl</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl</div><h1>Neues Passwort.</h1></div>
     <form id="f">
       <input name="password" type="password" placeholder="Neues Passwort (mind. 10 Zeichen)" autocomplete="new-password" minlength="10" required>
       <div class="err" id="err"></div>
       <button class="primary">Passwort speichern</button>
     </form></div>`;
+  authKugel();
   const f = document.getElementById("f");
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -483,6 +494,16 @@ const vhAuthText = (p) => `<span class="label">${esc(p.typName)}</span><b>${esc(
 // ---------- Onboarding als Gespräch ----------
 async function onboarding() {
   $tabs.hidden = true;
+  // Wer neu ist, kommt über „Ankommen“ an: die Pearl entsteht, Bereiche antippen, fertig. Ohne KI-Aufrufe.
+  if (!me.preferences?.onboarded) {
+    return ankommen({ $app, $tabs, api, esc, haptic, chime, me, mitPearl: (me.freigabe?.rang ?? 0) >= 1, stufeHinweis,
+      fertig: async (ziel) => {
+        me = await api("/api/me"); setzeBereichArten(me.bereichArten);
+        $tabs.hidden = false;
+        if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+        go(ziel);
+      } });
+  }
   const { catalog, questions, ki } = await api("/api/onboarding");
   $app.innerHTML = `<div class="intro"><div class="intro-orb">${orb()}</div><div id="introchat"></div></div>`;
   const chat = new Chat(document.getElementById("introchat"));
@@ -491,7 +512,7 @@ async function onboarding() {
 
   if (!again) {
     await chat.say("Hallo. Ich bin Pearl.");
-    await chat.say("Ich halte deinen Alltag zusammen: Post, Fristen, Verträge, Geld und das, was du erreichen willst. Ohne dein Ja passiert nie etwas nach außen.");
+    await chat.say("Ich ordne, was in deinem Leben ansteht, und richte mich dabei nach dir. Ohne dein Ja passiert nie etwas nach außen.");
     const name = await chat.ask({ placeholder: "Dein Vorname", value: me.displayName ?? "", skip: "Später" });
     body.displayName = name ?? "";
     await chat.say(name ? `Schön, dass du da bist, ${name}.` : "Kein Problem.");
@@ -538,7 +559,7 @@ async function onboarding() {
   haptic("stark");
   document.querySelector(".intro")?.classList.add("done");
   await chat.say(`Fertig. ${r.areas ? `Ich habe ${r.areas} Lebensbereich${r.areas === 1 ? "" : "e"} angelegt` : "Wir starten ganz leicht"}${r.tasks ? ` und ${r.tasks} Aufgabe${r.tasks === 1 ? "" : "n"} notiert` : ""}.`);
-  await chat.say("Unter „Du“ wächst ab jetzt dein Netz. Jede Antwort, jeder Brief macht es dichter.");
+  await chat.say("Deine Pearl wächst mit jedem Gespräch und allem, was du ihr gibst.");
   me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const wartet = location.hash.match(/^#(vorhaben\/[0-9a-f-]{36})$/)?.[1];
   let go2;
@@ -549,7 +570,7 @@ async function onboarding() {
       go2 = await chat.ask({ type: "choice", options: [{ value: "einrichtung", label: "Jetzt verbinden" }, { value: "jetzt", label: "Später" }] });
     }
   }
-  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
+  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "karte", label: "Pearl ansehen" }, { value: "jetzt", label: "Los geht's" }] });
   $tabs.hidden = false;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
@@ -969,7 +990,7 @@ async function jetzt() {
   $app.innerHTML = `${top("Übersicht")}
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
-    ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
+    ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 && !b.neu ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     <div id="rundejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
@@ -979,7 +1000,7 @@ async function jetzt() {
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
   if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
-  einrichtungJetzt();
+  if (!erst) einrichtungJetzt();
   betaKarte();
   rundeJetzt();
 }
@@ -992,11 +1013,17 @@ function danachListe(b, n) {
     return `<button class="item danachzeile" data-go="zeit"><span class="dot" style="background:${fg}" aria-hidden="true"></span><span class="grow">${esc(o.title)}</span><span class="when">${esc(o.dueAt ? new Date(o.dueAt).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }).replace(",", "") : "")}</span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`; }).join("")}</div>`;
 }
 
-/** Erster Start: noch kein Brief da. Ein klarer Weg statt leerer Zahlen. */
+/** Erster Start: noch nichts da. Eine ruhige Karte mit drei ersten Schritten statt leerer Zahlen und vieler Karten. */
+const ERST_ANLIEGEN = "pearl-erstes-anliegen";
 function ersterBrief() {
-  return `<section class="card erstbrief"><span class="label">So fängst du an</span><h3>Gib Pearl, was dich gerade beschäftigt.</h3>
-    <ol class="erstweg"><li><b>Reingeben</b><span>Ein Satz, eine Notiz, ein Foto oder ein Brief</span></li><li><b>Eingeordnet</b><span>Pearl legt es in den passenden Bereich</span></li><li><b>Im Blick</b><span>Fristen und nächste Schritte, ohne dass du dran denkst</span></li></ol>
-    <div class="decide"><button class="primary" data-go="gespraech">Mit Pearl sprechen</button><button data-erstbrief>Etwas fotografieren</button></div></section>`;
+  let anliegen = null; try { anliegen = localStorage.getItem(ERST_ANLIEGEN); } catch {}
+  const zeile = (attr, titel, text, icon) => `<button class="item erstzeile" ${attr}><span class="ersticon" aria-hidden="true"><svg viewBox="0 0 24 24">${icon}</svg></span><span class="grow"><b>${titel}</b><span class="muted small">${text}</span></span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  return `<h2 class="plain naechstlabel">Erste Schritte</h2><section class="card list erstschritte">
+    ${anliegen ? zeile("data-erstanliegen", "Mit Pearl darüber sprechen", `„${esc(anliegen.length > 60 ? `${anliegen.slice(0, 58)}…` : anliegen)}“`, '<path d="M5 6.5h14v9H10l-4 3v-3H5z"/>')
+      : zeile('data-go="gespraech"', "Erzähl Pearl, was ansteht", "Ein Satz reicht, Pearl ordnet es ein", '<path d="M5 6.5h14v9H10l-4 3v-3H5z"/>')}
+    ${zeile("data-erstbrief", "Etwas fotografieren", "Ein Brief, ein Zettel, ein Beleg", '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>')}
+    ${zeile('data-go="einrichtung"', "Pearl einrichten", "Mitteilungen, Kalender und Postfach", '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6"/>')}
+  </section>`;
 }
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
@@ -1075,6 +1102,11 @@ function ueberblick(b, parts) {
 
 function wireCommon() {
   document.querySelector("[data-erstbrief]")?.addEventListener("click", () => { haptic(); $file.click(); });
+  document.querySelector("[data-erstanliegen]")?.addEventListener("click", () => {
+    haptic(); let a = null; try { a = localStorage.getItem(ERST_ANLIEGEN); localStorage.removeItem(ERST_ANLIEGEN); } catch {}
+    if (a) pendingQuestion = `Was mich gerade beschäftigt: ${a}`;
+    go("gespraech");
+  });
   wireSwipe(); countUp();
   const here = () => location.hash.slice(1) || "jetzt";
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {

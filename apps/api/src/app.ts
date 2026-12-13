@@ -1334,7 +1334,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;
-      const me = await als(pool, req.userId!).query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
+      const me = await als(pool, req.userId!).query("SELECT display_name, preferences, created_at > now() - interval '7 days' AS neu FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
           `SELECT o.*, a.name AS life_area_name,
@@ -1418,6 +1418,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         naechsteFrist: items.find((i) => i.dueAt && (i.kind === "frist" || i.kind === "zahlung" || i.kind === "kuendigung")) ?? null,
         bereiche: d.areas.map((a) => ({ name: a.name, offen: a.open, kontakte: a.kontakte, naechstes: a.naechstes })),
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
+        // In der ersten Woche gibt es noch keinen Wochenrückblick
+        neu: me.rows[0].neu === true,
         ki,
         // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
         pearlHaette: ki === "schlaeft" ? { briefe: d.wartend, frei } : null,

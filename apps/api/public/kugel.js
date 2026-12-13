@@ -8,31 +8,37 @@ import { calm } from "/flow.js";
 const HUELLE = 760, WOLKE_MAX = 1500, KAMERA = 8;
 const dunkelModus = () => matchMedia("(prefers-color-scheme: dark)").matches;
 
-function aufbauen(quellen) {
-  let s = 11; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-  const gauss = () => { const u = Math.max(1e-6, rnd()), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * v); };
-  const qs = quellen.length ? quellen : [{ hue: 250, n: 1, wer: 0 }];
+// Zufall mit festem Startwert: dieselben Quellen ergeben immer dieselbe Kugel
+const zufall = (seed) => { let s = seed >>> 0 || 11; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
+
+function aufbauen(quellen, leer = false) {
+  const rnd = zufall(11);
+  const gauss = (r) => { const u = Math.max(1e-6, r()), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * v); };
+  // leer: eine Pearl, in der noch nichts liegt. Nur die Hülle und ein Hauch Staub, ohne Farbe.
+  const qs = quellen.length ? quellen : leer ? [] : [{ hue: 250, n: 1, wer: 0 }];
   const max = Math.max(1, ...qs.map((q) => q.n));
-  // Schwärme: Platz in der Kugel nach Farbton, deine näher an der Mitte, die der anderen weiter außen
+  // Schwärme: Platz in der Kugel nach Farbton, deine näher an der Mitte, die der anderen weiter außen.
+  // Jeder Schwarm hat seinen eigenen Zufall: kommt ein Bereich dazu, bleiben die anderen, wo sie sind.
   const schwaerme = qs.map((q) => {
-    const g = Math.sqrt(q.n / max), lon = (q.hue - 90) * Math.PI / 180 + (q.wer ? q.wer * 0.7 : 0), lat = (rnd() - 0.5) * 1.3;
-    const d = (q.wer ? 0.5 : 0.36) * (0.8 + rnd() * 0.35);
-    return { hue: q.hue, g, x: Math.cos(lat) * Math.cos(lon) * d, y: Math.sin(lat) * d, z: Math.cos(lat) * Math.sin(lon) * d, sig: 0.15 + g * 0.12, anteil: 0.3 + g };
+    const r = zufall(Math.round(q.hue * 97 + (q.wer || 0) * 7919 + 1));
+    const g = Math.sqrt(q.n / max), lon = (q.hue - 90) * Math.PI / 180 + (q.wer ? q.wer * 0.7 : 0), lat = (r() - 0.5) * 1.3;
+    const d = (q.wer ? 0.5 : 0.36) * (0.8 + r() * 0.35);
+    return { hue: q.hue, g, r, x: Math.cos(lat) * Math.cos(lon) * d, y: Math.sin(lat) * d, z: Math.cos(lat) * Math.sin(lon) * d, sig: 0.15 + g * 0.12, anteil: 0.3 + g };
   });
   const summe = schwaerme.reduce((a, q) => a + q.anteil, 0);
   const wolke = [];
   for (const q of schwaerme) {
-    const anzahl = Math.round(Math.min(260, WOLKE_MAX * q.anteil / summe) + 40);
+    const anzahl = Math.round(Math.min(260, WOLKE_MAX * q.anteil / summe) + 40), r = q.r;
     for (let i = 0; i < anzahl; i++) {
-      let x = q.x + gauss() * q.sig, y = q.y + gauss() * q.sig, z = q.z + gauss() * q.sig;
+      let x = q.x + gauss(r) * q.sig, y = q.y + gauss(r) * q.sig, z = q.z + gauss(r) * q.sig;
       const l = Math.hypot(x, y, z); if (l > 0.86) { x *= 0.86 / l; y *= 0.86 / l; z *= 0.86 / l; }
-      wolke.push({ x, y, z, hue: q.hue, r: 0.5 + rnd() * 1.1, o: 0.35 + rnd() * 0.65, ph: rnd() * 6.283, rx: rnd() * 2 - 1, ry: rnd() * 2 - 1 });
+      wolke.push({ key: `${q.hue}:${i}`, x, y, z, hue: q.hue, r: 0.5 + r() * 1.1, o: 0.35 + r() * 0.65, ph: r() * 6.283, rx: r() * 2 - 1, ry: r() * 2 - 1 });
     }
   }
   // Feiner Staub, der alle Schwärme verbindet: hier treffen sich alle
   for (let i = 0; i < 260; i++) {
-    const q = schwaerme[Math.floor(rnd() * schwaerme.length)], d = Math.cbrt(rnd()) * 0.8, a = rnd() * 6.283, b = Math.acos(2 * rnd() - 1);
-    wolke.push({ x: d * Math.sin(b) * Math.cos(a), y: d * Math.cos(b), z: d * Math.sin(b) * Math.sin(a), hue: q.hue, r: 0.4, o: 0.18 + rnd() * 0.2, ph: rnd() * 6.283, rx: rnd() * 2 - 1, ry: rnd() * 2 - 1 });
+    const q = schwaerme.length ? schwaerme[Math.floor(rnd() * schwaerme.length)] : null, d = Math.cbrt(rnd()) * 0.8, a = rnd() * 6.283, b = Math.acos(2 * rnd() - 1);
+    wolke.push({ key: `s:${i}`, x: d * Math.sin(b) * Math.cos(a), y: d * Math.cos(b), z: d * Math.sin(b) * Math.sin(a), hue: q ? q.hue : 250, grau: !q, r: 0.4, o: (q ? 0.18 : 0.12) + rnd() * 0.2, ph: rnd() * 6.283, rx: rnd() * 2 - 1, ry: rnd() * 2 - 1 });
   }
   // Hülle: gleichmäßig verteilte Punkte auf der Kugel, gefärbt nach dem nächsten Schwarm
   const huelle = [];
@@ -41,7 +47,7 @@ function aufbauen(quellen) {
     const x = rr * Math.cos(th), z = rr * Math.sin(th);
     let best = schwaerme[0], bd = 9;
     for (const q of schwaerme) { const dd = (x - q.x) ** 2 + (y - q.y) ** 2 + (z - q.z) ** 2; if (dd < bd) { bd = dd; best = q; } }
-    huelle.push({ x, y, z, hue: best.hue, nah: Math.max(0, 1 - bd / 1.6), s: 0.8 + rnd() * 1.2, rx: rnd() * 2 - 1, ry: rnd() * 2 - 1 });
+    huelle.push({ x, y, z, hue: best ? best.hue : 250, nah: best ? Math.max(0, 1 - bd / 1.6) : 0, s: 0.8 + rnd() * 1.2, rx: rnd() * 2 - 1, ry: rnd() * 2 - 1 });
   }
   return { schwaerme, wolke, huelle };
 }
@@ -50,11 +56,11 @@ function aufbauen(quellen) {
  * Zeichnet die Kugel in ein Canvas. quellen: [{ hue, n, wer }] (wer: 0 = du, sonst Index der Verbindung).
  * Gibt eine Steuerung zurück: stop(), sowie mittelpunkt/radius/kamera zum Verstellen (für den Flug).
  */
-export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, intro = true, voll = false } = {}) {
+export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, intro = true, voll = false, leer = false } = {}) {
   const ctx = canvas.getContext("2d"), dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = voll ? innerWidth : canvas.clientWidth || 300, H = voll ? innerHeight : canvas.clientHeight || W;
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-  const { schwaerme, wolke, huelle } = aufbauen(quellen);
+  let { schwaerme, wolke, huelle } = aufbauen(quellen, leer);
   const st = { cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 * 0.9, kamera: KAMERA, licht: 1, aus: false, winkel: 0 };
   const still = calm(), t0 = performance.now();
   const hell = dunkel ? 0.86 : 0.62, hellW = dunkel ? 0.8 : 0.55;
@@ -151,11 +157,12 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     }
     // Wolke
     for (const w of wolke) {
-      const p = projizieren(w, ca, sa, auf); if (!p) continue;
+      const wa = w.geb ? (still ? 1 : Math.min(auf, 1 - Math.pow(1 - Math.min(1, Math.max(0, (now - w.geb) / 1400)), 3))) : auf;
+      const p = projizieren(w, ca, sa, wa); if (!p) continue;
       const tief = (p.z + 1) / 2, flimmer = still ? 1 : 0.75 + 0.25 * Math.sin(t * 0.8 + w.ph);
       const nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1;
-      ctx.globalAlpha = Math.min(1, w.o * (0.3 + 0.7 * tief) * flimmer * nahe * st.licht * (0.25 + 0.75 * auf));
-      punkt(p, w.r * p.f * 1.1, `oklch(${hellW} ${(0.15 * kraft).toFixed(3)} ${w.hue})`);
+      ctx.globalAlpha = Math.min(1, w.o * (0.3 + 0.7 * tief) * flimmer * nahe * st.licht * (0.25 + 0.75 * wa));
+      punkt(p, w.r * p.f * 1.1, `oklch(${hellW} ${(w.grau ? 0.02 : 0.15 * kraft).toFixed(3)} ${w.hue})`);
     }
     ctx.globalCompositeOperation = "source-over";
     // Hülle: hinten leise, vorne klar
@@ -172,14 +179,28 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
   };
   requestAnimationFrame(bild);
   st.stop = () => { st.aus = true; };
+  // Neue Quellen, ohne neu anzufangen: Was schon da ist, bleibt; Neues kommt aus dem Rauschen und findet seinen Platz.
+  st.quellen = (neu) => {
+    const alt = new Map(wolke.map((w) => [w.key, w])), jetzt = performance.now();
+    const n = aufbauen(neu, leer);
+    for (const w of n.wolke) {
+      const a = alt.get(w.key);
+      if (a && a.hue === w.hue) { Object.assign(w, { x: a.x, y: a.y, z: a.z, geb: a.geb }); }
+      else w.geb = jetzt;
+    }
+    ({ schwaerme, wolke, huelle } = n);
+    if (still) requestAnimationFrame(bild);
+  };
   st.neu = () => { if (still) requestAnimationFrame(bild); };
   return st;
 }
 
 /** Quellen für die Kugel aus /api/karte: deine Bereiche (ohne Privates) und die Farben deiner Verbindungen. */
 export function kugelQuellen(d, hue) {
+  // Ganz am Anfang liegt in den Bereichen noch nichts: dann zählt jeder Bereich gleich, damit die Pearl schon deine Farben hat
+  const eigene = (d.bereiche || []).filter((b) => !b.privat), voll = eigene.filter((b) => b.n > 0);
   return [
-    ...(d.bereiche || []).filter((b) => !b.privat && b.n > 0).map((b) => ({ hue: hue(b), n: b.n, wer: 0 })),
+    ...(voll.length ? voll : eigene).map((b) => ({ hue: hue(b), n: Math.max(1, b.n), wer: 0 })),
     ...(d.verbindungen || []).flatMap((v, i) => v.karte.bereiche.map((b) => ({ hue: hue(b), n: b.n, wer: i + 1 }))),
   ];
 }
