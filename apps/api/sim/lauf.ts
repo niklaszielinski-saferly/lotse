@@ -313,6 +313,28 @@ for (let tag = 0; tag < TAGE; tag++) {
       const frage = s.p.fragen[tag % s.p.fragen.length];
       const ch = (await api(s, "POST", "/api/chat", { message: frage })).json;
       e.gespraech = { frage, antwort: String(ch?.content ?? ch?.reply ?? ch?.antwort ?? ch?.message?.content ?? ch?.text ?? ch?.error ?? JSON.stringify(ch)).slice(0, 700) };
+      // Tagesfrage: an Tag 1 bis 3 erzählt die Person etwas, das in keiner Mail steht; einen Tag später und an Tag 10 fragt sie nach
+      const tb = s.p.tagebuch ?? [];
+      const tf = (await api(s, "GET", "/api/tagesfrage")).json;
+      e.tagesfrage = { dran: tf?.dran, mitKi: tf?.mitKi };
+      const sx = s as any; sx.erzaehlt ??= []; sx.gefragt ??= new Set<string>();
+      const eintrag = tag >= 1 ? tb[sx.erzaehlt.length] : undefined;
+      if (eintrag) {
+        sx.erzaehlt.push({ ...eintrag, tag });
+        const r = tf?.mitKi ? await api(s, "POST", "/api/chat", { message: eintrag.text, tagesfrage: true }) : await api(s, "POST", "/api/tagesfrage", { text: eintrag.text });
+        e.tagesfrage.antwort = { status: r.status, text: String(r.json?.content ?? r.json?.error ?? "").slice(0, 400) };
+      }
+      const frueher = sx.erzaehlt.filter((x: any) => x.tag < tag);
+      const nachfragen = tag >= 10 && !sx.spaet ? ((sx.spaet = true), frueher) : frueher.filter((x: any) => !sx.gefragt.has(x.frage));
+      for (const x of nachfragen) sx.gefragt.add(x.frage);
+      e.nachgefragt = [];
+      for (const n of nachfragen) {
+        const ch = (await api(s, "POST", "/api/chat", { message: n.frage })).json;
+        const antwort = String(ch?.content ?? ch?.error ?? "");
+        e.nachgefragt.push({ frage: n.frage, treffer: antwort.toLowerCase().includes(n.muss.toLowerCase()), antwort: antwort.slice(0, 300) });
+      }
+      const tbuch = (await api(s, "GET", "/api/tagebuch")).json?.eintraege ?? [];
+      e.tagebuch = { eintraege: tbuch.length, gemerkt: tbuch.reduce((n: number, x: any) => n + (x.gemerkt?.length ?? 0), 0) };
       // Durchsehen (Wischen): wer neue Mails hat, sieht sie einmal durch und folgt meist Pearls Vorschlag
       const ds = (await api(s, "GET", "/api/durchsehen")).json;
       if (Array.isArray(ds?.karten) && ds.karten.length) {
