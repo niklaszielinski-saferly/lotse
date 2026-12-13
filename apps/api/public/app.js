@@ -6,6 +6,7 @@ import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
+import { pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
   "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
@@ -859,8 +860,10 @@ function sperrKarte(f, text) {
 /** Helfer für Ziele (ziele.js). */
 /** Wohin „Zurück“ aus Sammlungen führt: dorthin, wo man herkam (Übersicht, Bereich oder Suche). */
 let hub = "jetzt";
+/** Helfer für Deine Pearl (pearl.js). */
+const pctx = () => ({ $app, api, esc, haptic, go });
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
-const views = { aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -870,10 +873,12 @@ function go(tab) {
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
+  const pkv = tab.match(/^karte\/p\/([0-9a-f-]{36})$/), pkc = tab.match(/^pk\/([A-Za-z0-9]{6})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
   const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
+    : pkv ? () => pearlVerbindung(pctx(), pkv[1]) : pkc ? () => pearlCode(pctx(), pkc[1].toUpperCase())
     : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   const nr = ++ansichtNr;
   view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
@@ -897,6 +902,9 @@ async function start() {
   // Creator-Link #code/LENA: merken, bis jemand ein Konto hat oder bucht
   const cl = location.hash.match(/^#code\/([A-Za-z0-9]{3,20})$/);
   if (cl) { try { localStorage.setItem("creatorCode", cl[1].toUpperCase()); } catch {} history.replaceState(null, "", location.pathname + location.search); }
+  // Pearl-Link #pk/CODE: merken, bis jemand angemeldet ist
+  const pkl = location.hash.match(/^#pk\/([A-Za-z0-9]{6})$/);
+  if (pkl) { try { localStorage.setItem("pkCode", pkl[1].toUpperCase()); } catch {} }
   try { me = await api("/api/me"); setzeBereichArten(me.bereichArten); } catch { return; }
   await creatorCodeUebernehmen();
   sound.on = me.preferences?.toene !== false;
@@ -912,7 +920,9 @@ async function start() {
   const bankBack = h.match(/^vertraege\?bank=(\w+)/);
   if (bankBack) { pendingBank = bankBack[1]; history.replaceState(null, "", "#vertraege"); }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  go(location.hash.slice(1) || "jetzt");
+  let pkCode = null;
+  try { pkCode = localStorage.getItem("pkCode"); localStorage.removeItem("pkCode"); } catch {}
+  go(pkCode ? `pk/${pkCode}` : location.hash.slice(1) || "jetzt");
 }
 
 
@@ -1719,6 +1729,7 @@ async function mehr() {
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
   $app.innerHTML = `${top("Einstellungen")}<div class="einstellungen">
     <div class="card profil"><span class="pinitial" aria-hidden="true">${esc((me.displayName || me.email || "?").trim().charAt(0).toUpperCase())}</span><div><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div></div>
+    <div id="pkzeile"></div>
     ${neu ? `<button class="card neu-zeile" data-go="neu"><span class="grow"><b>Neu bei Unnoise</b><span class="muted">${esc(neu.eintraege[0].titel)}</span></span>${neu.ungelesen ? `<span class="neu-zahl">${neu.ungelesen} neu</span>` : ""}<svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
     ${zugangKarte()}
     <h2 class="plain">Aussehen</h2>
@@ -1815,6 +1826,7 @@ async function mehr() {
   });
   wireEinwilligung().catch(() => {});
   freiheitKarte(document.getElementById("freiheit"));
+  pearlZeile(pctx(), document.getElementById("pkzeile"));
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   const mf = document.getElementById("mailform");
