@@ -32,3 +32,11 @@ test("Ohne KI: die Frage findet passende Aufgaben und Briefe, Füllwörter allei
   assert.deepEqual(t.map((x) => x.id), ["a1", "d1"]);
   assert.deepEqual(trefferOhneKi("Was gibt's Neues bei mir?", aufgaben, briefe), []);
 });
+
+test("Absender ohne KI: Anzeigename, sonst Domain", async () => {
+  const { absenderName } = await import("../src/lesen.js");
+  assert.equal(absenderName('"PayPal" <service@paypal.de>', "service@paypal.de"), "PayPal");
+  assert.equal(absenderName("noreply@mail.musterbank.de", "noreply@mail.musterbank.de"), "Musterbank");
+  assert.equal(absenderName(null, "info@stadtwerke-musterstadt.de"), "Stadtwerke-musterstadt");
+  assert.equal(absenderName(null, null), null);
+});
