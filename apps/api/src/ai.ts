@@ -3,7 +3,7 @@ import { TAGESFRAGE_ANWEISUNG } from "./tagesfrage.js";
 import { fuerPearl as richtungFuerPearl } from "./richtung.js";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
-import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort, glaetteAntwort } from "./pearl.js";
+import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, ABLIEFERN_ERINNERUNG, pearlWesen, pruefeAntwort, glaetteAntwort } from "./pearl.js";
 import { sprechweiseAnweisung } from "./sprechweise.js";
 import { PLAN_REGELN, PLAN_SCHEMA, parsePlan, planText, type PlanInput, type ZielPlan } from "./ziele.js";
 import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
@@ -830,6 +830,8 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     "Ablageorte (Kürzel | Art | Name):",
     ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}${o.grundart && GRUNDARTEN[o.grundart] !== o.name ? ` (${GRUNDARTEN[o.grundart]})` : ""}`),
     ctx.ablageOrte?.length ? "" : "(noch keine)",
+    "",
+    ABLIEFERN_ERINNERUNG,
   ].filter(Boolean).join("\n");
   return { system, facts };
 }
