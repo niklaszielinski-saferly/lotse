@@ -26,10 +26,15 @@ function ausNetz(netz, hue) {
   const bereiche = netz.nodes.filter((n) => n.type === "bereich");
   const kinder = (id) => (nach.get(id) ?? []).filter((m) => { const t = knoten.get(m)?.type; return t && !["ich", "bereich", "pearl", "geteilt"].includes(t); });
   const max = Math.max(1, ...bereiche.map((b) => kinder(b.id).length + (b.gespraeche ?? 0) * 0.5));
+  // Gleicher Farbton (z. B. Arbeit und Firma): Plätze auseinanderziehen, damit nichts übereinander liegt
+  const platz = [], luecke = Math.max(40, Math.min(100, 288 / Math.max(1, bereiche.length)));
   for (const b of bereiche) {
     const r = saat(b.id), h = hue({ name: b.label, grundart: b.grundart });
+    let w = h;
+    for (let i = 0; i < 12 && platz.some((x) => Math.abs(((w - x + 540) % 360) - 180) < luecke); i++) w = (w + luecke * (i % 2 ? -1 : 1) * Math.ceil((i + 1) / 2) + 360) % 360;
+    platz.push(w);
     const g = Math.sqrt((kinder(b.id).length + (b.gespraeche ?? 0) * 0.5) / max);
-    const pos = kugelPunkt((h - 90) * Math.PI / 180 + (r() - 0.5) * 0.3, (r() - 0.5) * 1.7, 0.42 + (1 - g) * 0.14);
+    const pos = kugelPunkt((w - 90) * Math.PI / 180 + (r() - 0.5) * 0.3, (r() - 0.5) * 1.7, 0.42 + (1 - g) * 0.14);
     const q = { id: b.id, hue: h, g, ...pos, sig: 0.08 + g * 0.09, anzahl: Math.round(50 + g * 130), nebel: Math.min(180, (b.gespraeche ?? 0) * 9), aura: true };
     sw.set(b.id, q); liste.push(q);
   }

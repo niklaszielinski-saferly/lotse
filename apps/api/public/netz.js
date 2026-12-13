@@ -91,9 +91,16 @@ export class Netz {
     const neighbor = new Map();
     for (const l of data.links) { if (!neighbor.has(l.b)) neighbor.set(l.b, l.a); if (!neighbor.has(l.a)) neighbor.set(l.a, l.b); }
     let fresh = 0;
+    // Bereiche mit gleichem Farbton (z. B. Arbeit und Firma) sollen nicht übereinander starten: Mindestabstand auf der Bahn
+    const platz = new Map(), bs = data.nodes.filter((n) => n.type === "bereich"), luecke = Math.max(40, Math.min(100, 288 / Math.max(1, bs.length)));
+    for (const b of bs) {
+      let h = bereichHue(b.label) ?? 0;
+      for (let i = 0; i < 12 && [...platz.values()].some((x) => Math.abs(((h - x + 540) % 360) - 180) < luecke); i++) h = (h + luecke * (i % 2 ? -1 : 1) * Math.ceil((i + 1) / 2) + 360) % 360;
+      platz.set(b.id, h);
+    }
     for (const n of data.nodes) {
       const old = this.nodes.get(n.id);
-      if (old) { Object.assign(old, n); continue; }
+      if (old) { Object.assign(old, n, platz.has(n.id) ? { platz: platz.get(n.id) } : {}); continue; }
       const p = this.nodes.get(neighbor.get(n.id));
       // Zufällige Richtung im Raum, damit das Netz von Anfang an Tiefe hat
       const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, rr = Math.sqrt(1 - u * u);
@@ -101,10 +108,10 @@ export class Netz {
       let x = me ? 0 : (p ? p.x : 0) + Math.cos(a) * rr * 8;
       let y = me ? 0 : (p ? p.y : 0) + Math.sin(a) * rr * 8;
       let z = me ? 0 : (p ? p.z : 0) + u * 8;
-      const h = n.type === "bereich" ? bereichHue(n.label) : null;
+      const h = n.type === "bereich" ? platz.get(n.id) : null;
       if (h != null) [x, y, z] = this.bahn((h * Math.PI) / 180, BAHN * 0.3);
       if (this.zweiD) z = 0;
-      this.nodes.set(n.id, { ...n, x, y, z, vx: 0, vy: 0, vz: 0, born: performance.now() + fresh * 45, phase: Math.random() * 6.28 });
+      this.nodes.set(n.id, { ...n, ...(h != null ? { platz: h } : {}), x, y, z, vx: 0, vy: 0, vz: 0, born: performance.now() + fresh * 45, phase: Math.random() * 6.28 });
       fresh++;
     }
     this.links = data.links.filter((l) => this.nodes.has(l.a) && this.nodes.has(l.b));
@@ -176,8 +183,8 @@ export class Netz {
     }
     for (const n of ns) {
       if (n.type === "bereich" && n !== this.drag && !this.fokus) {
-        // Bereiche zieht es an ihren Platz auf der Bahn: Winkel = Farbton, also liegen Verwandte nebeneinander
-        const h = bereichHue(n.label);
+        // Bereiche zieht es an ihren Platz auf der Bahn: Winkel = Farbton (mit Abstand bei gleichem Ton), Verwandte liegen nebeneinander
+        const h = n.platz ?? bereichHue(n.label);
         if (h != null) {
           const w = (h * Math.PI) / 180;
           const [bx, by, bz] = this.bahn(w);
@@ -835,7 +842,7 @@ export class Netz {
         if (showLabel && g > 0.6) {
           const fs = (mitte ? 13 : n.type === "bereich" || n.type === "pearl" ? 12 : 10.5) / Math.max(1, v.k * 0.8);
           const prio = mitte ? 9 : this.sel === n ? 8 : n.type === "bereich" || n.type === "pearl" ? 2 : 0;
-          schilder.push({ n, x, y: y + Math.max(rr, mitte ? 12 : n.type === "pearl" ? 22 : n.type === "bereich" ? 6 : 0) + 13 / Math.max(1, v.k * 0.8), fs, prio, a: dim ? 0.2 : (mitte || n.type === "bereich" ? 0.9 : 0.75) });
+          schilder.push({ n, x, ny: y, y: y + Math.max(rr, mitte ? 12 : n.type === "pearl" ? 22 : n.type === "bereich" ? 6 : 0) + 13 / Math.max(1, v.k * 0.8), fs, prio, a: dim ? 0.2 : (mitte || n.type === "bereich" ? 0.9 : 0.75) });
         }
         continue;
       }
@@ -863,7 +870,7 @@ export class Netz {
       if (showLabel && g > 0.6) {
         const fs = (n.type === "ich" || n === this.fokus ? 13 : n.type === "bereich" ? 12 : 10.5) * Math.min(1.15, Math.max(0.85, sc)) / Math.max(1, v.k * 0.8);
         const prio = n.type === "ich" || n === this.fokus ? 9 : this.sel === n ? 8 : (n.type === "bereich" ? 2 : 0) + sc;
-        schilder.push({ n, x, y: y + r + 13 / Math.max(1, v.k * 0.8), fs, prio, a: (dim ? 0.2 : (n.type === "ich" || n.type === "bereich" ? 0.95 : 0.8)) * Math.max(0.45, fog) });
+        schilder.push({ n, x, ny: y, y: y + r + 13 / Math.max(1, v.k * 0.8), fs, prio, a: (dim ? 0.2 : (n.type === "ich" || n.type === "bereich" ? 0.95 : 0.8)) * Math.max(0.45, fog) });
       }
     }
     // Beschriftungen zuletzt und ohne Überlappung: Wichtiges und Vorderes zuerst, was sich überdecken würde, bleibt weg
@@ -873,8 +880,15 @@ export class Netz {
     for (const L of schilder) {
       ctx.font = `${L.n.type === "ich" || L.n.type === "bereich" ? 600 : 500} ${L.fs}px -apple-system, system-ui, sans-serif`;
       const label = L.n.label.length > 26 ? L.n.label.slice(0, 25) + "…" : L.n.label;
-      const w = ctx.measureText(label).width, box = [L.x - w / 2 - 2, L.y - L.fs, L.x + w / 2 + 2, L.y + 3];
-      if (belegt.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+      const w = ctx.measureText(label).width;
+      // Wichtige Schilder (Bereiche, Pearls) weichen aus: erst unter dem Punkt, dann darüber, dann etwas tiefer
+      const versuche = L.prio >= 2 && L.ny != null ? [L.y, L.ny - (L.y - L.ny) + L.fs * 0.7, L.y + L.fs + 2] : [L.y];
+      let box = null;
+      for (const yy of versuche) {
+        const b2 = [L.x - w / 2 - 2, yy - L.fs, L.x + w / 2 + 2, yy + 3];
+        if (!belegt.some((b) => b2[0] < b[2] && b2[2] > b[0] && b2[1] < b[3] && b2[3] > b[1])) { box = b2; L.y = yy; break; }
+      }
+      if (!box) continue;
       belegt.push(box);
       ctx.globalAlpha = L.a;
       // Feiner Rand in Hintergrundfarbe: Schrift bleibt lesbar, auch über Linien
