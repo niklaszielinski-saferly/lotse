@@ -29,6 +29,9 @@ const OUT = process.env.SIM_OUT ?? "/tmp/sim";
 const ADMIN = process.env.SIM_ADMIN_DB ?? "postgres://lotse@localhost:5499/postgres";
 const PORT = 4299, B = `http://127.0.0.1:${PORT}`;
 const TAG_MS = 86_400_000;
+// Kostenstopp: bricht ab, sobald die KI-Kosten aller Personen zusammen diesen Betrag (EUR) erreichen
+const SCHAUFENSTER = process.env.SIM_SCHAUFENSTER ?? "aylin";
+const KOSTEN_MAX = Number(process.env.SIM_KOSTEN_MAX ?? 8);
 fs.mkdirSync(path.join(OUT, "bilder"), { recursive: true });
 
 // ---------- Datenbank ----------
@@ -302,7 +305,7 @@ for (let tag = 0; tag < TAGE; tag++) {
       if (Array.isArray(prop)) for (const v of prop.slice(0, 2)) await api(s, "POST", `/api/proposals/${v.id}/decision`, { decision: "ja" });
       const frage = s.p.fragen[tag % s.p.fragen.length];
       const ch = (await api(s, "POST", "/api/chat", { message: frage })).json;
-      e.gespraech = { frage, antwort: String(ch?.reply ?? ch?.antwort ?? ch?.message?.content ?? ch?.text ?? ch?.error ?? JSON.stringify(ch)).slice(0, 700) };
+      e.gespraech = { frage, antwort: String(ch?.content ?? ch?.reply ?? ch?.antwort ?? ch?.message?.content ?? ch?.text ?? ch?.error ?? JSON.stringify(ch)).slice(0, 700) };
       // Durchsehen (Wischen): wer neue Mails hat, sieht sie einmal durch und folgt meist Pearls Vorschlag
       const ds = (await api(s, "GET", "/api/durchsehen")).json;
       if (Array.isArray(ds?.karten) && ds.karten.length) {
@@ -333,10 +336,31 @@ for (let tag = 0; tag < TAGE; tag++) {
         if (tag === 0 || tag === 7) e.sicht.zeit = await bild(s, "zeit", "kalender");
       }
     }
+    // Schaufenster: eine Person vollständig mitschreiben (für „Lerne Pearl kennen“ auf der Website)
+    if (s.p.key === SCHAUFENSTER && (tag === 1 || tag === 3 || tag === TAGE - 1)) {
+      const sf: any = { tag, person: { name: s.p.name, alter: s.p.alter, beschreibung: s.p.beschreibung } };
+      sf.kennenlernen = (await api(s, "GET", "/api/ankommen/stand")).json;
+      sf.wolke = (await api(s, "GET", "/api/netz")).json;
+      sf.aufraeumen = (await api(s, "GET", "/api/aufraeumen")).json?.letzter ?? null;
+      sf.briefing = (await api(s, "GET", "/api/briefing")).json;
+      sf.gespraeche = [];
+      for (const frage of [...s.p.fragen, ...(s.p.schaufensterFragen ?? [])]) {
+        const ch = (await api(s, "POST", "/api/chat", { message: frage })).json;
+        sf.gespraeche.push({ frage, antwort: ch?.content ?? ch?.reply ?? ch?.message?.content ?? ch, quellen: ch?.sources ?? [] });
+      }
+      sf.aufgaben = [];
+      for (const o of offen.slice(0, 5)) sf.aufgaben.push((await api(s, "GET", `/api/obligations/${o.id}/handeln`)).json);
+      fs.writeFileSync(path.join(OUT, `schaufenster-${s.p.key}-tag${tag}.json`), JSON.stringify(sf, null, 1));
+    }
     protokoll[s.p.key].push(e);
   }
+  const gesamtEur = Number((await admin.query("SELECT coalesce(sum(kosten_mikroeur),0)::bigint AS m FROM ai_usage")).rows[0].m) / 1e6;
+  console.log(`Tag ${tag}: KI bisher ${gesamtEur.toFixed(2)} EUR`);
+  if (gesamtEur >= KOSTEN_MAX) { (ki as any).abbruch = `Kostenstopp bei ${gesamtEur.toFixed(2)} EUR nach Tag ${tag}`; console.log((ki as any).abbruch); fs.writeFileSync(path.join(OUT, "protokoll.json"), JSON.stringify({ personen: PERSONEN.map(({ oeffnet, ...p }) => p), protokoll, ki, mitteilungen }, null, 1)); break; }
   console.log(`Tag ${tag}: KI-Lesungen ${ki.lesen - kiVorher}, Mitteilungen ${mitteilungen.filter((m) => m.tag === simTag).length}`);
   fs.writeFileSync(path.join(OUT, "protokoll.json"), JSON.stringify({ personen: PERSONEN.map(({ oeffnet, ...p }) => p), protokoll, ki, mitteilungen }, null, 1));
 }
 await browser?.close(); await app.close(); await appPool.end(); await serverPool.end(); await admin.end();
+// Wegwerf-Datenbank wieder löschen (SIM_BEHALTEN=1 lässt sie stehen)
+if (process.env.SIM_BEHALTEN !== "1") { const a = new pg.Client({ connectionString: ADMIN }); await a.connect(); await a.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`); await a.end(); console.log("Gelöscht:", dbName); }
 console.log("Fertig:", path.join(OUT, "protokoll.json"));
