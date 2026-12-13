@@ -46,6 +46,12 @@ function standard(a: KiAnfrage): string {
     satz: "Flug, Unterkunft und Bahnpass kosten grob 3.500 Euro. In zehn Monaten sind das etwa 350 Euro im Monat.",
     schritte: [{ titel: "Flugpreise für Oktober vergleichen", in_tagen: 2 }, { titel: "Dauerauftrag auf ein Tagesgeldkonto einrichten", in_tagen: 5 }, { titel: "Reiseführer ausleihen", in_tagen: -1 }],
   });
-  if (s?.properties?.antwort) return JSON.stringify({ antwort: "Verstanden. Ich schaue es mir an.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] } });
+  if (s?.properties?.antwort) {
+    // Mit Anhang (Bild oder PDF in der letzten Nachricht): eine Antwort, die zeigt, dass Pearl hinsieht
+    const letzte = a.messages[a.messages.length - 1]?.content;
+    const mitAnhang = Array.isArray(letzte) && letzte.some((b) => ["image", "document"].includes((b as { type?: string }).type ?? ""));
+    if (mitAnhang) return JSON.stringify({ antwort: "Das ist die Nebenkostenabrechnung deiner Hausverwaltung. Du zahlst 123,45 Euro nach, Zeit ist bis 15. Januar. Ich lege sie dir unter Wohnen ab.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [], anhang_ablegen: true });
+    return JSON.stringify({ antwort: "Verstanden. Ich schaue es mir an.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] } });
+  }
   return "Verstanden. Ich schaue es mir an.\nBelege: keine";
 }

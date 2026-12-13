@@ -1419,3 +1419,51 @@ body.vorlesen-an .chat .vorlesbtn { display: inline-grid; }
 .pg-entscheid.entschieden .pg-option { padding: 8px 14px; }
 .pg-entscheid.entschieden .pg-otext span, .pg-entscheid.entschieden .pg-oempf { display: none; }
 .pg-entscheid.entschieden .pg-otext b::before { content: "✓  "; font-weight: 600; }
+
+/* Ruhe (Niklas, 13.12.: „nicht so stressig“). Alles kommt langsamer und weicher, nichts springt, nichts läuft Zeichen für Zeichen.
+   Wenige feine Details dafür mit Gefühl: Einrasten beim Wählen, weiches Absenden. */
+@keyframes pg-ruhig { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.pg-msg, .chat .msg, .chat .pg-entscheid { animation: pg-ruhig .7s cubic-bezier(.25,.1,.25,1) both; }
+.chat .pg-entscheid { animation-delay: .25s; }
+.pg-vorschlaege .pg-antworten { animation: pg-ruhig .7s .45s cubic-bezier(.25,.1,.25,1) both; }
+.pg-antworten button { animation: none; }
+.chat.sofort .pg-msg, .chat.sofort .msg, .chat.sofort .pg-entscheid { animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .dots i { animation: pg-atmen 1.8s ease-in-out infinite; }
+  .dots i:nth-child(2) { animation-delay: .3s; } .dots i:nth-child(3) { animation-delay: .6s; }
+  @keyframes pg-atmen { 0%, 100% { opacity: .25; } 50% { opacity: .75; } }
+}
+/* Einrasten: die gewählte Handlung bekommt sanft Gewicht, die anderen gleiten leise weg */
+.pg-option { transition: background-color .45s ease, opacity .45s ease, padding .45s ease; }
+.pg-option.geht { opacity: 0; pointer-events: none; }
+.pg-option.gewaehlt { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.pg-entscheid { transition: opacity .6s ease; }
+.pg-entscheid.entschieden { opacity: .7; }
+.pg-entscheid.entschieden .pg-otext b::before { content: none; }
+.pg-entscheid.entschieden .pg-otext b { display: inline-flex; align-items: center; gap: 8px; }
+.pg-haken { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pg-haken path { stroke-dasharray: 20; stroke-dashoffset: 20; animation: pg-haken .6s .1s ease-out forwards; }
+@keyframes pg-haken { to { stroke-dashoffset: 0; } }
+/* Weiches Absenden: der Knopf gibt kurz nach, die eigene Nachricht steigt ruhig auf */
+.pg-senden { transition: transform .25s cubic-bezier(.25,.1,.25,1), opacity .25s ease; }
+.pg-senden:active { transform: scale(.92); }
+.pg-option:active, .pg-wahl button:active { transform: none; }
+/* Quellen unter Pearls Antwort: wie angehängte Dateien, eine Zeile, abgeschnitten statt umbrochen */
+.chat .msg .srcchips { display: grid; gap: 6px; margin-top: 10px; }
+:root .chat .msg .srcchip.pg-anhang { display: flex; height: auto; min-height: 0; margin: 0; padding: 8px 12px; border-radius: 12px; width: 100%; justify-content: flex-start; font-size: 14px; font-family: inherit; }
+.chat .msg .srcchip.pg-anhang span { min-width: 0; flex: 1; text-align: left; }
+@media (prefers-reduced-motion: reduce) { .pg-msg, .chat .msg, .chat .pg-entscheid, .pg-vorschlaege .pg-antworten, .pg-haken path { animation: none; stroke-dashoffset: 0; } .pg-option { transition: none; } }
+.chat .ablage.leer { display: none; }
+/* Anhang wartet über dem Eingabefeld, bis man abschickt */
+.pg-wartet { display: flex; align-items: center; gap: 10px; margin: 0 6px 8px; padding: 6px 6px 6px 6px; border-radius: 16px; border: 1px solid var(--line); background: color-mix(in srgb, var(--card) 80%, transparent); width: fit-content; max-width: calc(100% - 12px); animation: pg-ruhig .5s cubic-bezier(.25,.1,.25,1) both; }
+.pg-wartet img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex: none; }
+.pg-wdoc { width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 6%, transparent); flex: none; }
+.pg-wdoc svg { width: 20px; height: 20px; fill: none; stroke: var(--quiet); stroke-width: 1.7; stroke-linejoin: round; }
+.pg-wname { font-size: 14px; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 180px; }
+.pg-wweg { width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); flex: none; }
+.pg-wweg svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (prefers-reduced-motion: reduce) { .pg-wartet { animation: none; } }
+:root .chat .ablage.leer, :root #chat .ablage.leer { display: none !important; }
+:root .chat .msg.user.pg-mitanhang, :root[data-look="unnoise"] .chat .msg.user.pg-mitanhang { padding: 0; background: transparent; border: 0; box-shadow: none; }
+.chat .msg.user.pg-mitanhang .pg-bild { border: 1px solid var(--line); }
+main:has(.pg-wartet) { padding-bottom: 260px !important; }

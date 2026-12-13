@@ -197,6 +197,19 @@ function mapObligation(o: Record<string, any>, now = new Date()) {
   };
 }
 
+/** Ein Anhang fürs Gespräch: Bild (JPEG, PNG, WebP) oder PDF, als Base64, höchstens 6 MB. Alles andere wird abgelehnt. */
+type ChatMime = "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
+export function leseChatAnhang(roh: unknown): { mime: ChatMime; data: Buffer } | null {
+  if (roh == null) return null;
+  const a = roh as { mime?: unknown; daten?: unknown };
+  const erlaubt: string[] = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+  if (typeof a.mime !== "string" || !erlaubt.includes(a.mime) || typeof a.daten !== "string") throw new HttpError(400, "Diesen Anhang kann ich nicht öffnen. Bilder und PDFs gehen.");
+  const data = Buffer.from(a.daten, "base64");
+  if (!data.length) throw new HttpError(400, "Der Anhang ist leer.");
+  if (data.length > 6 * 1024 * 1024) throw new HttpError(413, "Der Anhang ist zu groß. Bis 6 MB geht es.");
+  return { mime: a.mime as ChatMime, data };
+}
+
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { pool, ai } = opts;
   // Alles, was nicht im Namen genau einer Person läuft (Anmeldung, Stripe, Betreiber, Beitreten per Code,
@@ -2722,8 +2735,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ablage: vid ? { art: "vorhaben", id: vid, name: vname, aufgaben: r.obl.length } : bid ? { art: "bereich", id: bid, name: r.name, aufgaben: r.obl.length } : null };
     });
 
-    priv.post("/api/chat", async (req) => {
-      const message = str(req.body, "message", { max: 4000 })!.trim();
+    // Mit Anhang (Bild oder PDF, nur für diese Antwort, wird nicht gespeichert) darf der Körper größer sein
+    priv.post("/api/chat", { bodyLimit: 9 * 1024 * 1024 }, async (req) => {
+      const anhang = leseChatAnhang((req.body as { anhang?: unknown } | null)?.anhang);
+      const message = (str(req.body, "message", { max: 4000 }) ?? "").trim() || (anhang ? "Schau dir das bitte an." : "");
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       // Antwort auf „Gibt's was Neues?“: steht zusätzlich im Tagebuch, Pearl bekommt eigene Regeln dafür
       const tagesfrage = (req.body as { tagesfrage?: unknown } | null)?.tagesfrage === true;
@@ -2816,6 +2831,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
         tagesfrage,
         bezug: bezug && ctx.obligations.some((o) => o.id === bezug) ? bezug : null,
+        ...(anhang ? { anhang } : {}),
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
@@ -2913,7 +2929,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       // Private Verknüpfung erst nach dem Commit. In geteilte Schritte schreibt Pearl nie.
       if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage, gemerkt: saved.gemerkt,
-        nachgesehen: [...new Set(benutzt.filter((w) => w.ok && w.name !== "termin_vorschlagen").map((w) => w.name))], vorschlaege };
+        nachgesehen: [...new Set(benutzt.filter((w) => w.ok && w.name !== "termin_vorschlagen").map((w) => w.name))], vorschlaege,
+        ...(anhang ? { anhangAblegen: reply.provider === "claude" && (reply as ChatReply).anhangAblegen === true } : {}) };
     });
 
     // ---------- Gedächtnis: was Pearl über dich weiß ----------

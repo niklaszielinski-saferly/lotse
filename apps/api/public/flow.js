@@ -5,10 +5,13 @@ export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches
 const sleep = (ms) => new Promise((r) => setTimeout(r, calm() ? Math.min(ms, 120) : ms));
 
 // Haptik: Android über vibrate, iPhone (Safari 18+) über einen versteckten Schalter, der beim Umschalten leicht klickt.
-let hapticLabel = null;
+// Sparsam: ein normales Tippen ist still. Spürbar wird es nur, wenn etwas einrastet (eine Handlung gewählt) oder fertig ist.
+let hapticLabel = null, hapticZuletzt = 0;
 export function haptic(strength = "leicht") {
   try {
-    if (navigator.vibrate) { navigator.vibrate(strength === "stark" ? [12, 40, 12] : 8); return; }
+    if (strength !== "einrasten" && strength !== "stark") return;
+    const jetzt = Date.now(); if (jetzt - hapticZuletzt < 700) return; hapticZuletzt = jetzt;
+    if (navigator.vibrate) { navigator.vibrate(strength === "stark" ? 14 : 6); return; }
     if (!hapticLabel) {
       hapticLabel = document.createElement("label");
       hapticLabel.setAttribute("aria-hidden", "true");
@@ -20,7 +23,6 @@ export function haptic(strength = "leicht") {
       document.body.appendChild(hapticLabel);
     }
     hapticLabel.click();
-    if (strength === "stark") setTimeout(() => hapticLabel.click(), 90);
   } catch { /* ohne Haptik geht es auch */ }
 }
 
