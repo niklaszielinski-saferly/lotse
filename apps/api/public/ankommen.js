@@ -1,4 +1,4 @@
-// Ankommen als Gespräch: Wer neu ist, landet direkt im Chat mit Pearl. Sie stellt sich in zwei Sätzen vor, das Postfach
+// Ankommen als Gespräch (keine Auswahl von Bereichen: Pearl bildet sie selbst aus dem, was sie liest und hört). Wer neu ist, landet direkt im Chat mit Pearl. Sie stellt sich in zwei Sätzen vor, das Postfach
 // wird im Gespräch verbunden (das Formular kommt als ruhiges Blatt von unten), sie fragt das Wenige, was sie braucht,
 // als Auswahl mit Empfehlung, und lernt dich dann kennen. Ihre erste richtige Nachricht danach ist, was sie gefunden hat.
 // Was hier gesagt wurde, wird der Anfang deines Chats (POST /api/ankommen/verlauf). Ohne eigene KI-Aufrufe.
@@ -9,12 +9,6 @@ import { LOOKS, aktuellerLook } from "/looks.js";
 import { entrausche } from "/partikel.js";
 import { calm } from "/flow.js";
 
-/** Bereiche aus ganz verschiedenen Leben, falls jemand ohne Postfach anfängt. */
-export const BEREICHE = [
-  "Arbeit", "Studium", "Firma", "Schule", "Familie", "Kinder", "Partnerschaft", "Freunde", "Zuhause", "Umzug",
-  "Geld", "Sport", "Gesundheit", "Musik", "Reisen", "Haustier", "Verein", "Garten", "Pflege", "Auto",
-];
-const MAX = 10;
 const BEISPIELE = [
   "z. B. Abgabe der Masterarbeit im März",
   "z. B. Kita-Platz finden und Umzug planen",
@@ -24,8 +18,6 @@ const BEISPIELE = [
   "z. B. erste eigene Wohnung einrichten",
 ];
 const DOK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>`;
-const SCHLOSS = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="11" width="12" height="9" rx="2.5"/><path d="M9 11V8.5a3 3 0 0 1 6 0V11"/></svg>`;
-const privat = (n) => n === "Gesundheit";
 const zahl = (n) => Number(n).toLocaleString("de-DE");
 const pause = (ms) => new Promise((ok) => setTimeout(ok, calm() ? 0 : ms));
 
@@ -42,7 +34,7 @@ export async function ankommen(c) {
   document.body.dataset.view = "gespraech";
   const kraft = LOOKS[aktuellerLook()]?.kraft ?? 0.85;
   const name = (me.displayName ?? "").trim().split(/\s+/)[0] || "";
-  const wahl = { bereiche: [], anliegen: "", ruhe: "normal" };
+  const wahl = { anliegen: "", ruhe: "normal" };
   /** Was gesagt wurde, in Reihenfolge. Wird am Ende der Anfang des Chats. */
   const verlauf = [];
   let gespeichert = false;
@@ -64,7 +56,6 @@ export async function ankommen(c) {
   const klein = kugel(document.querySelector("#akkopfpearl canvas"), [], { kraft, leer: true, intro: false, hue });
   let quellen = [];
   const fuellen = (q) => { quellen = q; gross.quellen(q); klein.quellen(q); };
-  const farbenAusBereichen = () => fuellen(wahl.bereiche.map((n) => ({ hue: farbton(n), n: 1, wer: 0 })));
   if ("IntersectionObserver" in window) new IntersectionObserver(([e]) => kopf.classList.toggle("zeigt", !e.isIntersecting), { rootMargin: "-60px 0px 0px 0px" }).observe(document.getElementById("akpearl"));
   const schwebt = () => { if (!document.body.contains(chat)) return window.removeEventListener("scroll", schwebt); kopf.classList.toggle("schwebt", window.scrollY > 4); };
   window.addEventListener("scroll", schwebt, { passive: true });
@@ -126,7 +117,7 @@ export async function ankommen(c) {
 
   /** Einmal speichern, was Pearl wissen muss (Bereiche, wie oft sie sich meldet). Danach gilt man als angekommen. */
   const speichern = async () => {
-    await api("/api/onboarding", { method: "POST", body: { situations: [], eigene: wahl.bereiche, antworten: {}, anliegen: "", tier: "organisiert", ruhe: wahl.ruhe, anrede: "du", displayName: me.displayName ?? "" } });
+    await api("/api/onboarding", { method: "POST", body: { situations: [], eigene: [], antworten: {}, anliegen: "", tier: "organisiert", ruhe: wahl.ruhe, anrede: "du", displayName: me.displayName ?? "" } });
     gespeichert = true;
   };
 
@@ -268,7 +259,7 @@ export async function ankommen(c) {
   };
 
   /** Die Fragen, die Pearl wirklich braucht: wie oft sie sich melden soll, und was dich gerade beschäftigt. */
-  const fragen = async (einleitung, { liest = true } = {}) => {
+  const fragen = async (einleitung, { liest = true, nurMelden = false } = {}) => {
     await sag(`${einleitung}Wie oft soll ich mich bei dir melden?`);
     const r = await waehle([
       { k: "normal", text: "Wenn es zählt", folge: "Bei Fristen, Antworten und allem, was dich betrifft. Sonst bin ich still.", empfohlen: true },
@@ -277,6 +268,7 @@ export async function ankommen(c) {
     ]);
     wahl.ruhe = r.k;
     const quittung = { normal: "Gut, dann melde ich mich nur, wenn es zählt.", wenig: "Gut, ich bleibe meistens still.", viel: "Gut, dann hörst du öfter von mir." }[r.k];
+    if (nurMelden) { await sag(quittung); return; }
     await sag(`${quittung} Und was beschäftigt dich gerade? Ein Satz reicht.`);
     const t = await frei(BEISPIELE[Math.floor(Math.random() * BEISPIELE.length)], "Gerade nichts Bestimmtes");
     if (t) {
@@ -292,7 +284,8 @@ export async function ankommen(c) {
     if (netz?.nodes?.some((n) => n.type === "bereich")) fuellen(netz);
     const kurz = (t) => new Date(`${t}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
     const durch = st ? st.post + st.aussortiert : 0;
-    const funde = en?.erkenntnisse ?? [];
+    // Kurz und sicher: höchstens drei Aussagen, die stärksten zuerst
+    const funde = (en?.erkenntnisse ?? []).slice(0, 3);
     await pause(500);
     if (funde.length >= 2) {
       await sag(`So, ich bin durch. ${durch > 1 ? `${zahl(durch)} Mails und Briefe habe ich mir angesehen. ` : ""}Das ist mir aufgefallen:`, { warte: 1100 });
@@ -310,7 +303,15 @@ export async function ankommen(c) {
     } else if (st && durch) {
       await sag(`So, ich bin durch. ${zahl(durch)} ${durch === 1 ? "Schreiben habe ich gelesen" : "Mails und Briefe habe ich mir angesehen"}${st.fristen ? ` und ${st.fristen === 1 ? "eine Frist" : `${zahl(st.fristen)} Fristen`} gefunden` : ""}.${st.wartet ? ` Den Rest lese ich ${st.heuteRest ? "gleich" : "ab morgen"} in Ruhe weiter.` : ""}`, { warte: 1100 });
     }
-    const vb = en?.vorbereitet ?? [];
+    // Die Bereiche hat Pearl selbst aus deinem Leben gebildet, mit eigenen Namen. Umbenennen geht einfach im Gespräch.
+    const namen = (en?.bereiche ?? []).filter((n, i, l) => l.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i).slice(0, 6);
+    if (namen.length >= 2) {
+      const liste = `${namen.slice(0, -1).join(", ")} und ${namen.at(-1)}`;
+      await sag(`Dein Leben habe ich in ${["", "", "zwei", "drei", "vier", "fünf", "sechs"][namen.length]} Bereiche geordnet: ${liste}. Passt ein Name nicht, sag es mir einfach.`);
+    }
+    await vielleichtOffen();
+    // Nach dem Durchgehen neu holen: Was du als offen bestätigt hast, kann jetzt schon vorbereitet sein
+    const vb = (await api("/api/enthuellung").catch(() => en))?.vorbereitet ?? [];
     if (vb.length) {
       await sag(`${vb.length === 1 ? "Eine Sache habe ich schon vorbereitet" : `${vb.length === 2 ? "Zwei" : "Drei"} Dinge habe ich schon vorbereitet`}. Du schaust drüber und gibst frei, nach außen geht nichts ohne dein Ja. Womit fangen wir an?`);
       const w = await waehle([...vb.map((v, i) => ({ k: v.id, text: v.titel, folge: `${v.handlung}${v.von ? ` · ${v.von}` : ""}`, empfohlen: i === 0 })),
@@ -320,6 +321,42 @@ export async function ankommen(c) {
     await sag(wahl.anliegen ? "Das war’s für den Anfang. Jetzt zu dem, was dich beschäftigt." : "Das war’s für den Anfang. Ab jetzt schreibst du mir einfach, wenn etwas ansteht.");
     await vorschlaege([{ text: "Los geht’s", haupt: true }]);
     return abschluss("jetzt");
+  };
+
+  /** Was aus älterer Post vielleicht noch offen ist: einmal gebündelt fragen, statt es als Aufgaben in den Chat zu kippen. */
+  const vielleichtOffen = async () => {
+    const vo = await api("/api/ankommen/vielleicht-offen").catch(() => null);
+    if (!vo?.liste?.length) return;
+    const n = vo.liste.length;
+    const wieviel = n === 1 ? "Eine Sache aus älterer Post könnte noch offen sein" : `${n === 2 ? "Zwei" : "Drei"} Dinge aus älterer Post könnten noch offen sein`;
+    await sag(`${wieviel}. Ich habe ${n === 1 ? "sie" : "sie"} nicht als Aufgabe angelegt, weil ich nicht weiß, ob sich das schon erledigt hat. Gehen wir kurz drüber?`);
+    const w = await waehle([
+      { k: "ja", text: "Kurz durchgehen", folge: n === 1 ? "Eine Frage, dann ist es geklärt." : "Eins nach dem anderen, etwa eine Minute.", empfohlen: true },
+      { k: "nein", text: "Lass liegen", folge: "Ich lege es still ab. Du findest es in deinen Bereichen." },
+    ]);
+    if (w.k === "nein") { await sag("Gut, dann bleibt es still abgelegt."); return; }
+    const kurzDatum = (t) => new Date(t).toLocaleDateString("de-DE", { day: "numeric", month: "long" });
+    let offen = 0;
+    for (const [i, o] of vo.liste.entries()) {
+      const wer = o.gegenueber ? o.gegenueber.replace(/\s*\([^)]*\)/g, "").replace(/[\s,]+(GmbH|mbH|AG|SE|KG)\b.*$/i, "") : "";
+      const text = `${i === 0 ? "" : i === n - 1 ? "Und zuletzt: " : "Dann: "}„${o.title}“.${o.worum ? ` ${o.worum}` : ""}`;
+      const d = await sag(text);
+      if (o.sourceDocumentId) {
+        const a = document.createElement("button"); a.className = "pg-anhang";
+        a.innerHTML = `${DOK}<span>${esc(`${o.sourceKind === "mail" ? "Mail" : "Schreiben"}${wer ? ` von ${wer}` : ""}${o.quelleAm ? ` · ${kurzDatum(o.quelleAm)}` : ""}`)}</span>`;
+        a.onclick = () => { haptic(); window.open(`/api/documents/${o.sourceDocumentId}/file`, "_blank"); };
+        d.appendChild(a);
+      }
+      const a = await waehle([
+        { k: "offen", text: "Steht noch an", folge: "Ich nehme es in deine offenen Sachen.", empfohlen: true },
+        { k: "erledigt", text: "Hat sich erledigt", folge: "Ich hake es ab." },
+        { k: "verworfen", text: "Brauch ich nicht", folge: "Ich lege es weg und frage nicht wieder." },
+      ]);
+      try { await api(`/api/ankommen/vielleicht-offen/${o.id}`, { method: "POST", body: { antwort: a.k } }); } catch {}
+      if (a.k === "offen") offen++;
+      if (a.k === "erledigt") chime("erledigt");
+    }
+    await sag(offen ? `Danke. ${offen === 1 ? "Eine Sache ist" : `${offen} Sachen sind`} jetzt bei deinen offenen Sachen, der Rest ist geklärt.` : "Danke, damit ist alles Ältere geklärt.");
   };
 
   /** Ende des Ankommens: speichern, das Gesagte wird der Anfang des Chats, dann weiter im echten Gespräch. */
@@ -333,27 +370,6 @@ export async function ankommen(c) {
     await pause(320);
     c.fertig(ziel, { frage: ziel === "jetzt" ? wahl.anliegen : "" });
   };
-
-  // ---------- Ohne Postfach: Bereiche antippen, die Pearl färbt sich ----------
-  const bereicheWaehlen = () => new Promise((ok) => {
-    const box = document.createElement("div"); box.className = "ak-chips";
-    const chip = (n) => `<button class="ak-chip${privat(n) ? " privat" : ""}" data-b="${esc(n)}" style="--h:${farbton(n)}" aria-pressed="false"><i></i>${privat(n) ? SCHLOSS : ""}${esc(n)}</button>`;
-    box.innerHTML = BEREICHE.map(chip).join("");
-    chat.appendChild(box); unten();
-    const knopf = () => vorschlaege([{ text: wahl.bereiche.length ? "Fertig" : "Überspringen", haupt: wahl.bereiche.length > 0 }]).then(() => { box.classList.add("entschieden"); ok(); });
-    let warten = knopf();
-    box.onclick = (e) => {
-      const b = e.target.closest("[data-b]"); if (!b || box.classList.contains("entschieden")) return;
-      const n = b.dataset.b, an = wahl.bereiche.includes(n);
-      if (!an && wahl.bereiche.length >= MAX) return;
-      wahl.bereiche = an ? wahl.bereiche.filter((x) => x !== n) : [...wahl.bereiche, n];
-      b.classList.toggle("an", !an); b.setAttribute("aria-pressed", String(!an));
-      haptic(); if (!an) chime("tick");
-      farbenAusBereichen();
-      const t = leiste.querySelector("button"); if (t) { t.textContent = wahl.bereiche.length ? "Fertig" : "Überspringen"; t.classList.toggle("haupt", wahl.bereiche.length > 0); }
-    };
-    void warten;
-  });
 
   // ---------- Der Ablauf ----------
   const quelle = async () => {
@@ -391,11 +407,13 @@ export async function ankommen(c) {
       const st = await abwarten(lauf);
       return st ? enthuellen(st) : abschluss("jetzt");
     }
-    // Ohne Postfach
-    await sag("Gut. Dann erzähl mir ein bisschen: Was gehört zu deinem Leben? Tipp an, was passt.");
-    await bereicheWaehlen();
-    if (wahl.bereiche.length) verlauf.push({ rolle: "ich", text: wahl.bereiche.join(", ") });
-    await fragen(wahl.bereiche.length ? `${wahl.bereiche.length === 1 ? "Ein Bereich" : `${wahl.bereiche.length} Bereiche`}, das ist ein guter Anfang. ` : "", { liest: false });
+    // Ohne Postfach: keine Auswahl von Bereichen. Pearl fragt, und die Bereiche entstehen aus dem, was du erzählst.
+    await sag("Gut. Dann erzähl mir ein bisschen von dir: Was machst du, und was gehört gerade zu deinem Leben? Ein, zwei Sätze reichen.");
+    const t = await frei("z. B. Ich studiere, jobbe nebenher und ziehe bald um", "Lieber später");
+    // Das geht am Ende als erste echte Nachricht an Pearl: Sie antwortet darauf und legt daraus deine Bereiche an
+    if (t) { ich(t, { merken: false }); wahl.anliegen = t; await sag("Danke. Gleich antworte ich dir richtig darauf, vorher nur noch eine Frage."); }
+    else { ich("Lieber später"); await sag("Klar. Dann lerne ich dich nach und nach im Gespräch kennen."); }
+    await fragen("", { liest: false, nurMelden: true });
     await speichern().catch(() => {});
     await sag("Mehr brauche ich für den Anfang nicht. Schreib mir einfach, was ansteht, oder schick mir ein Foto von einem Brief. Dein Postfach kannst du jederzeit in den Einstellungen verbinden.");
     await vorschlaege([{ text: "Los geht’s", haupt: true }]);

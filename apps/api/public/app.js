@@ -1540,7 +1540,8 @@ async function gespraech() {
   const tagHeute = new Date().toDateString();
   let schonBegruesst = false; try { schonBegruesst = localStorage.getItem("pearl-begruesst") === tagHeute; localStorage.setItem("pearl-begruesst", tagHeute); } catch {}
   if (b && !erst && !ruhe) pearlGespraech(b, freigabe, chat, schonBegruesst ? "" : anrede, lage, schonBegruesst).then(down);
-  else {
+  // Gerade erst angekommen oder heute schon begrüßt: kein zweites Hallo unter dem Gespräch von eben
+  else if (!(schonBegruesst && msgs.length && !ruhe)) {
     const d = document.createElement("div"); d.className = "pg-msg pearl";
     d.innerHTML = `<p>${esc(`${anrede} ${ruhe ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : msgs.length ? "Schreib mir einfach, was ansteht." : "Schön, dass du da bist. Schreib mir, was gerade ansteht, oder fotografier einen Brief. Den Rest ordne ich."}`)}</p>`;
     chat.appendChild(d);

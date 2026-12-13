@@ -2191,6 +2191,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Ende des Kennenlernens: was Pearl über dein Leben herausgefunden hat, jede Aussage mit Belegen. Ohne KI-Aufruf.
     priv.get("/api/enthuellung", async (req) => asUser(pool, req.userId!, async (c) => ({
       erkenntnisse: await erkenntnisse(c),
+      // Die Bereiche, die Pearl aus deinem Leben gebildet hat, die mit dem meisten zuerst (Gesundheit nennt sie hier nicht)
+      bereiche: (await c.query(
+        `SELECT a.name FROM life_areas a WHERE a.state IN ('aktiv','vorgeschlagen') AND a.name !~* '(gesundheit|arzt|ärzt|praxis|klinik|therapie|sonstiges)'
+          ORDER BY (SELECT count(*) FROM documents d WHERE d.life_area_id = a.id AND d.category IS DISTINCT FROM 'newsletter') DESC, a.created_at LIMIT 12`)).rows.map((r) => r.name as string),
       vorbereitet: await vorbereitet(c, (kind) => ({ zahlung: "Überweisungsdaten liegen bereit", antwort: "Antwort ist vorgeschrieben", kuendigung: "Kündigung ist vorgeschrieben", termin: "Kalendereintrag liegt bereit", frist: "Bitte um mehr Zeit ist vorgeschrieben" } as Record<string, string>)[kind] ?? null),
     })));
 
@@ -2210,6 +2214,32 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return true;
       });
       return { ok, gespeichert: ok ? liste.length : 0 };
+    });
+
+    // Kennenlernen ohne Chaos: Was aus älterer Post vielleicht noch offen ist, fragt Pearl einmal gebündelt.
+    // Die wichtigsten drei (Geld und Fristen zuerst, dann das Neueste), dazu wie viele es insgesamt sind.
+    priv.get("/api/ankommen/vielleicht-offen", async (req) => asUser(pool, req.userId!, async (c) => {
+      const rows = (await c.query(
+        `SELECT o.id, o.kind, o.title, o.amount_cents, coalesce(o.source_excerpt, d.summary) AS worum, s.name AS gegenueber,
+                o.source_document_id, d.source AS quelle, d.received_at
+           FROM obligations o LEFT JOIN documents d ON d.id = o.source_document_id LEFT JOIN actors s ON s.id = o.counterparty
+          WHERE o.status = 'vorgemerkt'
+            AND NOT EXISTS (SELECT 1 FROM life_areas la WHERE la.id = o.life_area_id AND la.name ~* '(gesundheit|arzt|ärzt|praxis|klinik|therapie)')
+          ORDER BY (o.kind IN ('zahlung','frist','antwort')) DESC, d.received_at DESC NULLS LAST LIMIT 3`)).rows;
+      const gesamt = (await c.query("SELECT count(*)::int AS n FROM obligations WHERE status = 'vorgemerkt'")).rows[0].n;
+      return { gesamt, liste: rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, amountCents: r.amount_cents, worum: r.worum, gegenueber: r.gegenueber, sourceDocumentId: r.source_document_id, sourceKind: r.quelle, quelleAm: r.received_at })) };
+    }));
+    priv.post("/api/ankommen/vielleicht-offen/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const antwort = (req.body as { antwort?: unknown })?.antwort;
+      const status = antwort === "offen" ? "offen" : antwort === "erledigt" ? "erledigt" : antwort === "verworfen" ? "verworfen" : null;
+      if (!status) throw new HttpError(400, "Antwort muss offen, erledigt oder verworfen sein");
+      const row = await asUser(pool, req.userId!, async (c) => (await c.query(
+        `UPDATE obligations SET status = $2, aktuell_bestaetigt_am = CASE WHEN $2 = 'offen' THEN now() ELSE aktuell_bestaetigt_am END,
+                done_at = CASE WHEN $2 = 'erledigt' THEN now() ELSE done_at END
+          WHERE id = $1 AND status = 'vorgemerkt' RETURNING id, status`, [id, status])).rows[0]);
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      return row;
     });
 
     priv.get("/api/ankommen/stand", async (req) => {
