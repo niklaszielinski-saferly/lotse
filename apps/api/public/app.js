@@ -915,6 +915,7 @@ function go(tab) {
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
   const hd = tab.match(/^handeln\/([0-9a-f-]{36})$/);
   const ak = tab.match(/^akte\/([^/]+)\/([^/]+)$/);
+  const kh = tab.match(/^kapitel\/([0-9a-f-]{36})$/);
   const pkv = tab.match(/^karte\/p\/([0-9a-f-]{36})$/), pkc = tab.match(/^pk\/([A-Za-z0-9]{6})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
   const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
@@ -922,6 +923,7 @@ function go(tab) {
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : hd ? () => handeln(hctx(), hd[1])
     : ak ? () => akteSeite(decodeURIComponent(ak[1]), decodeURIComponent(ak[2]))
+    : kh ? () => kapitelSeite(kh[1])
     : pkv ? () => pearlVerbindung(pctx(), pkv[1]) : pkc ? () => pearlCode(pctx(), pkc[1].toUpperCase())
     : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? gespraech;
   const nr = ++ansichtNr;
@@ -1420,6 +1422,61 @@ const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 const BRIEF_ERKLAEREN = "Erklär mir einen Brief";
 const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Hilf mir, etwas zu planen", "Lern mich besser kennen"];
 
+/** Wann ein Kapitel war, kurz: heute, gestern, Mittwoch, 3. Dezember. */
+function kapitelWann(t) {
+  const d = new Date(t), tage = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400000);
+  return tage <= 0 ? "Heute" : tage === 1 ? "Gestern" : tage < 7 ? d.toLocaleDateString("de-DE", { weekday: "long" }) : d.toLocaleDateString("de-DE", { day: "numeric", month: "long" });
+}
+const kapitelTitel = (k, msgs) => k?.thema || (() => { const t = (k?.erste ?? msgs?.find((m) => m.role === "user")?.content ?? "").trim(); return t ? (t.length > 42 ? `${t.slice(0, 40).replace(/\s+\S*$/, "")} …` : t) : "Gespräch"; })();
+const kapitelFarbe = (k) => k?.bereich ? areaColor(k.bereich)[1] : "var(--p-lav, #a59bff)";
+const KAP_PFEIL = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
+function kapitelZeileHtml(id, k, msgs) {
+  const n = k?.anzahl ?? msgs.length, bild = msgs?.some((m) => /\[Anhang\]/.test(m.content));
+  return `<button class="pg-kapitel" data-k="${esc(id)}" style="--c:${kapitelFarbe(k)}" aria-expanded="false"><span class="kp" aria-hidden="true"></span><span class="kt"><b>${esc(kapitelTitel(k, msgs))}</b><small>${esc(`${kapitelWann(k?.ende ?? msgs.at(-1)?.createdAt)} · ${n} ${n === 1 ? "Nachricht" : "Nachrichten"}${bild ? " · mit Anhang" : ""}`)}</small></span>${KAP_PFEIL}</button>`;
+}
+/** Verlauf: abgeschlossene Abschnitte zugeklappt, der laufende offen. Nachrichten ohne Abschnitt (ganz alt) bilden einen eigenen. */
+function verlaufMitKapiteln(msgs, aktEp, info) {
+  const gruppen = [];
+  for (const m of msgs) { const id = m.episode ?? "alt"; const g = gruppen.at(-1); if (g && g.id === id) g.msgs.push(m); else gruppen.push({ id, msgs: [m] }); }
+  return gruppen.map((g) => g.id === aktEp ? g.msgs.map(renderMsg).join("")
+    : `${kapitelZeileHtml(g.id, info.get(g.id), g.msgs)}<div class="kap-inhalt" hidden style="--c:${kapitelFarbe(info.get(g.id))}">${g.msgs.map(renderMsg).join("")}</div>`).join("");
+}
+function kapitelDrahten(root) {
+  root.querySelectorAll(".pg-kapitel:not([data-drahtet])").forEach((k) => {
+    k.dataset.drahtet = "1";
+    k.onclick = () => {
+      const inhalt = k.nextElementSibling; if (!inhalt?.classList.contains("kap-inhalt")) return;
+      const auf = inhalt.hidden; inhalt.hidden = !auf; k.classList.toggle("offen", auf); k.setAttribute("aria-expanded", String(auf));
+      if (auf) k.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+    };
+  });
+}
+/** Live: ein neues Thema beginnt, die Nachrichten des vorigen Abschnitts klappen zu einer Zeile zusammen. */
+async function kapitelZuklappen(chat, ep) {
+  const teile = [...chat.querySelectorAll(`.msg[data-ep="${CSS.escape(ep)}"]`)].filter((x) => x.parentElement === chat);
+  if (teile.length < 2) return;
+  const mitZeilen = teile.flatMap((x) => [x, ...(x.nextElementSibling?.classList.contains("ablage") ? [x.nextElementSibling] : [])]);
+  let k = null; try { k = await api(`/api/kapitel/${ep}`); } catch {}
+  const msgs = teile.map((x) => ({ role: x.classList.contains("user") ? "user" : "assistant", content: x.textContent, createdAt: new Date().toISOString() }));
+  const tmp = document.createElement("div");
+  tmp.innerHTML = `${kapitelZeileHtml(ep, k, msgs)}<div class="kap-inhalt" hidden style="--c:${kapitelFarbe(k)}"></div>`;
+  const [zeile, inhalt] = tmp.children;
+  if (!calm()) { await Promise.all(mitZeilen.map((x) => x.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, easing: "ease", fill: "forwards" }).finished.catch(() => {}))); }
+  teile[0].before(zeile, inhalt);
+  mitZeilen.forEach((x) => { x.getAnimations?.().forEach((a) => a.cancel()); inhalt.appendChild(x); });
+  if (!calm()) zeile.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 600, easing: "cubic-bezier(.25,.1,.25,1)" });
+  kapitelDrahten(chat);
+}
+/** Ein Kapitel aus der Cloud, zum Nachlesen. */
+async function kapitelSeite(id) {
+  const k = await api(`/api/kapitel/${id}`);
+  $app.innerHTML = `${top(kapitelTitel(k, k.nachrichten))}<p class="muted kapkopf">${esc(`${k.bereich ?? "Einfach so"} · ${kapitelWann(k.ende)} · ${k.anzahl} Nachrichten`)}</p>
+    <div class="chat kapitelchat">${k.nachrichten.map(renderMsg).join("")}</div>
+    <button class="primary raumzurueck" data-chat>Zurück zum Gespräch</button>`;
+  window.scrollTo(0, 0);
+  wireCommon();
+}
+
 function renderMsg(m) {
   // Quellen hängen klein an der Nachricht wie Dateien: ein Symbol, eine Zeile, nie umbrechend
   const chips = (m.sources ?? []).slice(0, 3).map((s) => s.kind === "dokument"
@@ -1428,7 +1485,7 @@ function renderMsg(m) {
   const abl = (m.role === "assistant" && m.id ? ablageZeile(m) : "") + (m.role === "assistant" && m.gemerkt?.length ? gemerktZeilen(m.gemerkt) : "")
     + (m.role === "assistant" ? werkzeugZeilen(m) : "");
   const lesen = m.role === "assistant" && "speechSynthesis" in window ? `<button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button>` : "";
-  return `<div class="msg ${m.role}"><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
+  return `<div class="msg ${m.role}"${m.episode ? ` data-ep="${esc(m.episode)}"` : ""}><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
 }
 
 /** Leise Zeilen unter Pearls Antwort: wo sie nachgesehen hat, und Vorschläge, die auf ein Ja warten. */
@@ -1497,9 +1554,13 @@ function wireAblage(root) {
 async function gespraech() {
   // Alles vorab laden, damit Pearls erste Worte mit der Seite zusammen dastehen: kein Nachladen, kein Springen
   const vorher = letzterBesuch();
-  const [msgs, b, lageRoh] = await Promise.all([api("/api/chat"), api("/api/briefing").catch(() => null),
-    vorher ? api(`/api/lage?seit=${encodeURIComponent(vorher)}`).catch(() => null) : null]);
+  const [msgs, b, lageRoh, kapitelListe] = await Promise.all([api("/api/chat"), api("/api/briefing").catch(() => null),
+    vorher ? api(`/api/lage?seit=${encodeURIComponent(vorher)}`).catch(() => null) : null, api("/api/kapitel").catch(() => [])]);
   const lage = lageRoh ? { ...lageRoh, vorher } : null;
+  // Kapitel: was vorbei ist, liegt zugeklappt als eine Zeile im Verlauf. Offen bleibt nur der laufende Abschnitt.
+  const kapitelInfo = new Map((kapitelListe ?? []).map((k) => [k.id, k]));
+  const letzteM = msgs.at(-1);
+  let aktEp = letzteM && Date.now() - Date.parse(letzteM.createdAt) < 45 * 60000 ? letzteM.episode : null;
   if (b) badge(b.zahlen.heute);
   const ruhe = !!b?.ruhemodus, erst = !!b && !b.counts.dokumente && !b.next && !b.freigabe;
   const f = b?.freigabe;
@@ -1510,7 +1571,7 @@ async function gespraech() {
   const uhr = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
   $app.innerHTML = `<div class="top chathead"><button class="chatkopf" id="orbtap" aria-label="Deine Pearl öffnen"><span class="pearlpunkte kopfpearl" id="kopfpearl"><canvas></canvas><span class="orb mini" aria-hidden="true"></span></span><span><b>Pearl</b><span class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</span></span></button>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
-    <div class="chat" id="chat">${msgs.map(renderMsg).join("")}${msgs.length ? `<div class="pg-tag">Heute, ${esc(uhr)}</div>` : ""}</div>
+    <div class="chat" id="chat">${verlaufMitKapiteln(msgs, aktEp, kapitelInfo)}${msgs.length ? `<div class="pg-tag">Heute, ${esc(uhr)}</div>` : ""}</div>
     <section class="vorbereitet pg-vorb" aria-label="Für dich vorbereitet" hidden><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="richtungjetzt"></div><div id="fragejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div></section>
     <div class="composer2 pg-schreiben">${kiNote(me?.ki, null, "gespraech")}<div class="pg-vorschlaege" id="pgvorschlaege"></div>
       <form class="row nowrap" id="send"><button type="button" class="icon briefcam pg-plus" id="briefcam" aria-label="Foto, Bild oder Datei anhängen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><input type="file" id="chatdatei" accept="image/*,application/pdf" hidden><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="Schreib Pearl etwas" autocomplete="off" enterkeyhint="send">
@@ -1532,6 +1593,9 @@ async function gespraech() {
   new MutationObserver(schweben).observe(chat, { childList: true, subtree: true });
   wireCommon();
   wireAblage(chat);
+  kapitelDrahten(chat);
+  // Aus der Cloud zu einem Kapitel gekommen: aufklappen und hinscrollen
+  try { const offen = sessionStorage.getItem("pearl-kapitel-offen"); sessionStorage.removeItem("pearl-kapitel-offen"); if (offen) setTimeout(() => chat.querySelector(`.pg-kapitel[data-k="${CSS.escape(offen)}"]`)?.click(), 400); } catch {}
   // Pearl spricht zuerst: in denselben Verlauf, ohne KI
   const gruss = new Date().getHours() < 11 ? "Guten Morgen" : new Date().getHours() < 18 ? "Hallo" : "Guten Abend";
   const anrede = `${gruss}${me?.displayName ? `, ${me.displayName}` : ""}.`;
@@ -1572,7 +1636,11 @@ async function gespraech() {
       r = await api("/api/chat", { method: "POST", body: { message: text, ...(tagesfrage ? { tagesfrage: true } : {}), ...(bezug ? { bezug } : {}), ...(ki ? { anhang: ki } : {}) } });
       // Ohne KI kann Pearl den Anhang nicht ansehen: dann wird er wie bisher sicher abgelegt und gelesen, sobald es geht
       if (anhang && r.ki !== "claude") { document.getElementById("wait").remove(); await ablegenFluss(anhang); pgSteuer?.nach(); down(); return r; }
+      const vorEp = aktEp;
       document.getElementById("wait").outerHTML = renderMsg(r);
+      if (r.episode) { [...chat.querySelectorAll(".msg.user:not([data-ep])")].slice(-2).forEach((x) => x.dataset.ep = r.episode); [...chat.querySelectorAll(".msg.assistant")].pop()?.setAttribute("data-ep", r.episode); aktEp = r.episode; }
+      // Neues Thema: der Abschnitt davor klappt leise zu einer Zeile zusammen
+      if (r.kapitel?.neu && vorEp) kapitelZuklappen(chat, vorEp);
       if (anhang && r.anhangAblegen) ablegenStill(anhang, [...chat.querySelectorAll(".msg.assistant")].pop() ?? chat.lastElementChild);
       if (aktuellerLook() === "unnoise") entrausche([...chat.querySelectorAll(".msg.assistant .mtext")].pop());
       if (me?.preferences?.vorlesen) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
@@ -1707,12 +1775,26 @@ async function pearlRaum() {
   $app.innerHTML = `<div class="raum">
     <div class="raumkopf"><button class="icon zurueck" data-chat aria-label="Zurück zum Gespräch"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
     <div class="raumbuehne"><button class="pearlpunkte raumpearl" id="raumpearl" aria-label="In dein Netz eintauchen"><canvas></canvas><span class="orb" aria-hidden="true"></span></button>${knoten}</div>
-    <h1 class="raumtitel">Deine Pearl</h1>
+    <h1 class="raumtitel">Deine Cloud</h1>
     <p class="muted raumtext">${esc(`${b.counts.dokumente === 1 ? "Ein Schreiben" : `${b.counts.dokumente} Schreiben`} geordnet${n ? `, ${n === 1 ? "ein Bereich" : `${n} Bereiche`}` : ""}${post ? `, ${post} davon diese Woche` : ""}.`)}<br>${n ? "Tipp einen Bereich an, um hineinzusehen." : "Bereiche entstehen von selbst aus deinem Alltag."}</p>
     <div class="raumleiste"><button data-go="zeit"><svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>Kalender</button><button data-go="suche"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>Suchen</button><button data-go="du"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="12" cy="17" r="2"/><path d="M8 7.5l8 .5M7 9l4 6.5M17 10l-4 5.5"/></svg>Netz</button></div>
+    <section class="cloud-kap" id="cloudkap" hidden><h2>Gespräche</h2><div class="liste"></div></section>
     <button class="primary raumzurueck" data-chat>Zurück zum Gespräch</button></div>`;
   window.scrollTo(0, 0);
   wireCommon();
+  // Gespräche in der Cloud: jedes Kapitel mit seinem Bereich, das neueste oben. Antippen öffnet es zum Nachlesen.
+  api("/api/kapitel").then((liste) => {
+    const sec = document.getElementById("cloudkap"); if (!sec || !liste.length) return;
+    let alle = false;
+    const malen = () => {
+      const zeigen = alle ? liste : liste.slice(0, 6);
+      sec.querySelector(".liste").innerHTML = zeigen.map((k) => `<button class="z" data-kap="${esc(k.id)}" style="--c:${kapitelFarbe(k)}"><i aria-hidden="true"></i><span class="zt"><b>${esc(kapitelTitel(k))}</b><small>${esc(`${k.bereich ?? "Einfach so"} · ${kapitelWann(k.ende)}`)}</small></span>${KAP_PFEIL}</button>`).join("")
+        + (liste.length > 6 && !alle ? `<button class="z mehr" data-mehr><span class="zt"><b>Alle ${liste.length} Gespräche</b></span></button>` : "");
+      sec.querySelectorAll("[data-kap]").forEach((el) => el.onclick = () => go(`kapitel/${el.dataset.kap}`));
+      sec.querySelector("[data-mehr]")?.addEventListener("click", () => { alle = true; malen(); });
+    };
+    malen(); sec.hidden = false;
+  }).catch(() => {});
   const rp = document.getElementById("raumpearl");
   if (aktuellerLook() === "unnoise") startPearl(pctx(), rp).then(() => { rp.onclick = () => { haptic(); go("du"); }; }).catch(() => {});
   else rp.onclick = () => { haptic(); go("du"); };

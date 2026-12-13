@@ -51,7 +51,13 @@ function standard(a: KiAnfrage): string {
     const letzte = a.messages[a.messages.length - 1]?.content;
     const mitAnhang = Array.isArray(letzte) && letzte.some((b) => ["image", "document"].includes((b as { type?: string }).type ?? ""));
     if (mitAnhang) return JSON.stringify({ antwort: "Das ist die Nebenkostenabrechnung deiner Hausverwaltung. Du zahlst 123,45 Euro nach, Zeit ist bis 15. Januar. Ich lege sie dir unter Wohnen ab.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [], anhang_ablegen: true });
-    return JSON.stringify({ antwort: "Verstanden. Ich schaue es mir an.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] } });
+    // Kapitel: Thema aus den ersten Wörtern, neues Thema, wenn die Nachricht ausdrücklich wechselt
+    const text = typeof letzte === "string" ? letzte : String((Array.isArray(letzte) ? letzte.find((b) => (b as { type?: string }).type === "text") as { text?: string } | undefined : undefined)?.text ?? "");
+    const neu = /^(ganz was anderes|andere sache|übrigens|neues thema)\b/i.test(text.trim());
+    // Für den Rundgang ein paar sprechende Themen, sonst die ersten Wörter
+    const thema = /umzug|ziehe/i.test(text) ? "Umzug im Februar" : /ebene|physik/i.test(text) ? "Physik, schiefe Ebene" : /serie|film/i.test(text) ? "Serie für heute Abend"
+      : text.replace(/^(ganz was anderes|andere sache|übrigens|neues thema)[:,.]?\s*/i, "").split(/\s+/).slice(0, 4).join(" ").replace(/[?.!,]+$/, "");
+    return JSON.stringify({ antwort: "Verstanden. Ich schaue es mir an.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] }, kapitel: { thema, neu } });
   }
   return "Verstanden. Ich schaue es mir an.\nBelege: keine";
 }
