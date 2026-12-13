@@ -71,7 +71,7 @@ export function lookAuswahl(esc) {
         <span class="lv-karte"><span class="lv-zeile"></span><span class="lv-zeile kurz"></span><span class="lv-dots">${dots}</span></span></span>
       <b>${esc(L.name)}</b><span class="muted small">${esc(L.text)}</span></label>`;
   };
-  return `<div class="card lookcard" id="lookcard"><h3>Aussehen</h3><p class="muted small">Such dir aus, wie Unnoise für dich aussieht. Hell und dunkel richten sich weiter nach deinem Gerät.</p>
+  return `<div class="card lookcard" id="lookcard"><h3>Aussehen</h3><p class="muted small">Such dir aus, wie Pearl für dich aussieht. Hell und dunkel richten sich weiter nach deinem Gerät.</p>
     <div class="lookkat"><div class="label">Netz <span class="muted">· Wie „Du“ dein Netz zeigt</span></div>
       <div class="netzwahl" role="radiogroup" aria-label="Netz">${NETZ_WAHL.map(([id, name]) => `<label class="${id === netzWahl() ? "on" : ""}"><input type="radio" name="netzdim" value="${id}" ${id === netzWahl() ? "checked" : ""}>${name}</label>`).join("")}</div>
       <p class="muted small netzwahltext">Automatisch heißt: 3D, bei reizarmen Looks flach.</p></div>

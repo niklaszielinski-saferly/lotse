@@ -12,7 +12,7 @@ export class ResendVersand implements Versand {
     const key = env.RESEND_API_KEY?.trim();
     if (!key || key.startsWith("${")) return null;
     const von = env.MAIL_FROM?.trim();
-    return new ResendVersand(key, von && !von.startsWith("${") ? von : "Unnoise <hello@unnoise.app>");
+    return new ResendVersand(key, von && !von.startsWith("${") ? von : "Pearl von Unnoise <hello@unnoise.app>");
   }
   async senden(b: Brief): Promise<void> {
     const r = await this.fetcher("https://api.resend.com/emails", {
@@ -46,10 +46,10 @@ export function kuendigungsBrief(o: { an: string; name?: string | null; eingang:
 
 /** Link zum Zurücksetzen des Passworts, eine Stunde gültig. */
 export function passwortBrief(o: { an: string; name?: string | null; link: string }): Brief {
-  const zeilen = [`Hallo${o.name ? ` ${o.name}` : ""},`, "", "du wolltest ein neues Passwort für Unnoise. Über diesen Link legst du es fest:", "", o.link, "",
+  const zeilen = [`Hallo${o.name ? ` ${o.name}` : ""},`, "", "du wolltest ein neues Passwort für Pearl. Über diesen Link legst du es fest:", "", o.link, "",
     "Der Link gilt eine Stunde und nur einmal. Wenn du das nicht warst, ignorier diese Mail einfach, dein Passwort bleibt dann, wie es ist.",
     "", "Viele Grüße", "Dein Unnoise-Team"];
   const text = zeilen.join("\n");
   const html = `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#1c1d20">${zeilen.map((z) => (z === o.link ? `<p style="margin:12px 0"><a href="${escHtml(o.link)}" style="background:#1c1d20;color:#fff;padding:10px 16px;border-radius:999px;text-decoration:none">Neues Passwort festlegen</a></p>` : z ? `<p style="margin:0 0 4px">${escHtml(z)}</p>` : "<br>")).join("")}</div>`;
-  return { an: o.an, betreff: "Dein neues Passwort für Unnoise", text, html };
+  return { an: o.an, betreff: "Dein neues Passwort für Pearl", text, html };
 }
