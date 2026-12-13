@@ -536,8 +536,10 @@ function ankommenStarten(start) {
   return ankommen({ $app, api, esc, haptic, chime, me, start,
     // Mitteilungen einschalten, damit Pearl Bescheid sagt, wenn das Kennenlernen fertig ist
     pushAn: kannPush() && Notification.permission !== "denied" ? async () => pushAbonnieren((await api("/api/push")).publicKey) : null,
-    fertig: async (ziel) => {
+    fertig: async (ziel, { frage = "" } = {}) => {
       me = await api("/api/me"); setzeBereichArten(me.bereichArten);
+      // Was dich beim Ankommen beschäftigt hat, geht als erste echte Nachricht an Pearl
+      if (frage) pendingQuestion = frage;
       if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
       go(ziel);
     } });
@@ -554,7 +556,7 @@ async function nochImKennenlernen() {
 
 // ---------- Onboarding als Gespräch ----------
 async function onboarding() {
-  // Wer neu ist, kommt über „Ankommen“ an: die Pearl entsteht, Bereiche antippen, fertig. Ohne KI-Aufrufe.
+  // Wer neu ist, kommt im Gespräch mit Pearl an: Vorstellung, Postfach verbinden, Kennenlernen, was sie gefunden hat.
   if (!me.preferences?.onboarded) {
     return ankommenStarten();
   }

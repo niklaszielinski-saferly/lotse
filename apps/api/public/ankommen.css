@@ -1,209 +1,91 @@
-/* Ankommen: der erste Weg nach der Registrierung. Ruhig, groß, nah an iOS: Systemschrift, fette Titel, gruppierte Listen. */
-.ank {
-  --kg: 280px; --s: 1; --y: 0px; --oben: 330px;
-  position: fixed; inset: 0; z-index: 30; background: var(--bg); color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased; overflow: hidden;
-}
-:root.ank-an body { overflow: hidden; }
+/* Ankommen als Gespräch: sieht aus wie der Chat, weil es der Chat ist. Dazu nur, was es zum Ankommen braucht. */
 
-.ank-kugel {
-  position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 28px); width: var(--kg); height: var(--kg);
-  margin-left: calc(var(--kg) / -2); transform-origin: 50% 0; transform: translateY(var(--y)) scale(var(--s));
-  transition: transform .9s cubic-bezier(.22, .8, .2, 1), opacity .2s; pointer-events: none; z-index: 1;
-}
-.ank-kugel canvas { width: 100%; height: 100%; display: block; }
+/* Oben: die große Pearl als Anfang des Gesprächs. Scrollt sie weg, erscheint die kleine im Kopf. */
+.ak-intro { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 6vh 0 22px; }
+.ak-pearl { width: 220px; height: 220px; }
+.ak-pearl canvas { width: 100%; height: 100%; display: block; }
+.ak-intro h1 { font-size: 34px; line-height: 1.08; font-weight: 700; letter-spacing: -.025em; margin: 10px 0 0; text-wrap: balance; }
+body[data-view="gespraech"] .chat.ak-chat { justify-content: flex-start; }
+.ak-chat.geht { opacity: 0; transition: opacity .32s ease; }
+.ak-kopf .kopfpearl { opacity: 0; transform: scale(.7); transition: opacity .5s ease, transform .6s cubic-bezier(.22, .8, .2, 1); }
+.ak-kopf.zeigt .kopfpearl { opacity: 1; transform: none; }
+.ak-kopf .chatkopf { pointer-events: none; }
+.ak-kopf .kennt { transition: opacity .3s; }
+.ak-unten input:disabled { opacity: .55; }
+.ak-unten .pg-senden:disabled { opacity: .25; }
+@media (max-height: 700px) { .ak-pearl { width: 170px; height: 170px; } .ak-intro { padding-top: 3vh; } }
 
-/* Wo die Kugel in welchem Schritt steht, und wie viel Platz der Text darunter braucht */
-.ank[data-schritt="0"] { --s: 1.12; --y: 9vh; --oben: calc(9vh + 360px); }
-.ank[data-schritt="1"] { --s: .46; --oben: 170px; }
-.ank[data-schritt="2"] { --s: .7;  --oben: 230px; }
-.ank[data-schritt="3"] { --s: .46; --oben: 170px; }
-.ank[data-schritt="4"] { --s: .34; --oben: 140px; }
-.ank[data-schritt="5"] { --s: 1.12; --y: 6vh; --oben: calc(6vh + 360px); }
-@media (max-height: 700px) {
-  .ank[data-schritt="0"], .ank[data-schritt="5"] { --s: .9; --y: 3vh; --oben: calc(3vh + 290px); }
-  .ank[data-schritt="2"] { --s: .56; --oben: 190px; }
-}
+/* Pearl liest: eine Nachricht, die ruhig mitlebt. Kein Balken, nur ein leiser Puls und Zahlen, die weich hochzählen. */
+.ak-lern .ak-satz { display: flex; align-items: center; gap: 10px; }
+.ak-puls { width: 8px; height: 8px; border-radius: 50%; flex: none; background: color-mix(in srgb, var(--ink) 55%, transparent); animation: ak-puls 2.4s ease-in-out infinite; }
+.ak-lern.fertig .ak-puls { animation: none; background: var(--gruen, #3fae7a); transform: scale(1.05); transition: background-color .6s; }
+@keyframes ak-puls { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.1); } }
+.ak-zahlen { margin: 6px 0 0 18px !important; font-size: 14px; color: var(--quiet); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.ak-zahlen:empty { display: none; }
+.ak-gesehen { margin: 4px 0 0 18px !important; font-size: 14px; color: var(--quiet); opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ak-gesehen:empty { display: none; }
+#aksatz, .ak-gesehen { transition: opacity .26s ease, filter .26s ease; }
+#aksatz.wechsel, .ak-gesehen.wechsel { opacity: 0; filter: blur(2px); }
+.ak-bescheid { margin: 10px 0 0 18px; padding: 0; min-height: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 550; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 30%, transparent); text-underline-offset: 3px; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .ak-puls { animation: none; opacity: .7; } }
 
-.ank-buehne {
-  position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; z-index: 2;
-  padding: calc(env(safe-area-inset-top) + var(--oben)) 24px 0; transition: padding-top .9s cubic-bezier(.22, .8, .2, 1);
-}
-.ank-seite { display: flex; flex-direction: column; min-height: calc(100% - 1px); max-width: 480px; margin: 0 auto; animation: ank-rein .55s cubic-bezier(.22, .8, .2, 1) both; }
-.ank-seite.weg { animation: ank-raus .26s ease both; }
-@keyframes ank-rein { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes ank-raus { to { opacity: 0; transform: translateY(-8px); } }
+/* Belege unter einer Erkenntnis: antippen zeigt, woraus Pearl das weiß */
+.ak-woraus { cursor: pointer; }
+.ak-belege { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; line-height: 1.4; color: var(--ink); }
+.ak-belege li { padding-left: 12px; position: relative; }
+.ak-belege li::before { content: ""; position: absolute; left: 0; top: .6em; width: 4px; height: 4px; border-radius: 50%; background: var(--quiet); }
+.ak-belege span { color: var(--quiet); }
 
-.ank-text h1 { font-size: 34px; line-height: 1.08; font-weight: 700; letter-spacing: -.025em; margin: 0; text-wrap: balance; font-family: inherit; }
-.ank-text.mitte { text-align: center; }
-.ank-lead { font-size: 17px; line-height: 1.42; color: var(--quiet); margin: 10px 0 0; text-wrap: pretty; }
-.ank-text.mitte .ank-lead { max-width: 330px; margin-left: auto; margin-right: auto; }
-.ank-lead.spaet { animation: ank-rein .8s 1.5s cubic-bezier(.22, .8, .2, 1) both; }
-.ank-fein { font-size: 13px; line-height: 1.4; color: var(--quiet); margin: 14px 2px 0; min-height: 18px; }
-.ank-fein.err { color: var(--rot); margin: 0 0 10px; text-align: center; }
-
-/* Drei Zeilen wie bei Apple */
-.ank-zeilen { list-style: none; padding: 0; margin: 30px 0 0; display: grid; gap: 26px; }
-.ank-zeilen li { display: grid; grid-template-columns: 40px 1fr; gap: 16px; align-items: start; animation: ank-rein .6s cubic-bezier(.22, .8, .2, 1) both; }
-.ank-zeilen li:nth-child(2) { animation-delay: .12s; } .ank-zeilen li:nth-child(3) { animation-delay: .24s; }
-.ank-zeilen svg { width: 36px; height: 36px; fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; margin-top: 1px; }
-.ank-zeilen b { display: block; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
-.ank-zeilen span { display: block; font-size: 15px; line-height: 1.4; color: var(--quiet); margin-top: 3px; }
-
-/* Bereiche als ruhige Kapseln. Angetippt: Farbe des Bereichs als zarte Fläche und Punkt. */
-.ank-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-.ank-chip {
-  display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 15px; border-radius: 19px;
-  border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500;
+/* Bereiche als ruhige Kapseln im Gespräch. Angetippt: Farbe des Bereichs als zarte Fläche. */
+.chat .ak-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; max-width: 92%; animation: pg-ein .42s cubic-bezier(.2,.8,.2,1) both; }
+.ak-chips.entschieden .ak-chip:not(.an) { display: none; }
+.ak-chips.entschieden { opacity: .7; pointer-events: none; }
+.ak-chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 38px; min-height: 0; padding: 0 15px; border-radius: 19px; box-shadow: none;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500;
   cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color .25s, border-color .25s, transform .18s cubic-bezier(.3, 1.4, .5, 1);
 }
-.ank-chip:active { transform: scale(.96); }
-.ank-chip i { width: 7px; height: 7px; border-radius: 50%; background: oklch(.72 .13 var(--h)); display: none; }
-.ank-chip.an { background: oklch(.955 .035 var(--h)); border-color: oklch(.85 .07 var(--h)); color: oklch(.38 .1 var(--h)); }
-.ank-chip.an i { display: block; }
-.ank-chip.privat.an i { display: none; }
-.ank-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.ank-chip.privat:not(.an) svg { display: none; }
-.ank-chip.eigen { color: var(--quiet); border-style: dashed; background: transparent; }
-@media (prefers-color-scheme: dark) {
-  .ank-chip.an { background: oklch(.3 .05 var(--h)); border-color: oklch(.45 .08 var(--h)); color: oklch(.9 .06 var(--h)); }
+.ak-chip:active { transform: scale(.96); }
+.ak-chip i { width: 7px; height: 7px; border-radius: 50%; background: oklch(.72 .13 var(--h)); display: none; }
+.ak-chip.an { background: oklch(.955 .035 var(--h)); border-color: oklch(.85 .07 var(--h)); color: oklch(.38 .1 var(--h)); }
+.ak-chip.an i { display: block; }
+.ak-chip.privat.an i { display: none; }
+.ak-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ak-chip.privat:not(.an) svg { display: none; }
+@media (prefers-color-scheme: dark) { .ak-chip.an { background: oklch(.3 .05 var(--h)); border-color: oklch(.45 .08 var(--h)); color: oklch(.9 .06 var(--h)); } }
+
+/* Das Blatt fürs Postfach: kommt von unten wie in iOS, mit Griff, Abbrechen oben links, gruppierten Feldern */
+.ak-blatt-hg { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0); transition: background-color .4s ease; display: flex; align-items: flex-end; justify-content: center; }
+.ak-blatt-hg.auf { background: rgba(0, 0, 0, .32); }
+.ak-blatt {
+  width: 100%; max-width: 520px; box-sizing: border-box; margin: 0; display: grid; gap: 14px;
+  padding: 8px 20px max(20px, env(safe-area-inset-bottom)); border-radius: 28px 28px 0 0;
+  background: color-mix(in srgb, var(--ink) 5%, var(--bg)); border: 1px solid var(--line); border-bottom: 0;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, .18); transform: translateY(105%); transition: transform .48s cubic-bezier(.32, .72, 0, 1);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
 }
-.ank-eigen { display: flex; gap: 8px; margin-top: 12px; }
-.ank-eigen input { flex: 1; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 16px; padding: 0 14px; }
-.ank-eigen button { height: 44px; border-radius: 12px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; padding: 0 16px; }
-
-.ank-feld {
-  margin-top: 24px; width: 100%; box-sizing: border-box; border-radius: 14px; border: 1px solid var(--line); background: var(--card);
-  color: var(--ink); font: inherit; font-size: 17px; line-height: 1.4; padding: 14px 16px; resize: none; min-height: 112px;
-}
-.ank-feld:focus, .ank-eigen input:focus { outline: none; border-color: color-mix(in srgb, var(--ink) 35%, var(--line)); }
-
-/* iOS: gruppierte Liste mit Segmenten und Auswahl mit Haken */
-.ank-kopf { font-size: 13px; color: var(--quiet); margin: 26px 16px 7px; }
-.ank-gruppe { background: var(--card); border-radius: 14px; overflow: hidden; border: 1px solid var(--line); margin-top: 24px; }
-.ank-kopf + .ank-gruppe { margin-top: 0; }
-.ank-reihe { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; min-height: 52px; box-sizing: border-box; }
-.ank-reihe + .ank-reihe, .ank-wahl + .ank-wahl { border-top: 1px solid var(--line); }
-.ank-reihe > span { font-size: 17px; }
-.ank-seg { display: flex; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.ank-seg button { border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 500; height: 30px; padding: 0 13px; border-radius: 7px; cursor: pointer; transition: background-color .2s, box-shadow .2s; }
-.ank-seg button.an { background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .14), 0 0 0 .5px rgba(0, 0, 0, .04); font-weight: 600; }
-@media (prefers-color-scheme: dark) { .ank-seg button.an { background: color-mix(in srgb, var(--ink) 22%, var(--card)); } }
-.ank-wahl { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; background: none; border: 0; color: var(--ink); font: inherit; padding: 12px 14px 12px 16px; cursor: pointer; }
-.ank-wahl div { flex: 1; }
-.ank-wahl b { display: block; font-size: 17px; font-weight: 500; }
-.ank-wahl span { display: block; font-size: 13px; line-height: 1.35; color: var(--quiet); margin-top: 2px; }
-.ank-wahl svg { width: 22px; height: 22px; fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .2s; }
-.ank-wahl.an svg { opacity: 1; }
-
-.ank-namen { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; margin-top: 18px; font-size: 13px; color: var(--quiet); }
-.ank-namen span { display: inline-flex; align-items: center; gap: 6px; }
-.ank-namen i { width: 6px; height: 6px; border-radius: 50%; background: oklch(.72 .13 var(--h)); }
-
-/* Knöpfe unten, wie in iOS-Einführungen */
-.ank-unten {
-  position: sticky; bottom: 0; margin: auto -24px 0; padding: 24px 24px calc(env(safe-area-inset-bottom) + 18px);
-  background: linear-gradient(to top, var(--bg) 70%, color-mix(in srgb, var(--bg) 0%, transparent)); display: grid; gap: 4px;
-}
-.ank-haupt {
-  height: 52px; border-radius: 14px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-size: 17px; font-weight: 600;
-  cursor: pointer; transition: transform .18s cubic-bezier(.3, 1.4, .5, 1), opacity .2s;
-}
-.ank-haupt:active { transform: scale(.98); }
-.ank-haupt:disabled { opacity: .6; }
-.ank-neben { height: 44px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 17px; cursor: pointer; }
-
-@media (prefers-reduced-motion: reduce) {
-  .ank-kugel, .ank-buehne { transition: none; }
-  .ank-seite, .ank-seite.weg, .ank-zeilen li, .ank-lead.spaet { animation: none; }
-}
-:root.look-ruhig .ank-kugel, :root.look-ruhig .ank-buehne { transition: none; }
-:root.look-ruhig .ank-seite, :root.look-ruhig .ank-zeilen li, :root.look-ruhig .ank-lead.spaet { animation: none; }
-
-/* Anmeldung: die Pearl als leere Hülle über dem Formular, alles mittig wie bei iOS */
-.auth .authkopf { text-align: center; margin-bottom: 26px; }
-.auth .authkugel { width: 190px; height: 190px; margin: 0 auto 18px; }
-.auth .authkugel canvas { width: 100%; height: 100%; display: block; }
-.auth .authkopf h1 { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif; font-size: 34px; font-weight: 700; letter-spacing: -.025em; line-height: 1.08; margin: 6px 0 0; text-wrap: balance; }
-.auth .authkopf .authlead { margin: 10px auto 0; max-width: 34ch; color: var(--quiet); text-wrap: pretty; }
-.auth { margin-top: max(4vh, env(safe-area-inset-top)); padding: 0 4px; }
-
-/* Übersicht am ersten Tag: drei erste Schritte als ruhige iOS-Liste */
-
-/* Vertrauen wächst im Moment: einmalige Frage, ob Pearl etwas künftig selbst darf */
-.vertrauen { position: fixed; inset: 0; z-index: 200; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .28); animation: ank-rein .3s ease both; }
-.vertrauen.out { animation: ank-raus .22s ease both; }
-.vertrauen-in { width: 100%; max-width: 480px; box-sizing: border-box; background: color-mix(in srgb, var(--bg) 97%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); color: var(--ink); border-radius: 22px 22px 0 0; padding: 26px 22px calc(env(safe-area-inset-bottom) + 18px); display: grid; gap: 10px; box-shadow: 0 -10px 40px rgba(0, 0, 0, .18); }
-.vertrauen .vertrauen-in p.vertrauen-titel { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; margin: 0 0 2px; text-transform: none; color: var(--ink); }
-.vertrauen .vertrauen-in > p:not(.muted):not(.vertrauen-titel) { font-size: 16px; line-height: 1.45; color: var(--quiet); margin: 0 0 8px; }
-.vertrauen-in .muted { text-align: center; margin: 4px 0 0; }
-.selbst .selbstzeile b { display: block; font-weight: 600; }
-.selbst .selbstzeile .muted { display: block; margin-top: 2px; }
-.selbst .selbstzeile { gap: 14px; }
-
-/* Verbinden und Kennenlernen */
-.ank[data-schritt="6"] { --s: .34; --oben: 140px; }
-.ank[data-schritt="7"] { --s: .95; --y: 3vh; --oben: calc(3vh + 300px); }
-@media (max-height: 700px) { .ank[data-schritt="7"] { --s: .7; --y: 1vh; --oben: calc(1vh + 220px); } }
-.ank-verb { display: grid; gap: 10px; margin-top: 22px; }
-.ank-vk { display: grid; grid-template-columns: 30px 1fr; gap: 14px; align-items: start; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; transition: border-color .3s; }
-.ank-vk svg { width: 28px; height: 28px; fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; margin-top: 1px; }
-.ank-vk b { display: block; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
-.ank-vk .grow > span { display: block; font-size: 14px; line-height: 1.4; color: var(--quiet); margin-top: 3px; }
-.ank-vk-knopf { display: inline-flex; align-items: center; justify-content: center; height: 36px; margin-top: 10px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; text-decoration: none; }
-.ank-vk-knopf.an { background: var(--ink); color: var(--bg); border-color: var(--ink); }
-.ank-vk-knopf:disabled { opacity: .5; }
-.ank-vk-form { display: grid; gap: 8px; margin-top: 10px; }
-.ank-vk-form input { height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 16px; padding: 0 14px; }
-.ank-vk-form .ank-fein { margin: 0 2px; min-height: 0; }
-.ank-vk-form .ank-vk-knopf { justify-self: start; margin-top: 0; }
-.ank-vk-ok { display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap; margin: 10px 0 0; font-size: 14px; font-weight: 500; }
-.ank-vk-ok svg { width: 18px; height: 18px; flex: 0 0 18px; stroke-width: 2.2; margin: 1px 0 0; }
-.ank-vk-ok span { flex: 1 1 0; min-width: 0; }
-.ank-vk-ok .link { background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; font: inherit; cursor: pointer; }
-.ank-vk.ok { border-color: color-mix(in srgb, var(--ink) 35%, var(--line)); }
-.ank-fein.mitte, .ank-text.mitte + .ank-fein { text-align: center; }
-.ank-lern { margin-top: 22px; }
-.ank-lern-balken { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
-.ank-lern-balken i { display: block; height: 100%; width: 4%; background: var(--ink); opacity: .6; border-radius: 2px; transition: width 1.2s cubic-bezier(.22, .8, .2, 1); }
-.ank-lern-zahlen { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 14px 10px; margin-top: 18px; }
-.ank-lern-zahlen div { display: flex; flex-direction: column; gap: 2px; animation: ank-rein .5s cubic-bezier(.22, .8, .2, 1) both; }
-.ank-lern-zahlen b { font-size: 24px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.ank-lern-zahlen span { font-size: 13px; color: var(--quiet); line-height: 1.25; }
-.ank-lern-beispiele { margin-top: 14px; }
-.ank-lern-beispiele .ank-fein { margin: 0 0 6px; min-height: 0; }
-.ank-lern-bsp { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; animation: ank-rein .5s cubic-bezier(.22, .8, .2, 1) both; }
-.ank-haupt[hidden], .ank-neben[hidden] { display: none; }
-/* Registrierung auf kleinen Höhen (Safari mit Leisten, rund 660 px): Kugel und Kopf kleiner, damit „Konto anlegen“ ohne Scrollen sichtbar ist */
-@media (max-height: 780px) {
-  .auth { margin-top: max(2vh, env(safe-area-inset-top)); }
-  .auth .authkopf { margin-bottom: 16px; }
-  .auth .authkugel { width: 92px; height: 92px; margin-bottom: 6px; }
-  .auth .authkopf .date { display: none; }
-  .auth form input { padding-top: 12px; padding-bottom: 12px; }
-  .auth .zustimmung { margin: 2px 0; }
-  .auth .authkopf h1 { font-size: 28px; }
-  .auth .authkopf .authlead { margin-top: 6px; font-size: 15px; }
-  .auth form { gap: 10px; }
-}
-
-/* 8 · Enthüllung: kleine Kugel oben, Sätze erscheinen nacheinander, antippen zeigt die Belege */
-.ank[data-schritt="8"] { --s: .34; --oben: 140px; }
-.ank-funde { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
-.ank-fund { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; text-align: left; }
-.ank-fund p { margin: 0; font-size: 16px; line-height: 1.42; text-wrap: pretty; }
-.ank-fund[data-fund] { cursor: pointer; }
-.ank-fund[data-fund] p::after { content: " ›"; color: var(--quiet); }
-.ank-fund[aria-expanded="true"] p::after { content: " ⌄"; }
-.ank-belege { margin: 10px 0 0; padding: 10px 0 0 18px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; line-height: 1.5; }
-.ank-belege[hidden] { display: none; }
-.ank-zwischen { font-size: 17px; font-weight: 650; margin: 26px 0 10px; text-align: left; }
-.ank-vorbereitet { display: grid; gap: 8px; }
-.ank-bereit { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; font: inherit; color: inherit; }
-.ank-bereit span { flex: 1; display: grid; gap: 2px; }
-.ank-bereit small { color: var(--quiet); font-size: 13px; }
-.ank-bereit i { font-style: normal; color: var(--quiet); font-size: 20px; }
-.ank[data-schritt="8"] .ank-fund, .ank[data-schritt="8"] .ank-zwischen, .ank[data-schritt="8"] .ank-vorbereitet, .ank[data-schritt="8"] .ank-fein { animation: ank-fund-auf .7s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(.35s + var(--i, 0) * .9s); }
-@keyframes ank-fund-auf { from { opacity: 0; transform: translateY(10px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
-@media (prefers-reduced-motion: reduce) { .ank[data-schritt="8"] .ank-fund, .ank[data-schritt="8"] .ank-zwischen, .ank[data-schritt="8"] .ank-vorbereitet, .ank[data-schritt="8"] .ank-fein { animation: none; } }
+.ak-blatt-hg.auf .ak-blatt { transform: none; }
+@media (min-width: 700px) { .ak-blatt-hg { align-items: center; } .ak-blatt { border-radius: 24px; border-bottom: 1px solid var(--line); transform: translateY(24px) scale(.98); opacity: 0; transition: transform .4s cubic-bezier(.32, .72, 0, 1), opacity .3s; } .ak-blatt-hg.auf .ak-blatt { opacity: 1; } }
+.ak-griff { justify-self: center; width: 36px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
+.ak-blatt-nav { position: relative; display: flex; align-items: center; min-height: 36px; }
+.ak-blatt-nav b { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.ak-blatt-nav b { font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.ak-ab { justify-self: start; width: auto; padding: 6px 0; min-height: 0; border: 0; background: none; box-shadow: none; color: var(--ink); opacity: .7; font: inherit; font-size: 17px; }
+.ak-blatt-text { margin: 0; font-size: 15px; line-height: 1.42; color: var(--quiet); text-wrap: pretty; }
+.ak-gruppe { border-radius: 14px; overflow: hidden; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.ak-gruppe input { display: block; width: 100%; box-sizing: border-box; height: 50px; border: 0; border-radius: 0; background: none; padding: 0 16px; font-size: 17px; color: var(--ink); }
+.ak-gruppe input + input { border-top: 1px solid var(--line); }
+.ak-gruppe input:focus { border-color: var(--line); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.ak-hilfe { font-size: 14px; line-height: 1.45; color: var(--quiet); }
+.ak-hilfe summary { cursor: pointer; color: var(--ink); font-weight: 550; list-style: none; }
+.ak-hilfe summary::-webkit-details-marker { display: none; }
+.ak-hilfe summary::after { content: " ›"; display: inline-block; transition: transform .2s; }
+.ak-hilfe[open] summary::after { transform: rotate(90deg); }
+.ak-hilfe ol { margin: 8px 0 4px; padding-left: 20px; display: grid; gap: 4px; }
+.ak-hilfe p { margin: 4px 0 0; }
+.ak-hilfe a { color: var(--ink); }
+.ak-fehler { margin: 0; min-height: 0; font-size: 14px; color: var(--rot, #d14b4b); }
+.ak-fehler:empty { display: none; }
+.ak-los { height: 52px; border-radius: 14px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-size: 17px; font-weight: 600; transition: transform .15s, opacity .2s; }
+.ak-los:active { transform: scale(.98); }
+.ak-los:disabled { opacity: .6; }
