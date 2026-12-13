@@ -303,6 +303,10 @@ for (let tag = 0; tag < TAGE; tag++) {
       const br = (await api(s, "GET", "/api/briefing")).json;
       e.briefing = { headline: br?.headline ?? br?.satz ?? null, zahlen: br?.zahlen ?? null };
       const runde = (await api(s, "GET", "/api/tagesrunde")).json;
+      if (Array.isArray(runde?.punkte)) {
+        const fr = runde.punkte.filter((x: any) => x.art === "frist");
+        e.rundeKarten = { fristen: fr.length, ohneWarum: fr.filter((x: any) => !x.warum).length, nachfragen: fr.filter((x: any) => x.pruefen).length, mitHandeln: fr.filter((x: any) => x.handeln).length };
+      }
       e.runde = Array.isArray(runde?.punkte) ? runde.punkte.map((x: any) => `${x.art ?? ""}: ${x.titel ?? x.text ?? ""}`).slice(0, 8) : null;
       // Abhaken: die dringendsten zuerst, so viel wie die Person schafft
       const sortiert = [...offen].sort((a: any, b: any) => (a.dueAt ?? "9").localeCompare(b.dueAt ?? "9"));
