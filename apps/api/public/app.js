@@ -140,78 +140,6 @@ function badge(n) {
 }
 
 // ---------- Fokusmodus: eine Sache nach der anderen ----------
-async function fokus() {
-  const items = (await api("/api/obligations?status=offen"))
-    .sort((a, b) => ({ rot: 0, gelb: 1, gruen: 2 }[a.urgency] - { rot: 0, gelb: 1, gruen: 2 }[b.urgency]) || ((a.dueAt ? +new Date(a.dueAt) : 9e15) - (b.dueAt ? +new Date(b.dueAt) : 9e15)));
-  haptic();
-  const el = document.createElement("div");
-  el.className = "focus";
-  el.setAttribute("role", "dialog");
-  el.setAttribute("aria-label", "Fokusmodus");
-  document.body.appendChild(el);
-  let i = 0, done = 0, timer = null, mins = 15, left = 0, total = 0;
-  const close = () => { clearInterval(timer); el.classList.add("out"); setTimeout(() => el.remove(), 220); go(location.hash.slice(1) || "jetzt"); };
-  const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-  const ring = () => {
-    const p = total ? left / total : 1;
-    return `<svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="ring-bg"/><circle cx="60" cy="60" r="52" class="ring-fg" style="stroke-dashoffset:${(1 - p) * 326.7}"/></svg>`;
-  };
-  const render = () => {
-    const o = items[i];
-    if (!o) {
-      clearInterval(timer);
-      chime("fertig"); haptic("stark");
-      el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
-        <p class="reward-title">${done ? `${done} ${done === 1 ? "Sache" : "Sachen"} geschafft.` : "Alles durchgesehen."}</p>
-        <p class="reward-sub">${done ? "Gönn dir eine Pause. Der Rest wartet in Ruhe." : "Nichts davon musste jetzt sein. Auch gut."}</p>
-        <button class="primary big" data-x>Fertig</button>${done ? hinweis("fokus") : ""}</div>`;
-      el.querySelector("[data-x]").onclick = close;
-      return;
-    }
-    const [bg, fg] = areaColor(o.lifeArea);
-    el.innerHTML = `<div class="focus-top"><span>Fokus · ${i + 1} von ${items.length}</span><button class="ghost light" data-x aria-label="Fokus beenden">Beenden</button></div>
-      <div class="focus-in">
-        <div class="focus-timer ${timer ? "running" : ""}">${ring()}<div class="focus-time">${timer ? fmt(left) : `${mins} min`}</div></div>
-        ${o.lifeArea ? `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(o.lifeArea)}</span>` : ""}
-        <h2 class="focus-title">${esc(o.title)}</h2>
-        <p class="reward-sub">${esc(o.dueLabel ?? "Ohne Datum")}${o.sourceExcerpt ? ` · ${esc(o.sourceExcerpt)}` : ""}</p>
-        ${timer ? "" : `<div class="mins" role="radiogroup" aria-label="Zeit">${[5, 15, 25].map((m) => `<button role="radio" aria-checked="${m === mins}" class="filter ${m === mins ? "on" : ""}" data-m="${m}">${m} min</button>`).join("")}</div>`}
-        <div class="focus-actions">
-          ${timer ? "" : `<button class="primary big" data-start>Los geht's</button>`}
-          ${o.handeln && !timer ? `<button data-handeln-fokus>${esc(o.handeln)}</button>` : ""}<button class="${timer ? "primary big" : ""}" data-done>Erledigt</button>
-          <button class="ghost light" data-skip>Später</button>
-        </div>
-        ${o.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(o.sourceDocumentId)}">${o.sourceKind === "mail" ? "Mail ansehen" : "Brief ansehen"}</button>` : ""}
-      </div>`;
-    el.querySelector("[data-x]").onclick = close;
-    el.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => { haptic(); mins = +b.dataset.m; render(); });
-    const st = el.querySelector("[data-start]");
-    if (st) st.onclick = () => {
-      haptic(); chime("tick");
-      total = left = mins * 60;
-      timer = setInterval(() => {
-        left--;
-        const t = el.querySelector(".focus-time"); if (t) t.textContent = fmt(Math.max(0, left));
-        const fgc = el.querySelector(".ring-fg"); if (fgc) fgc.style.strokeDashoffset = (1 - left / total) * 326.7;
-        if (left <= 0) { clearInterval(timer); timer = null; chime("fertig"); haptic("stark"); const tt = el.querySelector(".focus-time"); if (tt) tt.textContent = "Zeit ist um"; }
-      }, 1000);
-      render();
-    };
-    el.querySelector("[data-done]").onclick = async () => {
-      try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (e) { return alert(e.message); }
-      clearInterval(timer); timer = null; done++; chime("erledigt"); haptic("stark");
-      el.querySelector(".focus-in").classList.add("swipe");
-      setTimeout(() => { i++; render(); }, 380);
-    };
-    const hf = el.querySelector("[data-handeln-fokus]");
-    if (hf) hf.onclick = () => { haptic(); clearInterval(timer); el.remove(); hub = "jetzt"; go(`handeln/${o.id}`); };
-    el.querySelector("[data-skip]").onclick = () => { clearInterval(timer); timer = null; haptic(); i++; render(); };
-    const doc = el.querySelector("[data-doc]"); if (doc) doc.onclick = () => window.open(`/api/documents/${doc.dataset.doc}/file`, "_blank");
-  };
-  render();
-}
-
-// ---------- Wochenrückblick zum Durchtippen ----------
 async function rueckblick() {
   const [r, zl] = await Promise.all([api("/api/rueckblick"), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
   const zr = zieleRueckblick(zl);
@@ -614,7 +542,7 @@ async function onboarding() {
       go2 = await chat.ask({ type: "choice", options: [{ value: "einrichtung", label: "Jetzt verbinden" }, { value: "jetzt", label: "Später" }] });
     }
   }
-  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "karte", label: "Pearl ansehen" }, { value: "jetzt", label: "Los geht's" }] });
+  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "pearl", label: "Pearl ansehen" }, { value: "jetzt", label: "Los geht's" }] });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
 }
@@ -845,19 +773,15 @@ function freiheitKarte(host) {
 }
 
 async function duMore() {
-  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
+  const [b, rd, tr] = await Promise.all([api("/api/briefing"), an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
   const [hh, vl, zl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
   const host = document.getElementById("dumore");
   if (!host) return;
-  const vf = vt?.naechsteFrist;
-  host.innerHTML = `<button class="card vteaser" data-go="vertraege"><span class="label">Verträge &amp; Fixkosten</span>
-      <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
-      <span class="muted small">${vt?.summe.anzahl ? `${vt.summe.anzahl} ${vt.summe.anzahl === 1 ? "Vertrag" : "Verträge"}${vf ? ` · nächste Frist ${esc(fristText(vf))}` : ""}` : "Trag deine Verträge ein, ich behalte die Fristen im Blick."}</span><span class="chev" aria-hidden="true">›</span></button>
-    ${zl ? zieleTeaser(zctx(), zl) : ""}
+  host.innerHTML = `${zl ? zieleTeaser(zctx(), zl) : ""}
     ${rd ? radarTeaser(rd) : ""}
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
-    ${vl ? vorhabenTeaser(vl) : ""}
+    ${vl && !STILL.vorhaben ? vorhabenTeaser(vl) : ""}
     <div id="gedaechtnis"></div><div id="absenderregeln"></div>
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <div id="selbstdu">${selbstHtml()}</div>`;
@@ -943,6 +867,8 @@ async function treeLoop(chat, state, thema, onTurn) {
 let me = null;
 /** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
 const an = (f) => !!me?.features?.includes(f);
+/** Stillgelegt (Niklas, 13.12.2026): passt nicht zu Chat und Pearl-Seite. Einstiege sind aus, Routen, Einladungs- und Verbindungslinks gehen weiter. Auf false setzen holt sie zurück. */
+const STILL = { vorhaben: true, pearlkarte: true };
 /** Tarif: schaltet der gebuchte Tarif (oder die Testphase) die Funktion frei? Ohne Angabe vom Server gilt: offen. */
 const frei = (f) => !me?.freigabe || me.freigabe.frei.includes(f);
 const sperre = (f) => me?.freigabe?.gesperrt?.find((g) => g.id === f);
@@ -1031,7 +957,6 @@ async function start() {
   // Schnellaktionen vom App-Symbol
   const h = location.hash.slice(1);
   if (h === "sprechen") { pendingVoice = true; location.hash = "gespraech"; }
-  if (h === "fokus") { location.hash = "jetzt"; setTimeout(() => fokus(), 300); }
   // Rückkehr vom Bank-Login: #vertraege?bank=ok
   const bankBack = h.match(/^vertraege\?bank=(\w+)/);
   if (bankBack) { pendingBank = bankBack[1]; history.replaceState(null, "", "#vertraege"); }
@@ -1450,7 +1375,6 @@ function wireCommon() {
   });
   $app.querySelectorAll("[data-fja],[data-fnein]").forEach((el) => el.onclick = () => decide(el.dataset.fja ?? el.dataset.fnein, el.dataset.fja ? "ja" : "nein"));
   $app.querySelectorAll("[data-fopen]").forEach((el) => el.onclick = () => freigabe(el.dataset.fopen));
-  $app.querySelectorAll("[data-fokus]").forEach((el) => el.onclick = () => fokus());
   $app.querySelectorAll("[data-handeln]").forEach((el) => el.onclick = (e) => { e.stopPropagation(); haptic(); hub = here(); go(`handeln/${el.dataset.handeln}`); });
   $app.querySelectorAll("[data-rueck]").forEach((el) => el.onclick = () => rueckblick());
   $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"));
@@ -1858,7 +1782,7 @@ async function zeit() {
   const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
   const next = items.find((o) => o.dueAt && o.urgency === "rot") ?? items.find((o) => o.dueAt);
   badge(b.zahlen.heute);
-  $app.innerHTML = `${top("Kalender", `${items.length > 1 ? `<button class="calm" data-fokus aria-label="Fokusmodus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus</button>` : ""}<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
+  $app.innerHTML = `${top("Kalender", `<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
     <div class="seg kalseg" role="tablist"><button role="tab" data-ansicht="woche" class="${kalAnsicht === "woche" ? "on" : ""}" aria-selected="${kalAnsicht === "woche"}">Woche</button><button role="tab" data-ansicht="monat" class="${kalAnsicht === "monat" ? "on" : ""}" aria-selected="${kalAnsicht === "monat"}">Monat</button></div>
     ${kalAnsicht === "monat" ? monat : `<div class="strip">${strip}</div>`}
     ${kalTag !== 0 ? `<h2 class="plain">${esc(tagTitel)}</h2>${amTag.length ? `<div class="card tl">${amTag.map(row).join("")}</div>` : `<p class="muted kalleer">Nichts geplant.</p>`}` : ""}
@@ -2435,7 +2359,7 @@ async function mehr() {
   });
   wireEinwilligung().catch(() => {});
   freiheitKarte(document.getElementById("freiheit"));
-  pearlZeile(pctx(), document.getElementById("pkzeile"));
+  if (!STILL.pearlkarte) pearlZeile(pctx(), document.getElementById("pkzeile"));
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
   absenderRegelnKarte(sctx(), document.getElementById("absenderregeln")).catch(() => {});
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
@@ -3271,7 +3195,7 @@ async function sammlungen(host) {
     zeile("eingang", "Eingang", "Post und Dokumente, auch Aussortiertes"),
     zeile("vertraege", "Verträge und Fixkosten", vt?.summe.anzahl ? `${vt.summe.anzahl} laufend, ${Math.round(vt.summe.monatlichCents / 100)} € im Monat${vf ? `, nächste Frist ${fristText(vf)}` : ""}` : "Noch keine eingetragen"),
     zl ? zeile("ziele", "Ziele und Wünsche", (() => { const n = zl.ziele.filter((z) => !z.archiviert && !z.erreicht).length; return n ? `${n} aktiv` : "Aufschreiben, dranbleiben"; })()) : "",
-    vl ? zeile("vorhaben", "Vorhaben", (() => { const a = vl.vorhaben.filter((v) => !v.archiviert); return a.length ? a.map((v) => v.titel).slice(0, 2).join(", ") : "Gemeinsam etwas planen"; })()) : "",
+    vl && !STILL.vorhaben ? zeile("vorhaben", "Vorhaben", (() => { const a = vl.vorhaben.filter((v) => !v.archiviert); return a.length ? a.map((v) => v.titel).slice(0, 2).join(", ") : "Gemeinsam etwas planen"; })()) : "",
     tr ? zeile("tresor", "Tresor", tr.items.length ? `${tr.items.length} ${tr.items.length === 1 ? "Dokument" : "Dokumente"} sicher verwahrt` : "Ausweis, Pass, Führerschein") : "",
     hh ? zeile("haushalt", "Haushalt", hh.haushalt ? hh.haushalt.name : "Kosten und Aufgaben teilen") : "",
     rd ? zeile("radar", "Geld-Radar", "Geld, das dir zusteht") : "",
