@@ -214,7 +214,7 @@ export async function readPending(
       if (r === "gelesen") { result.gelesen++; gelesenHier++; } else { result.fehler++; if (r === "pause") result.voruebergehend = (result.voruebergehend ?? 0) + 1; }
     }
     if (opts.push && meldungen?.length) {
-      await sendLetters(pool, opts.push, u.id, meldungen, opts.now ?? new Date())
+      await sendLetters(pool, opts.push, u.id, meldungen, opts.now ?? new Date(), Math.max(0, gelesenHier - meldungen.length))
         .then((ok) => { if (ok) log(`Mitteilung zu neuer Post gesendet (${meldungen.length} Brief${meldungen.length > 1 ? "e" : ""})`); })
         .catch((err) => log(`Mitteilung zu neuer Post: ${(err as Error).message}`));
     }
@@ -293,7 +293,7 @@ async function readOne(
   const saved = await saveReading(pool, u.id, d.id, reading, { empfangen, now });
   // Nachgelesene alte Post meldet sich nicht, sie liegt still im Archiv und ist durchsuchbar
   if (meldungen && !saved.werbung && alterInTagen(empfangen, now) < FRISCH_TAGE) {
-    await letterNotice(pool, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
+    await letterNotice(pool, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now, saved.zugehoerig)
       .then((m) => { if (m) meldungen.push(m); })
       .catch((err) => log(`Mitteilung zu ${d.id}: ${(err as Error).message}`));
   }
@@ -304,7 +304,7 @@ async function readOne(
 export async function saveReading(
   pool: pg.Pool, userId: string, docId: string, r: DocReading,
   opts: { empfangen?: Date; now?: Date } = {},
-): Promise<{ werbung: boolean; tasks: { title: string; due: string | null }[] }> {
+): Promise<{ werbung: boolean; tasks: { title: string; due: string | null }[]; zugehoerig: { title: string; due: string | null }[] }> {
   return asUser(pool, userId, async (c) => {
     let areaId: string | null = null;
     if (r.area) {
@@ -347,6 +347,8 @@ export async function saveReading(
       [docId, r.title, r.summary, urgency, areaId, senderId, werbung, pruefenGrund, bezug, antwortAn],
     );
     const added: { title: string; due: string | null }[] = [];
+    // Aufgaben, die es offen schon gibt (Erinnerung, Mahnung): nicht neu anlegen, aber für die Mitteilung einordnen
+    const zugehoerig: { title: string; due: string | null }[] = [];
     for (const t of werbung ? [] : tasks) {
       const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
       if (dup.rowCount) continue;
@@ -354,11 +356,12 @@ export async function saveReading(
       // kurz nachdem sie erledigt wurde, oder wenn die Person sie als „brauche ich nicht“ weggelegt hat
       // Auch in anderen Worten: vom selben Absender großzügiger, von anderen nur bei offenen Aufgaben und strenger
       const kandidaten = (await c.query(
-        `SELECT title, counterparty = $1 AS gleich FROM obligations
+        `SELECT title, counterparty = $1 AS gleich, status = 'offen' AS offen, to_char(due_at AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD') AS due FROM obligations
           WHERE (counterparty = $1 AND (status = 'offen' OR (status = 'verworfen' AND created_at > now() - interval '90 days') OR (status = 'erledigt' AND done_at > now() - interval '14 days')))
              OR (status = 'offen' AND created_at > now() - interval '60 days')
-          LIMIT 300`, [senderId])).rows as { title: string; gleich: boolean | null }[];
-      if (kandidaten.some((k) => gleicheAufgabe(k.title, t.title, !k.gleich))) continue;
+          LIMIT 300`, [senderId])).rows as { title: string; gleich: boolean | null; offen: boolean; due: string | null }[];
+      const gleich = kandidaten.find((k) => gleicheAufgabe(k.title, t.title, !k.gleich));
+      if (gleich) { if (gleich.offen) zugehoerig.push({ title: gleich.title, due: gleich.due }); continue; }
       await c.query(
         `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id, zahlung)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
@@ -369,7 +372,7 @@ export async function saveReading(
     }
     await c.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'dokument_gelesen', $2, 'ok')",
       [userId, { id: docId, title: r.title, aufgaben: added.length }]);
-    return { werbung, tasks: added };
+    return { werbung, tasks: added, zugehoerig };
   });
 }
 
