@@ -1338,7 +1338,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;
-      const me = await als(pool, req.userId!).query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
+      const me = await als(pool, req.userId!).query("SELECT display_name, preferences, created_at > now() - interval '7 days' AS neu FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
           `SELECT o.*, a.name AS life_area_name,
@@ -1422,6 +1422,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         naechsteFrist: items.find((i) => i.dueAt && (i.kind === "frist" || i.kind === "zahlung" || i.kind === "kuendigung")) ?? null,
         bereiche: d.areas.map((a) => ({ name: a.name, offen: a.open, kontakte: a.kontakte, naechstes: a.naechstes })),
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
+        // In der ersten Woche gibt es noch keinen Wochenrückblick
+        neu: me.rows[0].neu === true,
         ki,
         // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
         pearlHaette: ki === "schlaeft" ? { briefe: d.wartend, frei } : null,
@@ -1987,9 +1989,29 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await logAction(req.userId!, id, `freigabe_${decision}`, { title: result.proposal.title }, result.status);
       if (result.status === "freigegeben") {
         const executed = await execute(req.userId!, id);
-        return { status: executed };
+        // Vertrauen wächst im Moment: Nach dem zweiten Ja zu einem Termin von Pearl fragt die App einmal, ob Pearl das künftig selbst darf
+        let frage: string | null = null;
+        if (executed === "ausgefuehrt" && result.proposal.action_kind === "termin_eintragen" && result.proposal.payload?.von === "pearl") {
+          const r = (await als(pool, req.userId!).query(
+            `SELECT (preferences->'selbstGefragt'->>'termine') = 'true' AS gefragt, (preferences->'selbst'->>'termine') = 'true' AS selbst,
+                    (SELECT count(*)::int FROM proposals WHERE action_kind = 'termin_eintragen' AND status = 'ausgefuehrt' AND payload->>'von' = 'pearl') AS ja
+               FROM users WHERE id = $1`, [req.userId])).rows[0];
+          if (r && !r.gefragt && !r.selbst && r.ja >= 2) frage = "termine";
+        }
+        return { status: executed, frage, art: result.proposal.action_kind };
       }
       return { status: result.status };
+    });
+
+    /** Was Pearl selbst darf, je Art. Nach außen und Geld gibt es hier bewusst nicht: das bleibt immer bei der Person. */
+    priv.put("/api/selbst", async (req) => {
+      const b = (req.body ?? {}) as { art?: unknown; an?: unknown };
+      if (b.art !== "termine" || typeof b.an !== "boolean") throw new HttpError(400, "Das kann Pearl nicht selbst übernehmen.");
+      await als(pool, req.userId!).query(
+        `UPDATE users SET preferences = jsonb_set(jsonb_set(preferences, '{selbst}', coalesce(preferences->'selbst', '{}'::jsonb) || jsonb_build_object($2::text, $3::boolean)),
+           '{selbstGefragt}', coalesce(preferences->'selbstGefragt', '{}'::jsonb) || jsonb_build_object($2::text, true)) WHERE id = $1`, [req.userId, b.art, b.an]);
+      await logAction(req.userId!, null, "selbst_geaendert", { title: b.an ? "Pearl trägt Termine selbst ein" : "Pearl fragt vor Terminen", art: b.art, an: b.an }, "ok");
+      return { art: b.art, an: b.an };
     });
 
     priv.get("/api/actions", async (req) => {
