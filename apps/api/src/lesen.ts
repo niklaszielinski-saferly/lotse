@@ -86,6 +86,29 @@ const OHNE_KI_ABLEGEN = `UPDATE documents d SET status = 'verarbeitet', category
         summary = 'Automatische Benachrichtigung ohne Aufgabe, ohne KI abgelegt.'
   WHERE d.status = 'wartet_auf_ki' AND d.source = 'mail' AND d.read_at IS NULL AND d.read_attempts = 0 AND ${WERT_SQL} < 0`;
 
+const MONATE = /^(januar|februar|märz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember|jan|feb|mär|apr|jun|jul|aug|sep|sept|okt|nov|dez|q[1-4])$/;
+const BEIWOERTER = new Set(("der die das den dem des ein eine einen einem und oder zum zur beim bei für fuer von vom mit auf an am im in aus nach bis über ueber ggf bzw " +
+  "entscheiden entscheidung prüfen pruefen überprüfen ueberpruefen klären klaeren erledigen machen kümmern kuemmern bitte noch neue neuen neu").split(" "));
+/** Grobe Wortwurzel: Kleinbuchstaben, Endungen ab. */
+const wurzel = (w: string) => w.length > 5 ? w.replace(/(ungen|ung|en|er|es|e|n|s)$/, "") : w;
+function titelWoerter(t: string): string[] {
+  return [...new Set(t.toLowerCase().replace(/[^\p{L}\p{N} -]+/gu, " ").split(/[\s-]+/).filter((w) => w.length >= 2 && !BEIWOERTER.has(w)).map(wurzel))];
+}
+/**
+ * Ist das dieselbe Aufgabe in anderen Worten? („Belege zum Finanzamt einreichen“ und „Belege beim Finanzamt einreichen“.)
+ * Zahlen und Monate müssen übereinstimmen, sonst sind „Rechnung März“ und „Rechnung April“ zwei Sachen. Exportiert für Tests.
+ */
+export function gleicheAufgabe(a: string, b: string, streng = false): boolean {
+  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true;
+  const wa = titelWoerter(a), wb = titelWoerter(b);
+  const merk = (ws: string[]) => ws.filter((w) => /\d/.test(w) || MONATE.test(w)).sort().join(",");
+  if (merk(wa) !== merk(wb)) return false;
+  const gemeinsam = wa.filter((w) => wb.includes(w)).length;
+  if (gemeinsam < 2) return false;
+  const jaccard = gemeinsam / new Set([...wa, ...wb]).size;
+  return jaccard >= (streng ? 0.6 : 0.5);
+}
+
 /** Name eines Absenders ohne KI: der Anzeigename aus „Von“, sonst die Domain („service@paypal.de“ wird „Paypal“). Exportiert für Tests. */
 export function absenderName(von: string | null, adresse: string | null): string | null {
   const anzeige = von?.replace(/<[^>]*>/g, "").replace(/["']/g, "").trim();
@@ -329,13 +352,13 @@ export async function saveReading(
       if (dup.rowCount) continue;
       // Dieselbe Sache vom selben Absender (Erinnerung, zweite Mail): nicht noch einmal anlegen, solange sie offen ist,
       // kurz nachdem sie erledigt wurde, oder wenn die Person sie als „brauche ich nicht“ weggelegt hat
-      if (senderId) {
-        const schon = await c.query(
-          `SELECT 1 FROM obligations WHERE counterparty = $1 AND lower(title) = lower($2)
-              AND (status = 'offen' OR (status = 'verworfen' AND created_at > now() - interval '90 days') OR (status = 'erledigt' AND done_at > now() - interval '14 days'))`,
-          [senderId, t.title]);
-        if (schon.rowCount) continue;
-      }
+      // Auch in anderen Worten: vom selben Absender großzügiger, von anderen nur bei offenen Aufgaben und strenger
+      const kandidaten = (await c.query(
+        `SELECT title, counterparty = $1 AS gleich FROM obligations
+          WHERE (counterparty = $1 AND (status = 'offen' OR (status = 'verworfen' AND created_at > now() - interval '90 days') OR (status = 'erledigt' AND done_at > now() - interval '14 days')))
+             OR (status = 'offen' AND created_at > now() - interval '60 days')
+          LIMIT 300`, [senderId])).rows as { title: string; gleich: boolean | null }[];
+      if (kandidaten.some((k) => gleicheAufgabe(k.title, t.title, !k.gleich))) continue;
       await c.query(
         `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id, zahlung)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,

@@ -426,11 +426,14 @@ export async function aktualisiere(c: pg.PoolClient, schritte: Schritt[]): Promi
   const da = new Set<string>();
   for (const [art, t] of [["dokument", "documents"], ["frist", "obligations"], ["vertrag", "contracts"], ["bereich", "life_areas"]] as const) {
     const x = ids(art);
-    if (x.length) for (const r of (await c.query(`SELECT id FROM ${t} WHERE id = ANY($1::uuid[])`, [x])).rows) da.add(r.id);
+    // Aufgaben, die erledigt oder weggelegt sind, gehören nicht mehr in den Plan
+    if (x.length) for (const r of (await c.query(`SELECT id FROM ${t} WHERE id = ANY($1::uuid[])${t === "obligations" ? " AND status = 'offen'" : ""}`, [x])).rows) da.add(r.id);
   }
   return schritte.map((s) => {
     const posten = s.posten.filter((p) => da.has(p.id));
-    const fertig = s.status === "offen" && ((s.art === "durchsehen" && !z.ungesehen) || (s.art === "freigaben" && !z.freigaben));
+    // Fertig auch, wenn alles, worum es im Schritt ging, inzwischen erledigt ist
+    const fertig = s.status === "offen" && ((s.art === "durchsehen" && !z.ungesehen) || (s.art === "freigaben" && !z.freigaben)
+      || (s.posten.length > 0 && posten.length === 0));
     return { ...s, posten, status: fertig ? "erledigt" : s.status };
   });
 }
