@@ -3433,6 +3433,36 @@ test("Kennenlernen: feste Gesamtgrenzen je Art, Kostendeckel beendet es, danach 
   } finally { delete process.env.KENNENLERNEN_GESPRAECH; kiAn(false); }
 });
 
+test("Tagesfrage: eigene Zählart, frisst im Kennenlernen keine Gespräche; danach ruhig nur aufschreiben", async () => {
+  kiAn(true);
+  const c = await register("tagesfrage-kl@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'tagesfrage-kl@test.de'")).rows[0].id;
+  await pool.query("UPDATE users SET is_admin = false WHERE id = $1", [uid]);
+  const get = async (url: string) => (await app.inject({ method: "GET", url, headers: { cookie: c } })).json();
+  const chat = async (message: string, tagesfrage = false) =>
+    (await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: tagesfrage ? { message, tagesfrage } : { message } })).json();
+  process.env.KENNENLERNEN_GESPRAECH = "1";
+  try {
+    assert.equal((await kennenlernenStand(serverPool, uid)).aktiv, true);
+    // Normales Gespräch verbraucht das eine Kennenlern-Gespräch
+    assert.equal(await takeAi(serverPool, uid, "gespraech"), true);
+    let st = await get("/api/tagesfrage");
+    assert.equal(st.mitKi, true, "Tagesfrage geht noch, eigene Zählart");
+    // Antwort auf die Tagesfrage: Pearl liest mit, kein Grenz-Satz
+    const r = await chat("Heute die Zusage für die Wohnung bekommen.", true);
+    assert.doesNotMatch(r.content, /Kennenlernen/);
+    assert.equal((await kennenlernenStand(serverPool, uid)).genutzt.tagesfrage, 1);
+    // Zweite am selben Tag zählt als Gespräch, das ist aufgebraucht
+    st = await get("/api/tagesfrage");
+    assert.equal(st.mitKi, false);
+    assert.equal(st.ohneKi, "pearl");
+    const r2 = await chat("Noch etwas: Freitag ist Umzug.", true);
+    assert.match(r2.content, /Kennenlernen/);
+    // Beide Einträge stehen trotzdem im Tagebuch
+    assert.equal((await get("/api/tagebuch")).eintraege.length, 2);
+  } finally { delete process.env.KENNENLERNEN_GESPRAECH; kiAn(false); }
+});
+
 test("Tarif schaltet frei: Postfach, Bank und Geld-Radar mit Pearl, Testphase und Betreiber offen; Einrichtung passt sich an", async () => {
   const c = await register("tarif@test.de");
   const uid = (await pool.query("SELECT id FROM users WHERE email = 'tarif@test.de'")).rows[0].id;

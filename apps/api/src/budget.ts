@@ -4,17 +4,18 @@ import { freieBriefe, pearlWach } from "./plan.js";
 import { budgets, kostenMikroEur, merkeBuchung } from "./ki-kosten.js";
 
 /** festigen: Gespräche im Hintergrund ordnen (eigenes Limit, damit es nie das Budget fürs Gespräch frisst). */
-export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf" | "aufraeumen" | "festigen";
+/** tagesfrage: die Antwort auf „Gibt's was Neues?“, eine am Tag, frisst weder Tages- noch Kennenlern-Gespräche. */
+export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf" | "aufraeumen" | "festigen" | "tagesfrage";
 
 /** Tageslimits pro Person. Über .env anpassbar, z. B. AI_LIMIT_GESPRAECH=80. */
 /** aufraeumen: ein Durchlauf oder ein Anpassen des Plans ist je ein Aufruf. */
-const DEFAULTS: Record<AiKind, number> = { gespraech: 60, kennenlernen: 60, lesen: 80, entwurf: 20, aufraeumen: 3, festigen: 12 };
+const DEFAULTS: Record<AiKind, number> = { gespraech: 60, kennenlernen: 60, lesen: 80, entwurf: 20, aufraeumen: 3, festigen: 12, tagesfrage: 1 };
 
 /**
  * Sparmodus: Hat ein Konto im Monat mehr KI verbraucht als KI_BUDGET_KONTO_MONAT_EUR (0 oder leer = aus),
  * gelten bis Monatsende kleinere Tagesgrenzen (AI_SPAR_GESPRAECH usw.). Pearl hört nicht auf, sie antwortet sparsamer.
  */
-const SPAR: Record<AiKind, number> = { gespraech: 5, kennenlernen: 10, lesen: 20, entwurf: 2, aufraeumen: 1, festigen: 2 };
+const SPAR: Record<AiKind, number> = { gespraech: 5, kennenlernen: 10, lesen: 20, entwurf: 2, aufraeumen: 1, festigen: 2, tagesfrage: 1 };
 
 export function sparLimitFor(kind: AiKind): number {
   const roh = process.env[`AI_SPAR_${kind.toUpperCase()}`]?.trim();
@@ -129,7 +130,7 @@ export async function tagesLimit(pool: pg.Pool, userId: string, kind: AiKind, no
  * Rechnung auf Haiku 4.5: 100 Dokumente ≈ 45 ct, 10 Gespräche ≈ 18 ct, Fragen beim Ankommen ≈ 15 ct, Aufräumen ≈ 8 ct.
  * Der Kostendeckel (KENNENLERNEN_EUR, Standard 1 €) beendet das Kennenlernen in jedem Fall.
  */
-const KENNENLERNEN: Record<AiKind, number> = { gespraech: 10, kennenlernen: 20, lesen: 100, entwurf: 2, aufraeumen: 2, festigen: 6 };
+const KENNENLERNEN: Record<AiKind, number> = { gespraech: 10, kennenlernen: 20, lesen: 100, entwurf: 2, aufraeumen: 2, festigen: 6, tagesfrage: 3 };
 export function kennenlernenGrenze(kind: AiKind): number {
   const roh = process.env[`KENNENLERNEN_${kind.toUpperCase()}`]?.trim();
   const v = roh ? Number(roh) : NaN;
@@ -221,4 +222,17 @@ export async function usageToday(pool: pg.Pool, userId: string, now = new Date()
     out[k] = { used: rows.find((r) => r.kind === k)?.calls ?? 0, limit: k === "lesen" ? lesenLimit : spar ? Math.min(limitFor(k), sparLimitFor(k)) : limitFor(k) };
   }
   return out;
+}
+
+/**
+ * Ginge ein KI-Aufruf dieser Art gerade noch, ohne ihn zu buchen? Für Anzeigen (z. B. die Tagesfrage),
+ * damit die App ruhig auf „nur aufschreiben“ wechselt statt einen Grenz-Satz zu zeigen.
+ */
+export async function kannNoch(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<boolean> {
+  if (!(await pearlWach(pool, userId))) return false;
+  const k = await kennenlernenStand(pool, userId);
+  if (k.aktiv && (k.kostenVoll || k.genutzt[kind] >= k.grenzen[kind])) return false;
+  const limit = await tagesLimit(pool, userId, kind, now);
+  const used = (await asUser(pool, userId, (c) => c.query("SELECT calls FROM ai_usage WHERE day = $1::date AND kind = $2", [berlinDay(now), kind]))).rows[0]?.calls ?? 0;
+  return used < limit && (await imBudget(pool, userId, now));
 }

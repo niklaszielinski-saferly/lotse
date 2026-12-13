@@ -15,7 +15,7 @@ import { aktivitaet, aehnlich, ausduennen, fristWichtig, zusammen, type Spur } f
 import { MIN_NAEHE } from "./einbetten.js";
 import { episodeFuer, erinnern, erinnernNachBedeutung } from "./erinnern.js";
 import { Leser, loadFile } from "./lesen.js";
-import { takeAi, usageToday, ausgaben, imSparmodus, probeLesen, kennenlernenStand, type AiKind } from "./budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus, probeLesen, kennenlernenStand, kannNoch, type AiKind } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
@@ -1504,7 +1504,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/tagesfrage", async (req) => {
       const st = await asUser(pool, req.userId!, (c) => frageStand(c, req.userId!));
       const ki = await kiFuer(req.userId!);
-      return { ...st, mitKi: ki !== "schlaeft", rhythmen: RHYTHMEN, zeiten: Object.fromEntries(Object.entries(ZEITEN).map(([k, z]) => [k, z.label])) };
+      const wach = ki !== "schlaeft";
+      // Kann Pearl die Antwort gerade lesen? Sonst wird ruhig nur aufgeschrieben, ohne Grenz-Satz im Gespräch.
+      const mitKi = ki === "platzhalter" || (wach && ((await kannNoch(sys, req.userId!, "tagesfrage")) || (await kannNoch(sys, req.userId!, "gespraech"))));
+      const kl = mitKi ? null : await kennenlernenStand(sys, req.userId!);
+      const ohneKi = mitKi ? null : !wach || kl?.aktiv ? "pearl" : "limit";
+      return { ...st, mitKi, ohneKi, rhythmen: RHYTHMEN, zeiten: Object.fromEntries(Object.entries(ZEITEN).map(([k, z]) => [k, z.label])) };
     });
     priv.post("/api/tagesfrage", async (req, reply) => {
       const text = str(req.body, "text", { max: 4000 })!.trim();
@@ -2627,7 +2632,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
         reply = { text: SCHLAEFT, sources: [], provider: "schlaeft" };
-      } else if (ai.name !== "platzhalter" && !(await takeAi(sys, req.userId!, "gespraech"))) {
+      } else if (ai.name !== "platzhalter" && !((tagesfrage && (await takeAi(sys, req.userId!, "tagesfrage"))) || (await takeAi(sys, req.userId!, "gespraech")))) {
+        // Die Tagesfrage hat eine eigene Zählart (eine am Tag), erst danach zählt sie als normales Gespräch
         const kl = await kennenlernenStand(sys, req.userId!);
         reply = (kl.aktiv && (kl.kostenVoll || kl.genutzt.gespraech >= kl.grenzen.gespraech)) || !(await pearlWach(sys, req.userId!)) ? { text: `Die Gespräche aus dem Kennenlernen haben wir geführt. ${SCHLAEFT}`, sources: [], provider: "schlaeft" } : { text: (await imSparmodus(sys, req.userId!))
           ? "Diesen Monat war viel los. Für heute habe ich mein Gesprächslimit erreicht, und bis zum Monatsende antworte ich etwas sparsamer. Ab dem 1. bin ich wieder ganz da. Fristen, Kalender und deine Dokumente siehst du wie gewohnt."
