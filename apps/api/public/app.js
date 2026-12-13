@@ -641,17 +641,48 @@ async function du() {
       <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
+    ${netzWahl() === "wolke" ? `<div class="netzreihe" id="netzreihe" aria-label="Bereiche"></div><div class="netzliste" id="netzliste" hidden></div>` : ""}
     <button class="card netzpearl" id="netzpearl"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Mit Pearl ergänzen</b><span class="muted small">Erzähl Pearl von dir, das Netz wächst mit.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   document.getElementById("netzback").onclick = () => { haptic(); go("jetzt"); };
   // Ergänzen heißt: ins Gespräch, mit einem ersten Satz, den Pearl als Einladung zum Nachfragen versteht
   const ergaenzen = (bereich) => { haptic(); pendingQuestion = bereich ? `Ich möchte dir mehr über ${bereich} erzählen. Frag mich etwas dazu.` : "Lern mich besser kennen. Frag mich etwas über mein Leben."; go("gespraech"); };
-  document.getElementById("netzpearl").onclick = () => ergaenzen(null);
+  document.getElementById("netzpearl").onclick = () => ergaenzen(netz?.fokus && netz.fokus.type === "bereich" ? netz.fokus.label : null);
   const info = document.getElementById("netzinfo");
   const knoepfe = (label, istBereich, verbindung) => verbindung ? `<button class="small" data-pearl="${esc(verbindung)}">Öffnen</button>` : istBereich ? `<button class="small" data-oeffnen="${esc(label)}">Öffnen</button><button class="small" data-ergaenzen="${esc(label)}">Ergänzen</button>` : "";
   const verdrahten = (el) => {
     el.querySelector("[data-oeffnen]")?.addEventListener("click", (e) => { haptic(); go(`bereich/${encodeURIComponent(e.currentTarget.dataset.oeffnen)}`); });
     el.querySelector("[data-ergaenzen]")?.addEventListener("click", (e) => ergaenzen(e.currentTarget.dataset.ergaenzen));
     el.querySelector("[data-pearl]")?.addEventListener("click", (e) => { haptic(); go(`karte/p/${e.currentTarget.dataset.pearl}`); });
+  };
+  // Wolke: die Namen stehen nicht im Bild, sondern in einer Reihe darunter. Antippen = hinein; drinnen wählst du, welche Art leuchtet.
+  const reiheEl = document.getElementById("netzreihe"), listeEl = document.getElementById("netzliste");
+  const ARTEN = { post: "Post", vertrag: "Verträge", aufgabe: "Aufgaben", person: "Menschen", organisation: "Firmen und Ämter", wissen: "Gemerktes", geteilt: "Geteilt", pearl: "Pearls", bereich: "Bereiche" };
+  let mehrZeigen = false;
+  const reihe = () => {
+    if (!reiheEl || !netz) return;
+    const chip = (attr, inhalt, an = false) => `<button class="nchip${an ? " an" : ""}" ${attr}>${inhalt}</button>`;
+    const punkt = (f) => `<i style="background:${esc(f)}" aria-hidden="true"></i>`;
+    if (!netz.fokus) {
+      const b = netz.bereicheListe();
+      reiheEl.innerHTML = b.length ? b.map((x) => chip(`data-b="${esc(x.id)}"`, `${punkt(x.farbe)}${esc(x.label)}`)).join("") : "";
+      reiheEl.hidden = !b.length; listeEl.hidden = true; mehrZeigen = false;
+    } else {
+      const innen = netz.innenListe(), zahl = {};
+      for (const x of innen) zahl[x.type] = (zahl[x.type] ?? 0) + 1;
+      const arten = Object.keys(zahl).sort((a, b) => zahl[b] - zahl[a]);
+      reiheEl.innerHTML = chip("data-raus", "‹ Alle Bereiche") + (arten.length > 1 ? chip(`data-art=""`, `Alles <span>${innen.length}</span>`, !netz.filter) : "")
+        + arten.map((a) => chip(`data-art="${a}"`, `${esc(ARTEN[a] ?? a)} <span>${zahl[a]}</span>`, netz.filter === a)).join("");
+      reiheEl.hidden = false;
+      const zeige = innen.filter((x) => !netz.filter || x.type === netz.filter), max = mehrZeigen ? 40 : 6;
+      listeEl.innerHTML = zeige.length ? `${zeige.slice(0, max).map((x) => `<button class="nzeile${netz.sel?.id === x.id ? " an" : ""}" data-n="${esc(x.id)}">${punkt(x.farbe)}<span class="grow">${esc(x.label)}</span><span class="muted small">${esc(x.typeLabel)}</span></button>`).join("")}
+        ${zeige.length > max ? `<button class="nzeile mehr" data-mehr>Noch ${zeige.length - max} weitere</button>` : ""}` : `<p class="muted small">Hier ist noch nichts. Erzähl Pearl davon, dann wächst der Bereich.</p>`;
+      listeEl.hidden = false;
+    }
+    reiheEl.querySelectorAll("[data-b]").forEach((el) => el.onclick = () => { haptic(); netz.zuBereich(el.dataset.b); });
+    reiheEl.querySelector("[data-raus]")?.addEventListener("click", () => { haptic(); netz.auftauchen(); });
+    reiheEl.querySelectorAll("[data-art]").forEach((el) => el.onclick = () => { haptic(); netz.setFilter(el.dataset.art); mehrZeigen = false; reihe(); });
+    listeEl.querySelectorAll("[data-n]").forEach((el) => el.onclick = () => { haptic(); netz.waehle(el.dataset.n); });
+    listeEl.querySelector("[data-mehr]")?.addEventListener("click", () => { haptic(); mehrZeigen = true; reihe(); });
   };
   let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
@@ -661,12 +692,22 @@ async function du() {
       const c = document.getElementById("netzcenter"), pfad = document.getElementById("netzpfad");
       c.textContent = f ? "←" : "◎"; c.setAttribute("aria-label", f ? "Zurück zu dir" : "Zentrieren");
       pfad.hidden = !f;
+      reihe();
+      const karte = document.getElementById("netzpearl");
+      if (reiheEl && karte) karte.querySelector(".grow").innerHTML = f && !f.verbindung ? `<b>Mehr über ${esc(f.label)} erzählen</b><span class="muted small">Pearl fragt nach, der Bereich wächst mit.</span>` : `<b>Mit Pearl ergänzen</b><span class="muted small">Erzähl Pearl von dir, das Netz wächst mit.</span>`;
       if (!f) return;
+      // Wolke: oben nur, wo du bist, und Öffnen. Zurück geht es über die Reihe unten, Ergänzen über die Karte darunter.
+      if (reiheEl && f) {
+        pfad.innerHTML = `<b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.verbindung ? `${f.anzahl} geteilt` : f.anzahl ? `${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}` : "noch leer"}</span>${f.verbindung ? knoepfe(f.label, true, f.verbindung) : `<button class="small" data-oeffnen="${esc(f.label)}">Öffnen</button>`}`;
+        verdrahten(pfad);
+        return;
+      }
       pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.verbindung ? `${f.anzahl} geteilt` : `${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}`}</span>${knoepfe(f.label, true, f.verbindung)}`;
       pfad.querySelector("[data-raus]").onclick = () => { haptic(); netz.auftauchen(); };
       verdrahten(pfad);
     },
     onSelect: (n) => {
+      listeEl?.querySelectorAll("[data-n]").forEach((el) => el.classList.toggle("an", el.dataset.n === n?.id));
       info.hidden = !n;
       if (!n) return;
       info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}${n.gespraeche ? ` · ${n.gespraeche} ${n.gespraeche === 1 ? "Gespräch" : "Gespräche"}` : ""}</span>${knoepfe(n.label, n.type === "bereich", n.type === "pearl" ? n.verbindung : null)}`;
@@ -696,6 +737,7 @@ async function du() {
     if (e.type === "ende") { center.textContent = "◎"; center.setAttribute("aria-label", "Zentrieren"); info.hidden = true; }
   };
   await netz.set(await api("/api/netz"));
+  reihe();
 }
 
 /** Gesundheitsfragen nur nach ausdrücklicher Einwilligung (Art. 9 DSGVO). */
