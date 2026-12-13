@@ -4,6 +4,7 @@ import type pg from "pg";
 import { abSql, FREISCHALTUNG } from "./plan.js";
 import { asUser } from "./db.js";
 import { encryptFile, decryptFile } from "./security.js";
+import { domainSchluessel } from "./durchsehen.js";
 
 export interface MailCredentials {
   host: string;
@@ -149,7 +150,9 @@ export async function syncAccount(pool: pg.Pool, userId: string, accountId: stri
       for (const m of mails) {
         const title = (m.subject?.trim() || "(ohne Betreff)").slice(0, 300);
         const v = classifyMail(m);
-        const category = (v.senderAddress && rules.get(v.senderAddress)) || v.category;
+        // Regel für die Adresse selbst, sonst für ihre Domain (aus dem Wischen gelernt oder von dir gesetzt)
+        const dom = domainSchluessel(v.senderAddress);
+        const category = (v.senderAddress && (rules.get(v.senderAddress) ?? (dom ? rules.get(dom) : undefined))) || v.category;
         const isNews = category === "newsletter";
         const r = await c.query(
           `INSERT INTO documents (user_id, source, source_ref, title, text_content, received_at, status, mime_type, size_bytes, original_name,

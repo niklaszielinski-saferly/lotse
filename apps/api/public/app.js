@@ -6,6 +6,7 @@ import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
+import { sichtenTeaser, durchsehen, absenderRegelnKarte } from "/sichten.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -623,7 +624,7 @@ const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? nu
 async function du() {
   netz?.destroy();
   $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button>${netzWahl() === "wolke" ? `<label class="netzlinien"><span>Netzlinien</span><input type="checkbox" role="switch" class="pkschalter" id="netzlinien"></label>` : `<span class="needs">Netz</span>`}</div>
-    <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
+    <div class="netzwrap${netzWahl() === "wolke" ? " wolkig" : ""}"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
       <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
@@ -696,7 +697,7 @@ async function einwilligungFrage(chat, thema) {
   chat.root.appendChild(box);
   const ok = box.querySelector("#ewok"), go_ = box.querySelector("#ewgo");
   ok.onchange = () => { go_.disabled = !ok.checked; };
-  box.querySelector("#ewnein").onclick = async () => { haptic(); box.remove(); await chat.say("Alles klar, dann lassen wir Gesundheit weg. Du kannst das jederzeit unter Mehr ändern."); };
+  box.querySelector("#ewnein").onclick = async () => { haptic(); box.remove(); await chat.say("Alles klar, dann lassen wir Gesundheit weg. Du kannst das jederzeit in den Einstellungen ändern."); };
   go_.onclick = async () => {
     go_.disabled = true;
     try { await api("/api/einwilligungen/gesundheit", { method: "POST", body: { einwilligen: true } }); haptic("leicht"); du(thema); }
@@ -782,7 +783,7 @@ async function duMore() {
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
     ${vl ? vorhabenTeaser(vl) : ""}
-    <div id="gedaechtnis"></div>
+    <div id="gedaechtnis"></div><div id="absenderregeln"></div>
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Pearl sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
@@ -797,6 +798,7 @@ async function duMore() {
   });
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  absenderRegelnKarte(sctx(), document.getElementById("absenderregeln")).catch(() => {});
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
 }
 
@@ -883,13 +885,14 @@ let hub = "jetzt";
 /** Helfer für Deine Pearl (pearl.js). */
 const pctx = () => ({ $app, api, esc, haptic, go });
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
-const views = { karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const sctx = () => ({ api, esc, haptic, chime, go, areaColor, calm });
+const views = { "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  const reiter = tab.startsWith("bereich/") || tab === "du" || tab === "eingang" ? "jetzt" : tab;
+  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" ? "jetzt" : tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
@@ -986,7 +989,7 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="rundejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
@@ -998,6 +1001,7 @@ async function jetzt() {
   einrichtungJetzt();
   betaKarte();
   rundeJetzt();
+  sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
 }
 
 /** Unter „Als Nächstes“: was danach kommt, als ruhige Liste. Antippen öffnet die Zeitleiste. */
@@ -1078,15 +1082,16 @@ function ueberblick(b, parts) {
       <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
     </div>
     <div class="cols2">
-      <div><div id="betajetzt"></div><div id="rundejetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div id="betajetzt"></div><div id="rundejetzt"></div><div id="sichtenjetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
-        <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn in „Zeit“ ein, wenn du Ruhe brauchst."}</p></section>
+        <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn im Kalender ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
     </div>`;
   wireAsk();
   wireCommon();
   betaKarte();
   rundeJetzt();
+  sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
 }
 
 function wireCommon() {
@@ -1434,11 +1439,13 @@ async function eingang(arg) {
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
       <span><b>Brief fotografieren</b><span class="muted small">Oder ein PDF hochladen</span></span></button>
+    <div id="sichteneingang"></div>
     <div class="filters" role="tablist" aria-label="Filter">${tabs.map(([id, l]) => `<button role="tab" aria-selected="${id === f}" class="filter ${id === f ? "on" : ""}" data-f="${id}">${esc(l)}</button>`).join("")}</div>
     ${f === "aus" ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>` : ""}
     ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}
     ${docs.length && !need && !unread && f !== "aus" ? hinweis("eingang") : ""}`;
   document.getElementById("up").onclick = () => $file.click();
+  sichtenTeaser({ ...sctx(), go: () => eingang() }, document.getElementById("sichteneingang"));
   $app.querySelectorAll("[data-f]").forEach((el) => el.onclick = () => { haptic(); eingangFilter = el.dataset.f; eingang(); });
   $app.querySelectorAll("[data-cat]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
@@ -1758,7 +1765,7 @@ async function mehr() {
     <h2 class="plain">Pearl</h2>
     <div id="freiheit"></div>
     <div id="sprechweise"></div>
-    <div id="gedaechtnis"></div>
+    <div id="gedaechtnis"></div><div id="absenderregeln"></div>
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     ${einr ? einrichtKarte(einr) : ""}
     ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">${nutzung.sparmodus ? "Diesen Monat war viel los. Bis zum Monatsende gelten etwas kleinere Tagesgrenzen, ab dem 1. wieder die normalen." : "Jeder Bereich hat eine Tagesgrenze. Um Mitternacht geht es wieder bei null los."}</p>
@@ -1873,6 +1880,7 @@ async function mehr() {
   freiheitKarte(document.getElementById("freiheit"));
   pearlZeile(pctx(), document.getElementById("pkzeile"));
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  absenderRegelnKarte(sctx(), document.getElementById("absenderregeln")).catch(() => {});
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   const mf = document.getElementById("mailform");
@@ -2008,7 +2016,7 @@ async function einrichtung(i = null) {
       <h1>${e.offen.length ? "Fürs Erste fertig." : "Alles verbunden."}</h1>
       <div class="card list einrichtliste">${schritte.map((x) => `<button class="item" data-schritt="${schritte.indexOf(x)}"><span class="grow"><b>${esc(SCHRITT[x.id].titel)}</b></span>
         <span class="zpill ${x.erledigt ? "done" : "wait"}">${x.erledigt ? "Verbunden" : x.verfuegbar ? "Später" : "Kommt bald"}</span></button>`).join("")}</div>
-      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit unter Mehr bei „Einrichtung“.</p>` : ""}
+      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit in den Einstellungen bei „Einrichtung“.</p>` : ""}
       ${tarif ? `<p class="small einrichttarif">${esc(tarif)} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
       <div class="actions"><button class="primary" id="einrfertig">Los geht's</button></div>`;
     $app.querySelectorAll("[data-schritt]").forEach((b) => b.onclick = () => einrichtung(Number(b.dataset.schritt)));

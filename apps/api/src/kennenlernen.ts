@@ -188,9 +188,9 @@ export function normalizeAnswer(card: Card, raw: string): string | null {
 export const EINWILLIGUNG_THEMEN: Record<string, "gesundheit"> = { Gesundheit: "gesundheit" };
 
 export const EINWILLIGUNG_GESUNDHEIT = {
-  fassung: "2026-12-09-1",
+  fassung: "2026-12-13-1",
   text:
     "Ich willige ein, dass Unnoise meine Angaben zu Gesundheit (zum Beispiel Krankenversicherung, Arztpraxen, Arzttermine, mein Befinden und meine Ziele zu Fitness, Ernährung und Gesundheit) speichert und nutzt, " +
     "um mich an Termine zu erinnern, mir beim Planen meiner Ziele zu helfen und mir passende Hinweise zu geben. Die Angaben werden nicht an Dritte gegeben (außer an Menschen, die ich selbst unter Begleiten freigebe) und nie für Werbung genutzt. " +
-    "Ich kann die Einwilligung jederzeit unter Mehr → Gesundheitsdaten widerrufen. Dann löscht Unnoise meine Gesundheitsantworten und diese Ziele.",
+    "Ich kann die Einwilligung jederzeit unter Einstellungen → Gesundheitsdaten widerrufen. Dann löscht Unnoise meine Gesundheitsantworten und diese Ziele.",
 };

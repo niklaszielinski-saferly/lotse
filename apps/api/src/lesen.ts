@@ -43,6 +43,17 @@ export function nochRelevant<T extends { due: string | null }>(tasks: T[], empfa
   return tasks.filter((t) => !!t.due && t.due >= heute);
 }
 
+/**
+ * Grund fürs Durchsehen bei alter Post: dringend eingestuft, aber ohne offene Frist (alt_dringend),
+ * oder eine Aufgabe ohne Frist (alt_ohne_frist). Abgelaufene Fristen sind eindeutig vorbei und brauchen keinen Grund.
+ */
+export function pruefGrund(r: Pick<DocReading, "urgency" | "tasks">, offen: unknown[], alt: boolean, werbung: boolean): string | null {
+  if (!alt || werbung || offen.length) return null;
+  if (r.urgency === "rot") return "alt_dringend";
+  if (r.tasks.some((t) => !t.due)) return "alt_ohne_frist";
+  return null;
+}
+
 function berlinTag(now: Date): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(now);
 }
@@ -147,6 +158,7 @@ async function readOne(
   // Nachgelesene alte Post meldet sich nicht, sie liegt still im Archiv und ist durchsuchbar
   if (push && !saved.werbung && alterInTagen(empfangen, now) < FRISCH_TAGE) {
     await notifyLetter(pool, push, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
+      .then((gesendet) => { if (gesendet) log(`Mitteilung zu neuer Post gesendet, Eingang vor ${Math.floor(alterInTagen(empfangen, now))} Tagen`); })
       .catch((err) => log(`Mitteilung zu ${d.id}: ${(err as Error).message}`));
   }
   return "gelesen";
@@ -173,19 +185,26 @@ export async function saveReading(
     }
     // Hat der Nutzer den Absender ausdrücklich als Post markiert, bleibt es Post
     const rule = (await c.query(
-      "SELECT r.verdict FROM documents d JOIN sender_rules r ON r.sender_address = d.sender_address WHERE d.id = $1", [docId],
+      `SELECT r.verdict FROM documents d JOIN sender_rules r
+          ON r.sender_address = d.sender_address OR (r.sender_address LIKE '@%' AND d.sender_address LIKE '%' || r.sender_address)
+        WHERE d.id = $1 ORDER BY (r.sender_address = d.sender_address) DESC LIMIT 1`, [docId],
     )).rows[0]?.verdict;
-    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
+    // Wer die Mail beim Durchsehen behalten hat, dem sortiert Pearl sie nicht nachträglich aus
+    const behalten = (await c.query("SELECT wisch FROM documents WHERE id = $1", [docId])).rows[0]?.wisch === "behalten";
+    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post" && !behalten;
     // Alte Post: abgelaufene oder fristlose Aufgaben entstehen nicht mehr, und ohne offene Aufgabe ist sie nicht dringend
     const now = opts.now ?? new Date();
     const tasks = opts.empfangen ? nochRelevant(r.tasks, opts.empfangen, now) : r.tasks;
     const alt = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= ALT_TAGE;
     const urgency = alt && !tasks.length ? "gruen" : r.urgency;
+    // Was Pearl bei alter Post nicht sicher einordnen kann, legt sie mit Grund in den Stapel zum Durchsehen, statt sich zu melden
+    const pruefenGrund = pruefGrund(r, tasks, alt, werbung);
     await c.query(
       `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
-              read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
+              read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END,
+              pruefen_grund = $8
         WHERE id = $1`,
-      [docId, r.title, r.summary, urgency, areaId, senderId, werbung],
+      [docId, r.title, r.summary, urgency, areaId, senderId, werbung, pruefenGrund],
     );
     const added: { title: string; due: string | null }[] = [];
     for (const t of werbung ? [] : tasks) {
