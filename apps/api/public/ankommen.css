@@ -36,24 +36,6 @@ body[data-view="gespraech"] .chat.ak-chat { justify-content: flex-start; }
 .ak-belege li::before { content: ""; position: absolute; left: 0; top: .6em; width: 4px; height: 4px; border-radius: 50%; background: var(--quiet); }
 .ak-belege span { color: var(--quiet); }
 
-/* Bereiche als ruhige Kapseln im Gespräch. Angetippt: Farbe des Bereichs als zarte Fläche. */
-.chat .ak-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; max-width: 92%; animation: pg-ein .42s cubic-bezier(.2,.8,.2,1) both; }
-.ak-chips.entschieden .ak-chip:not(.an) { display: none; }
-.ak-chips.entschieden { opacity: .7; pointer-events: none; }
-.ak-chip {
-  display: inline-flex; align-items: center; gap: 7px; height: 38px; min-height: 0; padding: 0 15px; border-radius: 19px; box-shadow: none;
-  border: 1px solid var(--line); background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500;
-  cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color .25s, border-color .25s, transform .18s cubic-bezier(.3, 1.4, .5, 1);
-}
-.ak-chip:active { transform: scale(.96); }
-.ak-chip i { width: 7px; height: 7px; border-radius: 50%; background: oklch(.72 .13 var(--h)); display: none; }
-.ak-chip.an { background: oklch(.955 .035 var(--h)); border-color: oklch(.85 .07 var(--h)); color: oklch(.38 .1 var(--h)); }
-.ak-chip.an i { display: block; }
-.ak-chip.privat.an i { display: none; }
-.ak-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.ak-chip.privat:not(.an) svg { display: none; }
-@media (prefers-color-scheme: dark) { .ak-chip.an { background: oklch(.3 .05 var(--h)); border-color: oklch(.45 .08 var(--h)); color: oklch(.9 .06 var(--h)); } }
-
 /* Das Blatt fürs Postfach: kommt von unten wie in iOS, mit Griff, Abbrechen oben links, gruppierten Feldern */
 .ak-blatt-hg { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0); transition: background-color .4s ease; display: flex; align-items: flex-end; justify-content: center; }
 .ak-blatt-hg.auf { background: rgba(0, 0, 0, .32); }

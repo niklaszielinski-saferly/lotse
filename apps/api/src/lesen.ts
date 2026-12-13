@@ -348,12 +348,20 @@ export async function saveReading(
     const roh = (await c.query("SELECT text_content FROM documents WHERE id = $1", [docId])).rows[0]?.text_content as string | null;
     // Eine Frist nur, wenn sie im Schreiben steht; geschätzte Daten fallen weg, die Aufgabe bleibt ohne Datum
     const belegt = nurBelegteFristen(r.tasks, roh, opts.empfangen ?? now);
-    const tasks = opts.empfangen ? nochRelevant(belegt, opts.empfangen, now) : belegt;
+    // Kennenlernen: Post, die schon älter war, als Pearl sie bekam (erstes Einlesen eines Postfachs), ist vor allem Wissen.
+    // Daraus wird nur eine Aufgabe, wenn eine Frist ab heute im Schreiben steht. Alles andere merkt Pearl still vor und fragt
+    // in der Enthüllung einmal gebündelt nach, statt den Chat mit alten Posten zu füllen.
+    const eingang = (await c.query("SELECT received_at, created_at, source FROM documents WHERE id = $1", [docId])).rows[0];
+    const ausKennenlernen = !!opts.empfangen && !!eingang && eingang.source === "mail" && alterInTagen(new Date(eingang.received_at), new Date(eingang.created_at)) >= FRISCH_TAGE;
+    const heute = berlinTag(now);
+    const tasks = ausKennenlernen ? belegt.filter((t) => !t.due || t.due >= heute) : opts.empfangen ? nochRelevant(belegt, opts.empfangen, now) : belegt;
+    const echteFrist = (t: { due: string | null }) => !!t.due && t.due >= heute;
     const alt = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= ALT_TAGE;
     // Ältere Post ohne offene Aufgabe ist nicht mehr dringend, auch wenn sie damals so klang
-    const urgency = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= FRISCH_TAGE && !tasks.length ? "gruen" : r.urgency;
+    const offenNachher = ausKennenlernen ? tasks.filter(echteFrist) : tasks;
+    const urgency = !!opts.empfangen && alterInTagen(opts.empfangen, now) >= FRISCH_TAGE && !offenNachher.length ? "gruen" : r.urgency;
     // Was Pearl bei alter Post nicht sicher einordnen kann, legt sie mit Grund in den Stapel zum Durchsehen, statt sich zu melden
-    const pruefenGrund = pruefGrund({ urgency: r.urgency, tasks: belegt }, tasks, alt, werbung);
+    const pruefenGrund = ausKennenlernen ? null : pruefGrund({ urgency: r.urgency, tasks: belegt }, tasks, alt, werbung);
     const bezug = r.bezug || findeBezug(roh);
     const antwortAn = adressePruefen(r.antwortAn) ?? adressePruefen(findeAntwortAdresse(roh));
     await c.query(
@@ -374,18 +382,20 @@ export async function saveReading(
       // Auch in anderen Worten: vom selben Absender großzügiger, von anderen nur bei offenen Aufgaben und strenger
       const kandidaten = (await c.query(
         `SELECT title, counterparty = $1 AS gleich, status = 'offen' AS offen, to_char(due_at AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD') AS due FROM obligations
-          WHERE (counterparty = $1 AND (status = 'offen' OR (status = 'verworfen' AND created_at > now() - interval '90 days') OR (status = 'erledigt' AND done_at > now() - interval '14 days')))
+          WHERE (counterparty = $1 AND (status = 'offen' OR (status = 'verworfen' AND created_at > now() - interval '90 days') OR (status = 'erledigt' AND done_at > now() - interval '14 days')
+                   OR ($2 AND status = 'vorgemerkt')))
              OR (status = 'offen' AND created_at > now() - interval '60 days')
-          LIMIT 300`, [senderId])).rows as { title: string; gleich: boolean | null; offen: boolean; due: string | null }[];
+          LIMIT 300`, [senderId, ausKennenlernen])).rows as { title: string; gleich: boolean | null; offen: boolean; due: string | null }[];
       const gleich = kandidaten.find((k) => gleicheAufgabe(k.title, t.title, !k.gleich));
       if (gleich) { if (gleich.offen) zugehoerig.push({ title: gleich.title, due: gleich.due }); continue; }
       await c.query(
-        `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id, zahlung)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id, zahlung, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [userId, t.kind, t.title, t.due, t.amountCents, senderId, docId, t.excerpt || null, areaId,
-          t.kind === "zahlung" ? zahlungAus(t.zahlung ?? null, null, { empfaenger: r.sender?.name, zweck: bezug }) : null],
+          t.kind === "zahlung" ? zahlungAus(t.zahlung ?? null, null, { empfaenger: r.sender?.name, zweck: bezug }) : null,
+          ausKennenlernen && !echteFrist(t) ? "vorgemerkt" : "offen"],
       );
-      added.push({ title: t.title, due: t.due });
+      if (!ausKennenlernen || echteFrist(t)) added.push({ title: t.title, due: t.due });
     }
     await c.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'dokument_gelesen', $2, 'ok')",
       [userId, { id: docId, title: r.title, aufgaben: added.length }]);

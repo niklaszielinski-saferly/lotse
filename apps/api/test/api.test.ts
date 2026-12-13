@@ -4127,6 +4127,41 @@ test("Chat: Anhang-Stand eines Dokuments für das Gespräch, nur eigene", async 
   assert.equal((await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: fremd } })).statusCode, 404);
 });
 
+test("Kennenlernen ohne Chaos: ältere Post wird vorgemerkt statt Aufgabe, echte Fristen bleiben, einmal gebündelt fragen", async () => {
+  const c = await register("vorgemerkt@test.de");
+  const fremd = await register("vorgemerkt-fremd@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'vorgemerkt@test.de'")).rows[0].id;
+  const tag = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const lies = async (ref: string, tageAlt: number, tasks: { kind: string; title: string; due: string | null }[]) => {
+    const empfangen = new Date(Date.now() - tageAlt * 86_400_000);
+    const doc = (await pool.query(
+      `INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', $2, 'Post', $3, 'wartet_auf_ki', $4) RETURNING id`,
+      [uid, ref, tasks.map((t) => t.due ? `Bitte bis ${t.due}` : "Bitte melden").join(" "), empfangen])).rows[0].id;
+    await saveReading(serverPool, uid, doc, {
+      title: "Post", summary: "Eine Bitte.", sender: { name: `Absender ${ref}`, kind: "organisation" }, area: "Wohnen", urgency: "gelb", werbung: false, bezug: null, antwortAn: null,
+      tasks: tasks.map((t) => ({ ...t, amountCents: null, excerpt: t.due ? `Bitte bis ${t.due}` : "" })),
+    } as never, { empfangen });
+  };
+  await lies("vm-1", 20, [{ kind: "antwort", title: "Vermieterin antworten", due: null }]);
+  await lies("vm-2", 9, [{ kind: "frist", title: "Unterlagen schicken", due: tag(10) }]);
+  await lies("vm-3", 1, [{ kind: "antwort", title: "Freund antworten", due: null }]);
+  const st = new Map((await pool.query("SELECT title, status FROM obligations WHERE user_id = $1", [uid])).rows.map((r) => [r.title, r.status]));
+  assert.equal(st.get("Vermieterin antworten"), "vorgemerkt");
+  assert.equal(st.get("Unterlagen schicken"), "offen");
+  assert.equal(st.get("Freund antworten"), "offen");
+  // Vorgemerktes erscheint nicht in der Übersicht
+  const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+  assert.ok(![b.next, ...(b.naechste ?? [])].some((x: { title?: string } | null) => x?.title === "Vermieterin antworten"));
+  const vo = (await app.inject({ method: "GET", url: "/api/ankommen/vielleicht-offen", headers: { cookie: c } })).json();
+  assert.equal(vo.gesamt, 1);
+  assert.equal(vo.liste[0].title, "Vermieterin antworten");
+  assert.equal((await app.inject({ method: "GET", url: "/api/ankommen/vielleicht-offen", headers: { cookie: fremd } })).json().gesamt, 0);
+  assert.equal((await app.inject({ method: "POST", url: `/api/ankommen/vielleicht-offen/${vo.liste[0].id}`, headers: { ...H, cookie: fremd }, payload: { antwort: "offen" } })).statusCode, 404);
+  const r = await app.inject({ method: "POST", url: `/api/ankommen/vielleicht-offen/${vo.liste[0].id}`, headers: { ...H, cookie: c }, payload: { antwort: "offen" } });
+  assert.equal(r.json().status, "offen");
+  assert.equal((await app.inject({ method: "POST", url: `/api/ankommen/vielleicht-offen/${vo.liste[0].id}`, headers: { ...H, cookie: c }, payload: { antwort: "erledigt" } })).statusCode, 404);
+});
+
 test("Ankommen als Gespräch: Verlauf wird einmal der Anfang des Chats, nur eigene, begrenzt", async () => {
   const c = await register("ankverlauf@test.de");
   const fremd = await register("ankverlauf-fremd@test.de");
