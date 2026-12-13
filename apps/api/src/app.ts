@@ -11,6 +11,7 @@ import type pg from "pg";
 import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
+import { episodeFuer, erinnern, erinnernNachBedeutung } from "./erinnern.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, probeLesenGrenze } from "./budget.js";
 import { platz } from "./platz.js";
@@ -100,7 +101,7 @@ export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
  * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
  * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
  */
-export const RESET_TABELLEN = ["aufraeumen", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+export const RESET_TABELLEN = ["aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
   "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
@@ -1672,6 +1673,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         if (t === null) throw new HttpError(400, `Beschreib es in 3 bis ${MAX_EIGENE} Zeichen.`);
         patch.sprechweiseText = t;
       }
+      if (b.erinnern !== undefined) {
+        if (b.erinnern !== "bedeutung" && b.erinnern !== "neueste") throw new HttpError(400, "Erinnern geht nach Bedeutung oder nach Reihenfolge.");
+        patch.erinnern = b.erinnern;
+      }
       if (typeof b.vorschau === "boolean") {
         const admin = (await sys.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
         if (!admin) throw new HttpError(403, "Die Vorschau gibt es nur für den Betreiber.");
@@ -2262,9 +2267,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const message = str(req.body, "message", { max: 4000 })!.trim();
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       const ctx = await asUser(pool, req.userId!, async (c) => {
-        const frageId = Number((await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2) RETURNING id", [req.userId, message])).rows[0].id);
-        const gedaechtnis = (await c.query(
+        // Gespräche als Erlebnisse: jede Nachricht gehört zu einer Episode (reine Zuordnung, ohne KI)
+        const episode = await episodeFuer(c, req.userId!);
+        const frageId = Number((await c.query("INSERT INTO chat_messages (user_id, role, content, episode_id) VALUES ($1, 'user', $2, $3) RETURNING id", [req.userId, message, episode])).rows[0].id);
+        const prefs = (await c.query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences ?? {};
+        // Erinnern nach Bedeutung (Schalter): passende und neueste Erinnerungen, dazu die Essenz früherer Gespräche. Sonst die neuesten 80.
+        const erinnert = erinnernNachBedeutung(prefs) ? await erinnern(c, opts.einbetter, message, episode) : null;
+        const gedaechtnis = erinnert?.gedaechtnis ?? (await c.query(
           "SELECT id, text, privat, created_at FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 80")).rows;
+        const fruehere = erinnert?.fruehere ?? [];
         const obligations = (await c.query(
           `SELECT o.*, a.name AS area, s.name AS from_name FROM obligations o
              LEFT JOIN life_areas a ON a.id = o.life_area_id LEFT JOIN actors s ON s.id = o.counterparty
@@ -2278,7 +2289,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const actors = (await c.query("SELECT ac.name, ac.kind, a.name AS area FROM actors ac LEFT JOIN life_areas a ON a.id = ac.life_area_id ORDER BY ac.created_at DESC LIMIT 60")).rows;
         const areas = (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY name")).rows.map((r) => r.name as string);
         const me = (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
-        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, frageId };
+        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, fruehere, frageId, episode };
       });
       const now = new Date();
       // Geteiltes Gedächtnis: nur Vorhaben, bei denen diese Person mitmacht, und nur was im Vorhaben selbst steht
@@ -2316,6 +2327,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         vorhaben: chatVorhaben,
         ziele: await zieleFuerPearl(pool, req.userId!).catch(() => []),
         gedaechtnis: ctx.gedaechtnis.map((g, i) => ({ code: `G${i + 1}`, id: g.id as string, text: g.text as string, privat: !!g.privat, seit: isoDay(new Date(g.created_at)) })),
+        fruehere: ctx.fruehere,
         ablageOrte: orte,
         history: ctx.history,
         message,
@@ -2362,8 +2374,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           else { bid = (await c.query("INSERT INTO life_areas (user_id, name, grundart, created_by) VALUES ($1, $2, $3, 'jarvis') RETURNING id", [req.userId, vorschlag.name, vorschlag.grundart ?? null])).rows[0].id; name = vorschlag.name; neu = true; }
         }
         const row = (await c.query(
-          "INSERT INTO chat_messages (user_id, role, content, sources, ablage_vorhaben, ablage_bereich) VALUES ($1, 'assistant', $2, $3, $4, $5) RETURNING id, created_at",
-          [req.userId, reply.text, JSON.stringify(reply.sources), vid, bid])).rows[0];
+          "INSERT INTO chat_messages (user_id, role, content, sources, ablage_vorhaben, ablage_bereich, episode_id) VALUES ($1, 'assistant', $2, $3, $4, $5, $6) RETURNING id, created_at",
+          [req.userId, reply.text, JSON.stringify(reply.sources), vid, bid, ctx.episode])).rows[0];
         const obl: string[] = [];
         if (vid || bid) {
           const schon = new Set((await c.query("SELECT lower(title) AS t FROM obligations WHERE status = 'offen'")).rows.map((x) => x.t as string));
@@ -2403,7 +2415,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         `SELECT g.*, a.name AS bereich, left(m.content, 160) AS zitat FROM gedaechtnis g
            LEFT JOIN life_areas a ON a.id = g.life_area_id LEFT JOIN chat_messages m ON m.id = g.quelle_chat_id
           ORDER BY g.ersetzt_am IS NOT NULL, g.created_at DESC LIMIT 300`)).rows;
-      return { aktuell: rows.filter((r) => !r.ersetzt_am).map(gedaechtnisZeile), frueher: rows.filter((r) => r.ersetzt_am).slice(0, 50).map(gedaechtnisZeile) };
+      const prefs = (await c.query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences;
+      return { aktuell: rows.filter((r) => !r.ersetzt_am).map(gedaechtnisZeile), frueher: rows.filter((r) => r.ersetzt_am).slice(0, 50).map(gedaechtnisZeile), erinnern: erinnernNachBedeutung(prefs) ? "bedeutung" : "neueste" };
     }));
     priv.post("/api/gedaechtnis", async (req, reply) => {
       const text = str(req.body, "text", { max: 300 })!.trim();

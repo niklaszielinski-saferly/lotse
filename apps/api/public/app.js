@@ -793,7 +793,7 @@ async function duMore() {
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
 }
 
-const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir" };
+const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir", festigen: "aus einem früheren Gespräch" };
 /** „Was Pearl über dich weiß“: alles sehen, korrigieren, als privat markieren oder löschen. Früheres bleibt als Verlauf. */
 async function gedaechtnisKarte(host) {
   if (!host) return;
@@ -807,7 +807,14 @@ async function gedaechtnisKarte(host) {
       ${g.aktuell.length ? g.aktuell.map(zeile).join("") : `<p class="muted">Noch nichts. Pearl merkt sich mit der Zeit, was du im Gespräch über dich erzählst. Alles steht dann hier, und du kannst es jederzeit ändern oder löschen.</p>`}
       <form class="row nowrap" id="gneu"><input name="text" maxlength="300" placeholder="Etwas, das Pearl wissen soll …"><button>Merken</button></form>
       ${g.frueher.length ? `<details><summary class="muted small">Früher (${g.frueher.length})</summary>${g.frueher.map((x) => `<p class="muted small">${esc(x.text)} · bis ${esc(datum(x.ersetztAm))}</p>`).join("")}</details>` : ""}
+    </section>
+    <section class="card list">
+      <label class="zrow"><input type="checkbox" id="gerinnern" ${g.erinnern === "bedeutung" ? "checked" : ""}><span><b>Erinnern wie ein Gehirn</b><span class="muted small">Neu. Pearl holt sich die Erinnerungen, die zur Frage passen, statt einfach die neuesten. Morgens ordnet sie die Gespräche vom Vortag und behält das Wichtige.</span></span></label>
     </section>`;
+  host.querySelector("#gerinnern").onchange = async (e) => {
+    haptic();
+    try { await api("/api/vorlieben", { method: "PATCH", body: { erinnern: e.target.checked ? "bedeutung" : "neueste" } }); } catch (err) { e.target.checked = !e.target.checked; alert(err.message); }
+  };
   host.querySelector("#gneu").onsubmit = async (e) => {
     e.preventDefault();
     const text = e.target.text.value.trim();

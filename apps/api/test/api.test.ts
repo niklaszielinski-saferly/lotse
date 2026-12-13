@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
 import { APP_ROLE, SERVER_ROLE, als } from "../src/db.js";
 import { buildApp, RESET_TABELLEN } from "../src/app.js";
-import { ClaudeProvider } from "../src/ai.js";
+import { ClaudeProvider, type AiProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
@@ -78,6 +78,7 @@ import { nettoCent, provisionCent, normCode, istPartnerCode } from "../src/partn
 import { kuendigungsBrief, type Brief } from "../src/versand.js";
 import { StripeZahlung, formular, pruefeSignatur, signiere, planAusAbo, type Zahlung, type CheckoutAuftrag } from "../src/stripe.js";
 import type { FastifyInstance } from "fastify";
+import { festigeNutzer } from "../src/erinnern.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ADMIN_URL = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://lotse@localhost:5499/postgres";
@@ -312,6 +313,42 @@ test("Chat speichert Verlauf und antwortet mit Platzhalter und Belegen", async (
   assert.equal(body.sources[0].title, "Miete überweisen");
   const hist = (await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: c } })).json();
   assert.equal(hist.length, 2);
+});
+
+test("Gespräche werden zu Episoden, Festigen ordnet sie, ohne etwas zu überschreiben", async () => {
+  const c = await register("episode@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'episode@test.de'")).rows[0].id;
+  const chat = (m: string) => app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: { message: m } });
+  assert.equal((await chat("Ich ziehe bald um")).statusCode, 200);
+  assert.equal((await chat("Nach Leipzig")).statusCode, 200);
+  const eps = (await pool.query("SELECT DISTINCT episode_id FROM chat_messages WHERE user_id = $1", [uid])).rows;
+  assert.equal(eps.length, 1, "zusammenhängendes Gespräch = eine Episode");
+  assert.ok(eps[0].episode_id);
+  // Pause von drei Stunden: die nächste Nachricht beginnt eine neue Episode
+  await pool.query("UPDATE chat_messages SET created_at = created_at - interval '3 hours' WHERE user_id = $1", [uid]);
+  await pool.query("UPDATE episoden SET beginn = beginn - interval '3 hours', ende = ende - interval '3 hours' WHERE user_id = $1", [uid]);
+  assert.equal((await chat("Was steht an?")).statusCode, 200);
+  assert.equal((await pool.query("SELECT DISTINCT episode_id FROM chat_messages WHERE user_id = $1", [uid])).rows.length, 2);
+  // Festigen: die ruhende Episode bekommt Thema und Essenz, Neues kommt dazu, Überholtes wird als früher abgelegt
+  const alt = (await pool.query("INSERT INTO gedaechtnis (user_id, text, quelle) VALUES ($1, 'Wohnt in Halle', 'du') RETURNING id", [uid])).rows[0].id;
+  const nachrichtenVorher = Number((await pool.query("SELECT count(*) FROM chat_messages WHERE user_id = $1", [uid])).rows[0].count);
+  const fakeAi = { festige: async () => ({ thema: "Umzug nach Leipzig", essenz: "Zieht von Halle nach Leipzig.", merken: [{ text: "Wohnt in Leipzig", privat: false, ersetzt: alt }] }) } as unknown as AiProvider;
+  let gefragt = 0;
+  const n = await festigeNutzer(appPool, fakeAi, uid, async () => { gefragt++; return true; });
+  assert.equal(n, 1);
+  assert.equal(gefragt, 1, "ein KI-Aufruf je Episode, die laufende bleibt");
+  const ep = (await pool.query("SELECT thema, essenz, gefestigt_am FROM episoden WHERE user_id = $1 AND gefestigt_am IS NOT NULL", [uid])).rows;
+  assert.equal(ep.length, 1);
+  assert.equal(ep[0].thema, "Umzug nach Leipzig");
+  const g = (await pool.query("SELECT text, quelle, ersetzt_am FROM gedaechtnis WHERE user_id = $1 ORDER BY created_at", [uid])).rows;
+  assert.ok(g.find((x) => x.text === "Wohnt in Halle").ersetzt_am, "alt bleibt als Verlauf");
+  assert.equal(g.find((x) => x.text === "Wohnt in Leipzig").quelle, "festigen");
+  assert.equal(Number((await pool.query("SELECT count(*) FROM chat_messages WHERE user_id = $1", [uid])).rows[0].count), nachrichtenVorher, "Wortlaut bleibt");
+  // Schalter: Erinnern nach Bedeutung an, Gespräch läuft weiter (ohne Einbetter wie bisher)
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { erinnern: "bedeutung" } })).statusCode, 200);
+  assert.equal((await app.inject({ method: "GET", url: "/api/gedaechtnis", headers: { cookie: c } })).json().erinnern, "bedeutung");
+  assert.equal((await chat("Wo wohne ich?")).statusCode, 200);
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: c }, payload: { erinnern: "egal" } })).statusCode, 400);
 });
 
 test("Belege aus KI-Antworten nur, wenn sie dem Nutzer gehören", () => {
