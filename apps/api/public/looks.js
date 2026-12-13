@@ -72,7 +72,7 @@ export function lookAuswahl(esc) {
       <b>${esc(L.name)}</b><span class="muted small">${esc(L.text)}</span></label>`;
   };
   return `<div class="card lookcard" id="lookcard"><h3>Aussehen</h3><p class="muted small">Such dir aus, wie Pearl für dich aussieht. Hell und dunkel richten sich weiter nach deinem Gerät.</p>
-    <div class="lookkat"><div class="label">Netz <span class="muted">· Wie „Du“ dein Netz zeigt</span></div>
+    <div class="lookkat"><div class="label">Netz <span class="muted">· Wie dein Netz aussieht</span></div>
       <div class="netzwahl" role="radiogroup" aria-label="Netz">${NETZ_WAHL.map(([id, name]) => `<label class="${id === netzWahl() ? "on" : ""}"><input type="radio" name="netzdim" value="${id}" ${id === netzWahl() ? "checked" : ""}>${name}</label>`).join("")}</div>
       <p class="muted small netzwahltext">Wolke zeigt dein Netz als Schwarm aus feinen Punkten, Linien wie deine Pearl-Karte.</p></div>
     ${KATEGORIEN.map((k) => `<div class="lookkat"><div class="label">${esc(k.name)} <span class="muted">· ${esc(k.text)}</span></div><div class="lookreihe">${Object.entries(LOOKS).filter(([, L]) => L.kat === k.id).map(([id, L]) => kachel(id, L)).join("")}</div></div>`).join("")}

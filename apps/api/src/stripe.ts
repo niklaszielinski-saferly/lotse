@@ -19,6 +19,8 @@ export const isBezahlPlan = (v: unknown): v is BezahlPlan => BEZAHLPLAENE.includ
 export const produktId = (p: BezahlPlan) => `unnoise_${p}`;
 export const preisKey = (p: BezahlPlan, g: Preisgruppe) => `unnoise_${p}_${g}`;
 export const gruenderCoupon = (p: BezahlPlan, g: Preisgruppe) => `unnoise_gruender_${p}_${g}`;
+/** Studienrabatt (30 % auf Lite und Standard). Wird erst ausgegeben, wenn ein Prüfdienst den Nachweis übernimmt. */
+export const STUDI_COUPON = "unnoise_studi_30";
 
 export interface CheckoutAuftrag {
   userId: string;
@@ -47,8 +49,8 @@ export const rechtsLinks = (env = process.env) => ({
 export function checkoutTexte(links = rechtsLinks()) {
   return {
     haekchen: `Ich akzeptiere die [AGB](${links.agb}) und möchte, dass Unnoise sofort startet. Mir ist bekannt, dass ich bei einem Widerruf innerhalb von 14 Tagen für die Zeit bis dahin anteilig zahle und mein [Widerrufsrecht](${links.widerruf}) erlischt, sobald der Vertrag vollständig erfüllt ist.`,
-    button: "Mit Klick auf „Abonnieren“ buchst du zahlungspflichtig. Monatlich kündbar, jederzeit in der App unter Mehr → „Verträge hier kündigen“.",
-    fusszeile: `AGB: ${links.agb} · Widerrufsbelehrung: ${links.widerruf} · Kündigen jederzeit in der App unter Mehr → Verträge hier kündigen.`,
+    button: "Mit Klick auf „Abonnieren“ buchst du zahlungspflichtig. Monatlich kündbar, jederzeit in der App unter Einstellungen → „Verträge hier kündigen“.",
+    fusszeile: `AGB: ${links.agb} · Widerrufsbelehrung: ${links.widerruf} · Kündigen jederzeit in der App unter Einstellungen → Verträge hier kündigen.`,
   };
 }
 

@@ -6,6 +6,7 @@ import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
+import { sichtenTeaser, durchsehen, absenderRegelnKarte } from "/sichten.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -276,16 +277,32 @@ function probeNote() {
   if (!p?.probe || p.probeTage > 3) return "";
   return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es ab Lite.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
+const euro = (n) => `${Number(n).toLocaleString("de-DE", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })} €`;
+/** Faire Plätze: halber Preis fürs Lernen (bald) und freie Plätze über Partnerorganisationen. */
+function fairePlaetze() {
+  const st = me?.studi, p = me?.plan;
+  if (!st || !p) return "";
+  const namen = { lite: "Lite", standard: "Standard" };
+  const liste = me?.plaene ?? [];
+  const preise = st.plaene.map((x) => `${namen[x.id] ?? x.id} <s>${euro(liste.find((y) => y.id === x.id)?.preis ?? Math.round(x.preis / (1 - st.prozent / 100)))}</s> <b>${euro(x.preis)}</b>`).join(", ");
+  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>−${st.prozent} % Rabatt fürs Studium und die Schule</b> <span class="deiner">bald</span>
+      <div class="muted small">Solange du lernst, gibt es ${st.prozent} % auf Lite und Standard: ${preise} im Monat. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
+      <div class="preis"><button class="small" id="studivormerken" data-an="${p.studiVorgemerkt ? "1" : ""}">${p.studiVorgemerkt ? "Nicht mehr vormerken" : "Vormerken"}</button></div></div>`;
+  const frei = `<div class="item"><div class="grow"><b>Freie Plätze</b>
+      <div class="muted small">Auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Die Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
+  const admin = me.isAdmin ? `<form id="freiform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><input name="partner" placeholder="Partnerorganisation" required minlength="2" maxlength="120"><button>Freien Platz vergeben</button><button type="button" class="ghost" id="freiweg">Beenden</button></form><p class="muted small" id="freimsg"></p>` : "";
+  return `<div class="list">${studi}${frei}</div>${admin}`;
+}
 /** Tarif in „Mehr“: wo du stehst und was Pearl ab Lite kann. */
 function planKarte() {
   const p = me?.plan, liste = me?.plaene ?? [];
   if (!p) return "";
-  const stand = p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : "Free. Pearl schläft.") : `${esc(p.name)}. Pearl ist wach.`;
+  const stand = p.freierPlatz ? `${esc(p.name)} über einen freien Platz, vermittelt von ${esc(p.freierPlatz.partner)}. Pearl ist wach, es kostet dich nichts.` : p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : "Free. Pearl schläft.") : `${esc(p.name)}. Pearl ist wach.`;
   const abo = p.abo, bezahlen = !!me.bezahlen;
   const aboText = !abo ? "" : abo.kuendigt ? `Gekündigt. ${esc(p.name)} läuft bis ${fmtDate(abo.bis)}, danach Free. Deine Daten bleiben.`
     : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
   const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
-  const buchen = (x) => bezahlen && x.preis && !abo && x.id !== p.id ? `<button class="small" data-buchen="${esc(x.id)}">${esc(x.name)} buchen</button>` : "";
+  const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id ? `<button class="small" data-buchen="${esc(x.id)}">${esc(x.name)} buchen</button>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
       <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
@@ -299,6 +316,7 @@ function planKarte() {
         <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
     <p id="kuendigok" class="small" hidden></p>
     <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
+    ${fairePlaetze()}
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
 
@@ -679,7 +697,7 @@ async function einwilligungFrage(chat, thema) {
   chat.root.appendChild(box);
   const ok = box.querySelector("#ewok"), go_ = box.querySelector("#ewgo");
   ok.onchange = () => { go_.disabled = !ok.checked; };
-  box.querySelector("#ewnein").onclick = async () => { haptic(); box.remove(); await chat.say("Alles klar, dann lassen wir Gesundheit weg. Du kannst das jederzeit unter Mehr ändern."); };
+  box.querySelector("#ewnein").onclick = async () => { haptic(); box.remove(); await chat.say("Alles klar, dann lassen wir Gesundheit weg. Du kannst das jederzeit in den Einstellungen ändern."); };
   go_.onclick = async () => {
     go_.disabled = true;
     try { await api("/api/einwilligungen/gesundheit", { method: "POST", body: { einwilligen: true } }); haptic("leicht"); du(thema); }
@@ -766,7 +784,7 @@ async function duMore() {
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
     ${vl ? vorhabenTeaser(vl) : ""}
-    <div id="gedaechtnis"></div>
+    <div id="gedaechtnis"></div><div id="absenderregeln"></div>
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Pearl sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
@@ -781,6 +799,7 @@ async function duMore() {
   });
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  absenderRegelnKarte(sctx(), document.getElementById("absenderregeln")).catch(() => {});
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
 }
 
@@ -867,13 +886,14 @@ let hub = "jetzt";
 /** Helfer für Deine Pearl (pearl.js). */
 const pctx = () => ({ $app, api, esc, haptic, go });
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
-const views = { karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const sctx = () => ({ api, esc, haptic, chime, go, areaColor, calm });
+const views = { "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
   if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  const reiter = tab.startsWith("bereich/") || tab === "du" || tab === "eingang" ? "jetzt" : tab;
+  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" ? "jetzt" : tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
@@ -970,7 +990,7 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="rundejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
@@ -982,6 +1002,7 @@ async function jetzt() {
   einrichtungJetzt();
   betaKarte();
   rundeJetzt();
+  sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
 }
 
 /** Unter „Als Nächstes“: was danach kommt, als ruhige Liste. Antippen öffnet die Zeitleiste. */
@@ -1062,15 +1083,16 @@ function ueberblick(b, parts) {
       <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
     </div>
     <div class="cols2">
-      <div><div id="betajetzt"></div><div id="rundejetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div id="betajetzt"></div><div id="rundejetzt"></div><div id="sichtenjetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
-        <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn in „Zeit“ ein, wenn du Ruhe brauchst."}</p></section>
+        <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn im Kalender ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
     </div>`;
   wireAsk();
   wireCommon();
   betaKarte();
   rundeJetzt();
+  sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
 }
 
 function wireCommon() {
@@ -1418,11 +1440,13 @@ async function eingang(arg) {
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
       <span><b>Brief fotografieren</b><span class="muted small">Oder ein PDF hochladen</span></span></button>
+    <div id="sichteneingang"></div>
     <div class="filters" role="tablist" aria-label="Filter">${tabs.map(([id, l]) => `<button role="tab" aria-selected="${id === f}" class="filter ${id === f ? "on" : ""}" data-f="${id}">${esc(l)}</button>`).join("")}</div>
     ${f === "aus" ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>` : ""}
     ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}
     ${docs.length && !need && !unread && f !== "aus" ? hinweis("eingang") : ""}`;
   document.getElementById("up").onclick = () => $file.click();
+  sichtenTeaser({ ...sctx(), go: () => eingang() }, document.getElementById("sichteneingang"));
   $app.querySelectorAll("[data-f]").forEach((el) => el.onclick = () => { haptic(); eingangFilter = el.dataset.f; eingang(); });
   $app.querySelectorAll("[data-cat]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
@@ -1742,10 +1766,10 @@ async function mehr() {
     <h2 class="plain">Pearl</h2>
     <div id="freiheit"></div>
     <div id="sprechweise"></div>
-    <div id="gedaechtnis"></div>
+    <div id="gedaechtnis"></div><div id="absenderregeln"></div>
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     ${einr ? einrichtKarte(einr) : ""}
-    ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
+    ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">${nutzung.sparmodus ? "Diesen Monat war viel los. Bis zum Monatsende gelten etwas kleinere Tagesgrenzen, ab dem 1. wieder die normalen." : "Jeder Bereich hat eine Tagesgrenze. Um Mitternacht geht es wieder bei null los."}</p>
       <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
     <div class="card"><h3>Rückmeldung</h3><p class="muted">Etwas hat geholfen, gestört oder fehlt dir? Schreib es Niklas direkt.</p><button id="rueckmeldung">Schreiben</button></div>
     ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
@@ -1822,6 +1846,29 @@ async function mehr() {
     try { location.href = (await api("/api/abo/portal", { method: "POST" })).url; }
     catch (err) { portalBtn.disabled = false; document.getElementById("abomsg").textContent = err.message; }
   };
+  const studiBtn = document.getElementById("studivormerken");
+  if (studiBtn) studiBtn.onclick = async () => {
+    studiBtn.disabled = true;
+    try { await api("/api/studi/vormerken", { method: studiBtn.dataset.an ? "DELETE" : "POST" }); haptic(); me = await api("/api/me"); mehr(); }
+    catch (err) { studiBtn.disabled = false; document.getElementById("abomsg").textContent = err.message; }
+  };
+  const freiForm = document.getElementById("freiform");
+  if (freiForm) {
+    const freiMsg = document.getElementById("freimsg");
+    const zeigeKontingent = (k) => { freiMsg.textContent = `Freie Plätze: ${k.vergeben} von ${k.gesamt} vergeben, ${k.frei} frei (${k.zahlende} zahlende${k.start ? `, Start ${k.start}` : ""}).`; };
+    api("/api/admin/freie-plaetze").then((r) => { zeigeKontingent(r.kontingent); if (r.studiVorgemerkt) freiMsg.textContent += ` Studienrabatt vorgemerkt: ${r.studiVorgemerkt}.`; }).catch(() => {});
+    freiForm.addEventListener("submit", async (e) => {
+      e.preventDefault(); const f = new FormData(freiForm);
+      try { const r = await api("/api/admin/freier-platz", { method: "PUT", body: { email: f.get("email"), partner: f.get("partner") } }); haptic(); zeigeKontingent(r.kontingent); freiMsg.textContent = "Vergeben. " + freiMsg.textContent; }
+      catch (err) { freiMsg.textContent = err.message; }
+    });
+    document.getElementById("freiweg").onclick = async () => {
+      const email = new FormData(freiForm).get("email");
+      if (!email) { freiMsg.textContent = "Bitte erst die E-Mail eintragen."; return; }
+      try { const r = await api("/api/admin/freier-platz", { method: "DELETE", body: { email } }); haptic(); zeigeKontingent(r.kontingent); freiMsg.textContent = "Beendet. " + freiMsg.textContent; }
+      catch (err) { freiMsg.textContent = err.message; }
+    };
+  }
   document.getElementById("planform")?.addEventListener("submit", async (e) => {
     e.preventDefault(); const f = new FormData(e.target); const msg = document.getElementById("planmsg");
     try { await api("/api/admin/plan", { method: "PATCH", body: { email: f.get("email"), plan: f.get("plan"), preisgruppe: f.get("preisgruppe") || undefined } }); haptic(); msg.textContent = "Gesetzt."; if (String(f.get("email")).toLowerCase() === me.email.toLowerCase()) mehr(); }
@@ -1834,6 +1881,7 @@ async function mehr() {
   freiheitKarte(document.getElementById("freiheit"));
   pearlZeile(pctx(), document.getElementById("pkzeile"));
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  absenderRegelnKarte(sctx(), document.getElementById("absenderregeln")).catch(() => {});
   sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   const mf = document.getElementById("mailform");
@@ -1969,7 +2017,7 @@ async function einrichtung(i = null) {
       <h1>${e.offen.length ? "Fürs Erste fertig." : "Alles verbunden."}</h1>
       <div class="card list einrichtliste">${schritte.map((x) => `<button class="item" data-schritt="${schritte.indexOf(x)}"><span class="grow"><b>${esc(SCHRITT[x.id].titel)}</b></span>
         <span class="zpill ${x.erledigt ? "done" : "wait"}">${x.erledigt ? "Verbunden" : x.verfuegbar ? "Später" : "Kommt bald"}</span></button>`).join("")}</div>
-      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit unter Mehr bei „Einrichtung“.</p>` : ""}
+      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit in den Einstellungen bei „Einrichtung“.</p>` : ""}
       ${tarif ? `<p class="small einrichttarif">${esc(tarif)} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
       <div class="actions"><button class="primary" id="einrfertig">Los geht's</button></div>`;
     $app.querySelectorAll("[data-schritt]").forEach((b) => b.onclick = () => einrichtung(Number(b.dataset.schritt)));

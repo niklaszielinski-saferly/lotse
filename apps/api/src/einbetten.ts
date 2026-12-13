@@ -16,8 +16,9 @@ export const DIMENSIONEN = 1024;
 /** Bedrock-Cohere lehnt Texte über 2048 Zeichen ab (Schema-Grenze, truncate hilft da nicht). Für alle Modelle gleich gekürzt. */
 export const MAX_ZEICHEN = 2048;
 const kuerze = (t: string) => (t.length > MAX_ZEICHEN ? t.slice(0, MAX_ZEICHEN) : t);
-/** Ab dieser Nähe (Kosinus, 0 bis 1) gilt ein Dokument als inhaltlich passend. Darunter lieber nichts zeigen. */
-export const MIN_NAEHE = 0.35;
+/** Ab dieser Nähe (Kosinus, 0 bis 1) gilt ein Dokument als inhaltlich passend. Darunter lieber nichts zeigen.
+ *  Probesuchen am 13.12.2026 mit echten Daten: passende Treffer um 0.5, schwache um 0.4. */
+export const MIN_NAEHE = 0.42;
 
 export class BedrockEinbetter implements Einbetter {
   private client: BedrockRuntimeClient;

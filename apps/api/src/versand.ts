@@ -35,7 +35,7 @@ export function kuendigungsBrief(o: { an: string; name?: string | null; eingang:
     ? [hallo, "", `deine Kündigung ist am ${zeit(o.eingang)} Uhr bei uns eingegangen.`, "",
        `Vertrag: Unnoise ${o.plan ?? ""}`.trim(), `Konto: ${o.an}`, `Vertragsende: ${o.bis ? datum(o.bis) : "zum Ende der bezahlten Zeit"}`, "",
        "Bis dahin läuft alles wie gewohnt. Danach bist du im kostenlosen Free-Tarif, deine Daten bleiben vollständig da. Es wird nichts mehr abgebucht.",
-       "Falls du es dir anders überlegst, kannst du die Kündigung bis zum Vertragsende in der App unter Mehr → Tarif wechseln, Zahlung und Rechnungen zurücknehmen."]
+       "Falls du es dir anders überlegst, kannst du die Kündigung bis zum Vertragsende in der App unter Einstellungen → Tarif wechseln, Zahlung und Rechnungen zurücknehmen."]
     : [hallo, "", `am ${zeit(o.eingang)} Uhr ist eine Kündigung für diese E-Mail-Adresse bei uns eingegangen.`, "",
        "Unter dieser Adresse haben wir aber kein laufendes bezahltes Abo gefunden. Es wird also nichts abgebucht.",
        "Falls du mit einer anderen Adresse bei Unnoise angemeldet bist, kündige bitte mit dieser noch einmal oder antworte einfach auf diese Mail."];

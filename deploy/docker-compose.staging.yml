@@ -50,6 +50,9 @@ services:
       KI_USD_EUR: ${KI_USD_EUR:-0.86}
       FEATURES: ${FEATURES:-}
       PREISTEST: ${PREISTEST:-}
+      # Faire Plätze (Studienrabatt vormerken, freie Plätze): erst mit 1 sichtbar
+      FAIRE_PLAETZE: ${FAIRE_PLAETZE:-0}
+      FREIE_PLAETZE_START: ${FREIE_PLAETZE_START:-0}
       FILES_KEY: ${FILES_KEY:?setzen}
       INVITE_CODE: ${INVITE_CODE:-}
       REGISTRIERUNG_OFFEN: ${REGISTRIERUNG_OFFEN:-}

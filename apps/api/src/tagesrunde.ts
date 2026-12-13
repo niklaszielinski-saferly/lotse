@@ -36,19 +36,22 @@ export async function stelleZusammen(c: pg.PoolClient, now = new Date()): Promis
     `SELECT o.id, o.title, o.due_at, o.source_document_id, a.name AS bereich
        FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
       WHERE o.status = 'offen' AND o.due_at IS NOT NULL AND o.due_at <= $1::timestamptz + interval '7 days'
+        -- Schon beim Anlegen abgelaufen (aus nachgelesener alter Post): kommt nicht in die Runde
+        AND NOT (o.source_document_id IS NOT NULL AND o.created_at > o.due_at + interval '1 day')
       ORDER BY o.due_at LIMIT 3`, [now],
   )).rows.map((o): Punkt => {
     const due = new Date(o.due_at);
     return { art: "frist", id: o.id, titel: o.title, zusatz: dueLabel(due, now), bereich: o.bereich ?? null, dringend: urgencyFor(due, now) === "rot", dokumentId: o.source_document_id ?? null, status: "offen" };
   });
 
-  // Neue Post seit gestern, ohne Newsletter. Was schon als Frist dabei ist, kommt nicht doppelt.
+  // Neue Post seit gestern, ohne Newsletter und ohne nachgelesene alte Mails (Eingang höchstens 3 Tage her). Was schon als Frist dabei ist, kommt nicht doppelt.
   const schonDa = new Set(fristen.map((f) => f.dokumentId).filter(Boolean));
   const post = (await c.query(
     `SELECT d.id, COALESCE(d.title, d.original_name, 'Neues Dokument') AS title, d.summary, x.name AS von, a.name AS bereich, d.urgency
        FROM documents d LEFT JOIN actors x ON x.id = d.sender_id LEFT JOIN life_areas a ON a.id = d.life_area_id
-      WHERE d.created_at >= $1::timestamptz - interval '1 day' AND d.category IS DISTINCT FROM 'newsletter'
-      ORDER BY d.created_at DESC LIMIT 4`, [now],
+      WHERE d.created_at >= $1::timestamptz - interval '1 day' AND d.received_at >= $1::timestamptz - interval '3 days'
+        AND d.category IS DISTINCT FROM 'newsletter'
+      ORDER BY d.received_at DESC LIMIT 4`, [now],
   )).rows.filter((d) => !schonDa.has(d.id)).slice(0, 2).map((d): Punkt => ({
     art: "post", id: d.id, titel: d.title, zusatz: kurz(d.von ? `Von ${d.von}` : d.summary), bereich: d.bereich ?? null, dringend: d.urgency === "rot", dokumentId: d.id, status: "offen",
   }));
