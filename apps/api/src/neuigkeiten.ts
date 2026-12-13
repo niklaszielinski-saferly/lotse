@@ -1,15 +1,17 @@
 /**
- * „Neu bei Unnoise“: was sich geändert hat, in ruhigen, kurzen Sätzen. Neueste zuerst.
+ * „Neu bei Pearl“: was sich geändert hat, in ruhigen, kurzen Sätzen. Neueste zuerst.
  * Ein Eintrag kommt erst dazu, wenn die Sache live ist. Die id bleibt für immer gleich,
  * weil sich die App die zuletzt gesehene id merkt.
  */
 export interface Neuigkeit { id: string; datum: string; titel: string; text: string; wo?: string }
 
 export const NEUIGKEITEN: readonly Neuigkeit[] = [
+  { id: "2026-12-13-pearl", datum: "2026-12-13", titel: "Die App heißt jetzt Pearl",
+    text: "Du fragst Pearl, also heißt die App auch so. Unnoise bleibt der Name dahinter, an deinen Daten, deinem Tarif und deinem Zugang ändert sich nichts. Liegt die App auf deinem Home-Bildschirm, füg sie einmal neu hinzu, dann steht dort Pearl." },
   { id: "2026-12-13-runde", datum: "2026-12-13", titel: "Deine Runde am Morgen", wo: "jetzt",
     text: "Jeden Morgen stellt Pearl zusammen, was heute dran ist: was dein Ja braucht, was bald fällig ist und was neu angekommen ist. Höchstens sechs Punkte, die du nacheinander durchgehst. Unter „Aktivität“ siehst du, was passiert ist." },
   { id: "2026-12-13-ordnung", datum: "2026-12-13", titel: "Übersicht, Kalender, Pearl, Suche",
-    text: "Unnoise ist neu geordnet: dein Leben in Bereichen auf der Übersicht, alles mit Datum im Kalender, Pearl zum Reden und eine Suche über alles. Die Einstellungen findest du hinter deinem Profilbild." },
+    text: "Pearl ist neu geordnet: dein Leben in Bereichen auf der Übersicht, alles mit Datum im Kalender, Pearl zum Reden und eine Suche über alles. Die Einstellungen findest du hinter deinem Profilbild." },
   { id: "2026-12-13-look", datum: "2026-12-13", titel: "Ein ruhigerer Look",
     text: "Klarere Schrift, mehr Luft, Glas statt Effekte. Unter „Aussehen“ kannst du auch einen anderen Look wählen." },
   { id: "2026-12-12-werkzeuge", datum: "2026-12-12", titel: "Pearl sieht selbst nach", wo: "gespraech",

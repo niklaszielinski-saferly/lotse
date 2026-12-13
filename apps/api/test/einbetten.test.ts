@@ -10,7 +10,7 @@ import { migrate } from "../src/migrate.js";
 import { buildApp } from "../src/app.js";
 import { APP_ROLE, SERVER_ROLE, asUser } from "../src/db.js";
 import { PlaceholderProvider } from "../src/ai.js";
-import { createEinbetter, einbettenRunde, aehnlicheDokumente, dokumentText, DIMENSIONEN, type Einbetter, type EinbettArt } from "../src/einbetten.js";
+import { BedrockEinbetter, MAX_ZEICHEN, createEinbetter, einbettenRunde, aehnlicheDokumente, dokumentText, DIMENSIONEN, type Einbetter, type EinbettArt } from "../src/einbetten.js";
 import { fuehreAus } from "../src/werkzeuge.js";
 import type { FastifyInstance } from "fastify";
 
@@ -125,4 +125,32 @@ test("Einbetter nur mit AWS-Zugang in der EU, abschaltbar", () => {
   assert.equal(createEinbetter({ AWS_BEARER_TOKEN_BEDROCK: "x" })?.modell, "cohere.embed-multilingual-v3");
   assert.equal(createEinbetter({ AWS_ACCESS_KEY_ID: "a", AWS_SECRET_ACCESS_KEY: "b", EMBED_MODELL: "amazon.titan-embed-text-v2:0" })?.modell, "amazon.titan-embed-text-v2:0");
   const t = dokumentText({ title: "A", von: "B", summary: "C", text_content: "x".repeat(5000) }); assert.ok(t.length <= 3000 && t.startsWith("A\nVon B\nC\n"));
+});
+
+test("Bedrock-Einbetter: kein Text über 2048 Zeichen, Cohere bekommt die richtige Art", async () => {
+  const e = new BedrockEinbetter("cohere.embed-multilingual-v3");
+  const gesendet: { texts: string[]; input_type: string }[] = [];
+  (e as unknown as { client: unknown }).client = { send: async (cmd: { input: { body: string } }) => {
+    const b = JSON.parse(cmd.input.body); gesendet.push(b);
+    return { body: new TextEncoder().encode(JSON.stringify({ embeddings: b.texts.map(() => new Array(DIMENSIONEN).fill(0.01)) })) };
+  } };
+  const lang = "Mietsicherheit ".repeat(400);
+  const v = await e.einbetten([lang, "kurz", dokumentText({ title: "T", summary: lang, text_content: lang })], "dokument");
+  assert.equal(v.length, 3);
+  assert.ok(gesendet[0].texts.every((t) => t.length <= MAX_ZEICHEN), gesendet[0].texts.map((t) => t.length).join(","));
+  assert.equal(gesendet[0].input_type, "search_document");
+  await e.einbetten([lang], "suche");
+  assert.equal(gesendet[1].input_type, "search_query");
+  assert.ok(gesendet[1].texts[0].length <= MAX_ZEICHEN);
+});
+
+test("Einbetten-Runde: lehnt das Modell einen Text ab, kommen die anderen trotzdem durch", async () => {
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'embed@example.org'")).rows[0].id;
+  await pool.query("INSERT INTO documents (user_id, source, title, summary) VALUES ($1, 'upload', 'Kaputt', 'KAPUTT'), ($1, 'upload', 'Heil', 'Rückmeldung zum Semester')", [uid]);
+  const zickig: Einbetter = { modell: fake.modell, einbetten: async (texte, art) => {
+    if (texte.some((t) => t.includes("KAPUTT"))) throw Object.assign(new Error("Malformed input request"), { name: "ValidationException", $metadata: { httpStatusCode: 400 } });
+    return fake.einbetten(texte, art);
+  } };
+  assert.equal(await einbettenRunde(serverPool, zickig), 1);
+  assert.equal((await pool.query("SELECT embedding IS NULL AS leer FROM documents WHERE title = 'Kaputt'")).rows[0].leer, true);
 });

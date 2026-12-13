@@ -37,7 +37,7 @@ export const TAGESFRAGEN: { tag: number; frage: Frage }[] = [
   { tag: 21, frage: { id: "tag21-zahlen", text: "Wofür würdest du am ehesten zahlen?", art: "wahl", optionen: [
     { value: "briefe", label: "Briefe verstehen und beantworten" }, { value: "fristen", label: "Fristen im Blick" },
     { value: "sparring", label: "Mit Pearl sortieren" }, { value: "radar", label: "Geld-Radar" }, { value: "nichts", label: "Nichts davon" }] } },
-  { tag: 14, frage: { id: "tag14-ohne", text: "Wie wäre es, wenn es Unnoise morgen nicht mehr gäbe?", art: "wahl", optionen: [
+  { tag: 14, frage: { id: "tag14-ohne", text: "Wie wäre es, wenn es Pearl morgen nicht mehr gäbe?", art: "wahl", optionen: [
     { value: "sehr", label: "Sehr enttäuschend" }, { value: "etwas", label: "Etwas enttäuschend" }, { value: "egal", label: "Egal" }] } },
   { tag: 7, frage: { id: "tag7-genervt", text: "Was hat dich diese Woche am meisten genervt?", art: "text" } },
 ];

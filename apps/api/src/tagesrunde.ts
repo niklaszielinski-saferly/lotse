@@ -160,7 +160,7 @@ const TEXTE: Record<string, (d: Record<string, unknown>) => string> = {
   vertrag_gekuendigt: (d) => `Als gekündigt markiert: ${d.name ?? ""}`.trim(),
   vertrag_geloescht: (d) => `Vertrag gelöscht: ${d.name ?? ""}`.trim(),
   kennenlernen_aufgabe: (d) => `Aus dem Kennenlernen notiert: ${d.title ?? ""}`.trim(),
-  onboarding: () => "Unnoise eingerichtet",
+  onboarding: () => "Pearl eingerichtet",
   daten_exportiert: () => "Daten exportiert",
   pearl_zurueckgesetzt: () => "Pearl zurückgesetzt",
   begleitung_angesehen: (d) => `${d.title ?? "Deine Begleitung"} hat reingeschaut`,

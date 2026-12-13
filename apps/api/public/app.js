@@ -298,7 +298,7 @@ function planKarte() {
         <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
         <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
     <p id="kuendigok" class="small" hidden></p>
-    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
+    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
 
@@ -327,7 +327,7 @@ async function partnerEinblick(token) {
   if (!d || d.error) { $app.innerHTML = `<div class="auth"><div class="card">${esc(d?.error ?? "Dieser Link gilt nicht.")}</div></div>`; return; }
   const eur = (c) => (c / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
   const monat = (m) => new Date(`${m}-01T12:00:00`).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
-  $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><div class="date">Unnoise · Creator</div><h1>Hallo ${esc(d.name)}.</h1></div></div>
+  $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><div class="date">Pearl · Creator</div><h1>Hallo ${esc(d.name)}.</h1></div></div>
     <div class="card"><p class="muted">Dein Code <b>${esc(d.code)}</b> gibt ${d.regeln.rabatt} % in den ersten ${d.regeln.monate} Monaten. Du bekommst ${d.regeln.provision} % von dem, was diese Menschen in ihren ersten ${d.regeln.monate} Monaten netto zahlen. Ausgezahlt wird 30 Tage nach jeder Zahlung.</p>
       <div class="list"><div class="item"><div class="grow">Über deinen Code angemeldet</div><b>${d.anmeldungen}</b></div>
         ${d.betaPlaetze ? `<div class="item"><div class="grow">Davon in der Beta<div class="muted small">${d.betaPlaetze} Plätze</div></div><b>${d.beta}</b></div>` : ""}
@@ -375,14 +375,14 @@ function showAuth(mode, msg = "") {
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
   }
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl hilft dir, den Überblick zu behalten: über das, was ansteht, und das, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div></div>
+    <div class="hero">${orb()}<div><div class="date">Pearl von Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl hilft dir, den Überblick zu behalten: über das, was ansteht, und das, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div></div>
     ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}">${zustimmungHtml(blink || cbeta)}`
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Pearl startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}">${zustimmungHtml(blink || cbeta)}`
         : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}${offen ? `<details class="codes" ${blink || ccode ? "open" : ""}><summary class="muted small">Ich habe einen Code</summary>` : ""}<input name="inviteCode" placeholder="${offen ? "Einladungs- oder Beta-Code (optional)" : "Einladungscode"}" value="${esc(blink ?? "")}" ${offen ? "" : "required"} autocomplete="off">
         ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off">${offen ? "</details>" : ""}${zustimmungHtml(blink || cbeta)}` : ""}
       <div class="err" id="err">${esc(msg)}</div>
@@ -424,7 +424,7 @@ function zustimmungHtml(beta) {
 
 function showVergessen(msg = "") {
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <div class="hero">${orb()}<div><div class="date">Pearl</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
     <form id="f">
       <p class="muted">${authStart?.mail === false ? "Der Versand ist gerade noch nicht eingerichtet. Schreib uns kurz an hallo@unnoise.app, dann helfen wir dir." : "Gib deine E-Mail-Adresse ein. Wenn es dazu ein Konto gibt, schicken wir dir einen Link, mit dem du ein neues Passwort festlegst."}</p>
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
@@ -446,7 +446,7 @@ function showVergessen(msg = "") {
 
 function showReset(token) {
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <div class="hero">${orb()}<div><div class="date">Pearl</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
     <form id="f">
       <input name="password" type="password" placeholder="Neues Passwort (mind. 10 Zeichen)" autocomplete="new-password" minlength="10" required>
       <div class="err" id="err"></div>
@@ -1727,8 +1727,8 @@ function wireZugang() {
 function baldKarte() {
   const liste = me?.bald ?? [];
   if (!liste.length && !me?.isAdmin) return "";
-  return `<div class="card baldcard" id="bald"><h3>Bald in Unnoise</h3>
-    <p class="muted">Wir halten Unnoise zum Start bewusst schlank. Das hier kommt als Nächstes:</p>
+  return `<div class="card baldcard" id="bald"><h3>Bald in Pearl</h3>
+    <p class="muted">Wir halten Pearl zum Start bewusst schlank. Das hier kommt als Nächstes:</p>
     <div class="list">${liste.map((b) => `<div class="item"><div class="grow"><b>${esc(b.name)}</b><div class="muted small">${esc(b.text)}</div></div></div>`).join("")}</div>
     ${me.isAdmin ? `<label class="row small vorschaurow"><input type="checkbox" id="vorschau" ${me.preferences?.vorschau ? "checked" : ""}> Vorschau: fertige Bald-Funktionen für mich einschalten</label>` : ""}</div>`;
 }
@@ -1752,7 +1752,7 @@ async function mehr() {
   $app.innerHTML = `${top("Einstellungen")}<div class="einstellungen">
     <div class="card profil"><span class="pinitial" aria-hidden="true">${esc((me.displayName || me.email || "?").trim().charAt(0).toUpperCase())}</span><div><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div></div>
     <div id="pkzeile"></div>
-    ${neu ? `<button class="card neu-zeile" data-go="neu"><span class="grow"><b>Neu bei Unnoise</b><span class="muted">${esc(neu.eintraege[0].titel)}</span></span>${neu.ungelesen ? `<span class="neu-zahl">${neu.ungelesen} neu</span>` : ""}<svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
+    ${neu ? `<button class="card neu-zeile" data-go="neu"><span class="grow"><b>Neu bei Pearl</b><span class="muted">${esc(neu.eintraege[0].titel)}</span></span>${neu.ungelesen ? `<span class="neu-zahl">${neu.ungelesen} neu</span>` : ""}<svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
     ${zugangKarte()}
     <h2 class="plain">Aussehen</h2>
     ${lookAuswahl(esc)}
@@ -1779,7 +1779,7 @@ async function mehr() {
     </div>`}
     <div class="card"><h3>Mitteilungen</h3>
       ${!canPush
-        ? `<p class="muted">Auf dem iPhone geht das, wenn Unnoise auf dem Home-Bildschirm liegt: In Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. Unnoise von dort öffnen und hier einschalten.</p>`
+        ? `<p class="muted">Auf dem iPhone geht das, wenn Pearl auf dem Home-Bildschirm liegt: In Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. Pearl von dort öffnen und hier einschalten.</p>`
         : sub
           ? `<p class="muted">Eingeschaltet auf diesem Gerät. Ich melde mich morgens ab 8 Uhr, aber nur, wenn etwas ansteht.</p>
              <label class="row"><input type="checkbox" id="pmorning" ${push.morning ? "checked" : ""}> Morgen-Mitteilung</label>
@@ -1943,7 +1943,7 @@ async function einrichtungJetzt() {
   const leise = e.leiseBis && new Date(e.leiseBis) > new Date();
   let titel = null;
   if (e.neu.length && kannte) titel = `Neu für dich: ${listeUnd(e.neu.map((id) => SCHRITT[id].kurz))} verbinden`;
-  else if (e.neu.length) titel = `Richte Unnoise fertig ein: ${listeUnd(e.neu.map((id) => SCHRITT[id].kurz))}`;
+  else if (e.neu.length) titel = `Richte Pearl fertig ein: ${listeUnd(e.neu.map((id) => SCHRITT[id].kurz))}`;
   else if (e.offen.length && !leise) titel = `Noch offen: ${listeUnd(e.offen.map((id) => SCHRITT[id].kurz))}`;
   if (!titel) { host.innerHTML = ""; return; }
   host.innerHTML = `<div class="card haette einrichtjetzt" role="button" tabindex="0"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>${esc(titel)}</b><span class="muted small">Ein paar Handgriffe, dann arbeite ich im Hintergrund für dich.</span></span>
@@ -2001,8 +2001,8 @@ async function einrichtung(i = null) {
   else if (x.erledigt) inhalt = `<p class="einrok">${PENCHECK}<span>Ist verbunden.</span></p>`;
   else if (x.id === "push") inhalt = kannPush()
     ? `<button class="primary" id="einraktion">Mitteilungen einschalten</button>`
-    : `<p class="muted">Auf dem iPhone und iPad gehen Mitteilungen nur, wenn Unnoise auf dem Home-Bildschirm liegt:</p>
-       <ol class="muted"><li>In Safari unten auf „Teilen“ tippen.</li><li>„Zum Home-Bildschirm“ wählen.</li><li>Unnoise von dort öffnen und hier weitermachen.</li></ol>`;
+    : `<p class="muted">Auf dem iPhone und iPad gehen Mitteilungen nur, wenn Pearl auf dem Home-Bildschirm liegt:</p>
+       <ol class="muted"><li>In Safari unten auf „Teilen“ tippen.</li><li>„Zum Home-Bildschirm“ wählen.</li><li>Pearl von dort öffnen und hier weitermachen.</li></ol>`;
   else if (x.id === "kalender") inhalt = `<button class="primary" id="einraktion">Kalender verbinden</button><div id="einrbox"></div>`;
   else if (x.id === "postfach") inhalt = `<ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Pearl“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
       <form id="einrmail" class="einrform"><input name="email" type="email" placeholder="deine@icloud.com" required autocomplete="email"><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button></form>`;
@@ -2020,7 +2020,7 @@ async function einrichtung(i = null) {
     aktion.disabled = true;
     try {
       const { publicKey } = await api("/api/push");
-      if (!await pushAbonnieren(publicKey)) { aktion.disabled = false; return err("Mitteilungen sind für Unnoise in den Einstellungen des Geräts ausgeschaltet."); }
+      if (!await pushAbonnieren(publicKey)) { aktion.disabled = false; return err("Mitteilungen sind für Pearl in den Einstellungen des Geräts ausgeschaltet."); }
       chime("fertig"); einrichtung(i + 1);
     } catch (e2) { aktion.disabled = false; err(e2.message); }
   };
@@ -2066,7 +2066,7 @@ function wirePush(push, sub) {
   if (on) on.onclick = async () => {
     on.disabled = true;
     try {
-      if (!await pushAbonnieren(push.publicKey)) { err("Mitteilungen sind in den Einstellungen des iPhones für Unnoise ausgeschaltet."); on.disabled = false; return; }
+      if (!await pushAbonnieren(push.publicKey)) { err("Mitteilungen sind in den Einstellungen des iPhones für Pearl ausgeschaltet."); on.disabled = false; return; }
       mehr();
     } catch (e) { err(e.message); on.disabled = false; }
   };
@@ -2139,7 +2139,7 @@ async function protokoll() {
 async function neuBeiUnnoise() {
   const { eintraege, ungelesen } = await api("/api/neuigkeiten");
   const datumLang = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
-  $app.innerHTML = `${top("Neu bei Unnoise")}<p class="muted">Was sich zuletzt geändert hat.</p>
+  $app.innerHTML = `${top("Neu bei Pearl")}<p class="muted">Was sich zuletzt geändert hat.</p>
     <div class="neuliste">${eintraege.map((n, i) => `<article class="card neu-eintrag${i < ungelesen ? " ungelesen" : ""}">
       <div class="muted small">${esc(datumLang(n.datum))}${i < ungelesen ? " · neu" : ""}</div>
       <h3>${esc(n.titel)}</h3><p>${esc(n.text)}</p>
@@ -2479,7 +2479,7 @@ function wireDaten() {
         $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("aufgeräumt", "var(--p-mint)")}.</h1></div></div><p class="lead">Pearl hat alles vergessen. Lass uns neu anfangen.</p><button class="primary" onclick="location.href='/'">Los geht's</button></div>`;
       } else {
         $tabs.hidden = true;
-        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Unnoise ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
+        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Pearl ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
       }
     } catch (err) { document.getElementById("datenerr").textContent = err.message; }
     go_.disabled = false;
@@ -2868,7 +2868,7 @@ async function vorhabenDetail(vid, state) {
             <label>Wer hat bezahlt?<select name="bezahltVon">${r.mitglieder.map((m) => `<option value="${esc(m.id)}" ${m.ich ? "selected" : ""}>${esc(m.ich ? "Ich" : m.name)}</option>`).join("")}</select></label></div>
           <button class="primary">Eintragen</button></form></details>
     </section>
-    <p class="muted small vnote">Pearl rechnet nur aus. Bezahlt wird nie über Unnoise. Wenn du gehst, nimmst du nur deine privaten Hinweise mit, der Plan bleibt für die anderen.</p>
+    <p class="muted small vnote">Pearl rechnet nur aus. Bezahlt wird nie über Pearl. Wenn du gehst, nimmst du nur deine privaten Hinweise mit, der Plan bleibt für die anderen.</p>
     <div class="row small">${v.archiviert ? `<button id="vharch" data-arch="0">Wieder öffnen</button>` : `<button id="vharch" data-arch="1">Abschließen</button>`}<button class="ghost" id="vhleave">Verlassen</button></div>
     <div class="err" id="vherr"></div>`;
   const err = (e) => { document.getElementById("vherr").textContent = e.message; };
@@ -3040,7 +3040,7 @@ async function geldRadar() {
       <div class="radar big ${offen.length ? "" : "calm"}" aria-hidden="true"><i class="ring r1"></i><i class="ring r2"></i><i class="ring r3"></i><i class="sweep"></i>${blips}</div>
       <div class="radarnum">${offen.length && r.potenzialCents ? `<b data-count="${Math.round(r.potenzialCents / 100)}">${Math.round(r.potenzialCents / 100)}</b><span>€ für dich gefunden</span>`
         : offen.length ? `<b>${offen.length}</b><span>${offen.length === 1 ? "Fund" : "Funde"} für dich</span>` : `<b class="quiet">Alles ruhig</b>`}</div>
-      ${r.gespartCents ? `<div class="bilanz"><p class="saved">Unnoise hat dir ${scrib(eur(r.gespartCents), "var(--p-mint)")} zurückgeholt</p>
+      ${r.gespartCents ? `<div class="bilanz"><p class="saved">Pearl hat dir ${scrib(eur(r.gespartCents), "var(--p-mint)")} zurückgeholt</p>
         <button class="srcchip primarychip" id="bilanzteilen">Teilen</button></div>` : ""}
     </section>
     ${checkOffen.length ? `<section class="card checkcard" id="geldcheck"><div class="label">Kurzer Check</div>
@@ -3161,7 +3161,7 @@ async function bilanzBild(r) {
   x.globalAlpha = 1;
   x.textAlign = "center"; x.fillStyle = "#1C1D20";
   x.font = '500 46px Inter, -apple-system, sans-serif';
-  x.fillText("Unnoise hat mir", W / 2, 650);
+  x.fillText("Pearl hat mir", W / 2, 650);
   const betrag = eur(r.gespartCents);
   let size = 200; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`;
   while (x.measureText(betrag).width > W - 140 && size > 90) { size -= 8; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`; }
@@ -3178,11 +3178,11 @@ async function bilanzBild(r) {
   if (arten.length) x.fillText(arten.slice(0, 3).join(" · "), W / 2, 1130);
   x.fillText("Geld, das sonst liegen geblieben wäre.", W / 2, arten.length ? 1182 : 1150);
   x.fillStyle = "#1C1D20"; x.font = '600 34px Inter, -apple-system, sans-serif';
-  x.fillText(location.host || "Unnoise", W / 2, 1280);
+  x.fillText(location.host || "Pearl", W / 2, 1280);
   return new Promise((res) => c.toBlob(res, "image/png"));
 }
 async function bilanzTeilen(r) {
-  const text = `Unnoise hat mir ${eur(r.gespartCents)} zurückgeholt.`;
+  const text = `Pearl hat mir ${eur(r.gespartCents)} zurückgeholt.`;
   const blob = await bilanzBild(r).catch(() => null);
   const file = blob ? new File([blob], "unnoise-bilanz.png", { type: "image/png" }) : null;
   if (file && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text }); } catch {} return; }
@@ -3301,7 +3301,7 @@ async function wireBegleiten() {
     box.querySelectorAll("[data-scope]").forEach((el) => el.onclick = async () => {
       let inv; try { inv = await api("/api/begleitung/einladung", { method: "POST", body: { scope: el.dataset.scope, rolle } }); } catch (err) { return alert(err.message); }
       haptic("stark");
-      const text = `Ich möchte, dass du mich in Unnoise begleitest. Öffne Unnoise, geh auf Einstellungen > Begleiten und gib diesen Code ein: ${inv.code} (gilt 48 Stunden).`;
+      const text = `Ich möchte, dass du mich in Pearl begleitest. Öffne Pearl, geh auf Einstellungen > Begleiten und gib diesen Code ein: ${inv.code} (gilt 48 Stunden).`;
       box.innerHTML = `<div class="bcode"><span class="label">Dein Code</span><b>${esc(inv.code)}</b><span class="muted small">Gilt 48 Stunden und nur einmal. Gib ihn nur jemandem, dem du vertraust.</span>
         <div class="row small">${navigator.share ? `<button class="primary" id="bshare">Teilen</button>` : ""}<button id="bcopy">Kopieren</button></div></div>`;
       const sh = document.getElementById("bshare"); if (sh) sh.onclick = () => navigator.share({ text }).catch(() => {});
@@ -3371,7 +3371,7 @@ async function rueckmeldung() {
   const zurueck = sessionStorage.getItem("rmzurueck") || "mehr";
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
     <h1>Deine ${scrib("Rückmeldung", "var(--p-mint)")}.</h1>
-    <p class="lead small-lead">Was hat geholfen, was hat gestört, was fehlt dir? Ein Satz reicht. Niklas baut Unnoise und liest jede Nachricht selbst.</p>
+    <p class="lead small-lead">Was hat geholfen, was hat gestört, was fehlt dir? Ein Satz reicht. Niklas baut Pearl und liest jede Nachricht selbst.</p>
     <form id="rmform" class="card" style="display:grid;gap:10px"><textarea name="t" rows="5" maxlength="2000" placeholder="Zum Beispiel: Pearl hat mich falsch verstanden, oder mir fehlt etwas." required></textarea>
       <button class="primary">Senden</button><p class="err" id="rmerr"></p></form>`;
   document.getElementById("back").onclick = () => go(zurueck);
@@ -3397,7 +3397,7 @@ async function gruenderplatz() {
       <span class="gppreis"><b>${p.gruenderpreis} €</b><s class="muted small">${p.preis} €</s></span></label>`;
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Beta</span></div>
     <h1>Dein ${scrib("Gründerplatz", "var(--p-mint)")}.</h1>
-    <p class="lead small-lead">Als Gründungsmitglied zahlst du 12 Monate den Gründerpreis. Reservieren kostet nichts und verpflichtet zu nichts. Bezahlt wird erst, wenn Unnoise startet, und nur, wenn du dann zusagst.</p>
+    <p class="lead small-lead">Als Gründungsmitglied zahlst du 12 Monate den Gründerpreis. Reservieren kostet nichts und verpflichtet zu nichts. Bezahlt wird erst, wenn Pearl startet, und nur, wenn du dann zusagst.</p>
     ${!r.darf ? `<div class="card note">Gründerplätze gibt es gerade nur in der Beta.</div>` : `
     <form id="gpform"><div class="card list">${r.plaene.map(zeile).join("")}</div>
       <div class="row"><button class="primary">${r.plan ? "Ändern" : "Platz reservieren"}</button>${r.plan ? `<button type="button" class="quiet" id="gpweg">Reservierung zurückziehen</button>` : ""}</div>
@@ -3426,7 +3426,7 @@ async function betaAdmin(neu = null) {
     <div class="card"><h3>Rückmeldungen</h3>${rm.rueckmeldungen.length ? `<div class="list">${rm.rueckmeldungen.map((x) => `<div class="item"><div class="grow">${esc(x.text)}<div class="muted small">${esc(x.name ?? x.email)} · <a href="mailto:${esc(x.email)}">${esc(x.email)}</a> · ${esc(new Date(x.at).toLocaleString("de-DE", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }))}</div></div></div>`).join("")}</div>` : `<p class="muted">Noch keine. Jede neue kommt auch als Mitteilung.</p>`}</div>
     <div class="card"><h3>Diese Woche</h3><p class="muted">${alle.tester} Tester, ${alle.aktiv7} in den letzten 7 Tagen aktiv. Wer sich ohne Code registriert, zählt als Welle 0 (die ersten 50).</p>
       <div class="list">${zahl("Pearl an 4 von 7 Tagen", alle.pearlVierTage, "40 %")}${zahl("Brief in Woche 1", alle.briefWoche1, "70 %")}${zahl("5 Dokumente oder Verträge in Woche 1", alle.fuenfDokumenteWoche1, "70 %")}
-        ${zahl("Brief richtig verstanden", alle.briefRichtig, "85 %")}${zahl("Aktiv nach 4 Wochen", alle.aktivNach4Wochen, "50 %")}${zahl("Sehr enttäuscht ohne Unnoise", alle.sehrEnttaeuscht, "40 %")}
+        ${zahl("Brief richtig verstanden", alle.briefRichtig, "85 %")}${zahl("Aktiv nach 4 Wochen", alle.aktivNach4Wochen, "50 %")}${zahl("Sehr enttäuscht ohne Pearl", alle.sehrEnttaeuscht, "40 %")}
         ${zahl(`Gründerplatz reserviert (Lite ${alle.reserviert.lite}, Standard ${alle.reserviert.standard}, Suite ${alle.reserviert.suite})`, alle.reserviert, "30 %")}</div>
       ${alle.genervt.length ? `<h3>Was genervt hat</h3><ul>${alle.genervt.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</div>
     ${neu ? `<div class="card note"><b>Neue Codes, nur jetzt sichtbar</b><ul>${neu.map((c) => `<li><code>${esc(c.code)}</code>${c.notiz ? ` · ${esc(c.notiz)}` : ""}</li>`).join("")}</ul></div>` : ""}
