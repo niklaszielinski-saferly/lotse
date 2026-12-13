@@ -3,7 +3,7 @@
 // Bekommt die Helfer der App über ctx: { $app, api, esc, haptic, go }.
 import { szene, zeichne, FORMEN } from "/pearlkarte.js";
 import { bereichHue } from "/farben.js";
-import { kugel } from "/kugel.js";
+import { kugel, kugelQuellen, eintauchen } from "/kugel.js";
 import { LOOKS, aktuellerLook } from "/looks.js";
 
 /** Wie die Karte in jedem Look aussieht. Die Karte hat ihr eigenes Licht, unabhängig von hell oder dunkel am Gerät. */
@@ -80,6 +80,16 @@ const kopf = (c, zurueck, label, rechts = "") => `<div class="top"><button class
 const zurueckDrahten = (c, ziel) => { document.getElementById("pkback").onclick = () => { c.haptic(); c.go(ziel); }; };
 const punkt = (k) => { const b = [...k.bereiche].sort((x, y) => y.n - x.n)[0]; return b ? `oklch(.74 .1 ${hue(b)})` : "var(--quiet)"; };
 
+/** Die Pearl auf der Startseite: dreht sich, Antippen taucht hinein in „Deine Pearl“. */
+export async function startPearl(c, knopf) {
+  if (!knopf) return;
+  const d = await c.api("/api/karte").catch(() => ({ bereiche: [], verbindungen: [] }));
+  if (!knopf.isConnected) return;
+  const quellen = kugelQuellen(d, hue), kopt = { kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 };
+  kugel(knopf.querySelector("canvas"), quellen, kopt);
+  knopf.onclick = () => { c.haptic(); sessionStorage.setItem("pearl-eingetaucht", "1"); eintauchen(knopf, quellen, () => c.go("karte"), kopt); };
+}
+
 /** Deine Pearl: Karte, Gestalten, Zeigen, Code eingeben, Verbindungen. */
 export async function pearlSeite(c) {
   const d = await c.api("/api/karte");
@@ -102,14 +112,14 @@ export async function pearlSeite(c) {
     <p class="muted small pkfuss">Was Pearl als privat gemerkt hat, kommt nie auf die Karte. Verbinden heißt hier nur: gemeinsam etwas erledigen.</p></div>`;
   zurueckDrahten(c, "mehr");
   malen(c.$app);
-  // Die Kugel: deine Bereiche und die Farben deiner Verbindungen
-  const quellen = [
-    ...d.bereiche.filter((b) => !b.privat && b.n > 0).map((b) => ({ hue: hue(b), n: b.n, wer: 0 })),
-    ...d.verbindungen.flatMap((v, i) => v.karte.bereiche.map((b) => ({ hue: hue(b), n: b.n, wer: i + 1 }))),
-  ];
-  const kv = c.$app.querySelector("#pkkugel canvas");
-  kugel(kv, quellen.length ? quellen : [{ hue: 250, n: 1, wer: 0 }], { dunkel: matchMedia("(prefers-color-scheme: dark)").matches, kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 });
-  document.getElementById("pkkugel").onclick = () => { c.haptic(); c.go("du"); };
+  // Die Kugel: deine Bereiche und die Farben deiner Verbindungen. Kommt man von der Startseite, taucht sie aus dem Flug auf.
+  const quellen = kugelQuellen(d, hue), kopt = { kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 };
+  const kk = document.getElementById("pkkugel");
+  const ankunft = sessionStorage.getItem("pearl-eingetaucht") === "1";
+  sessionStorage.removeItem("pearl-eingetaucht");
+  if (ankunft) kk.classList.add("pkankunft");
+  kugel(kk.querySelector("canvas"), quellen, { ...kopt, intro: !ankunft });
+  kk.onclick = () => { c.haptic(); eintauchen(kk, quellen, () => c.go("du"), kopt); };
   document.getElementById("pkfreigabe").onclick = () => { c.haptic(); c.go("karte/freigabe"); };
   for (const id of ["pkgestalten", "pkgestalten2"]) document.getElementById(id).onclick = () => { c.haptic(); c.go("karte/gestalten"); };
   document.getElementById("pkzeigen").onclick = () => { c.haptic(); c.go("karte/zeigen"); };
