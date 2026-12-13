@@ -15,6 +15,9 @@ import { pruefeUmgebung } from "./startpruefung.js";
 import { Warteschlange } from "./warteschlange.js";
 import { holeRunde, rundenEinreihen } from "./tagesrunde.js";
 import { createEinbetter, einbettenRunde } from "./einbetten.js";
+import { einreihen } from "./warteschlange.js";
+import { erinnernNachBedeutung, festigeNutzer, gedaechtnisEinbetten } from "./erinnern.js";
+import { takeAi } from "./budget.js";
 
 const pruefung = pruefeUmgebung(process.env);
 for (const w of pruefung.warnungen) console.warn(`Start: ${w}`);
@@ -38,13 +41,14 @@ const mail = new ImapFetcher();
 const push = new WebPushSender();
 const filesDir = process.env.FILES_DIR ?? path.resolve(here, "../../../data/files");
 const einbetter = createEinbetter();
+const ai = createAiProvider();
 const app = await buildApp({
   einbetter,
   pool,
   server,
   mail,
   push,
-  ai: createAiProvider(),
+  ai,
   bank: EnableBanking.fromEnv(),
   zahlung: StripeZahlung.fromEnv(),
   versand: ResendVersand.fromEnv(),
@@ -87,7 +91,23 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
   .bei("erinnerung", async () => { await reminderRun(server, push, new Date(), log); })
   .bei("platz", async () => { await platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)); })
   .bei("tagesrunde", async () => { const n = await rundenEinreihen(server); if (n) log(`Tägliche Runde: ${n} eingereiht`); })
-  .bei("tagesrunde_nutzer", async (a) => { if (a.user_id) await holeRunde(pool, a.user_id); })
-  .bei("einbetten", async () => { if (!einbetter) return; const n = await einbettenRunde(server, einbetter); if (n) log(`Suche nach Bedeutung: ${n} Dokumente eingeordnet`); })
+  .bei("tagesrunde_nutzer", async (a) => {
+    if (!a.user_id) return;
+    await holeRunde(pool, a.user_id);
+    // Wie der Schlaf: morgens werden die Gespräche des Vortags gefestigt (nur mit Schalter „Erinnern nach Bedeutung“)
+    await einreihen(server, "festigen_nutzer", { userId: a.user_id, schluessel: `festigen:${a.user_id}:${new Date().toISOString().slice(0, 10)}` });
+  })
+  .bei("festigen_nutzer", async (a) => {
+    if (!a.user_id) return;
+    const prefs = (await server.query("SELECT preferences FROM users WHERE id = $1", [a.user_id])).rows[0]?.preferences;
+    if (!erinnernNachBedeutung(prefs)) return;
+    const n = await festigeNutzer(pool, ai, a.user_id, () => takeAi(server, a.user_id!, "festigen"));
+    if (n) log(`Festigen: ${n} Gespräche geordnet`);
+  })
+  .bei("einbetten", async () => {
+    if (!einbetter) return;
+    const n = await einbettenRunde(server, einbetter); if (n) log(`Suche nach Bedeutung: ${n} Dokumente eingeordnet`);
+    const g = await gedaechtnisEinbetten(server, einbetter); if (g) log(`Erinnern nach Bedeutung: ${g} Erinnerungen und Gespräche eingeordnet`);
+  })
   .bei("aufraeumen", async () => { log(`Warteschlange: ${await schlange.aufraeumen()} erledigte Einträge gelöscht`); });
 schlange.start(30);
