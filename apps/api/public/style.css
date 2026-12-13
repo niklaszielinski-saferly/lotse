@@ -1151,3 +1151,5 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 .list button.item:last-child { border-bottom: 0; }
 .monat { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .mtag { min-width: 0; padding: 0; border-radius: 0; box-shadow: none; }
+.netzpearl { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 16px; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.netzpearl b, .netzpearl .muted { display: block; }

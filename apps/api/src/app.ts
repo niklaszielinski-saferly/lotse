@@ -1914,6 +1914,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       }));
       const orte = await ablageOrte(req.userId!);
       const chatVorhabenIds = new Set(orte.filter((o) => o.art === "vorhaben").map((o) => o.id));
+      // Einmal am Tag darf Pearl beiläufig nachfragen (Netz wächst im Gespräch statt über Fragekarten)
+      const heuteBerlin = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
       const chatCtx = {
         displayName: ctx.me.display_name,
         anrede: (ctx.me.preferences?.anrede === "sie" ? "sie" : "du") as "du" | "sie",
@@ -1934,6 +1936,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         history: ctx.history,
         message,
         sprache: typeof ctx.me.preferences?.sprache === "string" ? ctx.me.preferences.sprache : null,
+        nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
@@ -1958,6 +1961,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (benutzt.length) app.log.info({ werkzeuge: benutzt.map((w) => `${w.name}${w.ok ? "" : "!"}`) }, "Gespräch: Pearl hat nachgesehen");
       for (const v of vorschlaege) await logAction(req.userId!, v.id, "vorschlag_von_pearl", { title: v.titel }, "offen");
       const merken = reply.provider === "claude" ? (reply as ChatReply).merken ?? [] : [];
+      if (chatCtx.nachfragen && reply.provider === "claude" && /\?\s*$/.test(reply.text)) {
+        await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ nachgefragtAm: heuteBerlin })]);
+      }
       const saved = await asUser(pool, req.userId!, async (c) => {
         let vid: string | null = null, bid: string | null = null, name: string | null = null, neu = false;
         if (vorschlag?.art === "vorhaben" && chatVorhabenIds.has(vorschlag.id!)) { vid = vorschlag.id; name = vorschlag.name; }

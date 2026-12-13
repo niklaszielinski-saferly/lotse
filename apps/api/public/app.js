@@ -601,18 +601,25 @@ const BEREICH_THEMA = { wohnen: "Wohnen", arbeit: "Arbeit", "arbeit & steuern": 
   finanzen: "Geld", geld: "Geld", sparen: "Geld", familie: "Menschen", pflege: "Menschen", menschen: "Menschen", gesundheit: "Gesundheit", sport: "Gesundheit",
   mobilität: "Unterwegs", dokumente: "Unterwegs", unterwegs: "Unterwegs", freizeit: "Freizeit", haustier: "Freizeit", ziele: "Ziele", alltag: "Alltag" };
 const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? null;
-async function du(thema = "") {
+/** Netz: nur das Netz. Ergänzt wird es im Gespräch mit Pearl. */
+async function du() {
   netz?.destroy();
   $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button><span class="needs">Netz</span></div>
     <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
       <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
-    <div class="topics" id="topics"></div>
-    <div class="card kennen" id="kennen"></div>
-    `;
+    <button class="card netzpearl" id="netzpearl"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Mit Pearl ergänzen</b><span class="muted small">Erzähl Pearl von dir, das Netz wächst mit.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   document.getElementById("netzback").onclick = () => { haptic(); go("jetzt"); };
+  // Ergänzen heißt: ins Gespräch, mit einem ersten Satz, den Pearl als Einladung zum Nachfragen versteht
+  const ergaenzen = (bereich) => { haptic(); pendingQuestion = bereich ? `Ich möchte dir mehr über ${bereich} erzählen. Frag mich etwas dazu.` : "Lern mich besser kennen. Frag mich etwas über mein Leben."; go("gespraech"); };
+  document.getElementById("netzpearl").onclick = () => ergaenzen(null);
   const info = document.getElementById("netzinfo");
+  const knoepfe = (label, istBereich) => istBereich ? `<button class="small" data-oeffnen="${esc(label)}">Öffnen</button><button class="small" data-ergaenzen="${esc(label)}">Ergänzen</button>` : "";
+  const verdrahten = (el) => {
+    el.querySelector("[data-oeffnen]")?.addEventListener("click", (e) => { haptic(); go(`bereich/${encodeURIComponent(e.currentTarget.dataset.oeffnen)}`); });
+    el.querySelector("[data-ergaenzen]")?.addEventListener("click", (e) => ergaenzen(e.currentTarget.dataset.ergaenzen));
+  };
   let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
     onGame: (e) => netzSpiel(e),
@@ -622,20 +629,15 @@ async function du(thema = "") {
       c.textContent = f ? "←" : "◎"; c.setAttribute("aria-label", f ? "Zurück zu dir" : "Zentrieren");
       pfad.hidden = !f;
       if (!f) return;
-      const t = themaZuBereich(f.label);
-      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${t ? `<button class="small" data-tief="${esc(t)}">Mehr erzählen</button>` : ""}`;
+      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${knoepfe(f.label, true)}`;
       pfad.querySelector("[data-raus]").onclick = () => { haptic(); netz.auftauchen(); };
-      const tief = pfad.querySelector("[data-tief]");
-      if (tief) tief.onclick = () => { haptic(); du(tief.dataset.tief); };
+      verdrahten(pfad);
     },
     onSelect: (n) => {
       info.hidden = !n;
       if (!n) return;
-      // Erst breit, dann tief: Bereich antippen und Pearl fragt genau dort weiter
-      const t = n.type === "bereich" ? themaZuBereich(n.label) : null;
-      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>${t ? `<button class="small" data-tief="${esc(t)}">Mehr dazu erzählen</button>` : ""}`;
-      const tief = info.querySelector("[data-tief]");
-      if (tief) tief.onclick = () => { haptic(); du(tief.dataset.tief); };
+      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>${knoepfe(n.label, n.type === "bereich")}`;
+      verdrahten(info);
     },
   });
   document.getElementById("netzcenter").onclick = () => { haptic(); netz.recenter(); };
@@ -658,34 +660,7 @@ async function du(thema = "") {
     }
     if (e.type === "ende") { center.textContent = "◎"; center.setAttribute("aria-label", "Zentrieren"); info.hidden = true; }
   };
-  const refresh = async () => netz.set(await api("/api/netz"));
-  await refresh();
-
-  const chat = new Chat(document.getElementById("kennen"), { compact: true });
-  let progress = [];
-  let kiAn = !!me.ki && me.ki === "claude";
-  const renderTopics = () => {
-    const el = document.getElementById("topics");
-    if (!el) return; // Ansicht schon verlassen
-    el.innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
-      ...progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open || kiAn || p.gesperrt ? "" : "disabled"}>${esc(p.topic)}${p.gesperrt ? `<span class="schloss" aria-label="braucht deine Einwilligung"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>` : ""}<i style="--p:${kiAn ? Math.min(1, p.done / 8) : p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
-    el.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
-  };
-  const onTurn = async (r, a) => {
-    progress = r.progress; kiAn = r.ki; renderTopics();
-    if (a !== null) { const grew = await refresh(); if (grew) haptic("leicht"); }
-  };
-  await chat.say(thema ? `Lass uns über ${thema} reden.` : "Ich würde dich gern besser kennenlernen. Antworte, worauf du Lust hast.");
-  // Erst die KI, sonst der Fragebaum: beides läuft über dieselbe Schleife
-  const ran = await kiGespraech(chat, "kennenlernen", { thema, onTurn, onStart: (st) => { progress = st.progress; renderTopics(); } });
-  if (!ran) {
-    const state = await api(`/api/kennenlernen${thema ? `?thema=${encodeURIComponent(thema)}` : ""}`);
-    progress = state.progress; renderTopics();
-    if (state.einwilligung === "gesundheit") { await einwilligungFrage(chat, thema); return; }
-    if (!state.card) { await chat.say(thema ? `Zu „${thema}“ habe ich gerade keine Fragen mehr.` : "Ich habe gerade keine Fragen mehr. Schau später wieder vorbei."); return; }
-    await treeLoop(chat, state, thema, onTurn);
-  }
-  if (document.body.contains(chat.root)) await chat.say("Das war's fürs Erste. Danke dir!");
+  await netz.set(await api("/api/netz"));
 }
 
 /** Gesundheitsfragen nur nach ausdrücklicher Einwilligung (Art. 9 DSGVO). */
@@ -716,12 +691,14 @@ async function wireEinwilligung() {
   el.innerHTML = `<h3>Gesundheitsdaten</h3>
     <p class="muted">${st.aktiv ? `Du hast am ${esc(seit)} eingewilligt, dass Pearl Angaben zu deiner Gesundheit speichert.` : "Pearl fragt nichts zu deiner Gesundheit, solange du nicht einwilligst."}</p>
     <details><summary>Wortlaut der Einwilligung</summary><p class="muted">${esc(st.text)}</p></details>
-    <div class="row small">${st.aktiv ? `<button class="danger" id="ewweg">Widerrufen und Antworten löschen</button>` : `<button id="ewja">Im Kennenlernen einwilligen</button>`}</div>
+    <div class="row small">${st.aktiv ? `<button class="danger" id="ewweg">Widerrufen und Antworten löschen</button>` : `<button id="ewja">Einwilligen</button>`}</div>
     <div class="err" id="ewerr"></div>`;
-  el.querySelector("#ewja")?.addEventListener("click", () => {
-    haptic(); location.hash = "du";
-    for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === "du");
-    du("Gesundheit").catch(() => {});
+  el.querySelector("#ewja")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    // Ausdrücklich: erst den Wortlaut zeigen, dann ein zweiter Tipp
+    if (b.dataset.sicher !== "1") { b.dataset.sicher = "1"; el.querySelector("details")?.setAttribute("open", ""); b.textContent = "Ja, ich willige ein"; return; }
+    try { await api("/api/einwilligungen/gesundheit", { method: "POST", body: { einwilligen: true } }); haptic("leicht"); wireEinwilligung(); }
+    catch (err) { document.getElementById("ewerr").textContent = err.message; }
   });
   el.querySelector("#ewweg")?.addEventListener("click", async (e) => {
     const b = e.currentTarget;
@@ -1106,7 +1083,7 @@ function wireCommon() {
 // ---------- Gespräch ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 const BRIEF_ERKLAEREN = "Erklär mir einen Brief";
-const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Hilf mir, etwas zu planen"];
+const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Hilf mir, etwas zu planen", "Lern mich besser kennen"];
 
 function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
