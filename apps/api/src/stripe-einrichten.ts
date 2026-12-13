@@ -1,6 +1,6 @@
 /**
  * Legt in Stripe an, was Pearl braucht, und lässt Vorhandenes in Ruhe (beliebig oft ausführbar):
- * 1 Produkt (Pearl), 2 Preise (12 € im Monat, 120 € im Jahr, inkl. MwSt.), den Creator-Coupon (10 %, 12 Monate),
+ * 1 Produkt (Pearl), 3 Preise (12 € im Monat, 120 € im Jahr, 10 € im Monat nach dem ersten Jahr, inkl. MwSt.), den Creator-Coupon (10 %, 12 Monate),
  * den Studien-Coupon (30 %, dauerhaft) und eine Kundenportal-Konfiguration (Wechsel Monat/Jahr, Kündigen, Rechnungen).
  * Den Studien-Coupon gibt die App noch nicht aus: erst, wenn ein Prüfdienst den Nachweis übernimmt.
  * Alte Produkte (Lite, Standard, Suite) und Gründer-Coupons werden nicht angefasst; archivieren geht im Stripe-Dashboard.
@@ -9,7 +9,7 @@
  *
  * Mit einem Live-Schlüssel läuft es nur mit STRIPE_LIVE_OK=1.
  */
-import { StripeZahlung, BEZAHLPLAENE, produktId, preisKey, STUDI_COUPON, PORTAL_KENNUNG, type BezahlPlan } from "./stripe.js";
+import { StripeZahlung, BEZAHLPLAENE, produktId, preisKey, folgeKey, STUDI_COUPON, PORTAL_KENNUNG, type BezahlPlan } from "./stripe.js";
 import { INTERVALLE, plaene, preis, STUDI_PLAENE, STUDI_RABATT_PROZENT } from "./plan.js";
 import { PARTNER_COUPON, PARTNER_MONATE, PARTNER_RABATT } from "./partner.js";
 
@@ -36,6 +36,15 @@ for (const plan of BEZAHLPLAENE) {
     // Neuer Betrag: neuer Preis übernimmt den Lookup-Key, bestehende Abos behalten ihren alten Preis
     const neu = await s.call("POST", "/v1/prices", { product: id, currency: "eur", unit_amount: betrag, recurring: { interval: intervall === "jahr" ? "year" : "month" }, tax_behavior: "inclusive", lookup_key: lk, transfer_lookup_key: !!da, nickname: `${name}, ${intervall === "jahr" ? "jährlich" : "monatlich"}`, metadata: { app: "unnoise", plan, intervall } });
     preisIds[lk] = neu.id; console.log(`Preis ${lk} angelegt`);
+  }
+  // Folgepreis fürs Jahresabo nach dem ersten Jahr: ein Zwölftel des Jahrespreises, monatlich
+  const fk = folgeKey(plan);
+  const fBetrag = Math.round((preis(plan, "jahr") * 100) / 12);
+  const fDa = (await s.call("GET", "/v1/prices", { "lookup_keys[]": fk, active: true })).data?.[0];
+  if (fDa && fDa.unit_amount === fBetrag) console.log(`Preis ${fk} da`);
+  else {
+    await s.call("POST", "/v1/prices", { product: id, currency: "eur", unit_amount: fBetrag, recurring: { interval: "month" }, tax_behavior: "inclusive", lookup_key: fk, transfer_lookup_key: !!fDa, nickname: `${name}, monatlich nach dem ersten Jahr`, metadata: { app: "unnoise", plan, intervall: "jahr_folge" } });
+    console.log(`Preis ${fk} angelegt`);
   }
 }
 

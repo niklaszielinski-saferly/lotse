@@ -18,6 +18,11 @@ export const isBezahlPlan = (v: unknown): v is BezahlPlan => BEZAHLPLAENE.includ
 /** Feste Namen in Stripe. Gleich in Test und Live, damit nichts umkonfiguriert werden muss. */
 export const produktId = (p: BezahlPlan) => `unnoise_${p}`;
 export const preisKey = (p: BezahlPlan, i: Intervall) => `unnoise_${p}_${i}`;
+/**
+ * Folgepreis fürs Jahresabo (§ 309 Nr. 9 BGB): Nach dem ersten Jahr verlängert sich nichts um ein weiteres Jahr,
+ * sondern das Abo läuft monatlich zu einem Zwölftel des Jahrespreises weiter und ist monatlich kündbar.
+ */
+export const folgeKey = (p: BezahlPlan) => `unnoise_${p}_jahr_folge`;
 /** Studienrabatt (30 % auf Pearl). Wird erst ausgegeben, wenn ein Prüfdienst den Nachweis übernimmt. */
 export const STUDI_COUPON = "unnoise_pearl_studi_30";
 /** Kennzeichen der Portal-Konfiguration in Stripe */
@@ -61,6 +66,8 @@ export interface Zahlung {
   portal(o: { customerId: string; returnUrl: string }): Promise<{ url: string }>;
   /** Kündigen zum Ende der bezahlten Zeit (Kündigungsbutton). Gibt das Ende zurück. */
   kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }>;
+  /** Jahresabo: nach dem ersten Jahr automatisch auf den monatlichen Folgepreis umstellen */
+  jahrFolgeplan?(abo: any): Promise<{ angelegt: boolean; grund?: string }>;
   /** Sofort beenden, z. B. wenn jemand sein Konto löscht */
   beenden(aboId: string): Promise<void>;
   /** Prüft die Signatur und gibt das Ereignis zurück, sonst Fehler */
@@ -136,7 +143,10 @@ export class StripeZahlung implements Zahlung {
   }
 
   private async preisId(plan: BezahlPlan, i: Intervall): Promise<string> {
-    const key = preisKey(plan, i);
+    return this.preisZuKey(preisKey(plan, i));
+  }
+
+  private async preisZuKey(key: string): Promise<string> {
     const c = this.preise.get(key);
     if (c && Date.now() - c.at < 3600_000) return c.id;
     const r = await this.call("GET", "/v1/prices", { "lookup_keys[]": key, active: true, limit: 1 });
@@ -195,12 +205,52 @@ export class StripeZahlung implements Zahlung {
   }
 
   async kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }> {
+    // Ein Jahresabo hängt an einem Zeitplan (Wechsel auf monatlich). Zum Kündigen erst lösen, sonst lehnt Stripe ab.
+    const abo = await this.call("GET", `/v1/subscriptions/${encodeURIComponent(aboId)}`);
+    const plan = typeof abo?.schedule === "string" ? abo.schedule : abo?.schedule?.id;
+    if (plan) await this.call("POST", `/v1/subscription_schedules/${encodeURIComponent(plan)}/release`, {}, `loesen-${plan}`);
     // Wunschtermin nach dem Periodenende: genau dann enden, ohne anteilige Gutschrift; sonst zum Periodenende
     const params = zum ? { cancel_at: Math.floor(zum.getTime() / 1000), proration_behavior: "none" } : { cancel_at_period_end: true };
     const r = await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, params, `kuendigen-${aboId}-${zum ? zum.getTime() : "ende"}`);
     if (zum) return { bis: zum };
     const sek = r.items?.data?.[0]?.current_period_end ?? r.current_period_end ?? r.cancel_at ?? null;
     return { bis: sek ? new Date(sek * 1000) : null };
+  }
+
+  async jahrFolgeplan(abo: any): Promise<{ angelegt: boolean; grund?: string }> {
+    const item = abo?.items?.data?.[0];
+    const price = item?.price;
+    if (price?.recurring?.interval !== "year") return { angelegt: false, grund: "kein Jahresabo" };
+    if (abo.schedule) return { angelegt: false, grund: "hat schon einen Zeitplan" };
+    if (abo.cancel_at_period_end || abo.cancel_at || !AKTIV.has(abo.status)) return { angelegt: false, grund: "endet oder nicht aktiv" };
+    const plan = planAusAbo(abo);
+    if (!plan) return { angelegt: false, grund: "Tarif unbekannt" };
+    const folge = await this.preisZuKey(folgeKey(plan));
+    const zp = await this.call("POST", "/v1/subscription_schedules", { from_subscription: abo.id }, `folgeplan-${abo.id}`);
+    const p0 = zp.phases?.[0];
+    if (!p0) throw new Error("Zeitplan ohne Phase");
+    const rabatte = (p0.discounts ?? []).map((d: any) => (d.discount ? { discount: typeof d.discount === "string" ? d.discount : d.discount.id } : { coupon: typeof d.coupon === "string" ? d.coupon : d.coupon?.id })).filter((d: any) => d.discount || d.coupon);
+    // Der Studienrabatt gilt dauerhaft und läuft mit; der Creator-Rabatt war auf die erste Jahresrechnung begrenzt
+    const studi = (p0.discounts ?? []).some((d: any) => (typeof d.coupon === "string" ? d.coupon : d.coupon?.id) === STUDI_COUPON) || abo.discounts?.some?.((d: any) => d?.coupon?.id === STUDI_COUPON);
+    const jahrPos = { price: price.id, quantity: item.quantity ?? 1 };
+    const rab = rabatte.length ? rabatte : undefined;
+    const imTest = abo.status === "trialing" && !!abo.trial_end && Number(p0.end_date) <= Number(abo.trial_end);
+    await this.call("POST", `/v1/subscription_schedules/${encodeURIComponent(zp.id)}`, {
+      end_behavior: "release",
+      default_settings: this.o.steuer ? { automatic_tax: { enabled: true } } : undefined,
+      phases: [
+        // Läuft noch die Testphase, ist die erste Phase nur die Testzeit; dann kommt das bezahlte Jahr
+        ...(imTest
+          ? [
+              { items: [jahrPos], start_date: p0.start_date, end_date: p0.end_date, trial: true, discounts: rab, proration_behavior: "none" },
+              { items: [jahrPos], iterations: 1, discounts: rab, proration_behavior: "none" },
+            ]
+          : [{ items: [jahrPos], start_date: p0.start_date, end_date: p0.end_date, discounts: rab, proration_behavior: "none" }]),
+        { items: [{ price: folge, quantity: item.quantity ?? 1 }], iterations: 1, discounts: studi ? [{ coupon: STUDI_COUPON }] : undefined, proration_behavior: "none" },
+      ],
+      metadata: { app: "unnoise", zweck: "jahr_folge" },
+    }, `folgeplan-phasen-${zp.id}`);
+    return { angelegt: true };
   }
 
   async beenden(aboId: string): Promise<void> {
@@ -230,7 +280,7 @@ export interface WebhookErgebnis { verarbeitet: boolean; userId?: string; plan?:
  * Ein Stripe-Ereignis auf die Datenbank anwenden. Idempotent: jedes Ereignis zählt nur einmal,
  * und ältere Abo-Ereignisse überschreiben keine neueren.
  */
-export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (userId: string, typ: string, details: Record<string, unknown>) => Promise<void>, _zahlung?: Zahlung | null): Promise<WebhookErgebnis> {
+export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (userId: string, typ: string, details: Record<string, unknown>) => Promise<void>, zahlung?: Zahlung | null): Promise<WebhookErgebnis> {
   const neu = await pool.query("INSERT INTO stripe_events (id, typ) VALUES ($1, $2) ON CONFLICT DO NOTHING", [ev.id, ev.type]);
   if (!neu.rowCount) return { verarbeitet: false, grund: "schon verarbeitet" };
   const o = ev.data?.object ?? {};
@@ -280,6 +330,16 @@ export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (user
     [u.id, plan, o.id, status, bisSek ? new Date(bisSek * 1000) : null, kuendigt, ev.created, kunde ?? null],
   );
   if (plan !== u.plan) await log(u.id, "tarif_geaendert", { plan, von: u.plan, quelle: "stripe", status });
+
+  // Neues Jahresabo: Wechsel auf monatlich nach dem ersten Jahr einplanen. Fehler hier sollen den Tarif nicht aufhalten.
+  if (ev.type === "customer.subscription.created" && zahlung?.jahrFolgeplan && o.items?.data?.[0]?.price?.recurring?.interval === "year") {
+    try {
+      const r = await zahlung.jahrFolgeplan(o);
+      await log(u.id, "jahr_folgeplan", { abo: o.id, angelegt: r.angelegt, grund: r.grund ?? null });
+    } catch (e) {
+      await log(u.id, "jahr_folgeplan", { abo: o.id, angelegt: false, fehler: String((e as Error)?.message ?? e) });
+    }
+  }
 
   return { verarbeitet: true, userId: u.id, plan };
 }

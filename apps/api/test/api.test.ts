@@ -2901,6 +2901,54 @@ test("Stripe: Checkout mit Creator-Code nimmt den 10-%-Coupon auf Pearl", async 
   assert.equal(new URLSearchParams(calls.at(-1)).get("discounts[0][coupon]"), null);
 });
 
+test("Stripe: Jahresabo läuft nach dem ersten Jahr monatlich zum Folgepreis, Kündigen löst den Zeitplan", async () => {
+  const calls: { method: string; url: string; body: string }[] = [];
+  const fetcher = (async (url: string, init: { method: string; body?: string }) => {
+    calls.push({ method: init.method, url: decodeURIComponent(url), body: init.body ?? "" });
+    let j: any = {};
+    if (url.includes("/v1/prices")) j = { data: [{ id: "price_folge" }] };
+    else if (url.endsWith("/v1/subscription_schedules")) j = { id: "sub_sched_1", phases: [{ start_date: 100, end_date: 200, discounts: [{ coupon: "unnoise_pearl_studi_30" }] }] };
+    else if (url.includes("/v1/subscriptions/sub_j") && init.method === "GET") j = { id: "sub_j", schedule: "sub_sched_1" };
+    else if (url.includes("/v1/subscriptions/")) j = { id: "sub_j", items: { data: [{ current_period_end: 200 }] } };
+    else j = { id: "sub_sched_1" };
+    return new Response(JSON.stringify(j), { status: 200 });
+  }) as unknown as typeof fetch;
+  const z = new StripeZahlung("sk_test_x", WH, { steuer: true }, "https://api.stripe.test", fetcher);
+  const jahr = { id: "sub_j", status: "active", items: { data: [{ quantity: 1, price: { id: "price_jahr", recurring: { interval: "year" }, metadata: { plan: "pearl" } } }] } };
+  assert.deepEqual(await z.jahrFolgeplan({ ...jahr, items: { data: [{ price: { id: "p", recurring: { interval: "month" } } }] } }), { angelegt: false, grund: "kein Jahresabo" });
+  assert.equal((await z.jahrFolgeplan({ ...jahr, schedule: "sub_sched_x" })).angelegt, false);
+  assert.equal((await z.jahrFolgeplan({ ...jahr, cancel_at_period_end: true })).angelegt, false);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await z.jahrFolgeplan(jahr), { angelegt: true });
+  assert.match(calls[0].url, /lookup_keys\[\]=unnoise_pearl_jahr_folge/);
+  assert.equal(new URLSearchParams(calls[1].body).get("from_subscription"), "sub_j");
+  const b = new URLSearchParams(calls[2].body);
+  assert.match(calls[2].url, /subscription_schedules\/sub_sched_1$/);
+  assert.equal(b.get("end_behavior"), "release");
+  assert.equal(b.get("phases[0][items][0][price]"), "price_jahr");
+  assert.equal(b.get("phases[0][end_date]"), "200");
+  assert.equal(b.get("phases[1][items][0][price]"), "price_folge");
+  assert.equal(b.get("phases[1][iterations]"), "1");
+  assert.equal(b.get("phases[1][discounts][0][coupon]"), "unnoise_pearl_studi_30", "Studienrabatt läuft mit");
+  assert.equal(b.get("default_settings[automatic_tax][enabled]"), "true");
+  // In der Testphase: erst die Testzeit, dann ein bezahltes Jahr, dann monatlich
+  calls.length = 0;
+  await z.jahrFolgeplan({ ...jahr, id: "sub_t", status: "trialing", trial_end: 200 });
+  const t = new URLSearchParams(calls.at(-1)!.body);
+  assert.equal(t.get("phases[0][trial]"), "true");
+  assert.equal(t.get("phases[0][end_date]"), "200");
+  assert.equal(t.get("phases[1][items][0][price]"), "price_jahr");
+  assert.equal(t.get("phases[1][iterations]"), "1");
+  assert.equal(t.get("phases[2][items][0][price]"), "price_folge");
+  // Kündigen: erst den Zeitplan lösen, dann zum Ende der bezahlten Zeit
+  calls.length = 0;
+  const k = await z.kuendigen("sub_j");
+  assert.equal(calls[0].method, "GET");
+  assert.match(calls[1].url, /subscription_schedules\/sub_sched_1\/release$/);
+  assert.equal(new URLSearchParams(calls[2].body).get("cancel_at_period_end"), "true");
+  assert.equal(k.bis?.getTime(), 200 * 1000);
+});
+
 test("Öffentliche Kündigungsseite: ohne Anmeldung, gleiche Antwort für alle, Bestätigung per Mail", async () => {
   const z = new FakeZahlung();
   const post: Brief[] = [];
