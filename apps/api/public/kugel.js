@@ -15,9 +15,9 @@ function aufbauen(quellen) {
   const max = Math.max(1, ...qs.map((q) => q.n));
   // Schwärme: Platz in der Kugel nach Farbton, deine näher an der Mitte, die der anderen weiter außen
   const schwaerme = qs.map((q) => {
-    const g = Math.sqrt(q.n / max), w = (q.hue - 90) * Math.PI / 180 + (q.wer ? q.wer * 0.7 : 0);
-    const d = (q.wer ? 0.52 : 0.34) * (0.75 + rnd() * 0.4), hoehe = (rnd() - 0.5) * 1.5;
-    return { hue: q.hue, g, x: Math.cos(w) * d, y: hoehe * d, z: Math.sin(w) * d, sig: 0.1 + g * 0.11, anteil: 0.3 + g };
+    const g = Math.sqrt(q.n / max), lon = (q.hue - 90) * Math.PI / 180 + (q.wer ? q.wer * 0.7 : 0), lat = (rnd() - 0.5) * 1.3;
+    const d = (q.wer ? 0.5 : 0.36) * (0.8 + rnd() * 0.35);
+    return { hue: q.hue, g, x: Math.cos(lat) * Math.cos(lon) * d, y: Math.sin(lat) * d, z: Math.cos(lat) * Math.sin(lon) * d, sig: 0.15 + g * 0.12, anteil: 0.3 + g };
   });
   const summe = schwaerme.reduce((a, q) => a + q.anteil, 0);
   const wolke = [];
@@ -55,7 +55,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
   const W = voll ? innerWidth : canvas.clientWidth || 300, H = voll ? innerHeight : canvas.clientHeight || W;
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   const { schwaerme, wolke, huelle } = aufbauen(quellen);
-  const st = { cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 * 0.9, kamera: KAMERA, licht: 1, aus: false, winkel: 0, flug: 0 };
+  const st = { cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 * 0.9, kamera: KAMERA, licht: 1, aus: false, winkel: 0 };
   const still = calm(), t0 = performance.now();
   const hell = dunkel ? 0.86 : 0.5, hellW = dunkel ? 0.8 : 0.55;
 
@@ -72,20 +72,54 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     return { sx: st.cx + x1 * st.R * f, sy: st.cy + y2 * st.R * f, f, z: z2, tiefe };
   };
 
-  // Ein Punkt; im Flug ein Lichtstreif von dort, wo er eben war, nach dort, wo er jetzt ist
-  const punkt = (p, q, sz, farbe) => {
-    if (st.flug && q) {
-      ctx.globalAlpha *= 0.6; ctx.strokeStyle = farbe; ctx.lineWidth = Math.min(1.4, Math.max(0.5, sz * 0.45)); ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(q.sx, q.sy); ctx.lineTo(p.sx, p.sy); ctx.stroke();
-    } else if (sz > 2.2) {
-      ctx.fillStyle = farbe; ctx.beginPath(); ctx.arc(p.sx, p.sy, Math.min(4, sz / 2), 0, 6.283); ctx.fill();
-    } else { ctx.fillStyle = farbe; ctx.fillRect(p.sx - sz / 2, p.sy - sz / 2, sz, sz); }
+  // Ein Punkt: klein als Quadrat (scharf), nah als runde Scheibe
+  const punkt = (p, sz, farbe) => {
+    ctx.fillStyle = farbe;
+    if (sz > 2.2) { ctx.beginPath(); ctx.arc(p.sx, p.sy, Math.min(3.5, sz / 2), 0, 6.283); ctx.fill(); }
+    else ctx.fillRect(p.sx - sz / 2, p.sy - sz / 2, sz, sz);
   };
-  const vorher = (pt, ca, sa) => { const k = st.kamera; st.kamera = k + st.flug; const q = projizieren(pt, ca, sa, 1); st.kamera = k; return q; };
+  // Die Haut der Perle: Perlmutt-Schimmer, der mit der Drehung wandert, Fresnel-Kante, Glanzlicht. Die Wolke scheint durch.
+  const PERLMUTT = [[330, 0.0], [200, 2.1], [85, 4.2]];
+  const haut = (staerke) => {
+    if (staerke <= 0.01) return;
+    const Rs = st.R * (KAMERA - 1) / Math.sqrt(Math.max(1.01, st.kamera ** 2 - 1)), x0 = st.cx, y0 = st.cy;
+    ctx.save(); ctx.beginPath(); ctx.arc(x0, y0, Rs, 0, 6.283); ctx.clip();
+    // Perlmutt: drei zarte Farbschleier am Rand, sie wandern mit der Drehung
+    ctx.globalCompositeOperation = dunkel ? "screen" : "source-over";
+    for (const [h, off] of PERLMUTT) {
+      const w = st.winkel * 1.3 + off, px = x0 + Math.cos(w) * Rs * 0.62, py = y0 + Math.sin(w) * Rs * 0.45;
+      const g = ctx.createRadialGradient(px, py, 0, px, py, Rs * 0.95);
+      g.addColorStop(0, `oklch(${dunkel ? 0.8 : 0.9} 0.07 ${h} / ${(dunkel ? 0.16 : 0.22) * staerke})`); g.addColorStop(1, `oklch(0.8 0.07 ${h} / 0)`);
+      ctx.fillStyle = g; ctx.fillRect(x0 - Rs, y0 - Rs, Rs * 2, Rs * 2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    // Fresnel: zum Rand hin heller, so liest man eine Oberfläche
+    const fr = ctx.createRadialGradient(x0, y0, Rs * 0.7, x0, y0, Rs);
+    fr.addColorStop(0, "rgba(255,255,255,0)"); fr.addColorStop(0.8, `rgba(255,255,255,${(dunkel ? 0.05 : 0.18) * staerke})`); fr.addColorStop(1, `rgba(255,255,255,${(dunkel ? 0.2 : 0.55) * staerke})`);
+    ctx.fillStyle = fr; ctx.fillRect(x0 - Rs, y0 - Rs, Rs * 2, Rs * 2);
+    // Glanzlicht oben links, weich, und ein kleiner klarer Kern
+    const gx = x0 - Rs * 0.38, gy = y0 - Rs * 0.44;
+    ctx.save(); ctx.translate(gx, gy); ctx.rotate(-0.6); ctx.scale(1, 0.62);
+    const gl = ctx.createRadialGradient(0, 0, 0, 0, 0, Rs * 0.42);
+    gl.addColorStop(0, `rgba(255,255,255,${(dunkel ? 0.3 : 0.75) * staerke})`); gl.addColorStop(0.35, `rgba(255,255,255,${(dunkel ? 0.08 : 0.25) * staerke})`); gl.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, Rs * 0.42, 0, 6.283); ctx.fill();
+    ctx.fillStyle = `rgba(255,255,255,${(dunkel ? 0.55 : 0.9) * staerke})`; ctx.beginPath(); ctx.arc(-Rs * 0.02, 0, Rs * 0.045, 0, 6.283); ctx.fill();
+    ctx.restore();
+    // Rückstrahlung unten rechts: ein schmaler Bogen Licht von innen
+    const rx = x0 + Rs * 0.35, ry = y0 + Rs * 0.4, rb = ctx.createRadialGradient(rx, ry, 0, rx, ry, Rs * 0.5);
+    rb.addColorStop(0, `oklch(0.85 0.06 250 / ${(dunkel ? 0.1 : 0.15) * staerke})`); rb.addColorStop(1, "oklch(0.85 0.06 250 / 0)");
+    ctx.fillStyle = rb; ctx.fillRect(x0 - Rs, y0 - Rs, Rs * 2, Rs * 2);
+    ctx.restore();
+    // Feine Kante: oben heller, unten kaum
+    const kante = ctx.createLinearGradient(x0, y0 - Rs, x0, y0 + Rs);
+    kante.addColorStop(0, `rgba(255,255,255,${(dunkel ? 0.45 : 0.9) * staerke})`); kante.addColorStop(0.55, `rgba(255,255,255,${(dunkel ? 0.08 : 0.3) * staerke})`); kante.addColorStop(1, `rgba(255,255,255,${(dunkel ? 0.18 : 0.5) * staerke})`);
+    ctx.strokeStyle = kante; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x0, y0, Rs - 0.5, 0, 6.283); ctx.stroke();
+    if (!dunkel) { ctx.strokeStyle = `rgba(0,0,0,${0.08 * staerke})`; ctx.beginPath(); ctx.arc(x0, y0, Rs + 0.5, 0, 6.283); ctx.stroke(); }
+  };
   const bild = (now) => {
     const t = (now - t0) / 1000;
     const auf = still || !intro ? 1 : Math.min(1, 1 - Math.pow(1 - Math.min(1, t / 1.6), 3));
-    st.winkel = still ? 0.6 : 0.6 + t * 0.09;
+    st.winkel = still ? 0.6 : 0.6 + now / 1000 * 0.09; // überall gleich, damit zwei Kugeln deckungsgleich drehen
     const ca = Math.cos(st.winkel), sa = Math.sin(st.winkel);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -114,17 +148,18 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
       const tief = (p.z + 1) / 2, flimmer = still ? 1 : 0.75 + 0.25 * Math.sin(t * 0.8 + w.ph);
       const nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1;
       ctx.globalAlpha = Math.min(1, w.o * (0.3 + 0.7 * tief) * flimmer * nahe * st.licht * (0.25 + 0.75 * auf));
-      punkt(p, st.flug ? vorher(w, ca, sa) : null, w.r * p.f * 1.1, `oklch(${hellW} ${(0.15 * kraft).toFixed(3)} ${w.hue})`);
+      punkt(p, w.r * p.f * 1.1, `oklch(${hellW} ${(0.15 * kraft).toFixed(3)} ${w.hue})`);
     }
     ctx.globalCompositeOperation = "source-over";
     // Hülle: hinten leise, vorne klar
     for (const h of huelle) {
       const p = projizieren(h, ca, sa, auf); if (!p) continue;
       const tief = (p.z + 1) / 2, nahe = p.tiefe < 0.9 ? p.tiefe / 0.9 : 1;
-      ctx.globalAlpha = (0.12 + 0.68 * tief) * nahe * st.licht;
-      punkt(p, st.flug ? vorher(h, ca, sa) : null, h.s * (0.65 + 0.55 * tief) * Math.min(6, p.f), `oklch(${hell} ${((0.025 + 0.06 * h.nah) * kraft).toFixed(3)} ${h.hue})`);
+      ctx.globalAlpha = (0.08 + 0.52 * tief) * nahe * st.licht;
+      punkt(p, h.s * (0.65 + 0.55 * tief) * Math.min(6, p.f), `oklch(${hell} ${((0.025 + 0.06 * h.nah) * kraft).toFixed(3)} ${h.hue})`);
     }
     ctx.globalAlpha = 1;
+    if (st.kamera > 1.25) haut(Math.min(1, (st.kamera - 1.25) / 2.5) * st.licht * auf);
     if (!still && !st.aus && canvas.isConnected) requestAnimationFrame(bild);
   };
   requestAnimationFrame(bild);
@@ -141,37 +176,79 @@ export function kugelQuellen(d, hue) {
   ];
 }
 
-/**
- * Eintauchen: die Kugel löst sich vom Knopf, wandert in die Mitte und die Kamera fliegt durch die Hülle hinein.
- * Auf halbem Weg wird die nächste Ansicht geöffnet (weiter), danach blendet der Flug aus.
- */
-export function eintauchen(knopf, quellen, weiter, opts = {}) {
-  if (calm() || !knopf) { weiter(); return; }
-  const r = knopf.getBoundingClientRect();
+const ease = (x) => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const schichtAuf = () => {
   const schicht = document.createElement("div");
   schicht.className = "eintauchen";
   schicht.innerHTML = `<div class="eintauchen-grund"></div><canvas></canvas>`;
   document.body.appendChild(schicht);
-  const cv = schicht.querySelector("canvas");
-  const k = kugel(cv, quellen, { ...opts, intro: false, voll: true });
-  const start = { cx: r.left + r.width / 2, cy: r.top + r.height / 2, R: r.width / 2 * 0.9 };
-  const ziel = { cx: innerWidth / 2, cy: innerHeight * 0.42, R: Math.min(innerWidth, innerHeight) * 0.36 };
+  return schicht;
+};
+const kreis = (el) => { const r = el.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, R: r.width / 2 * 0.9 }; };
+
+/**
+ * Hinüberfliegen: die Kugel löst sich vom Knopf, die Seite blendet weich um, und die Kugel landet genau an ihrem Platz
+ * in der nächsten Ansicht (ziel: Selektor des Knopfs dort). Beide drehen gleich, darum ist der Wechsel unsichtbar.
+ */
+export function hinueber(knopf, quellen, weiter, ziel, opts = {}) {
+  if (calm() || !knopf) { weiter(); return; }
+  const schicht = schichtAuf();
+  const k = kugel(schicht.querySelector("canvas"), quellen, { ...opts, intro: false, voll: true });
+  const start = kreis(knopf);
   Object.assign(k, start);
   knopf.style.visibility = "hidden";
-  const t0 = performance.now(), DAUER = 1250;
+  const t0 = performance.now(), AUS = 200, FLUG = 760;
+  let geoeffnet = false, flugStart = 0, zielEl = null, s0 = null;
+  const schritt = (now) => {
+    const t = now - t0;
+    if (!geoeffnet) {
+      schicht.style.setProperty("--grund", ease(Math.min(1, t / AUS)).toFixed(3));
+      k.R = start.R * (1 + 0.06 * ease(Math.min(1, t / AUS)));     // hebt sich leicht ab und schwebt los
+      k.cx += (innerWidth / 2 - k.cx) * 0.04; k.cy += (innerHeight * 0.3 - k.cy) * 0.04;
+      if (t >= AUS) { geoeffnet = true; weiter(); }
+      return requestAnimationFrame(schritt);
+    }
+    zielEl ||= document.querySelector(ziel);
+    if (!zielEl) {
+      // Ziel noch nicht da: schon mal sanft Richtung Mitte schweben, damit nichts stehen bleibt
+      if (t > 4000) return fertig();
+      k.cx += (innerWidth / 2 - k.cx) * 0.04; k.cy += (innerHeight * 0.3 - k.cy) * 0.04;
+      return requestAnimationFrame(schritt);
+    }
+    if (!flugStart) { flugStart = now; s0 = { cx: k.cx, cy: k.cy, R: k.R }; }
+    const x = Math.min(1, (now - flugStart) / FLUG), e = ease(x), z = kreis(zielEl);
+    // Bogen statt gerader Linie: wirkt wie Gewicht
+    k.cx = s0.cx + (z.cx - s0.cx) * e + Math.sin(e * Math.PI) * 18; k.cy = s0.cy + (z.cy - s0.cy) * e; k.R = s0.R + (z.R - s0.R) * e;
+    schicht.style.setProperty("--grund", (1 - ease(Math.min(1, x * 1.15))).toFixed(3));
+    if (x < 1) return requestAnimationFrame(schritt);
+    fertig();
+  };
+  const fertig = () => { if (zielEl) zielEl.classList.remove("pkwartet"); k.stop(); schicht.remove(); };
+  requestAnimationFrame(schritt);
+}
+
+/**
+ * Eintauchen: die Kugel wandert in die Mitte und die Kamera fliegt ruhig durch die Hülle hinein, zwischen den Punkten hindurch.
+ * Auf halbem Weg wird die nächste Ansicht geöffnet (weiter), danach blendet der Flug aus.
+ */
+export function eintauchen(knopf, quellen, weiter, opts = {}) {
+  if (calm() || !knopf) { weiter(); return; }
+  const schicht = schichtAuf();
+  const k = kugel(schicht.querySelector("canvas"), quellen, { ...opts, intro: false, voll: true });
+  const start = kreis(knopf), ziel = { cx: innerWidth / 2, cy: innerHeight / 2, R: Math.min(innerWidth, innerHeight) * 0.36 };
+  Object.assign(k, start);
+  knopf.style.visibility = "hidden";
+  const t0 = performance.now(), DAUER = 1500;
   let geoeffnet = false;
-  const ease = (x) => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
   const schritt = (now) => {
     const x = Math.min(1, (now - t0) / DAUER);
-    const a = ease(Math.min(1, x / 0.45));                       // in die Mitte, etwas größer
+    const a = ease(Math.min(1, x / 0.4));
     k.cx = start.cx + (ziel.cx - start.cx) * a; k.cy = start.cy + (ziel.cy - start.cy) * a; k.R = start.R + (ziel.R - start.R) * a;
-    const b = Math.max(0, (x - 0.3) / 0.7);                      // Flug durch die Hülle
-    const kam = KAMERA * Math.pow(0.02, Math.pow(b, 1.6));
-    k.flug = b > 0 && b < 1 ? Math.min(1.2, Math.max(0, (k.kamera - kam) * 3)) : 0;
-    k.kamera = kam;
-    schicht.style.setProperty("--grund", Math.min(1, x / 0.35).toFixed(3));
-    k.licht = x > 0.78 ? Math.max(0, 1 - (x - 0.78) / 0.22) : 1;
-    if (!geoeffnet && x > 0.6) { geoeffnet = true; weiter(); }
+    const b = Math.max(0, (x - 0.15) / 0.85);
+    k.kamera = KAMERA * Math.pow(0.03, ease(b));
+    schicht.style.setProperty("--grund", ease(Math.min(1, x / 0.35)).toFixed(3));
+    k.licht = x > 0.75 ? Math.max(0, 1 - (x - 0.75) / 0.25) : 1;
+    if (!geoeffnet && x > 0.7) { geoeffnet = true; weiter(); }
     if (x < 1) requestAnimationFrame(schritt);
     else { k.stop(); schicht.classList.add("weg"); setTimeout(() => schicht.remove(), 450); }
   };

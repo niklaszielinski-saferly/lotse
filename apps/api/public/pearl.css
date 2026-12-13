@@ -113,11 +113,9 @@ button.orbtap { padding: 0; border: 0; cursor: pointer; }
 .pkantwort { margin: 10px 0 6px; padding: 10px 13px; border-radius: 14px; background: color-mix(in srgb, var(--p-blue, #7b8cff) 14%, transparent); line-height: 1.4; }
 .pkchips .chip { flex: none; width: auto; display: inline-flex; align-items: center; margin: 0; }
 
-/* Eintauchen: Flug durch die Hülle der Pearl in die nächste Ansicht */
+/* Hinüberfliegen und Eintauchen: die Pearl wechselt die Ansicht über eine eigene Schicht */
 .eintauchen { position: fixed; inset: 0; z-index: 900; pointer-events: none; transition: opacity .45s ease; }
 .eintauchen canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .eintauchen-grund { position: absolute; inset: 0; background: var(--bg); opacity: var(--grund, 0); backdrop-filter: blur(calc(var(--grund, 0) * 18px)); -webkit-backdrop-filter: blur(calc(var(--grund, 0) * 18px)); }
 .eintauchen.weg { opacity: 0; }
-.pkkugel.pkankunft { animation: pkankunft 1s cubic-bezier(.2,.8,.2,1) both; }
-@keyframes pkankunft { from { opacity: 0; transform: scale(1.5); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
-@media (prefers-reduced-motion: reduce) { .pkkugel.pkankunft { animation: none; } }
+.pkkugel.pkwartet { visibility: hidden; }
