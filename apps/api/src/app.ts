@@ -43,6 +43,7 @@ import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.j
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { kiKontextHook, budgets, eurAusMikro, preisliste, kostenMikroEur } from "./ki-kosten.js";
 import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
+import { aktuell as richtungAktuell, verlauf as richtungVerlauf, setzen as richtungSetzen, loeschen as richtungLoeschen, pruefe as richtungPruefe, seitZahlen as richtungSeitZahlen, seitSaetze as richtungSeitSaetze, BEISPIELE as RICHTUNG_BEISPIELE } from "./richtung.js";
 import { stand as frageStand, eintragen, tagebuch, pruefeAenderung, einstellung as frageEinstellung, RHYTHMEN, ZEITEN } from "./tagesfrage.js";
 import { AUFRAEUMEN_SCHEMA, aktualisiere as aufraeumenAktualisiere, alsLauf, aufraeumenSystem, bildOhneKi, fuehreAus as aufraeumenAusfuehren, leseKi, plan as aufraeumenPlan,
   regeln as aufraeumenRegeln, sammle as aufraeumenSammle, fortschritt as aufraeumenFortschritt, schaetzeMikroEur, uebersicht as aufraeumenUebersicht, zahlen as aufraeumenZahlen, zusammenhaengeOhneKi,
@@ -1523,6 +1524,37 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!r) throw new HttpError(404, "Diesen Punkt gibt es in der Runde von heute nicht.");
       return r;
     });
+    // ---------- Richtung ----------
+    // In eigenen Worten, wohin sich jemand entwickeln will. Ohne KI gespeichert und sichtbar; mit KI nutzt Pearl sie
+    // als leisen Hintergrund (Gespräch, Großes Aufräumen, Tagesfrage). Kein Zieltracker, keine Zahlen.
+    priv.get("/api/richtung", async (req) => {
+      const { r, frueher, seit } = await asUser(pool, req.userId!, async (c) => {
+        const r = await richtungAktuell(c);
+        return { r, frueher: await richtungVerlauf(c), seit: r ? richtungSeitSaetze(await richtungSeitZahlen(c, r.seit)) : [] };
+      });
+      const ki = await kiFuer(req.userId!);
+      const spaeter = (await als(pool, req.userId!).query("SELECT preferences->>'richtungSpaeter' AS s FROM users WHERE id = $1", [req.userId])).rows[0]?.s ?? null;
+      return { richtung: r, frueher, seit, mitKi: ki !== "schlaeft", beispiele: RICHTUNG_BEISPIELE, spaeter };
+    });
+    priv.put("/api/richtung", async (req) => {
+      const p = richtungPruefe(req.body);
+      if ("fehler" in p) throw new HttpError(400, p.fehler);
+      const r = await asUser(pool, req.userId!, (c) => richtungSetzen(c, req.userId!, p.text, p.merkmal));
+      await logAction(req.userId!, null, r ? "richtung_gesetzt" : "richtung_entfernt", {}, "ok");
+      return { richtung: r };
+    });
+    priv.delete("/api/richtung", async (req) => {
+      await asUser(pool, req.userId!, (c) => richtungLoeschen(c));
+      await logAction(req.userId!, null, "richtung_geloescht", {}, "ok");
+      return { geloescht: true };
+    });
+    // Karte auf der Übersicht ruhig wegstellen: sie kommt frühestens nach 30 Tagen wieder
+    priv.post("/api/richtung/spaeter", async (req) => {
+      const { day } = berlin(new Date());
+      await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || jsonb_build_object('richtungSpaeter', $2::text) WHERE id = $1", [req.userId, day]);
+      return { ok: true };
+    });
+
     // ---------- „Gibt's was Neues?“ und Tagebuch ----------
     // Eine ruhige, freiwillige Frage am Tag. Mit KI geht die Antwort als Gespräch an Pearl (POST /api/chat mit tagesfrage),
     // ohne KI wird sie nur aufgeschrieben. Überspringen ist jederzeit ohne Folgen möglich.
@@ -1534,7 +1566,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const mitKi = ki === "platzhalter" || (wach && ((await kannNoch(sys, req.userId!, "tagesfrage")) || (await kannNoch(sys, req.userId!, "gespraech"))));
       const kl = mitKi ? null : await kennenlernenStand(sys, req.userId!);
       const ohneKi = mitKi ? null : !wach || kl?.aktiv ? "pearl" : "limit";
-      return { ...st, mitKi, ohneKi, rhythmen: RHYTHMEN, zeiten: Object.fromEntries(Object.entries(ZEITEN).map(([k, z]) => [k, z.label])) };
+      const richtung = !!(await asUser(pool, req.userId!, (c) => richtungAktuell(c)));
+      return { ...st, mitKi, ohneKi, richtung, rhythmen: RHYTHMEN, zeiten: Object.fromEntries(Object.entries(ZEITEN).map(([k, z]) => [k, z.label])) };
     });
     priv.post("/api/tagesfrage", async (req, reply) => {
       const text = str(req.body, "text", { max: 4000 })!.trim();
@@ -1584,7 +1617,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         `SELECT DISTINCT s->>'titel' AS titel FROM aufraeumen a, jsonb_array_elements(a.schritte) s
           WHERE a.created_at > now() - interval '180 days' AND s->>'status' = 'nein' LIMIT 40`)).rows.map((r) => r.titel as string);
       const letzter = (await c.query("SELECT zahlen, schritte FROM aufraeumen ORDER BY created_at DESC LIMIT 1")).rows[0] ?? null;
-      return { soLassen, letzter };
+      return { soLassen, letzter, richtung: await richtungAktuell(c) };
     };
     const ladeLauf = (c: pg.PoolClient, id: string) => c.query("SELECT * FROM aufraeumen WHERE id = $1 FOR UPDATE", [id]).then((r) => r.rows[0]);
 
@@ -1622,7 +1655,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       let kosten = 0;
       if (ki.mitKi && (await takeAi(sys, uid, "aufraeumen"))) {
         try {
-          const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), [], { soLassen: vorher.soLassen, seit }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
+          const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), [], { soLassen: vorher.soLassen, seit, richtung: vorher.richtung }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
           if (a) { ergebnis = leseKi(a.raw, b); if (a.usage) kosten = kostenMikroEur(a.usage, a.modell); }
         } catch (err) {
           app.log.warn({ err: (err as Error).message }, "Aufräumen mit KI fehlgeschlagen, Plan aus Regeln");
@@ -1696,7 +1729,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const regel = alt.filter((s) => s.quelle === "regel");
       let ergebnis: ReturnType<typeof leseKi> = null, kosten = 0;
       try {
-        const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), antworten, { soLassen: vorher.soLassen, seit: lauf.fortschritt }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
+        const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), antworten, { soLassen: vorher.soLassen, seit: lauf.fortschritt, richtung: vorher.richtung }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
         if (a) { ergebnis = leseKi(a.raw, b); if (a.usage) kosten = kostenMikroEur(a.usage, a.modell); }
       } catch (err) {
         app.log.warn({ err: (err as Error).message }, "Aufräumen anpassen fehlgeschlagen");
@@ -2647,6 +2680,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         areas: ctx.areas,
         vorhaben: chatVorhaben,
         ziele: await zieleFuerPearl(pool, req.userId!).catch(() => []),
+        richtung: await asUser(pool, req.userId!, (c) => richtungAktuell(c)).catch(() => null),
         gedaechtnis: ctx.gedaechtnis.map((g, i) => ({ code: `G${i + 1}`, id: g.id as string, text: g.text as string, privat: !!g.privat, seit: isoDay(new Date(g.created_at)) })),
         fruehere: ctx.fruehere,
         ablageOrte: orte,

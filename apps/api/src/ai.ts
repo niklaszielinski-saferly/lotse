@@ -1,5 +1,6 @@
 import { GRUNDARTEN, isGrundart, type Grundart } from "./bereiche.js";
 import { TAGESFRAGE_ANWEISUNG } from "./tagesfrage.js";
+import { fuerPearl as richtungFuerPearl } from "./richtung.js";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
@@ -32,6 +33,8 @@ export interface ChatContext {
   ablageOrte?: AblageOrt[];
   /** Persönliche Ziele und Wünsche, je eine Zeile mit Stand */
   ziele?: string[];
+  /** Richtung in eigenen Worten: wohin sich die Person entwickeln will (src/richtung.ts) */
+  richtung?: { text: string; merkmal: string | null; seit: string } | null;
   /** Persönliches Gedächtnis: was Pearl sich über diese Person gemerkt hat, mit Kürzel (G1 …) und seit wann */
   gedaechtnis?: { code: string; id: string; text: string; privat: boolean; seit: string }[];
   /** Frühere Gespräche, die zur Frage passen: nur noch die Essenz (Erinnern nach Bedeutung). */
@@ -810,6 +813,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     ...(ctx.fruehere ?? []).map((e) => `- ${e.am}${e.thema ? ` | ${e.thema}` : ""} | ${e.essenz}`),
     ctx.ziele?.length ? "Persönliche Ziele und Wünsche (nur ansprechen, wenn es passt; nie drängen):" : "",
     ...(ctx.ziele ?? []).map((z) => `- ${z}`),
+    ...richtungFuerPearl(ctx.richtung ?? null),
     "Ablageorte (Kürzel | Art | Name):",
     ...(ctx.ablageOrte ?? []).map((o) => `${o.code} | ${o.art === "vorhaben" ? "gemeinsames Vorhaben" : "Bereich"} | ${o.name}${o.grundart && GRUNDARTEN[o.grundart] !== o.name ? ` (${GRUNDARTEN[o.grundart]})` : ""}`),
     ctx.ablageOrte?.length ? "" : "(noch keine)",

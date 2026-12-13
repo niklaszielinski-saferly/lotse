@@ -14,6 +14,8 @@ const IMPULSE = [
   ["Was dich beschäftigt", "Mich beschäftigt gerade "],
   ["Was gut lief", "Gut lief "],
 ];
+/** Nur wenn eine Richtung aufgeschrieben ist (richtung.js). */
+const RICHTUNG_IMPULS = ["Was dich weiterbringt", "Ein Schritt in meine Richtung: "];
 
 /** Karte auf der Übersicht, nur im gewählten Zeitfenster und nur, solange heute noch nichts erzählt ist. */
 export async function tagesfrageKarte(ctx, host) {
@@ -46,7 +48,7 @@ export async function tagebuchSchreiben(ctx) {
     <section class="tf-blatt">
       <h1>${esc(s.titel)}</h1>
       <p class="lead">${esc(s.text)} Schreib einfach los, ich ordne es.</p>
-      <div class="tf-impulse" role="group" aria-label="Anstöße">${IMPULSE.map(([l, a]) => `<button class="chip" data-impuls="${esc(a)}">${esc(l)}</button>`).join("")}</div>
+      <div class="tf-impulse" role="group" aria-label="Anstöße">${(s.richtung ? [...IMPULSE, RICHTUNG_IMPULS] : IMPULSE).map(([l, a]) => `<button class="chip" data-impuls="${esc(a)}">${esc(l)}</button>`).join("")}</div>
       <label class="sr" for="tftext">Dein Eintrag</label>
       <textarea id="tftext" class="tf-text" rows="9" maxlength="4000" dir="auto" placeholder="Was war, was kommt, was dich beschäftigt …">${esc(entwurf)}</textarea>
       <p class="muted small tf-hinweis">${s.mitKi
