@@ -14,7 +14,7 @@ import { ClaudeProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
-import { takeAi, usageToday, ausgaben } from "../src/budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
 import { readPending } from "../src/lesen.js";
@@ -3045,7 +3045,7 @@ test("KI-Kosten: Preise je Modell, in Euro, mit EU-Aufschlag", () => {
   assert.equal(preisliste("eu.anthropic.claude-sonnet-5-5", env).usd[0], 2);
   assert.equal(preisliste("irgendwas", env).usd[1], 25);
   assert.equal(preisliste("eu.anthropic.claude-haiku-4-5", { KI_PREIS_EIN: "0,8", KI_USD_EUR: "0.9", KI_AUFSCHLAG: "1" } as NodeJS.ProcessEnv).usd[0], 0.8);
-  assert.deepEqual(budgets(env), { tag: 10, monat: 150, free: 25 });
+  assert.deepEqual(budgets(env), { tag: 10, monat: 150, free: 25, konto: 0 });
 });
 
 test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Betreiber sieht wer wie viel nutzt", async () => {
@@ -3085,6 +3085,20 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
       assert.match((await chat(b)).json().content, /Gesprächslimit/);
     } finally { delete process.env.KI_BUDGET_TAG_EUR; }
     assert.equal(await takeAi(serverPool, idb, "gespraech"), true);
+
+    // Monatsbudget je Konto: danach Sparmodus mit kleineren Tagesgrenzen, Betreiber nie
+    process.env.KI_BUDGET_KONTO_MONAT_EUR = "0.000001";
+    process.env.AI_SPAR_GESPRAECH = "0";
+    try {
+      assert.equal(await imSparmodus(serverPool, idb), true);
+      assert.equal(await takeAi(serverPool, idb, "gespraech"), false);
+      assert.match((await chat(b)).json().content, /sparsamer/);
+      assert.equal((await usageToday(serverPool, idb)).gespraech.limit, 0);
+      await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [idb]);
+      assert.equal(await imSparmodus(serverPool, idb), false, "Betreiber nie im Sparmodus");
+      await pool.query("UPDATE users SET is_admin = false WHERE id = $1", [idb]);
+    } finally { delete process.env.KI_BUDGET_KONTO_MONAT_EUR; delete process.env.AI_SPAR_GESPRAECH; }
+    assert.equal(await imSparmodus(serverPool, idb), false, "ohne Einstellung aus");
 
     // Post lesen im Hintergrund: eigener Zählkontext, Tokens landen bei A unter „lesen“
     await pool.query("INSERT INTO documents (user_id, source, title, text_content, status) VALUES ($1, 'mail', 'Mail', 'Bitte zahlen Sie 10 Euro bis 15.01.2027.', 'wartet_auf_ki')", [ida]);
