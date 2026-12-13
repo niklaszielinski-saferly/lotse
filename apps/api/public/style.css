@@ -1296,3 +1296,17 @@ body[data-view="gespraech"] .chat.leer { justify-content: center; }
 body[data-view="gespraech"] .sugg-row { justify-content: flex-start; }
 
 .card.post .row.small { flex-wrap: wrap; row-gap: 6px; }
+
+/* Übersicht: Eingabe immer sichtbar wie im Messenger, Antworten von Pearl direkt im Gespräch */
+.pg-schreiben { margin-top: 18px; }
+.pg-schreiben form { align-items: center; }
+.pg-schreiben input { flex: 1; min-width: 0; }
+.pg-senden { width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 50%; flex: none; display: grid; place-items: center; border: 0; background: var(--ink); color: var(--bg); }
+.pg-senden svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.pg-msg, .pg-antworten, .pg-karte { scroll-margin-bottom: 180px; }
+.pg-msg.tippt { padding-block: 10px; }
+.pg-worum { margin: 8px 0 0; font-size: 16px; line-height: 1.45; color: var(--ink); opacity: .82; }
+.pg-quelle { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; }
+.pg-quelle .srcchip { margin: 0; }
+.pg-msg .srcchips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+@media (min-width: 900px) { .pg-msg, .pg-antworten, .pg-karte { scroll-margin-bottom: 110px; } }
