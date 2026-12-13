@@ -1297,7 +1297,7 @@ function vertrauenFrage(art, weiter) {
   document.querySelector(".vertrauen")?.remove();
   const el = document.createElement("div");
   el.className = "vertrauen"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
-  el.innerHTML = `<div class="vertrauen-in"><h2>${esc(v.frage)}</h2><p>${esc(v.text)}</p>
+  el.innerHTML = `<div class="vertrauen-in"><p class="vertrauen-titel">${esc(v.frage)}</p><p>${esc(v.text)}</p>
     <button class="primary" data-v="1">${esc(v.ja)}</button><button class="ghost" data-v="0">${esc(v.nein)}</button>
     <p class="muted small">Ändern kannst du das jederzeit in den Einstellungen unter „Was Pearl selbst darf“.</p></div>`;
   document.body.appendChild(el);

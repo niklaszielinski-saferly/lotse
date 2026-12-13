@@ -140,11 +140,11 @@
 .erstschritte .weiter { width: 16px; height: 16px; fill: none; stroke: var(--quiet); stroke-width: 2; opacity: .6; flex: none; }
 
 /* Vertrauen wächst im Moment: einmalige Frage, ob Pearl etwas künftig selbst darf */
-.vertrauen { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .28); animation: ank-rein .3s ease both; }
+.vertrauen { position: fixed; inset: 0; z-index: 200; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .28); animation: ank-rein .3s ease both; }
 .vertrauen.out { animation: ank-raus .22s ease both; }
-.vertrauen-in { width: 100%; max-width: 480px; box-sizing: border-box; background: var(--card); color: var(--ink); border-radius: 22px 22px 0 0; padding: 26px 22px calc(env(safe-area-inset-bottom) + 18px); display: grid; gap: 10px; box-shadow: 0 -10px 40px rgba(0, 0, 0, .18); }
-.vertrauen-in h2 { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; margin: 0; text-transform: none; color: var(--ink); }
-.vertrauen-in > p:not(.muted) { font-size: 16px; line-height: 1.45; color: var(--quiet); margin: 0 0 8px; }
+.vertrauen-in { width: 100%; max-width: 480px; box-sizing: border-box; background: color-mix(in srgb, var(--bg) 97%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); color: var(--ink); border-radius: 22px 22px 0 0; padding: 26px 22px calc(env(safe-area-inset-bottom) + 18px); display: grid; gap: 10px; box-shadow: 0 -10px 40px rgba(0, 0, 0, .18); }
+.vertrauen .vertrauen-in p.vertrauen-titel { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; margin: 0 0 2px; text-transform: none; color: var(--ink); }
+.vertrauen .vertrauen-in > p:not(.muted):not(.vertrauen-titel) { font-size: 16px; line-height: 1.45; color: var(--quiet); margin: 0 0 8px; }
 .vertrauen-in .muted { text-align: center; margin: 4px 0 0; }
 .selbst .selbstzeile b { display: block; font-weight: 600; }
 .selbst .selbstzeile .muted { display: block; margin-top: 2px; }
