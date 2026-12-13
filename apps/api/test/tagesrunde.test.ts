@@ -12,7 +12,7 @@ import { APP_ROLE, SERVER_ROLE } from "../src/db.js";
 import { PlaceholderProvider } from "../src/ai.js";
 import { aktivitaetText, rundenEinreihen, MAX_PUNKTE } from "../src/tagesrunde.js";
 import { NEUIGKEITEN, ungelesen } from "../src/neuigkeiten.js";
-import { nochRelevant, ALT_TAGE } from "../src/lesen.js";
+import { nochRelevant, pruefGrund, ALT_TAGE } from "../src/lesen.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -157,4 +157,15 @@ test("Alte Post: nur Aufgaben mit Frist ab heute zählen, junge Post bleibt unve
   const alt = new Date(now.getTime() - (ALT_TAGE + 1) * 86_400_000);
   assert.equal(nochRelevant(tasks, jung, now).length, 4);
   assert.deepEqual(nochRelevant(tasks, alt, now).map((t) => t.title), ["heute", "später"]);
+
+  // Grund fürs Durchsehen nur bei alter Post ohne offene Aufgabe, nie bei Werbung
+  const ohneFrist = { urgency: "gelb" as const, tasks: [{ due: null }] } as Parameters<typeof pruefGrund>[0];
+  const dringend = { urgency: "rot" as const, tasks: [] } as Parameters<typeof pruefGrund>[0];
+  const vorbei = { urgency: "gelb" as const, tasks: [{ due: "2027-03-01" }] } as Parameters<typeof pruefGrund>[0];
+  assert.equal(pruefGrund(ohneFrist, [], true, false), "alt_ohne_frist");
+  assert.equal(pruefGrund(dringend, [], true, false), "alt_dringend");
+  assert.equal(pruefGrund(vorbei, [], true, false), null);
+  assert.equal(pruefGrund(ohneFrist, [], false, false), null);
+  assert.equal(pruefGrund(ohneFrist, [], true, true), null);
+  assert.equal(pruefGrund(dringend, [{}], true, false), null);
 });
