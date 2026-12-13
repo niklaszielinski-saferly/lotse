@@ -691,6 +691,48 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
 .dp-leg small{font-size:12px;color:var(--soft);margin-left:6px}
 .dp+.fly{margin-top:0}.dp+.fly::before{display:none}
 @media(max-width:820px){.dp-copy{left:20px;right:20px;top:auto;bottom:max(40px,7vh);transform:none;max-width:none}.dp-copy .lede{font-size:16px}}
+
+/* Polish: Preise */
+.pz{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-top:clamp(28px,4vw,48px);align-items:stretch}
+.pz-c{border-radius:30px;padding:clamp(26px,3vw,38px);display:grid;gap:16px;align-content:start;background:var(--card);box-shadow:inset 0 0 0 .5px light-dark(rgba(0,0,0,.08),rgba(255,255,255,.12)),inset 0 1px 0 light-dark(rgba(255,255,255,.95),rgba(255,255,255,.1)),0 30px 60px -44px rgba(40,40,110,.45);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.pz-main{background:linear-gradient(160deg,light-dark(rgba(255,255,255,.92),rgba(36,38,52,.9)),light-dark(rgba(236,232,252,.85),rgba(31,27,56,.85)))}
+.pz-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.pz-n{font-size:28px;font-weight:700;letter-spacing:-.03em;margin:0;line-height:1}
+.pz-s{margin:6px 0 0;color:var(--soft);font-size:15px}
+.pz-orb{width:76px;height:76px;flex:none;margin:-8px -6px 0 0}
+.pz-orb canvas{width:100%;height:100%;display:block}
+.pz-tg{display:inline-flex;justify-self:start;padding:3px;border-radius:999px;background:light-dark(rgba(0,0,0,.05),rgba(255,255,255,.08))}
+.pz-tg button{border:0;background:none;font:600 13px/1 inherit;font-family:inherit;color:var(--soft);padding:8px 14px;border-radius:999px;cursor:pointer;transition:background .25s,color .25s}
+.pz-tg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.pz-pr{display:flex;align-items:baseline;gap:10px}
+.pz-pr b{font-size:clamp(52px,6vw,72px);font-weight:700;letter-spacing:-.045em;line-height:.95;transition:opacity .16s}
+.pz-pr span{color:var(--soft);font-size:15px}
+.pz-note{margin:-6px 0 0;color:var(--soft);font-size:14px}
+.pz-c ul{list-style:none;margin:6px 0 4px;padding:0;display:grid;gap:10px}
+.pz-c li{display:flex;gap:10px;align-items:flex-start;font-size:15px;line-height:1.4}
+.pz-c li svg{width:16px;height:16px;flex:none;margin-top:2px;color:var(--p-mint,#3fbe90)}
+.pz-c .btn{justify-self:start}
+.btn.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent)}
+.pz-fine{margin:0;color:var(--soft);font-size:13px;line-height:1.5}
+.pz-more{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3vw,40px);margin-top:clamp(32px,4vw,52px);padding-top:clamp(24px,3vw,34px);border-top:1px solid color-mix(in srgb,var(--ink) 10%,transparent)}
+.pz-more h3{font-size:22px;font-weight:700;letter-spacing:-.025em;margin:6px 0 8px}
+.pz-more p{color:var(--soft);margin:0;font-size:15px;line-height:1.55}
+.pz-more .kick{display:flex;align-items:center;gap:8px}
+.pz-b{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:none;padding:2px 8px;border-radius:999px;background:light-dark(rgba(63,190,144,.16),rgba(63,190,144,.22));color:light-dark(#1d7a58,#7fe0bb);vertical-align:middle}
+.fam li.later{opacity:.72}
+@media(max-width:820px){.pz,.pz-more{grid-template-columns:minmax(0,1fr)}}
+/* Sprechweise und Karte */
+.sw{display:grid;gap:12px}
+.sw-seg{display:flex;flex-wrap:wrap;gap:6px}
+.sw-seg button{border:0;font:600 12.5px/1 inherit;font-family:inherit;padding:7px 11px;border-radius:999px;cursor:pointer;color:var(--soft);background:light-dark(rgba(255,255,255,.6),rgba(255,255,255,.06));box-shadow:inset 0 0 0 .5px light-dark(rgba(0,0,0,.08),rgba(255,255,255,.1));transition:background .25s,color .25s}
+.sw-seg button[aria-pressed="true"]{background:var(--btn);color:var(--btnInk)}
+.sw-a{display:grid!important;gap:4px;grid-template-columns:none!important}.sw-a b{transition:opacity .18s;font-weight:500;text-align:left}
+.karte{display:grid;place-items:center;min-height:120px}
+.karte svg{width:100%;max-width:260px;height:auto}
+.nz-pearl::after{display:none}
+@media(min-width:721px){.nz-pearl{width:min(25vmin,210px);top:20%}}
+.nz-pearl,.pz-orb,.cta-orb.kg{border-radius:50%;box-shadow:0 26px 50px -24px rgba(20,22,60,.55)!important}
+.cta-orb.kg{background:none;box-shadow:none;width:clamp(110px,13vw,150px);animation:none}.cta-orb.kg canvas{width:100%;height:100%;display:block}
 </style>
 </head>
 <body>
@@ -765,7 +807,7 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
 
 <section class="band" id="mehr">
   <div class="wrap">
-    <div class="head rv"><p class="kick">Sei smart</p><h2 class="big">Kopf frei für <em><span id="rot">Ideen.</span></em></h2><p class="lede">Dein Kopf ist zu wertvoll für Alltagsnoise. Pearl übernimmt die tausend kleinen Dinge, du die großen.</p></div>
+    <div class="head rv"><p class="kick">Für das, was zählt</p><h2 class="big">Kopf frei für <em><span id="rot">Ideen.</span></em></h2><p class="lede">Dein Kopf ist zu wertvoll für Alltagsnoise. Pearl übernimmt die tausend kleinen Dinge, du die großen.</p></div>
     <div class="ogrid"><div class="ow rv" style="background:var(--blue)"><h3>Freiraum für Großes.</h3><p>Was ansteht, ist längst vorbereitet. Du gibst frei und machst weiter mit dem, was dich wirklich interessiert.</p></div><div class="ow rv" style="background:var(--mint)"><h3>Keine Frist verpasst.</h3><p>Pearl merkt sich jede Frist und jede Laufzeit. Bevor sich etwas verlängert, liegt die Kündigung als Entwurf bereit.</p></div><div class="ow rv" style="background:var(--lav)"><h3>Fokus, der bleibt.</h3><p>Merk dir nichts, was sich eine Maschine merken kann. Jedes Dokument, jeder Termin, jede Mail ist in Sekunden gefunden.</p></div><div class="ow rv" style="background:var(--rose)"><h3>Pläne, die zustande kommen.</h3><p>Umzug, Urlaub, Wochenende: Aus einem Satz wird ein gemeinsamer Plan. Wer mitkommt, ist per Link dabei.</p></div></div>
   </div>
 </section>
@@ -842,16 +884,16 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
 
 <section class="band" id="familie">
   <div class="wrap">
-    <div class="head rv"><span class="tag2 soon">Bald</span><h2>Verbunden. <em>Mit deinen Leuten.</em></h2><p class="lede">Verbinde dich mit Familie und Freunden, teile den Haushalt mit WG oder Partner. Für jede Verbindung legst du fest, wie viel sichtbar ist.</p></div>
+    <div class="head rv"><p class="kick">Verbindungen</p><h2>Verbunden. <em>Mit deinen Leuten.</em></h2><p class="lede">Verbinde deine Pearl mit Familie und Freunden. Ihr plant zusammen, findet Termine und seht voneinander nur, was ihr freigebt.</p></div>
     <div class="tile fam rv">
       <div>
         <div class="seg" role="group" aria-label="Mit wem du verbunden bist"><button type="button" data-f="0" aria-pressed="true">Eltern</button><button type="button" data-f="1" aria-pressed="false">Kinder</button><button type="button" data-f="2" aria-pressed="false">Freunde</button><button type="button" data-f="3" aria-pressed="false">WG &amp; Partner</button></div>
         <ul>
-          <li><svg><use href="#tick"/></svg><div><h3>Jeder behält die Kontrolle</h3><p>Verbunden wird per Einladungscode. Für jede Verbindung legt ihr fest, wie viel sichtbar ist, und könnt es jederzeit ändern.</p></div></li>
-          <li><svg><use href="#tick"/></svg><div><h3>Ein Auge drauf, kein Einblick in alles</h3><p>Du siehst, was geteilt ist, nicht alles andere.</p></div></li>
-          <li><svg><use href="#tick"/></svg><div><h3>„Ich kümmere mich“</h3><p>Ein Tipp, und alle wissen, wer es übernimmt.</p></div></li>
-          <li><svg><use href="#tick"/></svg><div><h3>Eltern in einer Minute dabei</h3><p>Schick ihnen einen Link. Ihr richtet Pearl zusammen ein, am Telefon oder am Küchentisch.</p></div></li>
-          <li><svg><use href="#tick"/></svg><div><h3>Ein Haushalt für alle</h3><p>WG oder Partner: geteilte Verträge, Fixkosten und Fristen an einem Ort, für bis zu acht Personen.</p></div></li>
+          <li><svg><use href="#tick"/></svg><div><h3>Verbinden per Pearl-Code</h3><p>Ein Code, der 15 Minuten gilt, oder ein Link. Lösen geht jederzeit.</p></div></li>
+          <li><svg><use href="#tick"/></svg><div><h3>Nur Farben, nie Inhalte</h3><p>Eure Pearls sehen voneinander nur Farben. Was der andere sieht, gibst du je Person frei.</p></div></li>
+          <li><svg><use href="#tick"/></svg><div><h3>Gemeinsam planen</h3><p>Ein Vorhaben für zwei oder mehr: Umzug, Reise, Feier. Gäste sind per Link kostenlos dabei.</p></div></li>
+          <li><svg><use href="#tick"/></svg><div><h3>Termin finden</h3><p>Pearl vergleicht nur frei oder belegt, wenn ihr beide es einschaltet, und schlägt einen Termin vor.</p></div></li>
+          <li class="later"><svg><use href="#tick"/></svg><div><h3>Ein Haushalt für WG oder Partner <span class="pz-b">bald</span></h3><p>Geteilte Verträge, Fixkosten und Fristen an einem Ort.</p></div></li>
         </ul>
       </div>
       <div>
@@ -861,7 +903,7 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
           <svg class="o" viewBox="0 0 100 100"><use href="#orb"/></svg>
           <div class="av r"><span><b id="fB">Mama</b></span></div>
         </div>
-        <div class="fcard" id="fcard"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><div><small id="fMeta">Geteilt von Mama · Beispiel</small><p id="fTxt">Mamas Rentenbescheid ist da. Sie hätte gern, dass du kurz mit draufschaust.</p><div class="acts"><span>Ich kümmere mich</span><span>Später</span></div></div></div>
+        <div class="fcard" id="fcard"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><div><small id="fMeta">Termin finden · Beispiel</small><p id="fTxt">Ihr sucht einen Nachmittag für den Geburtstag. Pearl sieht nur frei oder belegt und schlägt Sonntag, 15 Uhr vor.</p><div class="acts"><span>Passt</span><span>Später</span></div></div></div>
       </div>
     </div>
   </div>
@@ -884,7 +926,7 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
       <li class="rv"><span class="n">03</span><h3>Liegt bereit.</h3><p>Der Termin steht im Kalender, die Erinnerung ist gestellt, Plan oder Entwurf sind fertig. Pearl meldet sich rechtzeitig.</p></li>
       <li class="rv"><span class="n">04</span><h3>Du gibst frei.</h3><p>Ein Tipp, und es geht raus. Pearl entwirft, du entscheidest. Der Rest des Tages gehört dir.</p></li>
     </ol>
-    <p class="note how-note rv">Bald geht es noch einfacher: Mit Suite kommt eine digitale Postadresse, über die ein Postdienstleister deine Briefe scannt. Sie startet, sobald unser Postpartner feststeht.</p>
+    <p class="note how-note rv">Später geht es noch einfacher: Eine digitale Postadresse, über die ein Postdienstleister deine Briefe scannt. Sie startet, sobald unser Postpartner feststeht.</p>
   </div>
 </section>
 
@@ -901,6 +943,8 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
       <div class="f rv soonf" style="background:var(--card)"><div class="mini"><div class="ln"><b>Als Nächstes</b><span class="pill" style="--c:#C3EBDF">bald</span></div><ul class="soonlist"><li>Geld-Radar mit Konto-Import</li><li>Was dir zustehen könnte</li><li>Begleiten für Eltern</li><li>Gemeinsamer Haushalt</li><li>Digitale Postadresse</li></ul></div><div><h3>Kommt nach und nach</h3><p>Erst wenn es so gut läuft wie der Kern. Was neu ist, siehst du direkt in der App.</p></div></div>
       <div class="f w2 rv" style="background:var(--lav)"><div class="mini"><p class="sv">„Wann kann ich meinen Handyvertrag kündigen?“</p><div class="ln"><small>Pearl</small><b>Bis 31. Januar, dann läuft er ein Jahr weiter.</b></div><div class="srcs"><span>Verträge</span><span>Brief vom 3. März</span></div></div><div><h3>Pearl sieht selbst nach</h3><p>In Briefen, Verträgen, erledigten Aufgaben und früheren Gesprächen. Und zeigt dir, wo sie nachgesehen hat. Termine schlägt sie nur vor.</p></div></div>
       <div class="f rv" style="background:var(--mint)"><div class="mini"><div class="ln"><b>Was Pearl über dich weiß</b></div><ul class="soonlist"><li>Läuft dienstags und donnerstags</li><li>Plant im August Lissabon</li><li>Mag kurze Antworten</li></ul></div><div><h3>Ein Gedächtnis, das du siehst</h3><p>Pearl merkt sich, was dir wichtig ist. Was sie über dich weiß, siehst du jederzeit.</p></div></div>
+      <div class="f w2 rv" style="background:var(--blue)"><div class="mini sw"><p class="sv">„Hab ich diese Woche noch was?“</p><div class="sw-seg" role="group" aria-label="Sprechweise"><button type="button" aria-pressed="true" data-i="0">Ruhig und klar</button><button type="button" aria-pressed="false" data-i="1">Nur das Nötige</button><button type="button" aria-pressed="false" data-i="2">Trocken</button><button type="button" aria-pressed="false" data-i="3">Warm</button></div><div class="ln sw-a"><small>Pearl</small><b id="swA">Ja, eine Sache: Die Rückmeldung fürs Semester ist bis Freitag fällig. Sonst ist die Woche frei.</b></div></div><div><h3>Pearl spricht, wie du magst</h3><p>Ruhig, knapp, trocken, warm oder ausführlich, auch in deinen eigenen Worten. Bei ernsten Themen bleibt Pearl in jeder Sprechweise sachlich.</p></div></div>
+      <div class="f rv" style="background:var(--rose)"><div class="mini karte" aria-hidden="true"><svg viewBox="0 0 200 120" id="kfp"></svg></div><div><h3>Deine Karte</h3><p>Ein Fingerabdruck, gezeichnet aus deinem Netz. Keine Inhalte, nur wie dein Leben gerade verteilt ist.</p></div></div>
 
     </div>
   </div>
@@ -913,7 +957,7 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
       <div class="side">
         <h3>Was du verbinden kannst</h3>
         <ul class="conn"><li class="opt"><i></i>Digitale Postadresse, kommt</li><li><i></i>E-Mail-Postfach</li><li><i></i>Kalender</li><li><i></i>Scans und PDFs</li><li class="opt"><i></i>Bankkonto, bald und optional</li></ul>
-        <p>Pearl liest mit, ordnet ein und merkt sich, was wiederkommt. Fragen kannst du jederzeit überspringen. Die digitale Postadresse kommt mit Suite, sobald unser Postpartner feststeht.</p>
+        <p>Pearl liest mit, ordnet ein und merkt sich, was wiederkommt. Fragen kannst du jederzeit überspringen. Die digitale Postadresse kommt später, sobald unser Postpartner feststeht.</p>
       </div>
       <div>
         <div class="seg" role="group" aria-label="Wie Pearl dich kennenlernt"><button type="button" data-m="0" aria-pressed="true">Nur verbinden</button><button type="button" data-m="1" aria-pressed="false">Mit Fragen</button></div>
@@ -994,27 +1038,30 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
 
 <section class="band" id="preise">
   <div class="wrap">
-    <div class="head rv"><h2>Free hält dein Leben zusammen. <em>Pearl macht es lebendig.</em></h2><p class="lede">Kalender, Listen, Fristen, gemeinsame Pläne und Briefe verstehen sind kostenlos. Mit Lite erwacht Pearl: liest mit, erinnert, schreibt Entwürfe und sparrt mit dir. Wer jetzt startet, bekommt 12 Monate den Gründerpreis.</p></div>
-    <div class="plans" id="plans"></div>
-    <div class="fair" id="fair">
-      <div class="tw rv studi" style="background:var(--mint)">
-        <div class="stop"><p class="kick">Studium und Schule</p><span class="soon">Bald</span></div>
-        <p class="minus" aria-label="30 Prozent Rabatt">−30&nbsp;%</p>
-        <h3>Rabatt, solange du lernst.</h3>
-        <p>Studierende, Schülerinnen und Schüler bekommen 30 % auf Lite und Standard.</p>
-        <div class="sp"><div><span>Lite</span><s>15 €</s><b>10,50 €</b></div><div><span>Standard</span><s>39 €</s><b>27,30 €</b></div><small>im Monat</small></div>
-        <p>Den Nachweis prüft künftig ein Dienst wie UNiDAYS. Wir selbst sammeln keine Ausweise. Bis es so weit ist, starte mit Free, wir sagen dir in der App Bescheid.</p>
-        <a class="more" href="https://app.unnoise.app/#start">Mit Free starten</a>
+    <div class="head rv"><p class="kick">Preise</p><h2>Free hält zusammen. <em>Pearl nimmt dir den Rest ab.</em></h2><p class="lede">Kalender, Listen, Fristen und gemeinsame Pläne kosten nichts. Mit Pearl liest, erinnert und entwirft jemand mit. Probier alles 14 Tage aus, ohne Zahlungsdaten.</p></div>
+    <div class="pz">
+      <div class="pz-c pz-main rv">
+        <div class="pz-top"><div><p class="pz-n">Pearl</p><p class="pz-s">Alles, was Pearl heute kann</p></div><div class="pz-orb" id="pzOrb" aria-hidden="true"></div></div>
+        <div class="pz-tg" role="group" aria-label="Abrechnung"><button type="button" aria-pressed="true" data-p="m">Monatlich</button><button type="button" aria-pressed="false" data-p="j">Jährlich</button></div>
+        <div class="pz-pr"><b id="pzB">12 €</b><span id="pzU">im Monat</span></div>
+        <p class="pz-note" id="pzN">Monatlich kündbar.</p>
+        <ul><li><svg><use href="#tick"/></svg><span>Pearl im Gespräch, mit Gedächtnis über Monate</span></li><li><svg><use href="#tick"/></svg><span>Liest Briefe, PDFs und Mails und erklärt sie</span></li><li><svg><use href="#tick"/></svg><span>Findet Fristen und erinnert rechtzeitig</span></li><li><svg><use href="#tick"/></svg><span>Schreibt Entwürfe, du verschickst</span></li><li><svg><use href="#tick"/></svg><span>Sieht selbst nach und zeigt dir, wo</span></li><li><svg><use href="#tick"/></svg><span>Alles aus Free</span></li></ul>
+        <a class="btn" href="https://app.unnoise.app/#start">14 Tage kostenlos testen</a>
+        <p class="pz-fine">Wer dabei ist, behält seinen Preis. Bank und Post kommen später dazu, ohne Aufpreis.</p>
       </div>
-      <div class="tw rv" style="background:var(--lav)">
-        <p class="kick">Freie Plätze</p>
-        <h3>Ein freier Platz auf je 10 zahlende Mitglieder.</h3>
-        <p>Wenn das Geld gerade knapp ist, soll das nicht über deinen Überblick entscheiden. Ein freier Platz ist Lite mit Pearl, ohne Kosten.</p>
-        <p>Vergeben werden die Plätze über Partnerorganisationen wie Beratungsstellen und Vereine. Sie bestätigen den Anspruch, wir fragen nichts nach.</p>
-        <p>Für Organisationen: Schreib uns an <a class="more" href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>, wir melden uns persönlich.</p>
+      <div class="pz-c pz-free rv">
+        <div class="pz-top"><div><p class="pz-n">Free</p><p class="pz-s">Dein Überblick, dauerhaft</p></div></div>
+        <div class="pz-pr"><b>0 €</b><span>für immer</span></div>
+        <p class="pz-note">Ohne Abo, ohne Ablaufdatum.</p>
+        <ul><li><svg><use href="#tick"/></svg><span>Kalender, Listen und Dokumente</span></li><li><svg><use href="#tick"/></svg><span>Fristen im Blick, mit Erinnerung</span></li><li><svg><use href="#tick"/></svg><span>Gemeinsame Vorhaben, Gäste kostenlos per Link</span></li><li><svg><use href="#tick"/></svg><span>5 Briefe im Monat, kurz erklärt</span></li></ul>
+        <a class="btn ghost" href="https://app.unnoise.app/#start">Kostenlos starten</a>
       </div>
     </div>
-    <p class="concierge rv"><span class="note">Alle Preise im Monat, inklusive Umsatzsteuer. Studienrabatt und Gründerpreis lassen sich nicht kombinieren, es gilt der günstigere.</span></p>
+    <div class="pz-more">
+      <div class="rv"><p class="kick">Studium und Schule <span class="pz-b">bald</span></p><h3>30 % weniger, solange du lernst.</h3><p>Pearl für 8,40 € statt 12 € im Monat, für Studium, Schule, Ausbildung und Promotion. Den Nachweis prüft künftig ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise. Bis dahin startest du mit der Testphase oder mit Free.</p></div>
+      <div class="rv"><p class="kick">Freie Plätze</p><h3>Ein Platz frei auf je 10 Zahlende.</h3><p>Wenn das Geld gerade knapp ist, soll das nicht über deinen Überblick entscheiden. Die Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine. Organisationen erreichen uns unter <a class="more" href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></div>
+    </div>
+    <p class="concierge rv"><span class="note">Preise inklusive Umsatzsteuer. Rabatte lassen sich nicht kombinieren, es gilt der höhere.</span></p>
   </div>
 </section>
 
@@ -1037,20 +1084,20 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
       <div><p class="kick">Gebaut von Saferly</p><h2>Deine Daten. <em>Dein Ding.</em></h2></div>
       <p class="lede">Pearl kommt aus einem Team, das im B2B Software für Qualitätsmanagement und Compliance baut. Dort ist der Umgang mit sensibelsten Daten Alltag, nicht Feature. Genau so bauen wir Pearl.</p>
     </div>
-    <div class="tgrid"><div class="tw rv" style="background:var(--blue)"><h3>Daten in Deutschland. KI in der EU.</h3><p>Gespeichert in einem Rechenzentrum in Nürnberg. Die KI arbeitet ausschließlich in der EU.</p></div><div class="tw rv" style="background:var(--mint)"><h3>Nicht zu verkaufen.</h3><p>Keine Werbung, keine Provisionen, kein Datenhandel. Bezahlt wird Pearl nur von dir.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Du schaltest frei.</h3><p>Pearl sieht nur, was du verbindest. Das Bankkonto bleibt immer optional.</p></div><div class="tw rv" style="background:var(--rose)"><h3>Pearl entwirft. Du verschickst.</h3><p>Nichts verlässt Pearl ohne dein Okay. Kein Brief, keine Mail, keine Kündigung.</p></div><div class="tw rv" style="background:var(--blue)"><h3>Export und Löschen.</h3><p>Alles gehört dir. Mitnehmen oder löschen geht jederzeit.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Verbindungen mit Protokoll.</h3><p>Wer mit dir verbunden ist, sieht nur, was du teilst. Und du siehst jeden Zugriff.</p></div></div>
+    <div class="tgrid"><div class="tw rv" style="background:var(--blue)"><h3>Daten in Deutschland. KI in der EU.</h3><p>Gespeichert in einem Rechenzentrum in Nürnberg. Die KI arbeitet ausschließlich in der EU.</p></div><div class="tw rv" style="background:var(--mint)"><h3>Nicht zu verkaufen.</h3><p>Keine Werbung, keine Provisionen von Anbietern, kein Datenhandel. Bezahlt wird Pearl nur von dir.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Du schaltest frei.</h3><p>Pearl sieht nur, was du verbindest. Das Bankkonto bleibt immer optional.</p></div><div class="tw rv" style="background:var(--rose)"><h3>Pearl entwirft. Du verschickst.</h3><p>Nichts verlässt Pearl ohne dein Okay. Kein Brief, keine Mail, keine Kündigung.</p></div><div class="tw rv" style="background:var(--blue)"><h3>Export und Löschen.</h3><p>Alles gehört dir. Mitnehmen oder löschen geht jederzeit.</p></div><div class="tw rv" style="background:var(--lav)"><h3>Verbindungen mit Protokoll.</h3><p>Wer mit dir verbunden ist, sieht nur, was du teilst. Und du siehst jeden Zugriff.</p></div></div>
   </div>
 </section>
 
 <section class="band">
-  <p class="trust rv">Pearl erklärt, ordnet und entwirft. Du entscheidest. <span>Keine Rechts-, Steuer- oder Finanzberatung, keine Provisionen, nichts ohne dein Okay.</span></p>
+  <p class="trust rv">Pearl erklärt, ordnet und entwirft. Du entscheidest. <span>Keine Rechts-, Steuer- oder Finanzberatung, keine Provisionen von Anbietern, nichts ohne dein Okay.</span></p>
 </section>
 
 <section class="band" id="warteliste">
   <div class="wrap">
     <div class="tile cta rv">
-      <div class="cta-orb" aria-hidden="true"></div>
+      <div class="cta-orb kg" id="ctaOrb" aria-hidden="true"></div>
       <h2>Kopf <em>frei.</em></h2>
-      <p class="lede">Mit allem, was bei dir gerade ansteht. Pearl ist jetzt online. Free kostet nichts, und wer jetzt startet, bekommt 12 Monate den Gründerpreis.</p>
+      <p class="lede">Mit allem, was bei dir gerade ansteht. Pearl ist jetzt online. Free kostet nichts, und Pearl kannst du 14 Tage ausprobieren, ohne Zahlungsdaten.</p>
       <div class="ctas" style="justify-content:center;margin:6px 0 26px"><a class="btn" href="https://app.unnoise.app/#start">Jetzt kostenlos starten</a><a class="link" href="#app">So kommt es aufs Handy ›</a></div>
       <p class="consent" style="margin:0 0 10px">Lieber erst Neuigkeiten? Trag dich ein, wir melden uns selten und nur, wenn es sich lohnt.</p>
       <form id="wl" novalidate><label for="mail">E-Mail-Adresse</label><input id="mail" type="email" autocomplete="email" placeholder="deine@mail.de" required><button class="btn" type="submit">Eintragen</button><input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true"></form>
@@ -1108,14 +1155,14 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
     <div class="faq rv">
       <details><summary><span>Was ist Pearl?</span></summary><p>Ein persönlicher Life Manager von Unnoise. Pearl lernt, was in deinem Leben gerade wichtig ist, ob Ziele, Termine, Gesundheit, Post oder Pläne mit anderen. Pearl ordnet alles von allein, ruhig und sachlich, und bereitet vor, was ansteht. So bleibt dein Kopf frei für das, was dir wichtig ist.</p></details>
       <details><summary>Muss ich etwas ausfüllen oder verbinden?</summary><p>Nein, du entscheidest. Verbindest du Postfach, Kalender oder Scans, ordnet Pearl automatisch. Ein paar optionale Fragen helfen Pearl, dich schneller kennenzulernen. Das Bankkonto ist immer optional.</p></details>
-      <details><summary>Wie funktioniert die digitale Postadresse?</summary><p>Sie kommt mit Suite, sobald unser Postpartner feststeht. Dann bekommst du eine Postadresse bei einem spezialisierten Postdienstleister. Er nimmt deine Briefe an, scannt sie und gibt sie an Pearl weiter. Du entscheidest, welche Post dorthin geht, etwa per Nachsendeauftrag oder neuer Anschrift bei einzelnen Absendern. Welcher Partner es wird und was mit den Originalen passiert, steht vor dem Start fest.</p></details>
-      <details><summary>Kann ich mich mit anderen verbinden?</summary><p>Ja. Gemeinsame Vorhaben wie Umzug oder Urlaub teilst du per Link. Gäste sind kostenlos dabei und sehen nur diesen Plan. Begleiten für Eltern und ein gemeinsamer Haushalt für WG oder Partner kommen bald, jeweils mit Freigaben, die sich jederzeit zurücknehmen lassen.</p></details>
+      <details><summary>Wie funktioniert die digitale Postadresse?</summary><p>Sie kommt später, ohne Aufpreis für Mitglieder, sobald unser Postpartner feststeht. Dann bekommst du eine Postadresse bei einem spezialisierten Postdienstleister. Er nimmt deine Briefe an, scannt sie und gibt sie an Pearl weiter. Du entscheidest, welche Post dorthin geht, etwa per Nachsendeauftrag oder neuer Anschrift bei einzelnen Absendern. Welcher Partner es wird und was mit den Originalen passiert, steht vor dem Start fest.</p></details>
+      <details><summary>Kann ich mich mit anderen verbinden?</summary><p>Ja. Ihr verbindet euch per Pearl-Code oder Link. Eure Pearls sehen voneinander nur Farben, nie Inhalte, und was der andere sieht, gibst du je Person frei. Gemeinsame Vorhaben wie Umzug oder Urlaub teilt ihr, Gäste sind per Link kostenlos dabei. Einen Termin findet Pearl nur über frei oder belegt, und nur, wenn ihr beide das einschaltet. Ein gemeinsamer Haushalt für WG oder Partner kommt bald.</p></details>
       <details><summary>Warum nicht einfach einen Chatbot fragen?</summary><p>Ein Chatbot beantwortet eine Frage und vergisst sie wieder. Pearl merkt sich über Monate, was ansteht: Ziele, Termine, Fristen, Verträge, Pläne. Es erinnert rechtzeitig, legt Entwürfe bereit, plant mit anderen und findet alles wieder. Deine Daten liegen in Deutschland, die KI arbeitet in der EU.</p></details>
       <details><summary>Ist das Finanz- oder Rechtsberatung?</summary><p>Nein. Pearl erklärt, ordnet und bereitet Entwürfe vor. Für verbindliche Rechts-, Steuer- oder Finanzfragen brauchst du weiterhin Fachleute, und Pearl sagt dir, wann das sinnvoll ist.</p></details>
       <details><summary>Was passiert mit meinen Dokumenten?</summary><p>Sie gehören dir. Sie liegen in einem Rechenzentrum in Nürnberg, und du kannst sie jederzeit exportieren oder löschen. Wir verkaufen keine Daten und zeigen keine Werbung. Die Details zur Verschlüsselung veröffentlichen wir vor dem Start.</p></details>
-      <details><summary>Was kostet es?</summary><p>Free kostet nichts, für immer: Pearl erklärt dir bis zu 5 Briefe im Monat, behält Fristen im Blick und hält Kalender, Listen, Dokumente und gemeinsame Pläne zusammen. Ganz lebendig wird Pearl ab Lite: Lite 15 €, Standard 39 €, Suite 99 € im Monat. Wer jetzt startet, bekommt 12 Monate den Gründerpreis: Lite 12 €, Standard 29 €, Suite 79 €. Die digitale Postadresse in Suite kommt, sobald unser Postpartner feststeht.</p></details>
+      <details><summary>Was kostet es?</summary><p>Free kostet nichts, für immer: Kalender, Listen, Dokumente, Fristen und gemeinsame Pläne, dazu 5 erklärte Briefe im Monat. Pearl kostet 12 € im Monat oder 120 € im Jahr und kann alles, was es heute gibt. Die ersten 14 Tage probierst du Pearl kostenlos aus, ohne Zahlungsdaten. Wer dabei ist, behält seinen Preis, auch wenn Bank und Post später dazukommen.</p></details>
       <details><summary><span>Gibt es Pearl im App Store oder bei Google Play?</span></summary><p>Nicht nötig. Pearl ist eine Web-App: Du öffnest app.unnoise.app und legst sie auf den Home-Bildschirm. Wie das geht, steht oben unter <a href="#app">Aufs Handy</a>. Updates kommen automatisch, ohne Store.</p></details>
-      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler bekommen 30 % Rabatt auf Lite und Standard, also 10,50 € statt 15 € und 27,30 € statt 39 €. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin startest du mit Free. Und auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Diese Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
+      <details><summary>Gibt es Rabatte?</summary><p>Ja, zwei. Studierende, Schülerinnen und Schüler, Azubis und Promovierende bekommen 30 %, also 8,40 € statt 12 € im Monat. Den Nachweis prüft bald ein Dienst wie UNiDAYS, bis dahin startest du mit der Testphase oder mit Free. Und auf je 10 zahlende Mitglieder geben wir einen Platz frei: Pearl ohne Kosten, wenn das Geld gerade knapp ist. Diese Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</p></details>
     </div>
   </div>
 </section>
@@ -1170,7 +1217,7 @@ const st=document.getElementById('stype'),word='Mietvertrag';let typed=false;
 new IntersectionObserver((es,o)=>{if(!es[0].isIntersecting||typed)return;typed=true;o.disconnect();if(reduce){st.textContent=word;return}let n=0;const iv=setInterval(()=>{st.textContent=word.slice(0,++n);if(n>=word.length)clearInterval(iv)},90)},{threshold:.5}).observe(st);
 
 /* family */
-const fam=[['Du','Mama','Geteilt von Mama · Beispiel','Mamas Rentenbescheid ist da. Sie hätte gern, dass du kurz mit draufschaust.'],['Du','Lea','Geteilt von Lea · Beispiel','Leas erste Nebenkostenabrechnung ist da. Pearl hat alles erklärt, sie fragt, ob es so passt.'],['Du','Jonas','Geteilt von Jonas · Beispiel','Jonas zieht um und hat dir die Ummelde-Frist geteilt. Du hattest angeboten zu helfen.'],['Du','WG','Haushalt · Beispiel','Die Stromabrechnung ist da. Pearl hat sie auf drei aufgeteilt, Mia übernimmt die Überweisung.']];
+const fam=[['Du','Mama','Termin finden · Beispiel','Ihr sucht einen Nachmittag für den Geburtstag. Pearl sieht nur frei oder belegt und schlägt Sonntag, 15 Uhr vor.'],['Du','Lea','Freigegeben von Lea · Beispiel','Lea hat dir ihre Fristen fürs Semester freigegeben. Die Rückmeldung ist bis Freitag fällig, mehr siehst du nicht.'],['Du','Jonas','Gemeinsames Vorhaben · Beispiel','Lissabon im August: Jonas hat die Flüge eingetragen. Du siehst nur diesen Plan, er nur seinen Teil davon.'],['Du','WG','Haushalt · kommt bald','Bis dahin teilt ihr Putzplan und Einkäufe als gemeinsames Vorhaben, ohne dass jemand mehr sieht.']];
 const famSeg=document.querySelector('#familie .seg'),fcard=document.getElementById('fcard');
 famSeg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const f=fam[+b.dataset.f];famSeg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
   fcard.style.opacity=0;setTimeout(()=>{document.getElementById('fA').textContent=f[0];document.getElementById('fB').textContent=f[1];document.getElementById('fMeta').textContent=f[2];document.getElementById('fTxt').textContent=f[3];fcard.style.opacity=1},reduce?0:250)});
@@ -1249,6 +1296,7 @@ function kugel(cv,o={}){
   const auf=1-Math.pow(1-st.auf,3),kraft=.85,hell=m(.86,.62),hellW=m(.8,.55);
   st.winkel=still?.6:.6+now/1000*.09;const ca=Math.cos(st.winkel),sa=Math.sin(st.winkel),W=st.W,H=st.H;
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);const ps=Math.min(1.9,Math.max(1,Math.pow(st.R/120,.55)));const innen=st.kamera<1.3;
+  if(o.nacht&&!innen){const Rs=st.R*(KAM-1)/Math.sqrt(Math.max(1.01,st.kamera**2-1)),ng=ctx.createRadialGradient(st.cx-Rs*.3,st.cy-Rs*.35,Rs*.1,st.cx,st.cy,Rs);ng.addColorStop(0,'#232536');ng.addColorStop(1,'#08090f');ctx.globalAlpha=1;ctx.fillStyle=ng;ctx.beginPath();ctx.arc(st.cx,st.cy,Rs,0,6.283);ctx.fill()}
   ctx.save();
   if(!innen){const Rs=st.R*(KAM-1)/Math.sqrt(Math.max(1.01,st.kamera**2-1));ctx.beginPath();ctx.arc(st.cx,st.cy,Rs+.5,0,6.283);ctx.clip();
    const R=st.R*(KAM-1)/st.kamera;if(R<Math.max(W,H)*1.6){const gl=ctx.createRadialGradient(st.cx-R*.35,st.cy-R*.4,R*.05,st.cx,st.cy,R);
@@ -1280,7 +1328,7 @@ return{kugel,KAM}})();
 
 /* Hero: die Pearl über der Überschrift */
 (()=>{const host=document.getElementById('nzPearl');if(!host)return;const cv=document.createElement('canvas');host.appendChild(cv);
- const k=PearlKugel.kugel(cv,{dichte:.6,maxDpr:2});const fit=()=>{k.size();k.cx=k.W/2;k.cy=k.H/2;k.R=k.W/2*.98;k.draw()};addEventListener('resize',fit);fit();
+ const k=PearlKugel.kugel(cv,{dichte:.6,maxDpr:2,dk:()=>1,nacht:true});const fit=()=>{k.size();k.cx=k.W/2;k.cy=k.H/2;k.R=k.W/2*1.11;k.draw()};addEventListener('resize',fit);fit();
  new IntersectionObserver(es=>es[0].isIntersecting?k.start():k.stop()).observe(host)})();
 
 /* Deine Pearl: die Kugel und dann hinein, bis das Netz beginnt */
@@ -1297,6 +1345,12 @@ return{kugel,KAM}})();
  const onScroll=()=>{const r=sec.getBoundingClientRect(),max=sec.offsetHeight-innerHeight;p=cl(-r.top/max);place();if(matchMedia('(prefers-reduced-motion: reduce)').matches)k.draw()};
  addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',()=>{k.size();onScroll()});onScroll();
  new IntersectionObserver(es=>es[0].isIntersecting?k.start():k.stop()).observe(sec)})();
+
+
+/* kleine Kugeln */
+(()=>{for(const id of ['pzOrb','ctaOrb']){const host=document.getElementById(id);if(!host||typeof PearlKugel==='undefined')continue;const cv=document.createElement('canvas');host.appendChild(cv);
+ const k=PearlKugel.kugel(cv,{dichte:.5,maxDpr:2,dk:()=>1,nacht:true});const fit=()=>{k.size();k.cx=k.W/2;k.cy=k.H/2;k.R=k.W/2*1.11;k.draw()};addEventListener('resize',fit);fit();
+ new IntersectionObserver(es=>es[0].isIntersecting?k.start():k.stop()).observe(host)}})();
 
 /* Noise ordnet sich (Hero) */
 (()=>{const pin=document.getElementById('nzPin');if(!pin)return;const sec=pin.parentElement;
@@ -1402,6 +1456,14 @@ function frame(t){
 new IntersectionObserver(es=>{const v=es[0].isIntersecting;if(v&&!run){run=true;size();requestAnimationFrame(frame)}else if(!v)run=false}).observe(sec);
 })();
 
+
+/* Sprechweise und Karte */
+(()=>{const seg=document.querySelector('.sw-seg');if(seg){const A=['Ja, eine Sache: Die Rückmeldung fürs Semester ist bis Freitag fällig. Sonst ist die Woche frei.','Rückmeldung fürs Semester, bis Freitag. Sonst nichts.','Eine Sache: die Rückmeldung fürs Semester bis Freitag. Der Rest der Woche ist verdächtig leer. Ich würde das einfach genießen.','Nur eine Sache, das wird eine ruhige Woche. Die Rückmeldung fürs Semester ist bis Freitag fällig, danach hast du Luft.'],a=document.getElementById('swA');
+ seg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;seg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));a.style.opacity=0;setTimeout(()=>{a.textContent=A[+b.dataset.i];a.style.opacity=1},reduce?0:180)})}
+ const sv=document.getElementById('kfp');if(sv){const C=[['#6aa7f4',58,52],['#b191ea',104,40],['#e181b0',146,58],['#3fbe90',84,84],['#d49838',132,88]];let seed=5;const r=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};let h='';
+  for(const [c,cx,cy] of C){for(let k=1;k<=6;k++){const R=k*5.2;let d='';for(let a=0;a<=24;a++){const t=a/24*6.283,w=R*(1+.12*Math.sin(t*3+cx)+.06*Math.cos(t*5+k));d+=(a?'L':'M')+(cx+Math.cos(t)*w*1.25).toFixed(1)+' '+(cy+Math.sin(t)*w).toFixed(1)}h+='<path d="'+d+'Z" fill="none" stroke="'+c+'" stroke-opacity="'+(.95-k*.12).toFixed(2)+'" stroke-width=".9"/>'}h+='<circle cx="'+cx+'" cy="'+cy+'" r="2.2" fill="'+c+'"/>'}
+  sv.innerHTML=h}})();
+
 /* Verzauberung */
 (()=>{const fine=matchMedia('(hover:hover) and (pointer:fine)').matches;
 /* Überschriften Wort für Wort */
@@ -1436,16 +1498,10 @@ const mio=new IntersectionObserver(es=>{if(!es[0].isIntersecting)return;mio.disc
   if(reduce){tot.textContent=fmt(sum);return}const t0=performance.now();const step=now=>{const t=clamp((now-t0)/1400);tot.textContent=fmt(Math.round(sum*ease(t)));if(t<1)requestAnimationFrame(step)};requestAnimationFrame(step)},{threshold:.4});
 mio.observe(document.getElementById('moneyPanel'));
 
-/* plans */
-const plans=[
- ['Free','hält zusammen','0','','sleep','var(--soft)',['Briefe verstehen: 5 im Monat, kurz erklärt','Fristen im Blick, mit Erinnerung','Kalender-Abo, Listen und Dokumente','Gemeinsame Vorhaben, Gäste kostenlos per Link','Eltern begleiten (bald)'],'Pearl erklärt.'],
- ['Lite','wird lebendig','15','12','hi','var(--p-mint)',['Pearl liest und erklärt Briefe, PDFs und Mails','Findet jede Frist und erinnert rechtzeitig','Ein Gedächtnis über Monate','Schreibt Entwürfe, du verschickst','Sparringspartner für deine Entscheidungen'],'Pearl lebt.'],
- ['Standard','organisiert','39','29','','var(--p-blue)',['Alles aus Lite','Fertige Briefe als PDF, druckbereit','Bank und Geld-Radar (bald)'],'Pearl rechnet mit.'],
- ['Suite','managt','99','79','','var(--p-lav)',['Alles aus Standard','Post-Service: digitale Postadresse über einen Postdienstleister (kommt)'],'Pearl nimmt die Post an.']];
-const APP_URL='https://app.unnoise.app/#start';
-document.getElementById('plans').innerHTML=plans.map(p=>'<div class="plan rv '+p[4]+'" style="--p-dot:'+p[5]+'">'+''+'<div class="pstate"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#orb"/></svg><span>'+p[7]+'</span></div><p class="verb">'+p[1]+'</p><h3>'+p[0]+'</h3><div class="price"><b>'+(p[3]||p[2])+' €</b><span>'+(p[3]?'im Monat':'kostenlos')+'</span></div>'+(p[3]?'<p class="fprice"><span>Gründerpreis</span> für 12 Monate, danach '+p[2]+' €</p>':'<p class="fprice">Ohne Abo. Für immer.</p>')+'<ul>'+p[6].map(x=>'<li><svg><use href="#tick"/></svg><span>'+x+'</span></li>').join('')+'</ul><a class="btn" href="'+APP_URL+'">'+(p[3]?'Mit Pearl starten':'Kostenlos starten')+'</a></div>').join('');
-document.querySelectorAll('#plans .rv').forEach((el,i)=>{el.style.transitionDelay=i*90+'ms';io.observe(el)});
-
+/* Preise */
+(()=>{const tg=document.querySelector('.pz-tg');if(!tg)return;const B=document.getElementById('pzB'),U=document.getElementById('pzU'),N=document.getElementById('pzN');
+ tg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;tg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));const j=b.dataset.p==='j';
+  B.style.opacity=0;setTimeout(()=>{B.textContent=j?'120 €':'12 €';U.textContent=j?'im Jahr':'im Monat';N.textContent=j?'Zwei Monate geschenkt, also 10 € im Monat.':'Monatlich kündbar.';B.style.opacity=1},reduce?0:160)})})();
 /* rotating word */
 (()=>{const r=document.getElementById('rot');if(!r||matchMedia('(prefers-reduced-motion: reduce)').matches)return;const w=['Ideen.','dein Projekt.','Freunde.','Sport.','Familie.','Reisen.','das Leben.'];let i=0;
   setInterval(()=>{r.classList.add('out');setTimeout(()=>{i=(i+1)%w.length;r.textContent=w[i];r.classList.remove('out')},350)},2200)})();
