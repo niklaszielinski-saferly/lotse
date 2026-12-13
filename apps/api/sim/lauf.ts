@@ -326,6 +326,12 @@ for (let tag = 0; tag < TAGE; tag++) {
       geschaetzt: fr.filter((f: any) => f.neu && f.due && !fristBelegt(f.due, [f.text_content, f.source_excerpt], new Date(f.received_at ?? Date.now()))).length,
       altAbgelaufen: fr.filter((f: any) => f.alt_abgelaufen).length,
     };
+    // Seit dem Kennenlernen ohne Chaos: was offen ist, was nur vorgemerkt ist, und welche Bereiche Pearl gebildet hat
+    { const st = (await admin.query(
+        `SELECT count(*) FILTER (WHERE o.status = 'offen')::int AS offen, count(*) FILTER (WHERE o.status = 'vorgemerkt')::int AS vorgemerkt
+           FROM obligations o JOIN users u ON u.id = o.user_id WHERE u.email = $1`, [s.p.email])).rows[0];
+      const ber = (await admin.query("SELECT a.name FROM life_areas a JOIN users u ON u.id = a.user_id WHERE u.email = $1 ORDER BY a.name", [s.p.email])).rows.map((x: any) => x.name);
+      e.posten = { offen: st.offen, vorgemerkt: st.vorgemerkt, bereiche: ber }; }
     // Aufgaben, die nichts außer „Erledigt“ anbieten (keine Vorlage, keine Zahlung, kein Vertrag)
     let nurErledigt = 0;
     for (const o of offen) {
