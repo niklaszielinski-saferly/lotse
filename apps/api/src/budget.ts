@@ -3,16 +3,17 @@ import { asUser } from "./db.js";
 import { freieBriefe, pearlWach } from "./plan.js";
 import { budgets, kostenMikroEur, merkeBuchung } from "./ki-kosten.js";
 
-export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf";
+export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf" | "aufraeumen";
 
 /** Tageslimits pro Person. Über .env anpassbar, z. B. AI_LIMIT_GESPRAECH=80. */
-const DEFAULTS: Record<AiKind, number> = { gespraech: 60, kennenlernen: 60, lesen: 80, entwurf: 20 };
+/** aufraeumen: ein Durchlauf oder ein Anpassen des Plans ist je ein Aufruf. */
+const DEFAULTS: Record<AiKind, number> = { gespraech: 60, kennenlernen: 60, lesen: 80, entwurf: 20, aufraeumen: 3 };
 
 /**
  * Sparmodus: Hat ein Konto im Monat mehr KI verbraucht als KI_BUDGET_KONTO_MONAT_EUR (0 oder leer = aus),
  * gelten bis Monatsende kleinere Tagesgrenzen (AI_SPAR_GESPRAECH usw.). Pearl hört nicht auf, sie antwortet sparsamer.
  */
-const SPAR: Record<AiKind, number> = { gespraech: 5, kennenlernen: 10, lesen: 20, entwurf: 2 };
+const SPAR: Record<AiKind, number> = { gespraech: 5, kennenlernen: 10, lesen: 20, entwurf: 2, aufraeumen: 1 };
 
 export function sparLimitFor(kind: AiKind): number {
   const roh = process.env[`AI_SPAR_${kind.toUpperCase()}`]?.trim();

@@ -102,6 +102,10 @@ export interface AiProvider {
   erklaere?(input: ErklaerInput): Promise<string | null>;
   /** Beantwortet eine Frage nur aus mitgegebenem Text (z. B. „Frag meine Pearl“). Fehlt = keine KI. */
   frag?(p: { system: string; text: string }): Promise<string | null>;
+  /** Großes Aufräumen: ein Aufruf mit Schema, liefert die rohe Antwort und den Verbrauch für die Kostenanzeige. Fehlt = keine KI. */
+  aufraeumen?(p: { system: string; text: string; schema: Record<string, unknown> }): Promise<{ raw: unknown; usage: KiVerbrauch | null; modell: string } | null>;
+  /** Welches Modell antwortet (für Kostenschätzungen). Leer = unbekannt. */
+  readonly modell?: string;
   /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
   ping(): Promise<{ ok: boolean; detail: string; model?: string }>;
 }
@@ -445,6 +449,14 @@ export class ClaudeProvider implements AiProvider {
 
   async erklaere(input: ErklaerInput): Promise<string | null> {
     return erklaere(this.transport, input);
+  }
+
+  get modell(): string { return (this.transport as { modell?: string }).modell ?? ""; }
+
+  async aufraeumen(p: { system: string; text: string; schema: Record<string, unknown> }) {
+    const r = await this.transport.create({ system: p.system, maxTokens: 4000, schema: p.schema, messages: [{ role: "user", content: p.text }] });
+    if (r.stop === "refusal" || r.stop === "max_tokens") return null;
+    try { return { raw: JSON.parse(r.text), usage: r.usage ?? null, modell: this.modell || r.model }; } catch { return null; }
   }
 
   async frag(p: { system: string; text: string }): Promise<string | null> {
