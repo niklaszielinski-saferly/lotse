@@ -4,10 +4,10 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
-import { takeAi } from "./budget.js";
+import { startLesen, takeAi } from "./budget.js";
 import { mitKiKontext } from "./ki-kosten.js";
 import { freieBriefe, freiLesenSql, pearlWachSql } from "./plan.js";
-import { notifyLetter, type PushSender } from "./push.js";
+import { notifyLetter, sendToUser, type PushSender } from "./push.js";
 import { adressePruefen, findeAntwortAdresse, findeBezug, zahlungAus } from "./handeln.js";
 
 const MAX_ATTEMPTS = 3;
@@ -65,6 +65,35 @@ export interface ReadResult { gelesen: number; fehler: number; imLimit: number }
  * Liest wartende Dokumente aller Nutzer, bei denen Pearl wach ist. Ohne KI-Schlüssel oder im Free-Tarif warten die Dokumente weiter.
  * Läuft pro Nutzer mit dessen Rechten (RLS), die KI sieht immer nur ein Dokument eines Nutzers.
  */
+/**
+ * Wichtiges zuerst: Reihenfolge beim Lesen nach dem, was ohne KI sichtbar ist. Selbst fotografierte Briefe vor allem anderen,
+ * dann Mails mit Geld, Fristen, Verträgen oder Ämtern im Betreff, Antworten in einem Gespräch und Mails von Menschen.
+ * Automatische Absender (noreply, Versand, Belege) zuletzt. Newsletter erreichen das Lesen gar nicht, sie sind schon aussortiert.
+ */
+export const WICHTIG_MUSTER = "(rechnung|mahnung|zahlungserinnerung|forderung|inkasso|frist|kündig|vertrag|termin|bescheid|zahlung|beitrag|steuer|finanzamt|versicherung|anpassung|nachzahlung|abrechnung|unterlagen|antrag|bafög|jobcenter|krankenkasse|rente|miete|vermiet|gericht|behörde|amt\\M|bewerbung|einladung)";
+export const WERT_SQL = `(CASE WHEN d.storage_key IS NOT NULL THEN 100 ELSE 0 END
+  + CASE WHEN d.title ~* '${WICHTIG_MUSTER}' THEN 40 ELSE 0 END
+  + CASE WHEN d.title ~* '^\\s*(re|aw|antw|wg|fw|fwd)\\s*:' THEN 25 ELSE 0 END
+  + CASE WHEN d.sender_address ~* '@(gmail|googlemail|gmx|web|icloud|me|mac|t-online|outlook|hotmail|live|yahoo|posteo|mailbox|freenet|aol)\\.' THEN 30 ELSE 0 END
+  - CASE WHEN d.sender_address ~* '(no-?reply|notification|newsletter|marketing|versand|shipping|receipt|beleg|bestaetigung)' THEN 20 ELSE 0 END
+  + CASE WHEN d.received_at > now() - interval '7 days' THEN 15 ELSE 0 END)`;
+
+/**
+ * Das erste Kennenlernen (nur mit verbundenem Postfach, sonst gibt es nichts nachzulesen) ist fertig,
+ * wenn nichts mehr wartet oder die Tagesgrenze erreicht ist: einmal Bescheid sagen.
+ * Gemerkt in preferences.kennengelernt, damit es genau einmal passiert.
+ */
+async function meldeKennengelernt(pool: pg.Pool, userId: string, limit: boolean, push?: PushSender): Promise<void> {
+  const z = await asUser(pool, userId, async (c) => (await c.query(
+    `SELECT count(*) FILTER (WHERE status = 'wartet_auf_ki')::int AS wartet, count(*) FILTER (WHERE status = 'verarbeitet' AND category IS DISTINCT FROM 'newsletter')::int AS gelesen,
+            (SELECT count(*)::int FROM obligations WHERE status = 'offen') AS offen FROM documents`)).rows[0]);
+  if (z.wartet > 0 && !limit) return;
+  await pool.query("UPDATE users SET preferences = jsonb_set(coalesce(preferences, '{}'::jsonb), '{kennengelernt}', to_jsonb(now()::text)) WHERE id = $1", [userId]);
+  if (!push) return;
+  const offen = z.offen === 0 ? "Gerade braucht nichts dich." : z.offen === 1 ? "Eine Sache braucht dich." : `${z.offen} Sachen brauchen dich.`;
+  await sendToUser(pool, userId, { title: "Ich kenne dich jetzt ein Stück", body: `${z.gelesen} Mails und Briefe gelesen und geordnet. ${offen}`, url: "/#jetzt", tag: "kennengelernt" }, push);
+}
+
 export async function readPending(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
   opts: { perUser?: number; log?: (m: string) => void; now?: Date; push?: PushSender } = {},
@@ -72,7 +101,9 @@ export async function readPending(
   const result: ReadResult = { gelesen: 0, fehler: 0, imLimit: 0 };
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
-  const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach FROM users WHERE ${pearlWachSql()} OR ${freiLesenSql()}`)).rows;
+  const { stunden } = startLesen();
+  const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach, created_at > now() - make_interval(hours => $1) AS neu,
+      preferences->>'kennengelernt' IS NOT NULL OR NOT EXISTS (SELECT 1 FROM mail_accounts m WHERE m.user_id = users.id) AS gemeldet FROM users WHERE ${pearlWachSql()} OR ${freiLesenSql()}`, [stunden])).rows;
   for (const u of users) {
     // Free: nur so viele, wie diesen Monat noch frei sind
     let max = opts.perUser ?? 10;
@@ -81,18 +112,27 @@ export async function readPending(
       if (!f || f.rest <= 0) continue;
       max = Math.min(max, f.rest);
     }
+    // Automatische Benachrichtigungen ohne Anzeichen für eine Aufgabe (Versand, Belege, noreply) legt Pearl ohne KI ab.
+    // Das spart das Kontingent für das, was zählt. Mit „Neu lesen“ liest sie so eine Mail trotzdem.
+    await asUser(pool, u.id, (c) => c.query(
+      `UPDATE documents d SET status = 'verarbeitet', category = COALESCE(d.category, 'post'), read_at = now(),
+              summary = 'Automatische Benachrichtigung ohne Aufgabe, ohne KI abgelegt.'
+        WHERE d.status = 'wartet_auf_ki' AND d.source = 'mail' AND d.read_at IS NULL AND d.read_attempts = 0 AND ${WERT_SQL} < 0`));
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts
-           FROM documents d WHERE d.status = 'wartet_auf_ki' ORDER BY d.received_at DESC LIMIT $1`, [max],
+           FROM documents d WHERE d.status = 'wartet_auf_ki' ORDER BY ${WERT_SQL} DESC, d.received_at DESC LIMIT $1`, [max],
       )).rows,
     );
+    let gelesenHier = 0, limitHier = false;
     for (const d of docs) {
-      // Eigener Zählkontext je Brief: Tokens landen bei genau dieser Person, auch im Hintergrund
-      const r = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push));
-      if (r === "limit") { result.imLimit++; break; } // Tageslimit erreicht: Rest dieser Person wartet bis morgen
-      if (r === "gelesen") result.gelesen++; else result.fehler++;
+      // Eigener Zählkontext je Brief: Tokens landen bei genau dieser Person, auch im Hintergrund.
+      // Während Pearl jemanden neu kennenlernt, meldet sie nicht jeden Brief einzeln, sondern einmal am Ende.
+      const r = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, u.neu && !u.gemeldet ? undefined : opts.push));
+      if (r === "limit") { result.imLimit++; limitHier = true; break; } // Tageslimit erreicht: Rest dieser Person wartet bis morgen
+      if (r === "gelesen") { result.gelesen++; gelesenHier++; } else result.fehler++;
     }
+    if (u.neu && !u.gemeldet && gelesenHier > 0) await meldeKennengelernt(pool, u.id, limitHier, opts.push).catch((e) => log(`Kennengelernt ${u.id}: ${(e as Error).message}`));
   }
   if (result.gelesen || result.fehler) log(`Post gelesen: ${result.gelesen}, Fehler: ${result.fehler}`);
   if (result.imLimit) log(`Post wartet: Tageslimit fürs Lesen erreicht bei ${result.imLimit} Person(en), weiter ab morgen`);
@@ -239,10 +279,13 @@ export class Leser {
     this.running = true;
     return (async () => {
       try {
+        // Weiterlesen, solange etwas gelesen wurde: sonst schafft ein Anstoß nur 10 je Person und der Rest wartet auf den nächsten Takt.
+        // Grenzen (Tageslimit, Testphase, Budget) beenden die Schleife von selbst, weil dann nichts mehr gelesen wird.
+        let r: ReadResult;
         do {
           this.again = false;
-          await readPending(this.pool, this.ai, this.filesDir, { log: this.log, push: this.push });
-        } while (this.again);
+          r = await readPending(this.pool, this.ai, this.filesDir, { log: this.log, push: this.push });
+        } while (this.again || r.gelesen > 0);
       } catch (err) {
         this.log(`Leselauf: ${(err as Error).message}`);
       } finally {

@@ -149,3 +149,36 @@
 .selbst .selbstzeile b { display: block; font-weight: 600; }
 .selbst .selbstzeile .muted { display: block; margin-top: 2px; }
 .selbst .selbstzeile { gap: 14px; }
+
+/* Verbinden und Kennenlernen */
+.ank[data-schritt="6"] { --s: .34; --oben: 140px; }
+.ank[data-schritt="7"] { --s: .95; --y: 3vh; --oben: calc(3vh + 300px); }
+@media (max-height: 700px) { .ank[data-schritt="7"] { --s: .7; --y: 1vh; --oben: calc(1vh + 220px); } }
+.ank-verb { display: grid; gap: 10px; margin-top: 22px; }
+.ank-vk { display: grid; grid-template-columns: 30px 1fr; gap: 14px; align-items: start; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; transition: border-color .3s; }
+.ank-vk svg { width: 28px; height: 28px; fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; margin-top: 1px; }
+.ank-vk b { display: block; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.ank-vk .grow > span { display: block; font-size: 14px; line-height: 1.4; color: var(--quiet); margin-top: 3px; }
+.ank-vk-knopf { display: inline-flex; align-items: center; justify-content: center; height: 36px; margin-top: 10px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.ank-vk-knopf.an { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.ank-vk-knopf:disabled { opacity: .5; }
+.ank-vk-form { display: grid; gap: 8px; margin-top: 10px; }
+.ank-vk-form input { height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 16px; padding: 0 14px; }
+.ank-vk-form .ank-fein { margin: 0 2px; min-height: 0; }
+.ank-vk-form .ank-vk-knopf { justify-self: start; margin-top: 0; }
+.ank-vk-ok { display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap; margin: 10px 0 0; font-size: 14px; font-weight: 500; }
+.ank-vk-ok svg { width: 18px; height: 18px; flex: 0 0 18px; stroke-width: 2.2; margin: 1px 0 0; }
+.ank-vk-ok span { flex: 1 1 0; min-width: 0; }
+.ank-vk-ok .link { background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; font: inherit; cursor: pointer; }
+.ank-vk.ok { border-color: color-mix(in srgb, var(--ink) 35%, var(--line)); }
+.ank-fein.mitte, .ank-text.mitte + .ank-fein { text-align: center; }
+.ank-lern { margin-top: 22px; }
+.ank-lern-balken { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
+.ank-lern-balken i { display: block; height: 100%; width: 4%; background: var(--ink); opacity: .6; border-radius: 2px; transition: width 1.2s cubic-bezier(.22, .8, .2, 1); }
+.ank-lern-zahlen { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 14px 10px; margin-top: 18px; }
+.ank-lern-zahlen div { display: flex; flex-direction: column; gap: 2px; animation: ank-rein .5s cubic-bezier(.22, .8, .2, 1) both; }
+.ank-lern-zahlen b { font-size: 24px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.ank-lern-zahlen span { font-size: 13px; color: var(--quiet); line-height: 1.25; }
+.ank-lern-beispiele { margin-top: 14px; }
+.ank-lern-beispiele .ank-fein { margin: 0 0 6px; min-height: 0; }
+.ank-lern-bsp { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; animation: ank-rein .5s cubic-bezier(.22, .8, .2, 1) both; }

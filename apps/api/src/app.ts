@@ -1974,6 +1974,32 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       };
     });
 
+    // Ankommen: was Pearl beim ersten Kennenlernen schon gelesen und erkannt hat, für den Wartebildschirm
+    priv.get("/api/ankommen/stand", async (req) => {
+      const uid = req.userId!;
+      const z = await asUser(pool, uid, async (c) => (await c.query(
+        `SELECT count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter')::int AS post,
+                count(*) FILTER (WHERE category = 'newsletter')::int AS aussortiert,
+                count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter' AND status = 'verarbeitet')::int AS gelesen,
+                count(*) FILTER (WHERE status = 'wartet_auf_ki')::int AS wartet,
+                (SELECT count(*)::int FROM obligations WHERE status = 'offen' AND due_at IS NOT NULL) AS fristen,
+                (SELECT count(*)::int FROM obligations WHERE status = 'offen' AND kind = 'antwort') AS antworten,
+                (SELECT count(*)::int FROM actors) AS absender,
+                (SELECT count(*)::int FROM life_areas WHERE state IN ('aktiv','vorgeschlagen')) AS bereiche,
+                (SELECT count(*)::int FROM mail_accounts) AS postfaecher,
+                (SELECT coalesce(json_agg(t.title), '[]') FROM (SELECT title FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 3) t) AS beispiele
+           FROM documents`)).rows[0]);
+      const u = (await sys.query("SELECT calendar_token_hash IS NOT NULL AS kalender, preferences->>'kennengelernt' AS fertig FROM users WHERE id = $1", [uid])).rows[0];
+      const [heute, probeVoll] = await Promise.all([usageToday(sys, uid), probeLesenVoll(sys, uid)]);
+      const heuteRest = Math.max(0, heute.lesen.limit - heute.lesen.used);
+      // Ziel dieses ersten Schwungs: was heute noch gelesen werden kann
+      const ziel = z.gelesen + Math.min(z.wartet, probeVoll ? 0 : heuteRest);
+      return {
+        ...z, kalender: !!u?.kalender, ziel, heuteRest,
+        fertig: !!u?.fertig || (z.wartet === 0 && z.postfaecher > 0 && z.post + z.aussortiert > 0) || (z.wartet > 0 && (heuteRest === 0 || probeVoll)),
+      };
+    });
+
     priv.get("/api/documents/newsletter-count", async (req) => {
       const n = await asUser(pool, req.userId!, async (c) =>
         (await c.query("SELECT count(*)::int AS n FROM documents WHERE category = 'newsletter'")).rows[0].n);
@@ -3052,7 +3078,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       );
       await logAction(req.userId!, null, "postfach_verbunden", { title: `Postfach ${email} verbunden` }, "ok");
       const fetcher = opts.mail;
-      syncAccount(sys, req.userId!, row.id, fetcher).catch((err) => app.log.warn({ err: err.message }, "Erster Abruf fehlgeschlagen"));
+      // Erster Abruf gleich, in mehreren Schüben bis die letzten 30 Tage da sind (je Schub höchstens 200), dann sofort lesen:
+      // So hat Pearl nach wenigen Minuten ein erstes Bild, statt auf den nächsten Takt zu warten.
+      void (async () => {
+        for (let i = 0; i < 6; i++) if ((await syncAccount(sys, req.userId!, row.id, fetcher)) < 200) break;
+        // Durchsehen ist für Neues gedacht: Ältere Post ordnet Pearl selbst (und das Große Aufräumen), statt 700 Karten zum Wischen
+        await asUser(pool, req.userId!, (c) => c.query("UPDATE documents SET gesehen_am = now() WHERE source = 'mail' AND gesehen_am IS NULL AND received_at < now() - interval '3 days'"));
+        void app.leser.kick();
+      })().catch((err) => app.log.warn({ err: err.message }, "Erster Abruf fehlgeschlagen"));
       return reply.status(201).send({ id: row.id, email: row.email });
     });
 
