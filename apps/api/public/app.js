@@ -265,26 +265,57 @@ async function rueckblick() {
   };
   show();
 }
-const kiNote = (ki, haette) => (me?.testbetrieb ? `<div class="card note testbetrieb"><b>Testbetrieb.</b> Pearl läuft gerade über die Anthropic-API, also außerhalb der EU. Das siehst nur du als Betreiber. Alle anderen Konten bekommen keine KI, bis Bedrock in Frankfurt läuft.</div>` : "") + (ki === "platzhalter"
+const kiNote = (ki, haette, ort) => (me?.testbetrieb ? `<div class="card note testbetrieb"><b>Testbetrieb.</b> Pearl läuft gerade über die Anthropic-API, also außerhalb der EU. Das siehst nur du als Betreiber. Alle anderen Konten bekommen keine KI, bis Bedrock in Frankfurt läuft.</div>` : "") + (ki === "platzhalter"
   ? `<div class="card note">Die KI ist gerade nicht verbunden. Ich lege ab und erinnere dich, deine Post lese ich, sobald sie wieder da ist.</div>`
-  : ki === "schlaeft" ? pearlHaette(haette) : probeNote());
-/** Free: Pearl erklärt 5 Briefe im Monat. Ist das Kontingent leer, zeigt sie ruhig, was sie getan hätte. */
-function pearlHaette(h) {
-  const n = h?.briefe ?? 0, f = h?.frei;
-  if (f && f.rest > 0) return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow">
-    <b>${f.genutzt ? `Noch ${f.rest === 1 ? "ein Brief" : `${f.rest} Briefe`} frei in diesem Monat.` : `Ich erkläre dir ${f.limit} Briefe im Monat.`}</b>
-    <span class="muted small">Kurz und klar, mit Fristen und Erinnerung. Gespräche mit mir und alle Briefe gibt es mit Pearl.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
-  return `<button class="card haette" data-go="plan"><span class="orb mini schlaeft" aria-hidden="true"></span><span class="grow">
-    <b>${n ? `Pearl hätte ${n === 1 ? "deinen Brief" : `${n} Briefe`} schon gelesen.` : f ? `Deine ${f.limit} Briefe für diesen Monat sind erklärt.` : "Pearl ruht gerade."}</b>
-    <span class="muted small">${n ? (f ? "Mit Pearl liest sie alles, was hier wartet. Sonst geht es nächsten Monat weiter." : "Mit Pearl liest sie alles nach, was hier wartet.") : "Mit Pearl liest sie all deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  : ki === "schlaeft" ? pearlHaette(haette, ort) : probeNote());
+/**
+ * Ruhiger Hinweis, was Pearl mit KI an dieser Stelle übernehmen würde, mit Knopf zum Buchen.
+ * Konkret statt laut, kein Drängen. Antippen der Karte führt zum Tarif, der Knopf direkt zu Stripe.
+ */
+function pearlKarte(titel, text, { wach = false } = {}) {
+  const preis = (me?.plaene ?? []).find((x) => x.id === "pearl")?.preis;
+  const kann = !!me?.bezahlen && !me?.plan?.abo && !me?.plan?.freierPlatz && !!preis;
+  return `<div class="card haette pearlhinweis" data-hinweis="plan" role="button" tabindex="0"><span class="orb mini${wach ? "" : " schlaeft"}" aria-hidden="true"></span><span class="grow">
+    <b>${titel}</b><span class="muted small">${text}</span></span>${kann
+      ? `<button class="small buchenknopf" data-buchen="pearl" data-intervall="monat">Pearl buchen<span class="muted small">${euro(preis)} im Monat</span></button>`
+      : `<span class="chev" aria-hidden="true">›</span>`}</div>`;
 }
-/** Testphase: erst in den letzten Tagen leise erwähnen. */
+/** Pearl ruht (Free nach dem Kennenlernen): zeigen, was sie hier tun würde. */
+function pearlHaette(h, ort) {
+  const n = h?.briefe ?? 0, f = h?.frei;
+  if (f && f.rest > 0) return pearlKarte(f.genutzt ? `Noch ${f.rest === 1 ? "ein Brief" : `${f.rest} Briefe`} frei in diesem Monat.` : `Ich erkläre dir ${f.limit} Briefe im Monat.`,
+    "Kurz und klar, mit Fristen und Erinnerung. Gespräche mit mir und alle Briefe gibt es mit Pearl.", { wach: true });
+  if (ort === "gespraech") return pearlKarte("Pearl kann das für dich beantworten.", "Sie kennt deine Post, deine Fristen und was dir wichtig ist. Ohne Pearl siehst du alles weiter wie gewohnt.");
+  if (n) return pearlKarte(`Pearl würde ${n === 1 ? "einen neuen Brief" : `${n} neue Briefe`} für dich lesen.`, "Fristen finden, Wichtiges nach oben holen, den Rest ablegen. Das übernimmt Pearl mit KI.");
+  return pearlKarte("Pearl ruht gerade.", "Was ich beim Kennenlernen über dich gelernt habe, bleibt. Mit Pearl lese ich deine neue Post, beantworte Fragen und räume mit dir auf.");
+}
+/** Kennenlernen oder alte Testphase: erst gegen Ende leise erwähnen. */
 function probeNote() {
   const p = me?.plan;
-  if (p?.probe && me?.probeLesen?.voll) return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>${me.probeLesen.grenze} Dokumente habe ich in den Testtagen gelesen.</b><span class="muted small">Der Rest liegt sicher bereit. Mit Pearl lese ich weiter, wo ich aufgehört habe.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
-  if (!p?.probe || p.probeTage > 3) return "";
-  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es mit Pearl.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  if (!p?.probe) return "";
+  if (p.kennenlernen) {
+    if (me?.probeLesen?.voll) return pearlKarte(`Die wichtigsten ${me.probeLesen.grenze} Dokumente habe ich gelesen.`, "Alles Weitere liegt sicher abgelegt. Mit Pearl lese ich dort weiter, wo ich aufgehört habe.", { wach: true });
+    if (p.probeTage > 1) return "";
+    return pearlKarte("Heute endet unser Kennenlernen.", "Was ich über dich gelernt habe, bleibt. Neue Post lesen und Fragen beantworten übernehme ich danach mit Pearl.", { wach: true });
+  }
+  if (me?.probeLesen?.voll) return pearlKarte(`${me.probeLesen.grenze} Dokumente habe ich in den Testtagen gelesen.`, "Der Rest liegt sicher bereit. Mit Pearl lese ich weiter, wo ich aufgehört habe.", { wach: true });
+  if (p.probeTage > 3) return "";
+  return pearlKarte(`Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.`, "Danach bleibt alles da. Lesen und Antworten gibt es dann mit Pearl.", { wach: true });
 }
+/** Ein Knopf zum Buchen kann überall stehen (Hinweiskarten, Tarif): einmal zentral verdrahtet. */
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("[data-buchen]");
+  if (b) {
+    e.preventDefault(); e.stopPropagation();
+    if (b.disabled) return;
+    b.disabled = true;
+    try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen, intervall: b.dataset.intervall || "monat" } }); haptic(); location.href = r.url; }
+    catch (err) { b.disabled = false; const m = document.getElementById("abomsg"); if (m) m.textContent = err.message; else { const k = b.closest(".pearlhinweis")?.querySelector(".grow .muted"); if (k) k.textContent = err.message; } }
+    return;
+  }
+  const h = e.target.closest?.("[data-hinweis]");
+  if (h) { e.stopPropagation(); haptic(); go(h.dataset.hinweis); }
+}, true);
 const euro = (n) => `${Number(n).toLocaleString("de-DE", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })} €`;
 /** Faire Plätze: Rabatt fürs Lernen (bald) und freie Plätze über Partnerorganisationen. */
 function fairePlaetze() {
@@ -304,13 +335,13 @@ function fairePlaetze() {
 function planKarte() {
   const p = me?.plan, liste = me?.plaene ?? [];
   if (!p) return "";
-  const stand = p.freierPlatz ? `${esc(p.name)} über einen freien Platz, vermittelt von ${esc(p.freierPlatz.partner)}. Pearl ist wach, es kostet dich nichts.` : p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : "Free. Pearl schläft.") : `${esc(p.name)}. Pearl ist wach.`;
+  const stand = p.freierPlatz ? `${esc(p.name)} über einen freien Platz, vermittelt von ${esc(p.freierPlatz.partner)}. Pearl ist wach, es kostet dich nichts.` : p.probe && p.kennenlernen ? `Free, Pearl lernt dich gerade kennen (noch ${p.probeTage === 1 ? "heute" : `${p.probeTage} Tage`}). Danach bleibt Free kostenlos, ohne KI.` : p.probe ? `Free, mit Pearl zum Testen noch ${p.probeTage === 1 ? "einen Tag" : `${p.probeTage} Tage`}.` : p.id === "free" ? (p.pearl ? "Free. Als Betreiber hast du Pearl immer." : p.kennengelernt ? "Free, ohne KI. Was Pearl beim Kennenlernen gelernt hat, bleibt." : "Free, ohne KI.") : `${esc(p.name)}. Pearl ist wach.`;
   const abo = p.abo, bezahlen = !!me.bezahlen;
   const aboText = !abo ? "" : abo.kuendigt ? `Gekündigt. ${esc(p.name)} läuft bis ${fmtDate(abo.bis)}, danach Free. Deine Daten bleiben.`
     : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
   const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
   const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id
-    ? `<div class="row small buchen"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Buchen</button>${x.jahrespreis ? `<button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button>` : ""}</div>` : "";
+    ? `<div class="row small buchen"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">${esc(x.name)} buchen</button>${x.jahrespreis ? `<button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button>` : ""}</div>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
       <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat</span>${x.jahrespreis ? `<span class="muted small">oder ${euro(x.jahrespreis)} im Jahr</span>` : ""}` : `<b>0 €</b>`}</div>${buchen(x)}</div>`).join("")}</div>
@@ -323,7 +354,7 @@ function planKarte() {
         <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
         <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
     <p id="kuendigok" class="small" hidden></p>
-    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Kündbar zum Ende jedes Monats. ${p.probe ? "Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. " : ""}${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
+    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Kündbar zum Ende jedes Monats. ${p.probe && !p.kennenlernen ? "Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. " : ""}${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${fairePlaetze()}
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
@@ -401,7 +432,7 @@ function showAuth(mode, msg = "") {
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
   }
   $app.innerHTML = `<div class="auth">
-    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl von Unnoise</div><h1>${reg ? "Willkommen bei Pearl." : "Schön, dass du da bist."}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Ein ruhiger Ort für alles, was in deinem Leben ansteht. Pearl ordnet es und richtet sich nach dir.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div>
+    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl von Unnoise</div><h1>${reg ? "Willkommen bei Pearl." : "Schön, dass du da bist."}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Ein ruhiger Ort für alles, was in deinem Leben ansteht. Pearl ordnet es und richtet sich nach dir.${authStart.kennenlernen ? " Zum Start lernt Pearl dich einmal kennen, danach bleibt Free kostenlos." : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div>
     ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
@@ -1272,7 +1303,7 @@ async function gespraech() {
   $app.innerHTML = `<div class="top chathead"><div class="row"><button class="orb mini orbtap" id="orbtap" aria-label="Deine Pearl öffnen"></button><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
-    <div class="composer2">${kiNote(me?.ki)}
+    <div class="composer2">${kiNote(me?.ki, null, "gespraech")}
       <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
       <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
@@ -1523,7 +1554,7 @@ async function eingang(arg) {
   const pausiert = !!st && (st.probeVoll || st.heuteRest === 0);
   const zahl = (n) => n.toLocaleString("de-DE");
   const lesestand = !st || !st.wartet ? null
-    : st.probeVoll ? `${zahl(st.gelesen)} von ${zahl(st.gesamt)} gelesen. In der Testphase lese ich bis zu ${zahl(st.probeGrenze)}, die übrigen ${zahl(st.wartet)} lese ich, sobald du Pearl buchst.`
+    : st.probeVoll ? (st.kennenlernen ? `Die wichtigsten ${zahl(st.gelesen)} habe ich zum Kennenlernen gelesen. Die übrigen ${zahl(st.wartet)} liegen sicher abgelegt, mit Pearl lese ich sie.` : `${zahl(st.gelesen)} von ${zahl(st.gesamt)} gelesen. In der Testphase lese ich bis zu ${zahl(st.probeGrenze)}, die übrigen ${zahl(st.wartet)} lese ich, sobald du Pearl buchst.`)
     : st.heuteRest === 0 ? `${zahl(st.gelesen)} von ${zahl(st.gesamt)} gelesen. Für heute habe ich mein Pensum geschafft, die übrigen ${zahl(st.wartet)} lese ich ab morgen, bis zu ${zahl(st.tagesLimit)} am Tag.`
     : st.wartet > st.heuteRest ? `${zahl(st.gelesen)} von ${zahl(st.gesamt)} gelesen. Heute lese ich noch ${zahl(st.heuteRest)}, den Rest ab morgen.`
     : `Ich lese gerade ${st.wartet === 1 ? "eins" : zahl(st.wartet)}. Einen Moment.`;
@@ -1557,10 +1588,11 @@ async function eingang(arg) {
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
     : unread && ki ? (lesestand ?? `Ich lese gerade ${unread === 1 ? "eins" : unread}. Einen Moment.`)
-    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. ${b.pearlHaette?.frei ? "Deine freien Briefe für diesen Monat sind erklärt. Mit Pearl liest sie" : "Mit Pearl liest sie"} ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && b.pearlHaette?.frei?.rest > 0 ? `${unread === 1 ? "Ein Brief wartet" : `${unread} Briefe warten`}, ich erkläre ${unread === 1 ? "ihn" : "sie"} dir gleich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
+    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt.` : unread && b.pearlHaette?.frei?.rest > 0 ? `${unread === 1 ? "Ein Brief wartet" : `${unread} Briefe warten`}, ich erkläre ${unread === 1 ? "ihn" : "sie"} dir gleich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
   const seit = st?.mails && st.verbundenAm ? new Date(new Date(st.verbundenAm).getTime() - st.ersterAbrufTage * 86400000).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : null;
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
+    ${unread && schlaeft ? pearlKarte(`Pearl würde ${unread === 1 ? "diesen Brief" : `diese ${unread} Briefe`} für dich lesen.`, "Fristen und Beträge finden, Antworten vorbereiten, Unwichtiges aussortieren. Das übernimmt Pearl mit KI.") : ""}
     ${postfachStand(st, seit)}
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
       <span><b>Brief fotografieren</b><span class="muted small">Oder ein PDF hochladen</span></span></button>
@@ -1984,11 +2016,6 @@ async function mehr() {
   wireZugang();
   if (an("begleiten")) wireBegleiten();
   wireCreator();
-  $app.querySelectorAll("[data-buchen]").forEach((b) => b.onclick = async () => {
-    b.disabled = true;
-    try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen, intervall: b.dataset.intervall || "monat" } }); haptic(); location.href = r.url; }
-    catch (err) { b.disabled = false; document.getElementById("abomsg").textContent = err.message; }
-  });
   const kBtn = document.getElementById("kuendigen");
   if (kBtn) kBtn.onclick = () => { document.getElementById("kuendigbox").hidden = false; kBtn.hidden = true; };
   const kGo = document.getElementById("kuendigengo");
@@ -3731,7 +3758,7 @@ async function kiKosten() {
   const eur = (v) => v.toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 4 : 2 });
   const tok = (n) => n >= 1e6 ? `${(n / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} Mio.` : n >= 1e3 ? `${Math.round(n / 1e3).toLocaleString("de-DE")} Tsd.` : String(n);
   const ART = { gespraech: "Gespräch", lesen: "Post lesen", entwurf: "Entwürfe", kennenlernen: "Kennenlernen" };
-  const TARIF = { betreiber: "Betreiber", probe: "Probezeit", free: "Free", pearl: "Pearl" };
+  const TARIF = { betreiber: "Betreiber", kennenlernen: "Kennenlernen", probe: "Probezeit", free: "Free", pearl: "Pearl" };
   const balken = (label, b) => { const p = b.limit ? Math.min(100, Math.round((b.eur / b.limit) * 100)) : 100;
     return `<div class="item"><div class="grow">${esc(label)}<div class="muted small">${eur(b.eur)} von ${eur(b.limit)}</div>
       <div style="height:6px;border-radius:3px;background:var(--line);margin-top:6px"><div style="height:6px;border-radius:3px;width:${p}%;background:${p >= 100 ? "var(--p-rose)" : p >= 80 ? "var(--p-lav)" : "var(--p-mint)"}"></div></div></div><b>${p} %</b></div>`; };

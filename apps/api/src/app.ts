@@ -15,11 +15,11 @@ import { aktivitaet, aehnlich, ausduennen, fristWichtig, zusammen, type Spur } f
 import { MIN_NAEHE } from "./einbetten.js";
 import { episodeFuer, erinnern, erinnernNachBedeutung } from "./erinnern.js";
 import { Leser, loadFile } from "./lesen.js";
-import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, probeLesenGrenze } from "./budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus, probeLesen, kennenlernenStand, type AiKind } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, PROBE_TAGE, isPlan, isIntervall, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
+import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, kennenlernenTage, isPlan, isIntervall, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -370,7 +370,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   // ---------- Anmeldung ----------
   // Was die Anmeldeseite vor dem Login wissen muss
-  app.get("/api/auth/start", async () => ({ offen: !!opts.offen, mail: !!opts.versand, recht: rechtsLinks(), probeTage: PROBE_TAGE }));
+  app.get("/api/auth/start", async () => ({ offen: !!opts.offen, mail: !!opts.versand, recht: rechtsLinks(), kennenlernen: kennenlernenTage() > 0 }));
 
   app.post("/api/auth/register", async (req, reply) => {
     const invite = str(req.body, "inviteCode", { optional: true, max: 200 })?.trim() ?? "";
@@ -425,21 +425,22 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await client.query("BEGIN");
       const u = await client.query(
         // Wer sich als Erstes registriert, betreibt die Instanz (Backups)
-        "INSERT INTO users (email, display_name, is_admin, probe_bis) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(days => $3)) ON CONFLICT (email) DO NOTHING RETURNING id",
-        [email, displayName, PROBE_TAGE],
+        // Jedes neue Konto bekommt einmal das Kennenlernen mit KI (Gesamtgrenzen in budget.ts), danach Free ohne KI
+        "INSERT INTO users (email, display_name, is_admin, probe_bis, kennenlernen) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(secs => $3 * 86400), true) ON CONFLICT (email) DO NOTHING RETURNING id",
+        [email, displayName, kennenlernenTage()],
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
       await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
       if (beta) {
         const used = await client.query("UPDATE beta_codes SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL RETURNING id", [beta.id, u.rows[0].id]);
         if (!used.rowCount) throw new HttpError(409, "Dieser Beta-Code wurde gerade schon benutzt.");
-        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), bedingungen_at = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), bedingungen_at = now(), probe_bis = now() + make_interval(days => $3), kennenlernen = false WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
       }
       if (partnerBeta) {
         // Plätze in der Transaktion noch einmal prüfen, damit zwei gleichzeitige Anmeldungen nicht über das Kontingent gehen
         await client.query("SELECT id FROM partner WHERE id = $1 FOR UPDATE", [partnerBeta.id]);
         if ((await freieBetaPlaetze(client, partnerBeta.id)) <= 0) throw new HttpError(403, "Die Beta-Plätze über diesen Code sind gerade alle vergeben.");
-        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + interval '30 days', partner_id = $3, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerBeta.beta_welle ?? 1, partnerBeta.id]);
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + interval '30 days', kennenlernen = false, partner_id = $3, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerBeta.beta_welle ?? 1, partnerBeta.id]);
       } else if (partnerExtra) {
         await client.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerExtra.id]);
       }
@@ -534,7 +535,22 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (ai.name === "platzhalter") return ai.name;
     return (await pearlWach(sys, userId)) ? ai.name : "schlaeft";
   }
-  const SCHLAEFT = "In der kostenlosen Version erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Pearl.";
+  const SCHLAEFT = "Das beantworte ich dir gern mit Pearl. Was ich beim Kennenlernen über dich gelernt habe, bleibt, deine Fristen, Termine und Dokumente auch.";
+
+  /**
+   * Fehler, wenn takeAi nein sagt: Im Kennenlernen ist die Gesamtgrenze erreicht (402, mit Pearl geht es weiter),
+   * nach dem Kennenlernen schläft Pearl (402), sonst ist es das Tageslimit (429, Text der Stelle).
+   */
+  const KENNENLERNEN_VOLL: Partial<Record<AiKind, string>> = {
+    entwurf: "Die Entwürfe aus dem Kennenlernen sind geschrieben. Weitere schreibe ich dir mit Pearl.",
+    gespraech: "Die Gespräche aus dem Kennenlernen sind aufgebraucht. Mit Pearl erkläre und beantworte ich dir alles Weitere.",
+    aufraeumen: "Das Aufräumen aus dem Kennenlernen ist gemacht. Mit Pearl passe ich den Plan weiter an.",
+  };
+  async function kiGrenze(userId: string, kind: AiKind, tagesText: string): Promise<HttpError> {
+    const k = await kennenlernenStand(sys, userId);
+    if ((k.aktiv && (k.kostenVoll || k.genutzt[kind] >= k.grenzen[kind])) || !(await pearlWach(sys, userId))) return new HttpError(402, KENNENLERNEN_VOLL[kind] ?? "Das geht mit Pearl.");
+    return new HttpError(429, tagesText);
+  }
 
   // ---------- Backup ----------
   // Betreiber-Funktionen reichen an die Daten aller Personen heran (Backup, Nutzerlisten). Deshalb nur mit Zwei-Faktor.
@@ -622,7 +638,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const bereichArten = Object.fromEntries((await als(pool, req.userId!).query("SELECT name, grundart FROM life_areas WHERE grundart IS NOT NULL")).rows.map((r) => [r.name, r.grundart]));
       return { partner, bereichArten, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, freigabe: await freigabeFuer(sys, req.userId!), verbindungen: { postfach: !!opts.mail, bank: !!opts.bank },
-        plaene: plaene(), studi: faireAn() ? studiAngebot() : null, probeLesen: (await probeLesenVoll(sys, req.userId!)) ? { voll: true, grenze: probeLesenGrenze() } : null, bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+        plaene: plaene(), studi: faireAn() ? studiAngebot() : null, probeLesen: await (async () => { const p = await probeLesen(sys, req.userId!); return p.voll ? p : null; })(), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -1643,7 +1659,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!antworten.length) throw new HttpError(400, "Beantworte erst eine der Fragen.");
       const ki = await aufraeumenKi(uid);
       if (!ki.mitKi) throw new HttpError(429, ki.grund ?? "Gerade geht das nicht.");
-      if (!(await takeAi(sys, uid, "aufraeumen"))) throw new HttpError(429, "Für heute habe ich genug aufgeräumt. Morgen gern wieder.");
+      if (!(await takeAi(sys, uid, "aufraeumen"))) throw await kiGrenze(uid, "aufraeumen", "Für heute habe ich genug aufgeräumt. Morgen gern wieder.");
       const wer = await aufraeumenWer(uid);
       const { b, vorher } = await asUser(pool, uid, async (c) => ({ b: await aufraeumenSammle(c), vorher: await aufraeumenVorher(c) }));
       const alt = lauf.schritte as AufraeumenSchritt[];
@@ -2000,12 +2016,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                 (SELECT max(last_sync_at) FROM mail_accounts) AS abgeholt_am,
                 (SELECT min(created_at) FROM mail_accounts) AS verbunden_am
            FROM documents`)).rows[0]);
-      const [wach, heute, probeVoll] = await Promise.all([pearlWach(sys, uid), usageToday(sys, uid), probeLesenVoll(sys, uid)]);
+      const [wach, heute, pl] = await Promise.all([pearlWach(sys, uid), usageToday(sys, uid), probeLesen(sys, uid)]);
+      const probeVoll = pl.voll;
       const frei = wach ? null : await freieBriefe(sys, uid);
       const heuteRest = wach ? Math.max(0, heute.lesen.limit - heute.lesen.used) : Math.max(0, frei?.rest ?? 0);
       return {
         ...z, verbunden_am: undefined, abgeholt_am: undefined, verbundenAm: z.verbunden_am, abgeholtAm: z.abgeholt_am, ersterAbrufTage: 30, angezeigt: 200,
-        wach, heuteRest, tagesLimit: heute.lesen.limit, probeVoll, probeGrenze: probeLesenGrenze(),
+        wach, heuteRest, tagesLimit: heute.lesen.limit, probeVoll, probeGrenze: pl.grenze, kennenlernen: pl.kennenlernen,
       };
     });
 
@@ -2025,13 +2042,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                 (SELECT coalesce(json_agg(t.title), '[]') FROM (SELECT title FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 3) t) AS beispiele
            FROM documents`)).rows[0]);
       const u = (await sys.query("SELECT calendar_token_hash IS NOT NULL AS kalender, preferences->>'kennengelernt' AS fertig FROM users WHERE id = $1", [uid])).rows[0];
-      const [heute, probeVoll] = await Promise.all([usageToday(sys, uid), probeLesenVoll(sys, uid)]);
+      const [heute, pl, wach] = await Promise.all([usageToday(sys, uid), probeLesen(sys, uid), pearlWach(sys, uid)]);
+      // Kennenlern-Kontingent leer (oder alte Testphase voll): der Wartebildschirm meldet fertig
+      const probeVoll = pl.voll, kennenlernenVoll = pl.kennenlernen && pl.voll;
       const heuteRest = Math.max(0, heute.lesen.limit - heute.lesen.used);
       // Ziel dieses ersten Schwungs: was heute noch gelesen werden kann
       const ziel = z.gelesen + Math.min(z.wartet, probeVoll ? 0 : heuteRest);
       return {
-        ...z, kalender: !!u?.kalender, ziel, heuteRest,
-        fertig: !!u?.fertig || (z.wartet === 0 && z.postfaecher > 0 && z.post + z.aussortiert > 0) || (z.wartet > 0 && (heuteRest === 0 || probeVoll)),
+        ...z, kalender: !!u?.kalender, ziel, heuteRest, kennenlernenVoll,
+        fertig: !!u?.fertig || (z.wartet === 0 && z.postfaecher > 0 && z.post + z.aussortiert > 0) || (z.wartet > 0 && (heuteRest === 0 || probeVoll || !wach)),
       };
     });
 
@@ -2264,7 +2283,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
       if (ai.name === "platzhalter") throw new HttpError(503, "Antworten entwerfen kann ich, sobald mein KI-Schlüssel da ist.");
       if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl, sobald du Pearl gebucht hast.");
-      if (!(await takeAi(sys, req.userId!, "entwurf"))) throw new HttpError(429, "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
+      if (!(await takeAi(sys, req.userId!, "entwurf"))) throw await kiGrenze(req.userId!, "entwurf", "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       let draft;
       try {
@@ -2322,7 +2341,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!frage && erst) return { sprache: s, text: erst.antwort, gespeichert: true };
       if (ai.name === "platzhalter" || !ai.erklaere) throw new HttpError(503, "Erklären kann ich, sobald mein KI-Schlüssel da ist.");
       if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl, sobald du Pearl gebucht hast.");
-      if (!(await takeAi(sys, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute habe ich genug erklärt. Morgen gern wieder.");
+      if (!(await takeAi(sys, req.userId!, "gespraech"))) throw await kiGrenze(req.userId!, "gespraech", "Für heute habe ich genug erklärt. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       if (!file && !d.text_content) throw new HttpError(422, "Diesen Brief kann ich nicht öffnen. Fotografier ihn bitte nochmal.");
       let text: string | null = null;
@@ -2609,7 +2628,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
         reply = { text: SCHLAEFT, sources: [], provider: "schlaeft" };
       } else if (ai.name !== "platzhalter" && !(await takeAi(sys, req.userId!, "gespraech"))) {
-        reply = { text: (await imSparmodus(sys, req.userId!))
+        const kl = await kennenlernenStand(sys, req.userId!);
+        reply = (kl.aktiv && (kl.kostenVoll || kl.genutzt.gespraech >= kl.grenzen.gespraech)) || !(await pearlWach(sys, req.userId!)) ? { text: `Die Gespräche aus dem Kennenlernen haben wir geführt. ${SCHLAEFT}`, sources: [], provider: "schlaeft" } : { text: (await imSparmodus(sys, req.userId!))
           ? "Diesen Monat war viel los. Für heute habe ich mein Gesprächslimit erreicht, und bis zum Monatsende antworte ich etwas sparsamer. Ab dem 1. bin ich wieder ganz da. Fristen, Kalender und deine Dokumente siehst du wie gewohnt."
           : "Für heute habe ich mein Gesprächslimit erreicht. Ab Mitternacht bin ich wieder da. Fristen, Kalender und deine Dokumente siehst du wie gewohnt.", sources: [], provider: ai.name };
       } else {
@@ -2751,7 +2771,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const arten = (await sys.query(`SELECT a.kind, ${summe} FROM ai_usage a WHERE a.day >= date_trunc('month', $1::date) GROUP BY a.kind ORDER BY kosten DESC`, [tag])).rows;
       const tage = (await sys.query(`SELECT a.day::text AS tag, ${summe} FROM ai_usage a WHERE a.day > $1::date - 30 GROUP BY a.day ORDER BY a.day`, [tag])).rows;
       const nutzer = (await sys.query(
-        `SELECT u.email, u.plan, u.is_admin, (u.plan = 'free' AND NOT u.is_admin AND u.probe_bis > now()) AS probe, ${summe}
+        `SELECT u.email, u.plan, u.is_admin, (u.plan = 'free' AND NOT u.is_admin AND u.probe_bis > now()) AS probe, u.kennenlernen, ${summe}
            FROM ai_usage a JOIN users u ON u.id = a.user_id WHERE a.day >= date_trunc('month', $1::date)
           GROUP BY u.id ORDER BY kosten DESC, aufrufe DESC LIMIT 100`, [tag])).rows;
       return {
@@ -2763,7 +2783,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         },
         arten: arten.map((r) => ({ art: r.kind, ...zeile(r) })),
         tage: tage.map((r) => ({ tag: r.tag, ...zeile(r) })),
-        nutzer: nutzer.map((r) => ({ email: r.email, tarif: r.is_admin ? "betreiber" : r.probe ? "probe" : r.plan, ...zeile(r) })),
+        nutzer: nutzer.map((r) => ({ email: r.email, tarif: r.is_admin ? "betreiber" : r.probe ? (r.kennenlernen ? "kennenlernen" : "probe") : r.plan, ...zeile(r) })),
       };
     });
 
@@ -2836,7 +2856,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // ---------- Bezahlen ----------
     const appBase = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
     async function stripeKunde(userId: string): Promise<{ customerId: string; probeBis: Date | null; aboAktiv: boolean }> {
-      const u = (await sys.query("SELECT email, display_name, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
+      // Wer im Kennenlernen bucht, zahlt ab sofort (keine Gratistage). Nur alte Testphasen und Beta-Codes laufen erst aus.
+      const u = (await sys.query("SELECT email, display_name, CASE WHEN kennenlernen THEN NULL ELSE probe_bis END AS probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
       let customerId: string = u.stripe_customer_id;
       if (!customerId) {
         customerId = await opts.zahlung!.kunde({ userId, email: u.email, name: u.display_name });

@@ -46,8 +46,14 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
     const f = await freieBriefe(pool, userId, now);
     if (!f || f.rest <= 0) return false;
   }
-  // Testphase: höchstens PROBE_LESEN Dokumente insgesamt (Standard 300), der Rest wartet bis zur Buchung. Betreiber nie.
-  if (kind === "lesen" && (await probeLesenVoll(pool, userId))) return false;
+  // Kennenlernen: feste Gesamtgrenzen je Art und ein Kostendeckel. Ist der Deckel erreicht, endet das Kennenlernen.
+  const k = await kennenlernenStand(pool, userId);
+  if (k.aktiv) {
+    if (k.kostenVoll) { await beendeKennenlernen(pool, userId); return false; }
+    if (k.genutzt[kind] >= k.grenzen[kind]) return false;
+  }
+  // Alte Testphase: höchstens PROBE_LESEN Dokumente insgesamt (Standard 300), der Rest wartet bis zur Buchung. Betreiber nie.
+  else if (kind === "lesen" && (await altProbeLesenVoll(pool, userId))) return false;
   // Gesamtbudget über alle Personen (Tag, Monat, Free und Probe zusammen)
   if (!(await imBudget(pool, userId, now))) return false;
   const day = berlinDay(now);
@@ -117,19 +123,78 @@ export async function tagesLimit(pool: pg.Pool, userId: string, kind: AiKind, no
   return basis;
 }
 
-/** Grenze für gelesene Dokumente in der Testphase. Über .env anpassbar (PROBE_LESEN, 0 = aus). */
+/**
+ * Kennenlernen (ersetzt seit 13.12.2026 die 14 Tage Testphase): Jedes neue Konto bekommt einmal KI, damit Pearl die Person
+ * kennenlernt. Grenzen gelten insgesamt, nicht je Tag, und sind über .env anpassbar (KENNENLERNEN_LESEN usw.).
+ * Rechnung auf Haiku 4.5: 100 Dokumente ≈ 45 ct, 10 Gespräche ≈ 18 ct, Fragen beim Ankommen ≈ 15 ct, Aufräumen ≈ 8 ct.
+ * Der Kostendeckel (KENNENLERNEN_EUR, Standard 1 €) beendet das Kennenlernen in jedem Fall.
+ */
+const KENNENLERNEN: Record<AiKind, number> = { gespraech: 10, kennenlernen: 20, lesen: 100, entwurf: 2, aufraeumen: 2, festigen: 6 };
+export function kennenlernenGrenze(kind: AiKind): number {
+  const roh = process.env[`KENNENLERNEN_${kind.toUpperCase()}`]?.trim();
+  const v = roh ? Number(roh) : NaN;
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : KENNENLERNEN[kind];
+}
+export function kennenlernenEur(): number {
+  const roh = process.env.KENNENLERNEN_EUR?.trim();
+  const v = roh ? Number(roh) : NaN;
+  return Number.isFinite(v) && v >= 0 ? v : 1;
+}
+
+export interface KennenlernenStand {
+  /** Konto ist gerade im Kennenlernen (Free, nicht Betreiber, Fenster offen). */
+  aktiv: boolean;
+  genutzt: Record<AiKind, number>;
+  grenzen: Record<AiKind, number>;
+  kostenMikroEur: number;
+  kostenVoll: boolean;
+  /** Kein Dokument wird im Kennenlernen mehr gelesen (Lese-Grenze oder Kostendeckel erreicht). */
+  lesenVoll: boolean;
+}
+export async function kennenlernenStand(pool: pg.Pool, userId: string): Promise<KennenlernenStand> {
+  const r = (await pool.query(
+    `SELECT u.plan = 'free' AND NOT u.is_admin AND u.kennenlernen AND u.probe_bis > now() AS aktiv,
+            coalesce((SELECT json_object_agg(x.kind, x.n) FROM (SELECT a.kind, sum(a.calls)::int AS n FROM ai_usage a WHERE a.user_id = u.id GROUP BY a.kind) x), '{}'::json) AS genutzt,
+            coalesce((SELECT sum(a.kosten_mikroeur) FROM ai_usage a WHERE a.user_id = u.id), 0)::bigint AS kosten
+       FROM users u WHERE u.id = $1`, [userId])).rows[0];
+  const arten = Object.keys(DEFAULTS) as AiKind[];
+  const genutzt = Object.fromEntries(arten.map((a) => [a, Number(r?.genutzt?.[a] ?? 0)])) as Record<AiKind, number>;
+  const grenzen = Object.fromEntries(arten.map((a) => [a, kennenlernenGrenze(a)])) as Record<AiKind, number>;
+  const kosten = Number(r?.kosten ?? 0);
+  const kostenVoll = kosten >= kennenlernenEur() * 1e6;
+  return { aktiv: !!r?.aktiv, genutzt, grenzen, kostenMikroEur: kosten, kostenVoll, lesenVoll: !!r?.aktiv && (kostenVoll || genutzt.lesen >= grenzen.lesen) };
+}
+/** Für lesen.ts: ist dieses Konto gerade im Kennenlernen? (statt created_at innerhalb von START_STUNDEN) */
+export async function kennenlernenAktiv(pool: pg.Pool, userId: string): Promise<boolean> {
+  return (await kennenlernenStand(pool, userId)).aktiv;
+}
+/** Beendet das Kennenlernen sofort (Kostendeckel erreicht). Danach ist das Konto Free ohne KI, alles Gelernte bleibt. */
+async function beendeKennenlernen(pool: pg.Pool, userId: string): Promise<void> {
+  await pool.query("UPDATE users SET probe_bis = now() WHERE id = $1 AND kennenlernen AND plan = 'free' AND probe_bis > now()", [userId]);
+}
+
+/** Grenze für gelesene Dokumente in der alten Testphase. Über .env anpassbar (PROBE_LESEN, 0 = aus). */
 export function probeLesenGrenze(): number {
   const roh = process.env.PROBE_LESEN?.trim();
   const v = roh ? Number(roh) : NaN;
   return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 300;
 }
 
-/** true = Konto ist in der Testphase (Free, nicht Betreiber) und hat die Lese-Grenze erreicht. */
+/** true = Konto ist in der Testphase oder im Kennenlernen (Free, nicht Betreiber) und hat die Lese-Grenze erreicht. */
 export async function probeLesenVoll(pool: pg.Pool, userId: string): Promise<boolean> {
+  return (await probeLesen(pool, userId)).voll;
+}
+/** Lese-Grenze dieses Kontos ohne Abo: Kennenlernen (Standard 100) oder alte Testphase (Standard 300). */
+export async function probeLesen(pool: pg.Pool, userId: string): Promise<{ voll: boolean; grenze: number; kennenlernen: boolean }> {
+  const k = await kennenlernenStand(pool, userId);
+  if (k.aktiv) return { voll: k.lesenVoll, grenze: k.grenzen.lesen, kennenlernen: true };
+  return { voll: await altProbeLesenVoll(pool, userId), grenze: probeLesenGrenze(), kennenlernen: false };
+}
+async function altProbeLesenVoll(pool: pg.Pool, userId: string): Promise<boolean> {
   const grenze = probeLesenGrenze();
   if (!grenze) return false;
   const r = (await pool.query(
-    `SELECT u.plan = 'free' AND NOT u.is_admin AND u.probe_bis > now() AS probe,
+    `SELECT u.plan = 'free' AND NOT u.is_admin AND NOT u.kennenlernen AND u.probe_bis > now() AS probe,
             coalesce((SELECT sum(a.calls) FROM ai_usage a WHERE a.user_id = u.id AND a.kind = 'lesen'), 0)::int AS gelesen
        FROM users u WHERE u.id = $1`, [userId])).rows[0];
   return !!r?.probe && r.gelesen >= grenze;
