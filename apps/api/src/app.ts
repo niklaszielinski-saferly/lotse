@@ -37,6 +37,7 @@ import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, C
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
+import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
@@ -1290,6 +1291,22 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
+    // Aktivität: was Pearl, du und deine Begleitung getan haben, als lesbare Sätze, nach Tagen
+    priv.get("/api/aktivitaet", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT id, action_kind, detail, result, created_at FROM action_log WHERE created_at >= now() - interval '30 days' ORDER BY id DESC LIMIT 200")).rows,
+      );
+      return rows.map((a) => ({ id: Number(a.id), art: a.action_kind, ok: a.result === "ok" || a.result === "ausgefuehrt", at: a.created_at, ...aktivitaetText(a.action_kind, a.detail) }));
+    });
+    // Tägliche Runde: einmal am Tag zusammengestellt, Punkt für Punkt abarbeitbar
+    priv.get("/api/tagesrunde", async (req) => holeRunde(pool, req.userId!));
+    priv.post("/api/tagesrunde/punkt", async (req) => {
+      const b = (req.body ?? {}) as { id?: unknown; status?: unknown };
+      if (typeof b.id !== "string" || !["erledigt", "spaeter", "offen"].includes(b.status as string)) throw new HttpError(400, "Punkt oder Status fehlt.");
+      const r = await markiere(pool, req.userId!, b.id, b.status as "erledigt" | "spaeter" | "offen");
+      if (!r) throw new HttpError(404, "Diesen Punkt gibt es in der Runde von heute nicht.");
+      return r;
+    });
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;

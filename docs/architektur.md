@@ -81,3 +81,10 @@ Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kont
 - Wiederkehrende Arbeit (Post abholen, Post lesen, Morgenrunde, Erinnerungen, Speicherplatz, Aufräumen) wird als Takt eingereiht: ein Schlüssel je Art und Zeitfenster, so laufen auch mehrere Server-Prozesse jede Runde nur einmal.
 - Die Tabelle hat RLS ohne Policy, nur der Server-Pool (BYPASSRLS) liest und schreibt sie. Erledigte Einträge werden nach 14 Tagen gelöscht.
 - Prüfen im Betrieb: `SELECT art, count(*), max(erledigt_am), count(fehler) FROM warteschlange GROUP BY art;`
+
+## Tägliche Runde und Aktivität
+
+- Einmal am Tag stellt Pearl eine Runde zusammen (`src/tagesrunde.ts`, Tabelle `tagesrunde`, Migration 038): erst was ein Ja braucht, dann Dringendes, dann neue Post seit gestern, dann der Rest der Woche. Höchstens sechs Punkte, aus allen Bereichen gleich behandelt. Keine KI nötig, also auch im kostenlosen Unnoise und ohne Kosten.
+- Ab 5 Uhr (Berlin) reiht der Takt `tagesrunde` für jede Person, die in den letzten 30 Tagen da war, einen Auftrag `tagesrunde_nutzer` ein. Wer früher öffnet, bekommt die Runde beim ersten Abruf. Die Runde bleibt den Tag über gleich; was woanders erledigt wird, zählt automatisch als erledigt.
+- In der Übersicht steht „Deine Runde heute“, durchgegangen wird im ruhigen Vollbild wie beim Fokus: Ja oder Ansehen bei Freigaben, Erledigt bei Fristen, Gesehen bei Post, oder Morgen. Nach außen passiert weiter nur etwas mit Ja.
+- `/api/aktivitaet` macht aus dem `action_log` lesbare Sätze mit „Pearl“, „Du“ oder „Begleitung“, nach Tagen gruppiert (letzte 30 Tage). Die alte Ansicht „Aktionsprotokoll“ heißt jetzt „Aktivität“.
