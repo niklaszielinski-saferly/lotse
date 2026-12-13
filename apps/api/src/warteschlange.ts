@@ -86,8 +86,18 @@ export class Warteschlange {
     return n;
   }
 
+  /**
+   * Beim Start: Sperren von Aufträgen lösen, die ein vorheriger (beendeter) Prozess hielt. Sonst bleibt ein beim Ausrollen
+   * unterbrochener Abruf bis zum Ablauf seiner Sperre liegen (und zählt als verbrauchter Versuch). Es läuft immer nur ein Server, darum ist das sicher.
+   */
+  async sperrenLoesen(): Promise<number> {
+    const r = await this.db.query("UPDATE warteschlange SET gesperrt_bis = NULL, versuche = GREATEST(versuche - 1, 0) WHERE erledigt_am IS NULL AND gesperrt_bis > now()");
+    return r.rowCount ?? 0;
+  }
+
   /** Startet den Arbeiter: alle sekunden Sekunden eine Runde. */
   start(sekunden = 30) {
+    void this.sperrenLoesen().then((n) => { if (n) this.log(`Warteschlange: ${n} Sperre(n) vom letzten Lauf gelöst`); }).catch(() => {});
     const tick = () => { this.runde().catch((e) => this.log(`Warteschlange: Runde abgebrochen: ${(e as Error).message}`)); };
     this.timer = setInterval(tick, sekunden * 1000);
     this.timer.unref();
