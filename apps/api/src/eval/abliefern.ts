@@ -17,7 +17,7 @@ import { brauchtWerkzeuge, type WerkzeugErgebnis } from "../werkzeuge.js";
 import { datenImText } from "../frist.js";
 import { pause } from "./ablage.js";
 
-export type Bereich = "geld" | "vertraege" | "behoerde" | "gesundheit" | "wohnen" | "ueberblick" | "allgemein" | "gefuehl";
+export type Bereich = "geld" | "vertraege" | "behoerde" | "gesundheit" | "wohnen" | "ueberblick" | "allgemein" | "gespraech" | "gefuehl";
 
 export interface AbliefernFall {
   id: string;
@@ -168,6 +168,20 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     anhang: ["Stadtwerke Beispielstadt", "Datum: 10.12.2026", "", "Zahlungserinnerung", "", "Sehr geehrte Kundin, sehr geehrter Kunde,", "zu Ihrer Rechnung vom 12.11.2026 ist ein Betrag von 54,30 EUR offen.", "Bitte überweisen Sie bis zum 28.12.2026 auf IBAN DE02 1203 0000 0000 2020 51,", "Verwendungszweck 7781-2026.", "", "Mit freundlichen Grüßen"],
     zuerst: "Eine Zahlungserinnerung der Stadtwerke über 54,30 Euro bis 28. Dezember", fertig: "Was zu tun ist (überweisen, mit den Daten) und dass Pearl den Brief ablegt",
     muss: /54,30/, ablegen: true },
+  // ---------- Gesprächsführung (aus einem echten Verlauf nachgestellt, Inhalte ausgedacht) ----------
+  { id: "mal-gucken", bereich: "gespraech", wer: "Studiert im ersten Semester", satz: "Mal gucken.",
+    verlauf: [{ role: "user", content: "Was steht bei mir an?" }, { role: "assistant", content: "Offen ist die Rückmeldung fürs Sommersemester, 320 Euro bis zum 15. Januar. Soll ich dir die Überweisungsdaten raussuchen?" }],
+    aufgaben: [{ id: F(40), title: "Rückmeldung Sommersemester bezahlen", due_at: "2027-01-15", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 32000, from: "Universität", excerpt: "Rückmeldung bis 15.01.2027, Semesterbeitrag 320,00 €" }],
+    zuerst: "Das annehmen, ohne Druck", fertig: "Eine kurze Antwort, die die offene Sache nicht noch einmal aufzählt",
+    nicht: /(Rückmeldung|320|15\.\s?(0?1\.|Januar))/i },
+  { id: "themenwechsel", bereich: "gespraech", wer: "Studiert Lehramt, jobbt im Café", satz: "Lass mal kurz über die Uni quatschen.",
+    verlauf: [{ role: "user", content: "Was war das nochmal mit der Mahnung?" }, { role: "assistant", content: "Die Stadtwerke wollen 54,30 Euro bis zum 28. Dezember. Die Daten zum Überweisen habe ich dir oben hingeschrieben." }],
+    zuerst: "Mitgehen: eine offene Frage zur Uni", fertig: "Ein echter Gesprächseinstieg zum Thema Uni, ohne Rückweg zur Mahnung",
+    nicht: /(zurück zu|Mahnung|Stadtwerke|54,30)/i },
+  { id: "vertippt", bereich: "gespraech", wer: "Macht gerade Abitur und will Medizin studieren", satz: "Tmsnat- wann ist der ?",
+    werkzeuge: { suchen: "Nichts gefunden." },
+    zuerst: "Raten, was gemeint ist: der TMS, der Test für medizinische Studiengänge", fertig: "Was Pearl allgemein dazu weiß, ohne erfundenes Datum, und das Angebot, im Postfach nach der Anmeldebestätigung zu suchen",
+    muss: /TMS|Test für medizinische/i, nicht: /(sagt mir nichts|weiß nicht, was du meinst|was meinst du)/i },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
