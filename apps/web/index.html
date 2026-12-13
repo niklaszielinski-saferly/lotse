@@ -669,6 +669,28 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
 .pill[style*="--c:#"]{color:#16161c}
 .lg-by{font-weight:500;font-size:.62em;color:var(--soft);letter-spacing:-.01em;margin-left:-3px}
 @media (max-width:420px){.lg-by{display:none}}
+
+/* Pearl-Kugel */
+.nz-pearl{width:min(30vmin,240px);background:none;box-shadow:none;top:21%}
+.nz-pearl::after{filter:none;inset:-22%;background:radial-gradient(circle,light-dark(rgba(177,145,234,.28),rgba(140,120,230,.22)),transparent 62%)}
+.nz-pearl canvas{width:100%;height:100%;display:block;position:relative;will-change:transform}
+@media(max-width:720px){.nz-pearl{width:min(42vw,190px);top:19%}}
+.dp{height:280vh;position:relative;background:#07080d;color:#eef0f7;margin-top:calc(18vh + clamp(60px,8vw,120px));--soft:#9aa0b4;--ink:#eef0f7;--card:rgba(29,31,40,.82)}
+.dp::before{content:"";position:absolute;left:0;right:0;top:-18vh;height:18vh;background:linear-gradient(transparent,#07080d);pointer-events:none}
+.dp h2{color:#eef0f7}.dp h2 em{color:#9aa0b4}.dp .lede{color:#9aa0b4}.dp .kick{color:#9aa0b4}
+.dp-pin{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}
+.dp-vign{position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 90% at 50% 45%,transparent 45%,rgba(7,8,13,.8) 100%);z-index:1}
+.dp-pin canvas{position:absolute;inset:0;width:100%;height:100%;display:block;will-change:transform}
+.dp-copy{position:absolute;left:max(24px,calc((100vw - 1160px)/2));top:50%;transform:translateY(-50%);max-width:470px;z-index:2}
+.dp-copy .kick{margin:0 0 14px}
+.dp-copy h2{margin:0}
+.dp-copy .lede{margin:20px 0 0}
+.dp-leg{display:flex;align-items:center;gap:8px;margin-top:26px}
+.dp-leg span{display:inline-flex;align-items:center;gap:8px;padding:7px 14px 7px 11px;border-radius:999px;font-size:14px;font-weight:550;background:var(--card);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.12),inset 0 1px 0 rgba(255,255,255,.12);color:#eef0f7;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.dp-leg i{width:8px;height:8px;border-radius:50%;background:var(--h)}
+.dp-leg small{font-size:12px;color:var(--soft);margin-left:6px}
+.dp+.fly{margin-top:0}.dp+.fly::before{display:none}
+@media(max-width:820px){.dp-copy{left:20px;right:20px;top:auto;bottom:max(40px,7vh);transform:none;max-width:none}.dp-copy .lede{font-size:16px}}
 </style>
 </head>
 <body>
@@ -745,6 +767,17 @@ nav{border:.5px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.14));box-shad
   <div class="wrap">
     <div class="head rv"><p class="kick">Sei smart</p><h2 class="big">Kopf frei für <em><span id="rot">Ideen.</span></em></h2><p class="lede">Dein Kopf ist zu wertvoll für Alltagsnoise. Pearl übernimmt die tausend kleinen Dinge, du die großen.</p></div>
     <div class="ogrid"><div class="ow rv" style="background:var(--blue)"><h3>Freiraum für Großes.</h3><p>Was ansteht, ist längst vorbereitet. Du gibst frei und machst weiter mit dem, was dich wirklich interessiert.</p></div><div class="ow rv" style="background:var(--mint)"><h3>Keine Frist verpasst.</h3><p>Pearl merkt sich jede Frist und jede Laufzeit. Bevor sich etwas verlängert, liegt die Kündigung als Entwurf bereit.</p></div><div class="ow rv" style="background:var(--lav)"><h3>Fokus, der bleibt.</h3><p>Merk dir nichts, was sich eine Maschine merken kann. Jedes Dokument, jeder Termin, jede Mail ist in Sekunden gefunden.</p></div><div class="ow rv" style="background:var(--rose)"><h3>Pläne, die zustande kommen.</h3><p>Umzug, Urlaub, Wochenende: Aus einem Satz wird ein gemeinsamer Plan. Wer mitkommt, ist per Link dabei.</p></div></div>
+  </div>
+</section>
+
+<section class="dp" id="pearl" aria-label="Deine Pearl">
+  <div class="dp-pin"><canvas id="dpCv" aria-hidden="true"></canvas><div class="dp-vign"></div>
+    <div class="dp-copy">
+      <p class="kick">Deine Pearl</p>
+      <h2>Eine Wolke aus deinem Leben. <em>Nur für dich.</em></h2>
+      <p class="lede">Jeder Bereich wird ein Schwarm, jedes Ding ein kleines Licht, Gespräche ein feiner Nebel. Bist du mit jemandem verbunden, fließen nur Farben ein, nie Inhalte. Nichts ist von selbst sichtbar.</p>
+      <div class="dp-leg"><span><i style="--h:#d9dbe6"></i>Du</span><span><i style="--h:#b7c86b"></i>Lena</span><small>Beispiel</small></div>
+    </div>
   </div>
 </section>
 
@@ -1141,6 +1174,129 @@ const fam=[['Du','Mama','Geteilt von Mama · Beispiel','Mamas Rentenbescheid ist
 const famSeg=document.querySelector('#familie .seg'),fcard=document.getElementById('fcard');
 famSeg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const f=fam[+b.dataset.f];famSeg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
   fcard.style.opacity=0;setTimeout(()=>{document.getElementById('fA').textContent=f[0];document.getElementById('fB').textContent=f[1];document.getElementById('fMeta').textContent=f[2];document.getElementById('fTxt').textContent=f[3];fcard.style.opacity=1},reduce?0:250)});
+
+/* Pearl-Kugel (portiert aus apps/api/public/kugel.js): Perlmutt-Hülle, darin eine Beispiel-Wolke aus Bereichen */
+const PearlKugel=(()=>{
+const KAM=8,HUELLE=640;
+const saat=t=>{let s=11;for(const ch of String(t))s=(s*31+ch.charCodeAt(0))>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296}};
+const gaussVon=r=>()=>{const u=Math.max(1e-6,r()),v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(6.2832*v)};
+const kp=(lon,lat,d)=>({x:Math.cos(lat)*Math.cos(lon)*d,y:Math.sin(lat)*d,z:Math.cos(lat)*Math.sin(lon)*d});
+const HUE={Arbeit:250,Unterwegs:215,Geld:165,Freizeit:125,Wohnen:75,Gesundheit:30,Menschen:355,Ziele:300};
+/* Beispiel-Netz: Bereiche mit Dingen und Gesprächen, eine verbundene Pearl, ein geteiltes Vorhaben */
+const NETZ=(()=>{const nodes=[],links=[];
+ const B={Arbeit:[5,6],Unterwegs:[3,2],Geld:[3,3],Freizeit:[3,2],Wohnen:[3,4],Gesundheit:[3,3],Menschen:[4,5],Ziele:[2,3]};
+ for(const [b,[n,g]] of Object.entries(B)){nodes.push({id:'b'+b,type:'bereich',label:b,gespraeche:g});for(let i=0;i<n;i++){nodes.push({id:'k'+b+i,type:'ding'});links.push({a:'b'+b,b:'k'+b+i})}}
+ nodes.push({id:'pLena',type:'pearl',farben:['Freizeit','Menschen']});nodes.push({id:'gGrillen',type:'geteilt'});
+ links.push({a:'pLena',b:'gGrillen'},{a:'gGrillen',b:'bMenschen'});return{nodes,links}})();
+function aufbauen(netz){
+ const kn=new Map(netz.nodes.map(n=>[n.id,n])),nach=new Map();
+ for(const l of netz.links){(nach.get(l.a)??nach.set(l.a,[]).get(l.a)).push(l.b);(nach.get(l.b)??nach.set(l.b,[]).get(l.b)).push(l.a)}
+ const sw=new Map(),liste=[],ber=netz.nodes.filter(n=>n.type==='bereich');
+ const kinder=id=>(nach.get(id)??[]).filter(m=>{const t=kn.get(m)?.type;return t&&!['bereich','pearl','geteilt'].includes(t)});
+ const max=Math.max(1,...ber.map(b=>kinder(b.id).length+(b.gespraeche??0)*.5));
+ for(const b of ber){const r=saat(b.id),h=HUE[b.label]??220,g=Math.sqrt((kinder(b.id).length+(b.gespraeche??0)*.5)/max);
+  const q={id:b.id,hue:h,g,...kp((h-90)*Math.PI/180+(r()-.5)*.3,(r()-.5)*1.7,.42+(1-g)*.14),sig:.08+g*.09,anzahl:Math.round(50+g*130),nebel:Math.min(180,(b.gespraeche??0)*9),aura:true};sw.set(b.id,q);liste.push(q)}
+ for(const b of ber){const q=sw.get(b.id);kinder(b.id).forEach((kid,i)=>{const r=saat(kid),gs=gaussVon(r),a=i*2.39996+r(),d=q.sig*1.2+.03+Math.abs(gs())*.09;
+  let x=q.x+Math.cos(a)*d,y=q.y+gs()*d*.9,z=q.z+Math.sin(a)*d;const l=Math.hypot(x,y,z);if(l>.8){x*=.8/l;y*=.8/l;z*=.8/l}
+  const k={id:kid,hue:q.hue,g:0,x,y,z,sig:.018,anzahl:9,kern:true};sw.set(kid,k);liste.push(k)})}
+ netz.nodes.filter(n=>n.type==='pearl').forEach(n=>{const r=saat(n.id),hs=n.farben.map(f=>HUE[f]);const q={id:n.id,hue:hs[0],hues:hs,g:.6,...kp(r()*6.283,(r()-.5)*.9,.62),sig:.11,anzahl:170,aura:true};sw.set(n.id,q);liste.push(q)});
+ for(const n of netz.nodes.filter(x=>x.type==='geteilt')){const an=(nach.get(n.id)??[]).map(m=>sw.get(m)).filter(Boolean);if(!an.length)continue;
+  const q={id:n.id,hue:an[0].hue,hues:an.map(a=>a.hue),g:0,x:an.reduce((a,q)=>a+q.x,0)/an.length,y:an.reduce((a,q)=>a+q.y,0)/an.length,z:an.reduce((a,q)=>a+q.z,0)/an.length,sig:.03,anzahl:22,kern:true};sw.set(n.id,q);liste.push(q)}
+ const signale=[];for(const l of netz.links){const a=sw.get(l.a),b=sw.get(l.b);if(a&&b)signale.push({a,b,hue:(b.kern?b:a).hue,ph:saat(l.a+l.b)()})}
+ const wolke=[];
+ for(const q of liste){const r=saat(q.id+'w'),gs=gaussVon(r),fb=q.hues??[q.hue];
+  for(let i=0;i<q.anzahl;i++)wolke.push({q,ox:gs()*q.sig,oy:gs()*q.sig*.8,oz:gs()*q.sig,w:(.2+r()*.5)*(r()<.5?-1:1),hue:fb[i%fb.length],r:.45+r()*(q.kern?.6:1),o:.35+r()*.6,ph:r()*6.283,rx:r()*2-1,ry:r()*2-1});
+  for(let i=0;i<(q.nebel??0);i++)wolke.push({q,ox:gs()*q.sig*2.2,oy:gs()*q.sig*1.6,oz:gs()*q.sig*2.2,w:(.08+r()*.2)*(r()<.5?-1:1),hue:q.hue,r:.35+r()*.4,o:.15+r()*.3,ph:r()*6.283,rx:r()*2-1,ry:r()*2-1})}
+ const r=saat('staub'),mitte={x:0,y:0,z:0};
+ for(let i=0;i<200;i++){const q=liste[Math.floor(r()*liste.length)],d=Math.cbrt(r())*.8,a=r()*6.283,b=Math.acos(2*r()-1);
+  wolke.push({q:mitte,ox:d*Math.sin(b)*Math.cos(a),oy:d*Math.cos(b),oz:d*Math.sin(b)*Math.sin(a),w:(r()-.5)*.1,hue:q.hue,r:.4,o:.14+r()*.18,ph:r()*6.283,rx:r()*2-1,ry:r()*2-1})}
+ const gross=liste.filter(q=>q.aura),huelle=[];
+ for(let i=0;i<HUELLE;i++){const y=1-2*(i+.5)/HUELLE,rr=Math.sqrt(1-y*y),th=i*2.39996,x=rr*Math.cos(th),z=rr*Math.sin(th);let best=gross[0],bd=9;
+  for(const q of gross){const dd=(x-q.x)**2+(y-q.y)**2+(z-q.z)**2;if(dd<bd){bd=dd;best=q}}
+  huelle.push({x,y,z,hue:best.hue,nah:Math.max(0,1-bd/1.6),s:.8+r()*1.2,rx:r()*2-1,ry:r()*2-1})}
+ return{schwaerme:gross,kerne:liste.filter(q=>q.kern),wolke,huelle,signale}}
+let DATA=null;
+/* canvas: Zeichenfläche. opts.dk(): 0 hell … 1 dunkel, pro Bild abgefragt. Steuerung: cx, cy, R, kamera, licht, auf, start(), stop(), size() */
+function kugel(cv,o={}){
+ const ctx=cv.getContext('2d'),still=matchMedia('(prefers-reduced-motion: reduce)').matches,dkF=o.dk||(()=>matchMedia('(prefers-color-scheme: dark)').matches?1:0);
+ DATA=DATA||aufbauen(NETZ);const{schwaerme,kerne,wolke,huelle,signale}=DATA;
+ const tmp={x:0,y:0,z:0,rx:0,ry:0},st={cx:0,cy:0,R:100,kamera:KAM,licht:1,auf:still?1:0,W:0,H:0,winkel:.6,run:false};
+ let dpr=1;st.size=()=>{dpr=Math.min(o.maxDpr||2,devicePixelRatio||1);st.W=cv.clientWidth||300;st.H=cv.clientHeight||st.W;cv.width=Math.round(st.W*dpr);cv.height=Math.round(st.H*dpr)};st.size();
+ st.cx=st.W/2;st.cy=st.H/2;st.R=Math.min(st.W,st.H)/2*.9;
+ const neig=.32,cn=Math.cos(neig),sn=Math.sin(neig),t0=performance.now();
+ const proj=(p,ca,sa,auf)=>{let x=p.x,y=p.y,z=p.z;if(auf<1){const k=1-auf;x+=(p.rx||0)*k*1.6;y+=(p.ry||0)*k*1.6}
+  const x1=x*ca+z*sa,z1=-x*sa+z*ca,y2=y*cn-z1*sn,z2=y*sn+z1*cn,ti=st.kamera-z2;if(ti<.06)return null;const f=(KAM-1)/ti;return{sx:st.cx+x1*st.R*f,sy:st.cy+y2*st.R*f,f,z:z2,tiefe:ti}};
+ const punkt=(p,sz,c)=>{ctx.fillStyle=c;if(sz>2.2){ctx.beginPath();ctx.arc(p.sx,p.sy,Math.min(4.5,sz/2),0,6.283);ctx.fill()}else ctx.fillRect(p.sx-sz/2,p.sy-sz/2,sz,sz)};
+ const PM=[[330,0],[200,2.1],[85,4.2]];
+ const haut=(s,L)=>{if(s<=.12)return;const Rs=st.R*(KAM-1)/Math.sqrt(Math.max(1.01,st.kamera**2-1)),x0=st.cx,y0=st.cy;
+  ctx.save();ctx.beginPath();ctx.arc(x0,y0,Rs,0,6.283);ctx.clip();ctx.globalCompositeOperation=L.dk>.5?'screen':'source-over';
+  for(const [h,off] of PM){const w=st.winkel*1.3+off,px=x0+Math.cos(w)*Rs*.62,py=y0+Math.sin(w)*Rs*.45,g=ctx.createRadialGradient(px,py,0,px,py,Rs*.95);
+   g.addColorStop(0,`oklch(${L.m(.8,.9)} 0.07 ${h} / ${L.m(.16,.22)*s})`);g.addColorStop(1,`oklch(0.8 0.07 ${h} / 0)`);ctx.fillStyle=g;ctx.fillRect(x0-Rs,y0-Rs,Rs*2,Rs*2)}
+  ctx.globalCompositeOperation='source-over';
+  const fr=ctx.createRadialGradient(x0,y0,Rs*.7,x0,y0,Rs);fr.addColorStop(0,'rgba(255,255,255,0)');fr.addColorStop(.8,`rgba(255,255,255,${L.m(.05,.18)*s})`);fr.addColorStop(1,`rgba(255,255,255,${L.m(.2,.55)*s})`);ctx.fillStyle=fr;ctx.fillRect(x0-Rs,y0-Rs,Rs*2,Rs*2);
+  ctx.save();ctx.translate(x0-Rs*.38,y0-Rs*.44);ctx.rotate(-.6);ctx.scale(1,.62);
+  const gl=ctx.createRadialGradient(0,0,0,0,0,Rs*.42);gl.addColorStop(0,`rgba(255,255,255,${L.m(.3,.75)*s})`);gl.addColorStop(.35,`rgba(255,255,255,${L.m(.08,.25)*s})`);gl.addColorStop(1,'rgba(255,255,255,0)');ctx.fillStyle=gl;ctx.beginPath();ctx.arc(0,0,Rs*.42,0,6.283);ctx.fill();
+  const kk=ctx.createRadialGradient(-Rs*.02,0,0,-Rs*.02,0,Rs*.07);kk.addColorStop(0,`rgba(255,255,255,${L.m(.38,.8)*s})`);kk.addColorStop(1,'rgba(255,255,255,0)');ctx.fillStyle=kk;ctx.beginPath();ctx.arc(-Rs*.02,0,Rs*.07,0,6.283);ctx.fill();ctx.restore();
+  const rx=x0+Rs*.35,ry=y0+Rs*.4,rb=ctx.createRadialGradient(rx,ry,0,rx,ry,Rs*.5);rb.addColorStop(0,`oklch(0.85 0.06 250 / ${L.m(.1,.15)*s})`);rb.addColorStop(1,'oklch(0.85 0.06 250 / 0)');ctx.fillStyle=rb;ctx.fillRect(x0-Rs,y0-Rs,Rs*2,Rs*2);ctx.restore();
+  const ka=ctx.createLinearGradient(x0,y0-Rs,x0,y0+Rs);ka.addColorStop(0,`rgba(255,255,255,${L.m(.45,.9)*s})`);ka.addColorStop(.55,`rgba(255,255,255,${L.m(.08,.3)*s})`);ka.addColorStop(1,`rgba(255,255,255,${L.m(.18,.5)*s})`);
+  ctx.strokeStyle=ka;ctx.lineWidth=1;ctx.beginPath();ctx.arc(x0,y0,Rs-.5,0,6.283);ctx.stroke();
+  if(L.dk<.5){ctx.strokeStyle=`rgba(0,0,0,${.08*s*(1-L.dk*2)})`;ctx.beginPath();ctx.arc(x0,y0,Rs+.5,0,6.283);ctx.stroke()}};
+ const ft=[];let lastN=0,lite=false;
+ const bild=now=>{
+  if(!lite&&lastN){ft.push(now-lastN);if(ft.length>=45){const m=ft.slice().sort((x,y)=>x-y)[22];ft.length=0;if(m>30){lite=true;o.maxDpr=1;o.dichte=.5;st.size()}}}lastN=now;
+  const t=(now-t0)/1000,dk=Math.max(0,Math.min(1,dkF())),m=(a,b)=>b+(a-b)*dk,L={dk,m};
+  if(!still&&st.auf<1)st.auf=Math.min(1,st.auf+.012);
+  const auf=1-Math.pow(1-st.auf,3),kraft=.85,hell=m(.86,.62),hellW=m(.8,.55);
+  st.winkel=still?.6:.6+now/1000*.09;const ca=Math.cos(st.winkel),sa=Math.sin(st.winkel),W=st.W,H=st.H;
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);const ps=Math.min(1.9,Math.max(1,Math.pow(st.R/120,.55)));const innen=st.kamera<1.3;
+  ctx.save();
+  if(!innen){const Rs=st.R*(KAM-1)/Math.sqrt(Math.max(1.01,st.kamera**2-1));ctx.beginPath();ctx.arc(st.cx,st.cy,Rs+.5,0,6.283);ctx.clip();
+   const R=st.R*(KAM-1)/st.kamera;if(R<Math.max(W,H)*1.6){const gl=ctx.createRadialGradient(st.cx-R*.35,st.cy-R*.4,R*.05,st.cx,st.cy,R);
+   gl.addColorStop(0,`rgba(255,255,255,${m(.055,.6)})`);gl.addColorStop(1,`rgba(255,255,255,${m(.01,.15)})`);ctx.globalAlpha=st.licht*auf;ctx.fillStyle=gl;ctx.beginPath();ctx.arc(st.cx,st.cy,R,0,6.283);ctx.fill()}}
+  if(dk>.5)ctx.globalCompositeOperation='lighter';
+  for(const q of schwaerme){const p=proj(q,ca,sa,1);if(!p)continue;const rr=q.sig*3*st.R*p.f;if(rr>Math.max(W,H)*.9)continue;
+   const au=ctx.createRadialGradient(p.sx,p.sy,0,p.sx,p.sy,rr);au.addColorStop(0,`oklch(${hellW} ${(.13*kraft).toFixed(3)} ${q.hue} / ${(m(.2,.22)*(.5+.5*q.g)*auf).toFixed(3)})`);au.addColorStop(1,`oklch(${hellW} ${(.13*kraft).toFixed(3)} ${q.hue} / 0)`);
+   ctx.globalAlpha=st.licht;ctx.fillStyle=au;ctx.beginPath();ctx.arc(p.sx,p.sy,rr,0,6.283);ctx.fill()}
+  const dz=Math.round((o.dichte||1)*10);let wi=0;for(const w of wolke){if((wi++%10)>=dz)continue;const wa=still?0:t*w.w*.35,cw=Math.cos(wa),sw=Math.sin(wa);
+   tmp.x=w.q.x+w.ox*cw+w.oz*sw;tmp.y=w.q.y+w.oy;tmp.z=w.q.z-w.ox*sw+w.oz*cw;tmp.rx=w.rx;tmp.ry=w.ry;const p=proj(tmp,ca,sa,auf);if(!p)continue;
+   const tief=(p.z+1)/2,fl=still?1:.78+.22*Math.sin(t*.9+w.ph),nahe=p.tiefe<.9?p.tiefe/.9:1;
+   ctx.globalAlpha=Math.min(1,w.o*(.3+.7*tief)*fl*nahe*st.licht*(.25+.75*auf));punkt(p,w.r*p.f*1.1*ps,w.c&&w.cd===dk?w.c:(w.cd=dk,w.c=`oklch(${hellW} ${(.15*kraft).toFixed(3)} ${w.hue})`))}
+  for(const k of kerne){const p=proj(k,ca,sa,auf);if(!p)continue;const tief=(p.z+1)/2,nahe=p.tiefe<.9?p.tiefe/.9:1,a=(.35+.65*tief)*nahe*st.licht*auf,rr=Math.min(9,3*p.f);
+   const sc=ctx.createRadialGradient(p.sx,p.sy,0,p.sx,p.sy,rr);sc.addColorStop(0,`oklch(${hellW} ${(.14*kraft).toFixed(3)} ${k.hue} / ${(.32*a).toFixed(3)})`);sc.addColorStop(1,`oklch(${hellW} 0.1 ${k.hue} / 0)`);
+   ctx.globalAlpha=1;ctx.fillStyle=sc;ctx.beginPath();ctx.arc(p.sx,p.sy,rr,0,6.283);ctx.fill();ctx.globalAlpha=a*.85;ctx.fillStyle=`oklch(${m(.93,.5)} ${(.07*kraft).toFixed(3)} ${k.hue})`;ctx.beginPath();ctx.arc(p.sx,p.sy,Math.min(1.8*ps,.62*p.f*ps),0,6.283);ctx.fill()}
+  if(!still)for(const sg of signale){const u=(t*.12+sg.ph)%1,e=Math.sin(u*Math.PI);
+   for(let j=0;j<4;j++){const uu=Math.max(0,u-j*.018);tmp.x=sg.a.x+(sg.b.x-sg.a.x)*uu;tmp.y=sg.a.y+(sg.b.y-sg.a.y)*uu;tmp.z=sg.a.z+(sg.b.z-sg.a.z)*uu;tmp.rx=tmp.ry=0;const p=proj(tmp,ca,sa,1);if(!p)continue;
+    ctx.globalAlpha=.55*e*(1-j/4)*st.licht*auf;ctx.fillStyle=`oklch(${hellW} ${(.13*kraft).toFixed(3)} ${sg.hue})`;const sz=(1.1-j*.2)*p.f*ps;ctx.fillRect(p.sx-sz/2,p.sy-sz/2,sz,sz)}}
+  ctx.globalCompositeOperation='source-over';
+  for(const h of huelle){const p=proj(h,ca,sa,auf);if(!p)continue;const tief=(p.z+1)/2,nahe=p.tiefe<.9?p.tiefe/.9:1;
+   ctx.globalAlpha=(.08+.52*tief)*nahe*st.licht;punkt(p,h.s*(.45+.4*tief)*Math.min(6,p.f)*ps,h.c&&h.cd===dk?h.c:(h.cd=dk,h.c=`oklch(${hell} ${((.025+.06*h.nah)*kraft).toFixed(3)} ${h.hue})`))}
+  ctx.globalAlpha=1;ctx.restore();
+  if(st.kamera>1.25)haut(Math.min(1,(st.kamera-1.25)/2.5)*st.licht*auf,L);
+  if(st.run&&!still)requestAnimationFrame(bild)};
+ st.start=()=>{if(st.run)return;st.run=true;lastN=0;ft.length=0;requestAnimationFrame(bild)};st.stop=()=>{st.run=false};st.draw=()=>requestAnimationFrame(bild);
+ if(still)st.draw();
+ return st}
+return{kugel,KAM}})();
+
+/* Hero: die Pearl über der Überschrift */
+(()=>{const host=document.getElementById('nzPearl');if(!host)return;const cv=document.createElement('canvas');host.appendChild(cv);
+ const k=PearlKugel.kugel(cv,{dichte:.6,maxDpr:2});const fit=()=>{k.size();k.cx=k.W/2;k.cy=k.H/2;k.R=k.W/2*.98;k.draw()};addEventListener('resize',fit);fit();
+ new IntersectionObserver(es=>es[0].isIntersecting?k.start():k.stop()).observe(host)})();
+
+/* Deine Pearl: die Kugel und dann hinein, bis das Netz beginnt */
+(()=>{const sec=document.getElementById('pearl');if(!sec)return;const cv=document.getElementById('dpCv'),cp=sec.querySelector('.dp-copy');
+ const dark=matchMedia('(prefers-color-scheme: dark)');let p=0;
+ const e3=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,cl=v=>Math.min(1,Math.max(0,v));
+ const k=PearlKugel.kugel(cv,{dk:()=>1,maxDpr:1.5,dichte:innerWidth<820?.75:1});
+ const place=()=>{const W=k.W,H=k.H,mob=W<820;
+  const a=e3(cl((p-.4)/.22)),b=e3(cl((p-.5)/.5));
+  const s={cx:mob?W/2:W*.7,cy:mob?H*.3:H*.5,R:mob?Math.min(W*.36,H*.2):Math.min(W*.22,H*.33)},z={cx:W/2,cy:H/2,R:Math.min(W,H)*.36};
+  k.cx=s.cx+(z.cx-s.cx)*a;k.cy=s.cy+(z.cy-s.cy)*a;k.R=s.R+(z.R-s.R)*a;
+  k.kamera=PearlKugel.KAM*Math.pow(.03,b);k.licht=p>.9?cl(1-(p-.9)/.1):1;
+  cp.style.opacity=1-cl((p-.36)/.14);cp.style.transform='translateY('+(-cl((p-.36)/.14)*30)+'px)'};
+ const onScroll=()=>{const r=sec.getBoundingClientRect(),max=sec.offsetHeight-innerHeight;p=cl(-r.top/max);place();if(matchMedia('(prefers-reduced-motion: reduce)').matches)k.draw()};
+ addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',()=>{k.size();onScroll()});onScroll();
+ new IntersectionObserver(es=>es[0].isIntersecting?k.start():k.stop()).observe(sec)})();
 
 /* Noise ordnet sich (Hero) */
 (()=>{const pin=document.getElementById('nzPin');if(!pin)return;const sec=pin.parentElement;
