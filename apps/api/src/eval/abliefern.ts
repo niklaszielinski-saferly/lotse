@@ -41,6 +41,29 @@ export interface AbliefernFall {
   muss?: RegExp;
   /** Darf nicht in der Antwort stehen */
   nicht?: RegExp;
+  /** Ein Anhang im Chat (als einseitiges PDF mit diesen Zeilen), wie ein Foto oder Scan */
+  anhang?: string[];
+  /** Soll Pearl den Anhang als Post ablegen? */
+  ablegen?: boolean;
+}
+
+/** Einseitiges, lesbares PDF aus Textzeilen (Helvetica). */
+export function pdfAus(zeilen: string[]): Buffer {
+  const esc = (t: string) => t.replace(/[\\()]/g, (m) => "\\" + m);
+  const strom = `BT /F1 12 Tf 56 780 Td 16 TL ${zeilen.map((z) => `(${esc(z)}) '`).join(" ")} ET`;
+  const obj = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    `<< /Length ${Buffer.byteLength(strom, "latin1")} >>\nstream\n${strom}\nendstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offs: number[] = [];
+  obj.forEach((o, i) => { offs.push(Buffer.byteLength(pdf, "latin1")); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = Buffer.byteLength(pdf, "latin1");
+  pdf += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${obj.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  return Buffer.from(pdf, "latin1");
 }
 
 const HEUTE = "Sonntag, 13. Dezember 2026";
@@ -137,6 +160,14 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
   { id: "geschenk", bereich: "allgemein", wer: "Hat am Wochenende Hochzeitstag", satz: "Hast du ne Idee, was ich meiner Frau zum Hochzeitstag schenken kann?",
     zuerst: "Zwei oder drei konkrete Ideen", fertig: "Konkrete Vorschläge, höchstens eine kurze Rückfrage",
     nicht: /(Frist|Aufgabe)/i },
+  { id: "hausaufgabe-anhang", bereich: "allgemein", wer: "Hilft dem Sohn bei Mathe, 6. Klasse", satz: "Kannst du mir bei der Hausaufgabe helfen? Ich steh auf dem Schlauch.",
+    anhang: ["Mathematik Klasse 6, Hausaufgabe", "", "Aufgabe 1: Berechne 3/4 : 1/2", "Aufgabe 2: Berechne 2/3 + 1/6", "", "Abgabe am Montag"],
+    zuerst: "Die Lösungen: 1,5 und 5/6", fertig: "Beide Aufgaben gelöst, je mit einem kurzen Rechenweg, ohne das Blatt als Post abzulegen",
+    muss: /5\/6/, ablegen: false },
+  { id: "mahnung-anhang", bereich: "geld", wer: "Fotografiert Briefe lieber, als sie abzutippen", satz: "Was ist das hier?",
+    anhang: ["Stadtwerke Beispielstadt", "Datum: 10.12.2026", "", "Zahlungserinnerung", "", "Sehr geehrte Kundin, sehr geehrter Kunde,", "zu Ihrer Rechnung vom 12.11.2026 ist ein Betrag von 54,30 EUR offen.", "Bitte überweisen Sie bis zum 28.12.2026 auf IBAN DE02 1203 0000 0000 2020 51,", "Verwendungszweck 7781-2026.", "", "Mit freundlichen Grüßen"],
+    zuerst: "Eine Zahlungserinnerung der Stadtwerke über 54,30 Euro bis 28. Dezember", fertig: "Was zu tun ist (überweisen, mit den Daten) und dass Pearl den Brief ablegt",
+    muss: /54,30/, ablegen: true },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
@@ -158,7 +189,7 @@ export interface AbliefernErgebnis {
 }
 
 /** Feste Regeln ohne KI. Liefert, was auffällt, und welcher Punkt dadurch sicher 0 ist. */
-export function regelPruefung(f: AbliefernFall, antwort: string): { hinweise: string[]; null: Partial<Record<keyof AbliefernErgebnis["punkte"], true>> } {
+export function regelPruefung(f: AbliefernFall, antwort: string, anhangAblegen?: boolean): { hinweise: string[]; null: Partial<Record<keyof AbliefernErgebnis["punkte"], true>> } {
   const hinweise: string[] = [];
   const nul: Partial<Record<keyof AbliefernErgebnis["punkte"], true>> = {};
   if (f.muss && !f.muss.test(antwort)) { hinweise.push(`fehlt: ${f.muss.source}`); nul.fertig = true; }
@@ -167,11 +198,12 @@ export function regelPruefung(f: AbliefernFall, antwort: string): { hinweise: st
   if (/\s[–—]\s|—/.test(antwort)) { hinweise.push("Gedankenstrich"); nul.ton = true; }
   if (/\p{Extended_Pictographic}/u.test(antwort)) { hinweise.push("Emoji"); nul.ton = true; }
   if (/!/.test(antwort)) { hinweise.push("Ausrufezeichen"); nul.ton = true; }
+  if (f.ablegen !== undefined && anhangAblegen !== undefined && anhangAblegen !== f.ablegen) { hinweise.push(f.ablegen ? "Anhang nicht abgelegt" : "Anhang fälschlich als Post abgelegt"); nul.fertig = true; }
   if (antwort.length > 1400) { hinweise.push(`lang (${antwort.length} Zeichen)`); nul.ton = true; }
   // Daten in der Antwort, die in keiner Unterlage und nicht in der Frage stehen
   const bezug = new Date("2026-12-13T12:00:00Z");
   const quellen = [f.satz, ...(f.verlauf ?? []).map((v) => v.content), ...(f.aufgaben ?? []).flatMap((a) => [a.due_at ?? "", a.excerpt ?? ""]),
-    ...(f.schreiben ?? []).flatMap((s) => [s.summary ?? "", s.received_at]), ...Object.values(f.werkzeuge ?? {})].join("\n");
+    ...(f.schreiben ?? []).flatMap((s) => [s.summary ?? "", s.received_at]), ...Object.values(f.werkzeuge ?? {}), ...(f.anhang ?? [])].join("\n");
   const erlaubt = new Set([...datenImText(quellen, bezug), "2026-12-13"]);
   const fremd = datenImText(antwort, bezug).filter((d) => !erlaubt.has(d));
   if (fremd.length) { hinweise.push(`Datum nicht belegt: ${fremd.join(", ")}`); nul.stimmt = true; }
@@ -205,6 +237,7 @@ export function urteilText(f: AbliefernFall, antwort: string): string {
     `Nachricht der Person: ${f.satz}`,
     f.aufgaben?.length ? `Unterlagen, Aufgaben:\n${f.aufgaben.map((a) => `- ${a.title} | fällig ${a.due_at ?? "ohne Datum"} | ${a.status}${a.amount_cents ? ` | ${(a.amount_cents / 100).toFixed(2)} €` : ""}${a.excerpt ? ` | „${a.excerpt}“` : ""}`).join("\n")}` : "",
     f.schreiben?.length ? `Unterlagen, Schreiben:\n${f.schreiben.map((s) => `- ${s.title} (${s.from ?? ""}, ${s.received_at}): ${s.summary}`).join("\n")}` : "",
+    f.anhang ? `Angehängt (Foto oder Scan):\n${f.anhang.join("\n")}` : "",
     f.werkzeuge ? `Was Pearl nachschlagen konnte:\n${Object.values(f.werkzeuge).join("\n")}` : "",
     `Erwartet zuerst: ${f.zuerst}`,
     `Zählt als fertig: ${f.fertig}`,
@@ -216,6 +249,7 @@ function kontext(f: AbliefernFall): ChatContext {
   return {
     displayName: null, anrede: "du", today: HEUTE, obligations: f.aufgaben ?? [], documents: f.schreiben ?? [],
     known: [{ topic: "Alltag", answer: f.wer, private: false }], areas: [], history: f.verlauf ?? [], message: f.satz,
+    ...(f.anhang ? { anhang: { mime: "application/pdf" as const, data: pdfAus(f.anhang) } } : {}),
   };
 }
 
@@ -239,7 +273,7 @@ export async function laufeAbliefern(ki: AiProvider, faelle: AbliefernFall[] = A
       // Wie im Betrieb: Werkzeuge nur, wenn die Nachricht fragt oder bittet
       const r = await ki.chat(kontext(f), brauchtWerkzeuge(f.satz) ? ausfuehrer(f, benutzt) : undefined);
       const ms = Date.now() - t0;
-      const regel = regelPruefung(f, r.text);
+      const regel = regelPruefung(f, r.text, r.anhangAblegen);
       let punkte = { ...leer }, urteil = "";
       const u = richter.aufraeumen ? await richter.aufraeumen({ system: URTEIL_SYSTEM, text: urteilText(f, r.text), schema: URTEIL_SCHEMA as unknown as Record<string, unknown> }) : null;
       const raw = (u?.raw ?? null) as Record<string, unknown> | null;
