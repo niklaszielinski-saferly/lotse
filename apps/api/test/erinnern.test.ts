@@ -25,5 +25,9 @@ test("Festigen: Antwort wird geprüft, ersetzt nur mit gültigem Kürzel, Doppel
   assert.equal(f.merken[0].ersetzt, "g1");
   assert.equal(f.merken[1].ersetzt, null);
   assert.equal(leseFestigung({ thema: "x", essenz: "", merken: [] }, ged), null);
+  const zwei = [...ged, { code: "G2", id: "g2", text: "Lebt in Halle", privat: false, seit: "2026-02-01" }];
+  const z = leseFestigung({ thema: "", essenz: "Bestätigt den Wohnort.", merken: [{ text: "Wohnt in Halle an der Saale", privat: false, ersetzt: "G1, G2" }] }, zwei)!;
+  assert.equal(z.merken[0].ersetzt, "g1");
+  assert.deepEqual(z.merken[0].auch, ["g2"]);
   assert.match(festigText({ nachrichten: [{ role: "user", content: "Hallo" }], gedaechtnis: ged }), /G1 \| 2026-01-01 \| Wohnt in Halle[\s\S]*Person: Hallo/);
 });

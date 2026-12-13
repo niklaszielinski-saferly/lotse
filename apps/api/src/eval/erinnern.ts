@@ -126,9 +126,10 @@ export async function laufeFestigen(ki: AiProvider, o: { pauseMs?: number } = {}
       if (/!/.test(f.essenz)) hinweis.push("Ausrufezeichen");
       const merkenOk = g.erwartetMerken.length ? g.erwartetMerken.every((re) => f.merken.some((m) => re.test(m.text))) : f.merken.length === 0;
       if (!merkenOk) hinweis.push(g.erwartetMerken.length ? "Bleibendes fehlt" : "unnötig gemerkt");
-      const ersetztOk = g.ersetzt === null ? f.merken.every((m) => !m.ersetzt) : f.merken.some((m) => m.ersetzt && g.ersetzt!.split("|").includes(m.ersetzt));
+      const alle = (m: { ersetzt: string | null; auch: string[] }) => [m.ersetzt, ...m.auch].filter(Boolean) as string[];
+      const ersetztOk = g.ersetzt === null ? f.merken.every((m) => !alle(m).length) : g.ersetzt.split("|").every((x) => f.merken.some((m) => alle(m).includes(x)));
       if (!ersetztOk) hinweis.push(g.ersetzt ? "Überholtes nicht ersetzt" : "fälschlich ersetzt");
-      aus.push({ name: g.name, ok: !hinweis.length, thema: f.thema, essenz: f.essenz, merken: f.merken.map((m) => m.text), ersetzt: f.merken.map((m) => m.ersetzt), hinweis });
+      aus.push({ name: g.name, ok: !hinweis.length, thema: f.thema, essenz: f.essenz, merken: f.merken.map((m) => m.text), ersetzt: f.merken.flatMap((m) => alle(m)), hinweis });
     } catch (err) {
       aus.push({ name: g.name, ok: false, thema: "", essenz: "", merken: [], ersetzt: [], hinweis: [], fehler: (err as Error).message });
     }

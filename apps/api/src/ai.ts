@@ -114,7 +114,8 @@ export interface FestigInput {
   nachrichten: { role: "user" | "assistant"; content: string }[];
   gedaechtnis: NonNullable<ChatContext["gedaechtnis"]>;
 }
-export interface Festigung { thema: string; essenz: string; merken: Merken[] }
+/** auch: weitere überholte Erinnerungen (z. B. zwei, die dasselbe sagen und zu einem Satz zusammengeführt wurden). */
+export interface Festigung { thema: string; essenz: string; merken: (Merken & { auch: string[] })[] }
 
 export interface DraftInput {
   today: string;
@@ -820,7 +821,8 @@ export const FESTIGEN = [
   "thema: höchstens fünf Wörter, sachlich, z. B. 'Umzug nach Leipzig' oder 'Konferenz in Lissabon'.",
   "essenz: zwei bis drei kurze Sätze in der dritten Person ohne Namen: worum es ging, was entschieden oder geklärt wurde, was offen blieb. Keine Wertungen, keine Gefühle deuten. Gesundheit, Geld und Beziehungen nur nennen, wenn es Thema war, und dann knapp und neutral.",
   "merken: was über die Person länger gilt und noch nicht genauso im Gedächtnis steht (höchstens drei, je ein kurzer Satz in der dritten Person ohne Namen). Meistens leer, weil Pearl im Gespräch schon gemerkt hat. Nicht merken: Aufgaben, Termine, Stimmungen, Vermutungen, Aussagen anderer.",
-  "merken.ersetzt: Wenn etwas eine Erinnerung überholt oder zwei Erinnerungen dasselbe sagen und du sie zu einem Satz zusammenführst, steht hier das Kürzel der alten (G3), sonst leer.",
+  "merken.ersetzt: Wenn etwas eine Erinnerung überholt, steht hier ihr Kürzel (G3), sonst leer.",
+  "Doppeltes zusammenführen: Sagen zwei oder mehr Erinnerungen im Gedächtnis dasselbe (auch mit anderen Worten), schreibe einen gemeinsamen Satz in merken und setze ersetzt auf alle ihre Kürzel, durch Komma getrennt (G1, G2). Das gilt auch, wenn das Gespräch nichts Neues dazu bringt.",
   "merken.privat: true bei Gesundheit, Gefühlen, Beziehungen, Geldsorgen und allem Intimen.",
   "Antworte nur mit dem JSON.",
 ].join("\n");
@@ -853,7 +855,16 @@ export function leseFestigung(raw: unknown, gedaechtnis: NonNullable<ChatContext
   const j = raw as Record<string, unknown>;
   const essenz = zeile(j.essenz, 600);
   if (!essenz) return null;
-  return { thema: zeile(j.thema, 80), essenz, merken: leseMerken(j.merken, gedaechtnis) };
+  // ersetzt darf beim Zusammenführen mehrere Kürzel tragen: das erste ersetzt, die übrigen kommen als „auch“ dazu
+  const roh = Array.isArray(j.merken) ? j.merken.slice(0, 3) as Record<string, unknown>[] : [];
+  const codes = (v: unknown) => (typeof v === "string" ? v.toUpperCase().match(/G\d+/g) ?? [] : []);
+  const id = (c: string) => gedaechtnis.find((g) => g.code.toUpperCase() === c)?.id;
+  const merken = leseMerken(roh.map((m) => ({ ...m, ersetzt: codes(m?.ersetzt)[0] ?? "" })), gedaechtnis).map((m) => {
+    const r = roh.find((x) => typeof x?.text === "string" && zeile(x.text, 300).replace(/^["„“']+|["„“']+$/g, "") === m.text);
+    const auch = codes(r?.ersetzt).slice(1).map(id).filter((x): x is string => !!x && x !== m.ersetzt);
+    return { ...m, auch: [...new Set(auch)] };
+  });
+  return { thema: zeile(j.thema, 80), essenz, merken };
 }
 
 const CHAT_SCHEMA = {

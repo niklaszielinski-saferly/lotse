@@ -131,7 +131,7 @@ export async function festigeNutzer(pool: pg.Pool, ai: AiProvider, userId: strin
       for (const m of f.merken) {
         const id = (await c.query("INSERT INTO gedaechtnis (user_id, text, quelle, quelle_episode, privat) VALUES ($1, $2, 'festigen', $3, $4) RETURNING id",
           [userId, m.text, ep.id, m.privat])).rows[0].id;
-        if (m.ersetzt) await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1 AND ersetzt_am IS NULL", [m.ersetzt, id]);
+        for (const alt of [m.ersetzt, ...(m.auch ?? [])].filter(Boolean)) await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1 AND ersetzt_am IS NULL", [alt, id]);
       }
     });
     n++;
