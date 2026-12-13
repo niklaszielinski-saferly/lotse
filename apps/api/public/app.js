@@ -883,7 +883,7 @@ function sperrKarte(f, text) {
 /** Wohin „Zurück“ aus Sammlungen führt: dorthin, wo man herkam (Übersicht, Bereich oder Suche). */
 let hub = "jetzt";
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
-const views = { ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { aktivitaet: () => protokoll(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -979,7 +979,7 @@ async function jetzt() {
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<canvas class="pearlpunkte" aria-hidden="true"></canvas><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="rundejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
@@ -990,6 +990,7 @@ async function jetzt() {
   if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
   einrichtungJetzt();
   betaKarte();
+  rundeJetzt();
 }
 
 /** Unter „Als Nächstes“: was danach kommt, als ruhige Liste. Antippen öffnet die Zeitleiste. */
@@ -1070,7 +1071,7 @@ function ueberblick(b, parts) {
       <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
     </div>
     <div class="cols2">
-      <div><div id="betajetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div id="betajetzt"></div><div id="rundejetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
         <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn in „Zeit“ ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
@@ -1078,6 +1079,7 @@ function ueberblick(b, parts) {
   wireAsk();
   wireCommon();
   betaKarte();
+  rundeJetzt();
 }
 
 function wireCommon() {
@@ -1778,7 +1780,7 @@ async function mehr() {
     ${backup ? backupCard(backup) : ""}
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
-    <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
+    <div class="card"><button data-go="protokoll">Aktivität ansehen</button></div>
     <h2 class="plain">Sicherheit und Daten</h2>
     <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card" id="ewcard"><h3>Gesundheitsdaten</h3><p class="muted">Lade …</p></div>
@@ -2102,12 +2104,95 @@ function wireBackup() {
   const x = document.getElementById("bkreset"); if (x) x.onclick = () => run(true);
 }
 
+/** Aktivität: was Pearl, du und deine Begleitung getan haben, nach Tagen. Nichts wird gelöscht. */
 async function protokoll() {
-  const log = await api("/api/actions");
-  $app.innerHTML = `${top("Aktionsprotokoll")}<p class="muted">Alles, was Pearl getan hat. Nichts wird gelöscht.</p>
-    <div class="card list">${log.length ? log.map((a) => `<div class="item"><div><div>${esc(a.detail?.title ?? a.actionKind)}</div><div class="muted">${esc(a.actionKind.replace(/_/g, " "))} · ${esc(new Date(a.createdAt).toLocaleString("de-DE"))}</div></div></div>`).join("") : `<p class="muted">Noch nichts passiert.</p>`}</div>
+  const log = await api("/api/aktivitaet");
+  const WER = { pearl: "Pearl", du: "Du", begleitung: "Begleitung" };
+  const tagName = (d) => { const h = new Date(); const g = new Date(h); g.setDate(h.getDate() - 1);
+    return d.toDateString() === h.toDateString() ? "Heute" : d.toDateString() === g.toDateString() ? "Gestern" : d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }); };
+  const gruppen = [];
+  for (const a of log) { const t = tagName(new Date(a.at)); const g = gruppen.at(-1); if (g && g.t === t) g.e.push(a); else gruppen.push({ t, e: [a] }); }
+  $app.innerHTML = `${top("Aktivität")}<p class="muted">Was in den letzten 30 Tagen passiert ist. Pearl handelt nach außen nur mit deinem Ja.</p>
+    ${gruppen.length ? gruppen.map((g) => `<h2 class="plain">${esc(g.t)}</h2><div class="card list aktivitaet">${g.e.map((a) =>
+      `<div class="item"><span class="wer wer-${esc(a.wer)}">${esc(WER[a.wer] ?? "")}</span><div class="grow">${esc(a.text)}${a.ok ? "" : ` <span class="muted">(nicht geklappt)</span>`}</div><span class="muted">${esc(new Date(a.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>`).join("")
+      : `<div class="card"><p class="muted">Noch nichts passiert.</p></div>`}
     <div class="actions"><button data-go="mehr">Zurück</button></div>`;
   wireCommon();
+}
+
+// ---------- Tägliche Runde ----------
+const RUNDE_ART = { freigabe: "Braucht dein Ja", frist: "Steht an", post: "Neu angekommen" };
+
+/** Karte in der Übersicht: was heute dran ist und wie weit die Runde ist. */
+async function rundeJetzt() {
+  const host = document.getElementById("rundejetzt");
+  if (!host) return;
+  let r;
+  try { r = await api("/api/tagesrunde"); } catch { return; }
+  if (!r.punkte.length || !document.body.contains(host)) return;
+  const n = r.punkte.length, durch = n - r.offen;
+  host.innerHTML = r.offen ? `<section class="card runde-card" aria-label="Deine Runde heute">
+      <div class="row spread"><b>Deine Runde heute</b><span class="muted">${durch} von ${n} durch</span></div>
+      <div class="runde-balken" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${durch}"><span style="width:${Math.round((durch / n) * 100)}%"></span></div>
+      <p class="muted">${r.offen === 1 ? "Ein Punkt" : `${r.offen} Punkte`} aus allem, was gerade läuft. In ein paar Minuten durch.</p>
+      <div class="decide"><button class="primary" data-runde>${durch ? "Weitermachen" : "Runde starten"}</button><button class="quiet" data-aktiv>Was passiert ist</button></div>
+    </section>`
+    : `<button class="card runde-card fertig" data-aktiv><span class="check" aria-hidden="true">${PENCHECK}</span><span class="grow"><b>Runde für heute geschafft</b><span class="muted">Ansehen, was passiert ist</span></span></button>`;
+  const st = host.querySelector("[data-runde]");
+  if (st) st.onclick = () => rundeLauf(r);
+  host.querySelector("[data-aktiv]").onclick = () => { haptic(); go("aktivitaet"); };
+}
+
+/** Die Runde Punkt für Punkt, im ruhigen Vollbild wie der Fokus. */
+function rundeLauf(r) {
+  haptic();
+  const liste = r.punkte.filter((p) => p.status === "offen");
+  const el = document.createElement("div");
+  el.className = "focus runde";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "Tägliche Runde");
+  document.body.appendChild(el);
+  let i = 0, erledigt = 0;
+  const close = (danach) => { el.classList.add("out"); setTimeout(() => el.remove(), 220); if (danach) danach(); else go(location.hash.slice(1) || "jetzt"); };
+  const markiere = (id, status) => api("/api/tagesrunde/punkt", { method: "POST", body: { id, status } }).catch(() => null);
+  const weiter = () => { el.querySelector(".focus-in")?.classList.add("swipe"); setTimeout(() => { i++; render(); }, 380); };
+  const render = () => {
+    const p = liste[i];
+    if (!p) {
+      chime("fertig"); haptic("stark");
+      el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
+        <p class="reward-title">Runde geschafft.</p>
+        <p class="reward-sub">${erledigt ? `${erledigt === 1 ? "Eine Sache" : `${erledigt} Sachen`} erledigt. Der Rest wartet in Ruhe auf morgen.` : "Alles angesehen. Nichts davon musste heute sein."}</p>
+        <button class="primary big" data-x>Fertig</button></div>`;
+      el.querySelector("[data-x]").onclick = () => close();
+      return;
+    }
+    const [bg, fg] = areaColor(p.bereich);
+    const knoepfe = p.art === "freigabe"
+      ? `<button class="primary big" data-ja>Ja, erledigen</button><button data-ansehen>Ansehen</button>`
+      : p.art === "frist" ? `<button class="primary big" data-erledigt>Erledigt</button>`
+      : `<button class="primary big" data-gesehen>Gesehen</button>`;
+    el.innerHTML = `<div class="focus-top"><span>Runde · ${i + 1} von ${liste.length}</span><button class="ghost light" data-x aria-label="Runde unterbrechen">Später weiter</button></div>
+      <div class="focus-in">
+        <span class="runde-art">${esc(RUNDE_ART[p.art])}</span>
+        ${p.bereich ? `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(p.bereich)}</span>` : ""}
+        <h2 class="focus-title">${esc(p.titel)}</h2>
+        ${p.zusatz ? `<p class="reward-sub">${esc(p.zusatz)}</p>` : ""}
+        <div class="focus-actions">${knoepfe}<button class="ghost light" data-spaeter>Morgen</button></div>
+        ${p.dokumentId ? `<button class="srcchip" data-doc="${esc(p.dokumentId)}">${p.art === "post" ? "Öffnen" : "Brief ansehen"}</button>` : ""}
+      </div>`;
+    el.querySelector("[data-x]").onclick = () => close();
+    el.querySelector("[data-spaeter]").onclick = async () => { haptic(); await markiere(p.id, "spaeter"); weiter(); };
+    const fertig = async () => { erledigt++; chime("erledigt"); haptic("stark"); await markiere(p.id, "erledigt"); weiter(); };
+    const e = el.querySelector("[data-erledigt]");
+    if (e) e.onclick = async () => { try { await api(`/api/obligations/${p.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return alert(err.message); } fertig(); };
+    const g = el.querySelector("[data-gesehen]"); if (g) g.onclick = fertig;
+    const ja = el.querySelector("[data-ja]");
+    if (ja) ja.onclick = async () => { try { await api(`/api/proposals/${p.id}/decision`, { method: "POST", body: { decision: "ja" } }); } catch (err) { return alert(err.message); } fertig(); };
+    const an_ = el.querySelector("[data-ansehen]"); if (an_) an_.onclick = () => close(() => freigabe(p.id));
+    const doc = el.querySelector("[data-doc]"); if (doc) doc.onclick = () => window.open(`/api/documents/${doc.dataset.doc}/file`, "_blank");
+  };
+  render();
 }
 
 start();
