@@ -33,6 +33,8 @@ export interface ChatContext {
   ziele?: string[];
   /** Persönliches Gedächtnis: was Pearl sich über diese Person gemerkt hat, mit Kürzel (G1 …) und seit wann */
   gedaechtnis?: { code: string; id: string; text: string; privat: boolean; seit: string }[];
+  /** Frühere Gespräche, die zur Frage passen: nur noch die Essenz (Erinnern nach Bedeutung). */
+  fruehere?: { am: string; thema: string; essenz: string }[];
   history: { role: "user" | "assistant"; content: string }[];
   message: string;
   /** Gewählte Sprache (z. B. tr, ar, einfach). Leer = Deutsch */
@@ -102,9 +104,17 @@ export interface AiProvider {
   erklaere?(input: ErklaerInput): Promise<string | null>;
   /** Beantwortet eine Frage nur aus mitgegebenem Text (z. B. „Frag meine Pearl“). Fehlt = keine KI. */
   frag?(p: { system: string; text: string }): Promise<string | null>;
+  /** Festigt ein abgeschlossenes Gespräch: Thema, Essenz und was bleiben soll. Fehlt = keine KI. */
+  festige?(input: FestigInput): Promise<Festigung | null>;
   /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
   ping(): Promise<{ ok: boolean; detail: string; model?: string }>;
 }
+
+export interface FestigInput {
+  nachrichten: { role: "user" | "assistant"; content: string }[];
+  gedaechtnis: NonNullable<ChatContext["gedaechtnis"]>;
+}
+export interface Festigung { thema: string; essenz: string; merken: Merken[] }
 
 export interface DraftInput {
   today: string;
@@ -447,6 +457,11 @@ export class ClaudeProvider implements AiProvider {
     return erklaere(this.transport, input);
   }
 
+  async festige(input: FestigInput): Promise<Festigung | null> {
+    const raw = await this.json({ system: FESTIGEN, maxTokens: 700, schema: FESTIGEN_SCHEMA as unknown as Record<string, unknown>, messages: [{ role: "user", content: festigText(input) }] });
+    return raw ? leseFestigung(raw, input.gedaechtnis) : null;
+  }
+
   async frag(p: { system: string; text: string }): Promise<string | null> {
     const r = await this.transport.create({ system: p.system, maxTokens: 400, messages: [{ role: "user", content: p.text }] });
     if (r.stop === "refusal") return null;
@@ -762,6 +777,8 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     "Gedächtnis – was du dir über die Person gemerkt hast (Kürzel | seit | Text):",
     ...(ctx.gedaechtnis ?? []).map((g) => `${g.code} | ${g.seit} | ${g.privat ? "(privat) " : ""}${g.text}`),
     ctx.gedaechtnis?.length ? "" : "(noch nichts)",
+    ctx.fruehere?.length ? "Frühere Gespräche, die zur Frage passen könnten (nur die Essenz, der Wortlaut ist verblasst; nur nutzen, wenn es wirklich passt):" : "",
+    ...(ctx.fruehere ?? []).map((e) => `- ${e.am}${e.thema ? ` | ${e.thema}` : ""} | ${e.essenz}`),
     ctx.ziele?.length ? "Persönliche Ziele und Wünsche (nur ansprechen, wenn es passt; nie drängen):" : "",
     ...(ctx.ziele ?? []).map((z) => `- ${z}`),
     "Ablageorte (Kürzel | Art | Name):",
@@ -796,6 +813,48 @@ export const MERKEN = [
   "merken.privat: true bei Gesundheit, Gefühlen, Beziehungen und Partnerschaft (auch Verlobung, Hochzeitspläne, Trennung, Schwangerschaft), Geldsorgen und allem Intimen. Private Erinnerungen sprichst du nur an, wenn die Person selbst davon anfängt.",
   "Erwähne das Merken in deiner Antwort nicht, die App zeigt es selbst an. Nutze das Gedächtnis ruhig und natürlich, ohne aufzuzählen, was du alles weißt.",
 ].join("\n");
+
+/** Festigen: wie der Schlaf ein Erlebnis ordnet. Ein abgeschlossenes Gespräch wird zu Thema, Essenz und Bleibendem. */
+export const FESTIGEN = [
+  "Du ordnest ein abgeschlossenes Gespräch zwischen einer Person und ihrer Assistentin Pearl, wie das Gedächtnis ein Erlebnis im Schlaf festigt.",
+  "thema: höchstens fünf Wörter, sachlich, z. B. 'Umzug nach Leipzig' oder 'Konferenz in Lissabon'.",
+  "essenz: zwei bis drei kurze Sätze in der dritten Person ohne Namen: worum es ging, was entschieden oder geklärt wurde, was offen blieb. Keine Wertungen, keine Gefühle deuten. Gesundheit, Geld und Beziehungen nur nennen, wenn es Thema war, und dann knapp und neutral.",
+  "merken: was über die Person länger gilt und noch nicht genauso im Gedächtnis steht (höchstens drei, je ein kurzer Satz in der dritten Person ohne Namen). Meistens leer, weil Pearl im Gespräch schon gemerkt hat. Nicht merken: Aufgaben, Termine, Stimmungen, Vermutungen, Aussagen anderer.",
+  "merken.ersetzt: Wenn etwas eine Erinnerung überholt oder zwei Erinnerungen dasselbe sagen und du sie zu einem Satz zusammenführst, steht hier das Kürzel der alten (G3), sonst leer.",
+  "merken.privat: true bei Gesundheit, Gefühlen, Beziehungen, Geldsorgen und allem Intimen.",
+  "Antworte nur mit dem JSON.",
+].join("\n");
+
+const FESTIGEN_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["thema", "essenz", "merken"],
+  properties: {
+    thema: { type: "string" },
+    essenz: { type: "string" },
+    merken: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "privat", "ersetzt"], properties: { text: { type: "string" }, privat: { type: "boolean" }, ersetzt: { type: "string" } } } },
+  },
+} as const;
+
+export function festigText(input: FestigInput): string {
+  const zeilen = input.nachrichten.map((m) => `${m.role === "user" ? "Person" : "Pearl"}: ${m.content.replace(/\s+/g, " ").slice(0, 1200)}`);
+  return [
+    "Gedächtnis (Kürzel | seit | Text):",
+    ...input.gedaechtnis.map((g) => `${g.code} | ${g.seit} | ${g.privat ? "(privat) " : ""}${g.text}`),
+    input.gedaechtnis.length ? "" : "(noch nichts)",
+    "Gespräch:",
+    ...zeilen,
+  ].join("\n").slice(0, 24000);
+}
+
+/** Antwort prüfen: kurze Felder, Erinnerungen wie im Gespräch (höchstens drei, keine Doppelten, ersetzt nur mit gültigem Kürzel). */
+export function leseFestigung(raw: unknown, gedaechtnis: NonNullable<ChatContext["gedaechtnis"]>): Festigung | null {
+  if (!raw || typeof raw !== "object") return null;
+  const j = raw as Record<string, unknown>;
+  const essenz = zeile(j.essenz, 600);
+  if (!essenz) return null;
+  return { thema: zeile(j.thema, 80), essenz, merken: leseMerken(j.merken, gedaechtnis) };
+}
 
 const CHAT_SCHEMA = {
   type: "object",
