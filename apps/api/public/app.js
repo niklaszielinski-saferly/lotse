@@ -6,7 +6,7 @@ import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
-import { pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, karteHtml, meineKarte, malen } from "/pearl.js";
+import { pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
   "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
@@ -605,33 +605,13 @@ const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? nu
 /** Netz: nur das Netz. Ergänzt wird es im Gespräch mit Pearl. */
 async function du() {
   netz?.destroy();
-  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button><div class="seg netzseg" role="radiogroup" aria-label="Ansicht"><button role="radio" data-ansicht="netz">Netz</button><button role="radio" data-ansicht="abdruck">Abdruck</button></div></div>
-    <div class="netzabdruck" id="netzabdruck" hidden></div>
+  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button><span class="needs">Netz</span></div>
     <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
       <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
     <button class="card netzpearl" id="netzpearl"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Mit Pearl ergänzen</b><span class="muted small">Erzähl Pearl von dir, das Netz wächst mit.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   document.getElementById("netzback").onclick = () => { haptic(); go("jetzt"); };
-  // Zwei Ansichten: das Netz zum Erkunden, der Abdruck als ruhiges Bild davon (deine Pearl-Karte)
-  const ansicht = async (a) => {
-    try { localStorage.setItem("unnoise-netzansicht", a); } catch {}
-    for (const b of $app.querySelectorAll("[data-ansicht]")) { b.classList.toggle("on", b.dataset.ansicht === a); b.setAttribute("aria-checked", b.dataset.ansicht === a); }
-    const box = document.getElementById("netzabdruck");
-    $app.querySelector(".netzwrap").hidden = a === "abdruck";
-    document.getElementById("netzpearl").style.display = a === "abdruck" ? "none" : "";
-    box.hidden = a !== "abdruck";
-    if (a !== "abdruck") { netz?.resize(); return; }
-    const d = await api("/api/karte");
-    if (!document.body.contains(box)) return;
-    box.innerHTML = `<div class="pkbuehne">${karteHtml(pctx(), meineKarte(d), { groesse: Math.min(360, window.innerWidth - 40) })}</div>
-      <p class="muted small mitte">Dein Fingerabdruck, gezeichnet aus deinem Netz. Er verändert sich mit, wenn etwas dazukommt.</p>
-      <div class="pkknoepfe"><button id="abdruckgestalten">Gestalten</button><button class="primary" id="abdruckzeigen">Zeigen und verbinden</button></div>`;
-    malen(box);
-    document.getElementById("abdruckgestalten").onclick = () => { haptic(); go("karte/gestalten"); };
-    document.getElementById("abdruckzeigen").onclick = () => { haptic(); go("karte/zeigen"); };
-  };
-  for (const b of $app.querySelectorAll("[data-ansicht]")) b.onclick = () => { haptic(); ansicht(b.dataset.ansicht); };
   // Ergänzen heißt: ins Gespräch, mit einem ersten Satz, den Pearl als Einladung zum Nachfragen versteht
   const ergaenzen = (bereich) => { haptic(); pendingQuestion = bereich ? `Ich möchte dir mehr über ${bereich} erzählen. Frag mich etwas dazu.` : "Lern mich besser kennen. Frag mich etwas über mein Leben."; go("gespraech"); };
   document.getElementById("netzpearl").onclick = () => ergaenzen(null);
@@ -682,8 +662,6 @@ async function du() {
     if (e.type === "ende") { center.textContent = "◎"; center.setAttribute("aria-label", "Zentrieren"); info.hidden = true; }
   };
   await netz.set(await api("/api/netz"));
-  let gemerkt = "netz"; try { gemerkt = localStorage.getItem("unnoise-netzansicht") === "abdruck" ? "abdruck" : "netz"; } catch {}
-  await ansicht(gemerkt);
 }
 
 /** Gesundheitsfragen nur nach ausdrücklicher Einwilligung (Art. 9 DSGVO). */

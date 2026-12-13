@@ -109,13 +109,22 @@ export function szene({ bereiche = [], form = "linien", dunkel = true, kraft = 0
     const x = rnd() * 300, y = rnd() * 300, d = Math.hypot(x - 150, y - 150);
     if (d > 132) rauschen.push({ x: +f1(x), y: +f1(y), r: +(0.4 + rnd() * 0.6).toFixed(2), o: +(0.07 + rnd() * 0.12).toFixed(2) });
   }
-  return { konturen, knoten, namen, rauschen, tinte, mitte: { x: 150, y: 150 } };
+  // Aura: ein weicher Schein um den Abdruck, gefärbt von den Bereichen an ihrem Platz. Je mehr in einem Bereich los ist, desto stärker.
+  const aura = P.map((p) => {
+    const a = Math.atan2(p.y - 150, p.x - 150), d = Math.max(60, Math.min(128, Math.hypot(p.x - 150, p.y - 150) + 34));
+    return { x: +f1(150 + Math.cos(a) * d), y: +f1(150 + Math.sin(a) * d), r: +(70 + p.g * 70).toFixed(1), c: farbe(p.hue, +((dunkel ? 0.2 : 0.16) * (0.45 + 0.55 * p.g)).toFixed(3)) };
+  });
+  return { konturen, knoten, namen, rauschen, aura, tinte, mitte: { x: 150, y: 150 } };
 }
 
 /** Zeichnet die Szene in einen Canvas-Kontext (Quadrat der Kantenlänge groesse). */
 export function zeichne(ctx, sz, groesse, { namen = true, schrift = "-apple-system, system-ui, sans-serif" } = {}) {
   const k = groesse / 300;
   ctx.save(); ctx.scale(k, k); ctx.lineCap = "round";
+  for (const a of sz.aura ?? []) {
+    const g = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, a.r); g.addColorStop(0, a.c); g.addColorStop(1, "transparent");
+    ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.fillRect(0, 0, 300, 300);
+  }
   for (const r of sz.rauschen) { ctx.globalAlpha = r.o; ctx.fillStyle = sz.tinte; ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, 7); ctx.fill(); }
   for (const c of sz.konturen) { ctx.globalAlpha = c.o; ctx.strokeStyle = c.c; ctx.lineWidth = c.w; ctx.stroke(new Path2D(c.d)); }
   ctx.globalAlpha = 1;

@@ -1493,7 +1493,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         patch.look = b.look;
       }
       if (b.netz !== undefined) {
-        if (typeof b.netz !== "string" || !["auto", "2d", "3d"].includes(b.netz)) throw new HttpError(400, "Das Netz gibt es nur in 2D oder 3D.");
+        if (typeof b.netz !== "string" || !["fluss", "wolke", "auto", "2d", "3d"].includes(b.netz)) throw new HttpError(400, "Das Netz gibt es nur als Linien, Wolke, flach oder in 3D.");
         patch.netz = b.netz;
       }
       if (b.sprache !== undefined) {
