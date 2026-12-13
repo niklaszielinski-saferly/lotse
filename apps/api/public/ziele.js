@@ -202,7 +202,7 @@ export async function planZeigen(c, id, { frisch = false } = {}) {
   if (!document.querySelector(".zplan")) return;
   const host = document.querySelector(".zplan");
   if (!r.plan) {
-    const warum = { schlaeft: "Wege vorschlagen kann ich ab Lite. Leg es einfach selbst fest, ich erinnere dich trotzdem an deine Schritte.",
+    const warum = { schlaeft: "Wege vorschlagen kann ich mit Pearl. Leg es einfach selbst fest, ich erinnere dich trotzdem an deine Schritte.",
       limit: "Für heute habe ich mein Limit erreicht. Leg es selbst fest oder frag mich morgen nochmal.",
       aus: "Die KI ist gerade nicht verbunden. Leg es selbst fest, ich erinnere dich trotzdem an deine Schritte." }[r.grund] ?? "Das hat gerade nicht geklappt. Leg es selbst fest oder versuch es später nochmal.";
     host.outerHTML = `<section class="card"><p class="muted">${esc(warum)}</p></section><section class="card"><h3>Selbst festlegen</h3>${zielForm(c, zl, { ...z, art: "gewohnheit" })}</section>
