@@ -14,7 +14,7 @@ import { ClaudeProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
-import { takeAi, usageToday, ausgaben } from "../src/budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
 import { readPending } from "../src/lesen.js";
@@ -1083,7 +1083,8 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
     }
   })();
   (leser as unknown as { name: string }).name = "claude";
-  const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki')", [uid, t]);
+  // Eingang kurz vor dem Lesen, sonst gilt die Post als alt
+  const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki', '2027-03-10T12:00:00Z')", [uid, t]);
   await add("anja-1");
   await readPending(serverPool, leser, filesDir, { now: tag, push: fakePush });
   assert.equal(mine().length, 1);
@@ -1092,6 +1093,22 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
   await add("anja-2");
   await readPending(serverPool, leser, filesDir, { now: nacht, push: fakePush });
   assert.equal(mine().length, 1, "nachts keine Mitteilung");
+
+  // Nachgelesene alte Post: keine Mitteilung, abgelaufene Aufgabe entsteht nicht, Dokument nicht dringend
+  await pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', 'anja-alt', 'anja-alt', 'Text', 'wartet_auf_ki', '2027-01-05T10:00:00Z')", [uid]);
+  const altLeser = new (class extends PlaceholderProvider {
+    async read(doc: ReadInput): Promise<DocReading | null> {
+      if (doc.title !== "anja-alt") return null;
+      return { title: "Alte Mahnung", summary: "Bitte zahlen.", sender: { name: "Stadtwerke", kind: "organisation" }, area: "Wohnen", urgency: "rot", werbung: false,
+        tasks: [{ kind: "zahlung", title: "Alte Rechnung zahlen", due: "2027-01-20", amountCents: 100, excerpt: "" }, { kind: "aufgabe", title: "Ohne Frist", due: null, amountCents: null, excerpt: "" }] };
+    }
+  })();
+  (altLeser as unknown as { name: string }).name = "claude";
+  await readPending(serverPool, altLeser, filesDir, { now: tag, push: fakePush });
+  assert.equal(mine().length, 1, "alte Post meldet sich nicht");
+  const altDoc = (await pool.query("SELECT status, urgency FROM documents WHERE user_id = $1 AND source_ref = 'anja-alt'", [uid])).rows[0];
+  assert.deepEqual([altDoc.status, altDoc.urgency], ["verarbeitet", "gruen"]);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1 AND title IN ('Alte Rechnung zahlen', 'Ohne Frist')", [uid])).rows[0].n, 0);
 
   // Vortag-Erinnerung: abends, einmal, nur für morgen
   await pool.query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, 'frist', 'Antrag abgeben', '2027-03-11T12:00:00+01:00'), ($1, 'frist', 'Später', '2027-03-20T12:00:00+01:00')", [uid]);
@@ -2661,6 +2678,14 @@ test("Faire Plätze: Studienrabatt vormerken, freie Plätze nur im Kontingent un
   await pool.query("UPDATE users SET is_admin = true WHERE email = 'fair-admin@test.de'");
   const req = (method: string, url: string, cookie: string, payload?: unknown) => app.inject({ method: method as any, url, headers: { ...H, cookie }, payload: payload as any });
 
+  // Ohne Schalter gibt es Faire Plätze nicht
+  delete process.env.FAIRE_PLAETZE;
+  assert.equal((await req("GET", "/api/me", c)).json().studi, null);
+  assert.equal((await req("POST", "/api/studi/vormerken", c)).statusCode, 404);
+  assert.equal((await req("GET", "/api/admin/freie-plaetze", admin)).statusCode, 404);
+  process.env.FAIRE_PLAETZE = "1";
+  try {
+
   // Studienrabatt: halber Preis auf Lite und Standard, vormerken und zurücknehmen
   let me = (await req("GET", "/api/me", c)).json();
   assert.deepEqual(me.studi.plaene, [{ id: "lite", preis: 10.5 }, { id: "standard", preis: 27.3 }]);
@@ -2709,6 +2734,7 @@ test("Faire Plätze: Studienrabatt vormerken, freie Plätze nur im Kontingent un
   assert.equal(me.plan.freierPlatz, null);
   assert.equal((await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" })).statusCode, 404);
   await pool.query("DELETE FROM users WHERE email LIKE '%@fair.test'");
+  } finally { delete process.env.FAIRE_PLAETZE; }
 });
 
 test("Creator-Codes: Beta-Plätze, 10 % Rabatt beim Buchen, 10 % Provision für 12 Monate, Einblick ohne Namen", async () => {
@@ -3036,7 +3062,7 @@ test("KI-Kosten: Preise je Modell, in Euro, mit EU-Aufschlag", () => {
   assert.equal(preisliste("eu.anthropic.claude-sonnet-5-5", env).usd[0], 2);
   assert.equal(preisliste("irgendwas", env).usd[1], 25);
   assert.equal(preisliste("eu.anthropic.claude-haiku-4-5", { KI_PREIS_EIN: "0,8", KI_USD_EUR: "0.9", KI_AUFSCHLAG: "1" } as NodeJS.ProcessEnv).usd[0], 0.8);
-  assert.deepEqual(budgets(env), { tag: 10, monat: 150, free: 25 });
+  assert.deepEqual(budgets(env), { tag: 10, monat: 150, free: 25, konto: 0 });
 });
 
 test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Betreiber sieht wer wie viel nutzt", async () => {
@@ -3076,6 +3102,20 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
       assert.match((await chat(b)).json().content, /Gesprächslimit/);
     } finally { delete process.env.KI_BUDGET_TAG_EUR; }
     assert.equal(await takeAi(serverPool, idb, "gespraech"), true);
+
+    // Monatsbudget je Konto: danach Sparmodus mit kleineren Tagesgrenzen, Betreiber nie
+    process.env.KI_BUDGET_KONTO_MONAT_EUR = "0.000001";
+    process.env.AI_SPAR_GESPRAECH = "0";
+    try {
+      assert.equal(await imSparmodus(serverPool, idb), true);
+      assert.equal(await takeAi(serverPool, idb, "gespraech"), false);
+      assert.match((await chat(b)).json().content, /sparsamer/);
+      assert.equal((await usageToday(serverPool, idb)).gespraech.limit, 0);
+      await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [idb]);
+      assert.equal(await imSparmodus(serverPool, idb), false, "Betreiber nie im Sparmodus");
+      await pool.query("UPDATE users SET is_admin = false WHERE id = $1", [idb]);
+    } finally { delete process.env.KI_BUDGET_KONTO_MONAT_EUR; delete process.env.AI_SPAR_GESPRAECH; }
+    assert.equal(await imSparmodus(serverPool, idb), false, "ohne Einstellung aus");
 
     // Post lesen im Hintergrund: eigener Zählkontext, Tokens landen bei A unter „lesen“
     await pool.query("INSERT INTO documents (user_id, source, title, text_content, status) VALUES ($1, 'mail', 'Mail', 'Bitte zahlen Sie 10 Euro bis 15.01.2027.', 'wartet_auf_ki')", [ida]);

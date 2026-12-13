@@ -93,10 +93,11 @@ export function kostenMikroEur(v: KiVerbrauch, modell: string, env: NodeJS.Proce
 /**
  * Gesamtbudgets in Euro, über alle Personen. Über .env anpassbar:
  * KI_BUDGET_TAG_EUR (Standard 10), KI_BUDGET_MONAT_EUR (150) und KI_BUDGET_FREE_MONAT_EUR (25) für Free und Probezeit zusammen.
+ * KI_BUDGET_KONTO_MONAT_EUR (Standard 0 = aus): Monatsbudget je Konto, danach Sparmodus (siehe budget.ts).
  * Laut Finanzplan höchstens 5 % des Vormonatsumsatzes für Free und Probe: den Wert jeden Monat danach setzen.
  */
 export function budgets(env: NodeJS.ProcessEnv = process.env) {
-  return { tag: zahl(env.KI_BUDGET_TAG_EUR, 10), monat: zahl(env.KI_BUDGET_MONAT_EUR, 150), free: zahl(env.KI_BUDGET_FREE_MONAT_EUR, 25) };
+  return { tag: zahl(env.KI_BUDGET_TAG_EUR, 10), monat: zahl(env.KI_BUDGET_MONAT_EUR, 150), free: zahl(env.KI_BUDGET_FREE_MONAT_EUR, 25), konto: zahl(env.KI_BUDGET_KONTO_MONAT_EUR, 0) };
 }
 
 export const eurAusMikro = (m: number | string | null | undefined) => Math.round(Number(m ?? 0) / 100) / 10000;
