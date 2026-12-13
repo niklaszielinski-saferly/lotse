@@ -3,7 +3,7 @@ import { TAGESFRAGE_ANWEISUNG } from "./tagesfrage.js";
 import { fuerPearl as richtungFuerPearl } from "./richtung.js";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
 import Anthropic from "@anthropic-ai/sdk";
-import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort } from "./pearl.js";
+import { FACHSTELLEN, GEDAECHTNIS, LEITPLANKEN, SPARRING, TON_BEISPIELE, pearlWesen, pruefeAntwort, glaetteAntwort } from "./pearl.js";
 import { sprechweiseAnweisung } from "./sprechweise.js";
 import { PLAN_REGELN, PLAN_SCHEMA, parsePlan, planText, type PlanInput, type ZielPlan } from "./ziele.js";
 import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
@@ -19,6 +19,8 @@ export interface Source {
 
 export interface ChatContext {
   displayName: string | null;
+  /** Bild oder PDF, das die Person mit dieser Nachricht angehängt hat. Wird nur für diese eine Antwort gezeigt, nicht gespeichert. */
+  anhang?: ReadInput["file"];
   anrede?: "du" | "sie";
   today: string;
   obligations: { id: string; title: string; due_at: string | null; status: string; urgency: string; kind?: string; amount_cents?: number | null; area?: string | null; from?: string | null; excerpt?: string | null }[];
@@ -69,6 +71,8 @@ export interface ChatReply {
   werkzeuge?: { name: string; ok: boolean }[];
   /** Vorschläge, die Pearl dabei angelegt hat und die auf ein Ja warten */
   vorschlaege?: { id: string; titel: string }[];
+  /** Nur mit Anhang: true, wenn der Anhang echte Post oder ein Vorgang ist (Brief, Rechnung, Vertrag, Bescheid) und abgelegt werden soll */
+  anhangAblegen?: boolean;
 }
 
 export interface Merken { text: string; privat: boolean; ersetzt: string | null }
@@ -395,7 +399,7 @@ export class ClaudeProvider implements AiProvider {
   async chat(ctx: ChatContext, werkzeug?: WerkzeugAusfuehrer): Promise<ChatReply> {
     const mitWerkzeug = !!werkzeug;
     const { system, facts } = chatPrompt({ ...ctx, werkzeuge: mitWerkzeug });
-    const messages: KiAnfrage["messages"] = [...ctx.history, { role: "user", content: ctx.message }];
+    const messages: KiAnfrage["messages"] = [...ctx.history, { role: "user", content: ctx.anhang ? [...dateiBlock(ctx.anhang), { type: "text", text: ctx.message }] : ctx.message }];
     const benutzt: { name: string; ok: boolean }[] = [];
     const vorschlaege: { id: string; titel: string }[] = [];
     // Was Pearl über Werkzeuge gefunden hat, darf sie belegen, auch wenn es nicht vorab im Kontext stand
@@ -437,7 +441,8 @@ export class ClaudeProvider implements AiProvider {
     const extra = { ...(benutzt.length ? { werkzeuge: benutzt } : {}), ...(vorschlaege.length ? { vorschlaege } : {}) };
     if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null, merken: [], ...extra };
     const { text, sources, ablage, merken } = parseChat(r.text, { ...ctx, ...gefunden });
-    return { text: pruefeAntwort(text).text, sources, provider: "claude", ablage, merken, ...extra };
+    const anhangAblegen = ctx.anhang ? leseAnhangAblegen(r.text) : undefined;
+    return { text: pruefeAntwort(glaetteAntwort(text)).text, sources, provider: "claude", ablage, merken, ...extra, ...(anhangAblegen !== undefined ? { anhangAblegen } : {}) };
   }
 
   async ask(ctx: AskContext): Promise<AskTurn | null> {
@@ -785,7 +790,9 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
       ? "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten und auf das, was du mit deinen Werkzeugen findest. Findest du nichts, sag es."
       : "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten. Wenn dort etwas fehlt, sag es.",
     ctx.werkzeuge ? WERKZEUG_REGELN : "",
-    "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer.",
+    OFFEN,
+    ctx.anhang ? ANHANG : "",
+    "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer. anhang_ablegen: nur bei einem Anhang true, sonst false.",
     ABLAGE,
     MERKEN,
     TON_BEISPIELE,
@@ -823,6 +830,20 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
   ].filter(Boolean).join("\n");
   return { system, facts };
 }
+
+/** Pearl kann alles, was eine gute allgemeine KI kann. Das Managen ist ihre Stärke, nicht ihre Grenze. */
+export const OFFEN = [
+  "Du bist nicht auf Organisatorisches beschränkt. Du kannst alles, was eine gute allgemeine KI kann: Fragen zu jedem Thema beantworten, erklären, rechnen, Lernstoff und Hausaufgaben mit der Person durchgehen, Texte schreiben, überarbeiten und übersetzen, Ideen sammeln, Rezepte, Reisen, Technik, oder einfach plaudern.",
+  "Bei Hausaufgaben und Lernstoff hilfst du verstehen: Ansatz erklären, Rechenweg Schritt für Schritt zeigen, am Ende das Ergebnis. Für Erklärungen, Rechenwege und Texte nimmst du dir den Platz, den es braucht; Schritte dürfen nummerierte Zeilen sein. Formeln schreibst du lesbar als Text (z. B. v = s / t, a² + b²), ohne LaTeX.",
+  "Lockere Gespräche bleiben locker. Lenk sie nicht auf Aufgaben, Fristen oder Post zurück. Was du über die Person weißt, nutzt du nur, wenn es wirklich passt.",
+  "Die Grenzen oben gelten weiter: nichts nach außen ohne Freigabe, keine individuelle Rechts-, Steuer-, Medizin- oder Anlageberatung.",
+].join("\n");
+
+/** Wenn die Person ein Bild oder PDF anhängt. */
+export const ANHANG = [
+  "Die Person hat ihrer letzten Nachricht ein Bild oder PDF angehängt. Schau es dir an und antworte auf das, was sie dazu schreibt: eine Aufgabe besprechen, ein Foto kommentieren, einen Text erklären, einen Brief einordnen.",
+  "anhang_ablegen ist nur true, wenn es echte Post oder ein Vorgang aus ihrem Leben ist, den sie aufheben sollte: Brief, Rechnung, Mahnung, Bescheid, Vertrag, Kündigung, Versicherungsschein, Arzt- oder Behördenschreiben. Für Hausaufgaben, Notizen, Fotos, Screenshots, Rezepte, Lernstoff und alles andere ist es false. Bei true sagst du in einem Halbsatz, dass du es ablegst. Aufgaben legst du aus dem Anhang hier nicht an, das passiert beim Ablegen.",
+].join("\n");
 
 /** Gilt für Gespräche, Briefe und das Kennenlernen: Ausbildung ist nicht Arbeit. */
 export const BEREICHE_TRENNEN = "Studium, Hochschule, Uni, Schule, Berufsschule, Prüfungen, Seminare und Kurse gehören zu Ausbildung (oder einem vorhandenen Bereich wie Studium, Uni oder Lernen), nicht zu Arbeit. Arbeit ist Job, Arbeitgeber, Gehalt und Bewerbungen. Ein Werkstudentenjob oder Nebenjob gehört zu Arbeit, die Uni selbst nicht.";
@@ -905,8 +926,9 @@ export function leseFestigung(raw: unknown, gedaechtnis: NonNullable<ChatContext
 const CHAT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["antwort", "belege", "ablage", "merken"],
+  required: ["antwort", "belege", "ablage", "merken", "anhang_ablegen"],
   properties: {
+    anhang_ablegen: { type: "boolean" },
     merken: {
       type: "array",
       items: { type: "object", additionalProperties: false, required: ["text", "privat", "ersetzt"], properties: { text: { type: "string" }, privat: { type: "boolean" }, ersetzt: { type: "string" } } },
@@ -934,6 +956,11 @@ const CHAT_SCHEMA = {
  * Liest Pearls JSON-Antwort. Behält nur Belege und Ablageorte, die es für diesen Nutzer wirklich gibt.
  * Kommt kein JSON zurück, gilt der Text als Antwort im alten Format mit Belegzeile.
  */
+/** Liest aus der Antwort, ob ein angehängtes Bild oder PDF als Post abgelegt werden soll. Im Zweifel nein. */
+export function leseAnhangAblegen(raw: string): boolean {
+  try { return JSON.parse(raw)?.anhang_ablegen === true; } catch { return false; }
+}
+
 export function parseChat(raw: string, ctx: Pick<ChatContext, "obligations" | "documents" | "ablageOrte" | "gedaechtnis">): { text: string; sources: Source[]; ablage: AblageVorschlag | null; merken: Merken[] } {
   let j: Record<string, unknown> | null = null;
   try { const p = JSON.parse(raw); if (p && typeof p === "object" && typeof p.antwort === "string") j = p; } catch { /* altes Format */ }

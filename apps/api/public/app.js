@@ -1000,17 +1000,18 @@ function pearlRede(b, n, f, lage) {
   const news = b.woche?.aussortiert ?? 0, post = b.woche?.post ?? 0;
   const ls = lage ? lageSatz(lage) : "";
   if (ls) s.push(ls);
-  else if (news || post) s.push(`Diese Woche habe ich ${post ? `${post === 1 ? "ein Schreiben" : `${post} Schreiben`} geordnet` : ""}${post && news ? " und " : ""}${news ? `${news} Werbemails aussortiert` : ""}.`);
-  const heute = b.counts.rot, woche = b.counts.offen;
-  if (b.ungelesen && b.ki !== "schlaeft") s.push(`${b.ungelesen === 1 ? "Ein Schreiben lese ich" : `${b.ungelesen} lese ich`} noch, Wichtiges zeige ich dir sofort.`);
-  if (f) s.push(`Eine Sache braucht nur dein Ja: ${f.title.replace(/\.$/, "")}. Fang am besten damit an.`);
+  else if (news + post > 1) s.push(`Diese Woche habe ich ${news + post} Mails für dich sortiert.`);
+  const heute = b.counts.rot;
+  if (b.ungelesen && b.ki !== "schlaeft") s.push(`${b.ungelesen === 1 ? "Eine lese ich" : `${b.ungelesen} lese ich`} noch.`);
+  if (f) s.push("Eine Sache braucht nur dein Ja.");
   else if (n) {
-    if (heute) s.push(`${heute === 1 ? "Eine Sache ist" : `${heute} Sachen sind`} heute wichtig.`);
+    if (heute) s.push(`${heute === 1 ? "Eine Sache ist" : `${zahlwort(heute)} Sachen sind`} heute wichtig.`);
     else if (!ls) s.push("Heute drängt nichts.");
-    s.push("Fang am besten hiermit an:");
-  } else s.push(b.counts.erledigtHeute ? "Für heute ist alles erledigt. Der Rest des Tages gehört dir." : "Gerade braucht dich nichts. Wenn dir etwas einfällt, schreib es mir einfach unten.");
+    s.push("Am besten fängst du hiermit an.");
+  } else s.push(b.counts.erledigtHeute ? "Für heute ist alles erledigt." : "Gerade braucht dich nichts. Schreib mir einfach, wenn dir etwas einfällt.");
   return s.join(" ");
 }
+const zahlwort = (n) => ["Null", "Eine", "Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben", "Acht", "Neun", "Zehn", "Elf", "Zwölf"][n] ?? String(n);
 
 /**
  * Die Übersicht als Gespräch: Pearl schreibt, was los ist, und zeigt genau eine Sache.
@@ -1027,6 +1028,7 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   const alle = [b.next, ...(b.naechste ?? [])].filter(Boolean).filter((o, i, a) => a.findIndex((x) => x.id === o.id) === i);
   let schlange = [...alle.filter((o) => !spaeter.includes(o.id)), ...alle.filter((o) => spaeter.includes(o.id))];
   let aktuell = null, letzte = null;
+  const gezeigt = new Set();
   const zuege = new Map();
   const klein = (t) => t ? `${t.charAt(0).toLowerCase()}${t.slice(1)}` : "";
   // Abwechslung ohne KI: jede Formulierung reihum, nie zweimal dieselbe hintereinander
@@ -1040,13 +1042,27 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     const t = document.createElement("div"); t.className = "pg-msg pearl tippt"; t.innerHTML = `<span class="dots" aria-label="Pearl schreibt"><i></i><i></i><i></i></span>`;
     host.appendChild(t); unten(); setTimeout(() => { t.remove(); ok(); }, ms);
   });
-  const weg = () => { host.querySelector(".pg-antworten")?.remove(); document.querySelector("#pgvorschlaege .pg-antworten")?.remove(); host.querySelectorAll(".pg-entscheid:not(.entschieden)").forEach((x) => x.remove()); };
-  const kurzDatum = (t) => new Date(t).toLocaleDateString("de-DE", { day: "numeric", month: "long" });
+  const weg = () => { host.querySelectorAll(".pg-antworten").forEach((x) => x.remove()); document.querySelectorAll("#pgvorschlaege .pg-antworten").forEach((x) => x.remove()); host.querySelectorAll(".pg-entscheid:not(.entschieden)").forEach((x) => x.remove()); };
+  const kurzDatum = (t) => new Date(t).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+  /** Die Frist so, wie ein Mensch sie sagt: heute, morgen, am Freitag, bis 3. Januar. */
+  const fristSatz = (o) => {
+    const t = tageBis(o.dueAt);
+    if (t === null) return "";
+    if (t < 0) return t === -1 ? "Das war gestern fällig." : `Das ist seit ${t === -2 ? "zwei" : -t} Tagen überfällig.`;
+    if (t === 0) return "Das ist heute fällig.";
+    if (t === 1) return "Fällig ist es morgen.";
+    const d = new Date(o.dueAt);
+    if (t < 7) return `Fällig ist es am ${d.toLocaleDateString("de-DE", { weekday: "long" })}.`;
+    return `Zeit ist bis ${d.toLocaleDateString("de-DE", { day: "numeric", month: "long" })}.`;
+  };
   /** Eine Sache als normale Nachricht: was es ist, worum es geht, bis wann. Das Schreiben hängt klein daran wie eine Datei. */
   const nachricht = (o, einleitung, kurz = false) => {
-    const worum = kurz ? "" : o.worum || o.sourceExcerpt;
-    const kopf = einleitung || `„${o.title}“${o.dueLabel ? `, ${klein(o.dueLabel)}` : ""}.`;
-    const teile = [kopf, worum, o.zusammen > 1 ? `Dazu gehören ${o.zusammen} Schreiben${o.gegenueber ? ` von ${kurzName(o.gegenueber)}` : ""}, es gilt das neueste.` : "", o.handlung, o.kuemmert ? `${o.kuemmert} kümmert sich darum.` : ""].filter(Boolean);
+    // Erst worum es geht (in Pearls Worten), dann die Frist als normaler Satz. Der Titel nur, wenn es keine Zusammenfassung gibt.
+    const worum = kurz ? "" : (o.worum || o.sourceExcerpt || "").trim();
+    const kern = kurz ? "" : worum ? (/[.!?]$/.test(worum) ? worum : `${worum}.`) : `„${o.title}“.`;
+    const frist = kurz || /\b(bis|zahlbar|fällig|Frist|innerhalb)\b/i.test(worum) ? "" : fristSatz(o);
+    const zus = o.zusammen > 1 ? `Es ist schon ${["", "", "die zweite", "die dritte", "die vierte", "die fünfte"][o.zusammen] ?? `Nachricht Nummer ${o.zusammen}`} Nachricht dazu, es zählt die neueste.` : "";
+    const teile = [einleitung, kern, frist, zus, o.handlung, o.kuemmert ? `${o.kuemmert} kümmert sich darum.` : ""].filter(Boolean);
     const d = sag(teile.join(" "));
     if (o.sourceDocumentId) {
       const wer = o.gegenueber ? kurzName(o.gegenueber) : "";
@@ -1068,15 +1084,21 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     weg(); letzte = liste;
     const handlungen = liste.filter((a) => a.folge), rest = liste.filter((a) => !a.folge);
     const los = async (a, el) => {
-      haptic();
       if (el?.closest(".pg-entscheid")) {
-        const box = el.closest(".pg-entscheid"); box.classList.add("entschieden");
-        box.querySelectorAll(".pg-option").forEach((x) => { if (x !== el) x.remove(); });
-        el.disabled = true; document.querySelector("#pgvorschlaege .pg-antworten")?.remove();
-        await tippt(calm() ? 0 : 420);
+        // Einrasten: einmal leise spürbar, die Wahl bekommt einen Haken, die anderen gleiten weg
+        haptic("einrasten");
+        const box = el.closest(".pg-entscheid");
+        el.classList.add("gewaehlt"); el.disabled = true;
+        el.querySelector(".pg-otext b")?.insertAdjacentHTML("afterbegin", `<svg class="pg-haken" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>`);
+        box.querySelectorAll(".pg-option").forEach((x) => { if (x !== el) x.classList.add("geht"); });
+        document.querySelectorAll("#pgvorschlaege .pg-antworten").forEach((x) => x.remove());
+        await new Promise((ok) => setTimeout(ok, calm() ? 0 : 450));
+        box.querySelectorAll(".pg-option.geht").forEach((x) => x.remove());
+        box.classList.add("entschieden");
+        await tippt(calm() ? 0 : 700);
       } else {
         weg();
-        if (a.sag !== false) { ich(a.text); await tippt(calm() ? 0 : 420); }
+        if (a.sag !== false) { ich(a.text); await tippt(calm() ? 0 : 700); }
       }
       await a.tun();
       unten();
@@ -1105,9 +1127,9 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     if (t === 1) return "Gut. Morgen ist es fällig, dann zeige ich es dir als Erstes.";
     return eins([`Gut, bis dahin sind noch ${t} Tage. Ich bringe es morgen wieder.`, `Passt, ${t} Tage Luft. Morgen frage ich noch einmal.`]);
   };
-  const ueberleitung = (n) => `${eins([`Dann schauen wir auf „${n.title}“`, `Als Nächstes wäre „${n.title}“`, `Was du noch angehen könntest: „${n.title}“`])}${n.dueLabel ? `, ${klein(n.dueLabel)}` : ""}.`;
+  const ueberleitung = (n) => n.gegenueber ? eins([`Dann zu ${kurzName(n.gegenueber)}.`, `Als Nächstes ${kurzName(n.gegenueber)}.`, `Weiter mit ${kurzName(n.gegenueber)}.`]) : eins(["Dann das Nächste.", "Als Nächstes:", "Weiter geht es hiermit."]);
   const zeige = (o, einleitung, kurz = false) => {
-    aktuell = o;
+    aktuell = o; gezeigt.add(o.id);
     nachricht(o, einleitung, kurz);
     antworten([
       ...(o.handeln ? [{ text: o.handeln, haupt: true, sag: false, folge: o.kind === "zahlung" ? "Ich bereite alles vor, du gibst es frei." : o.kind === "kuendigung" ? "Ich setze die Kündigung auf, du gibst sie frei." : "Ich schreibe dir einen Entwurf, du schickst ihn ab.", tun: () => { hub = "jetzt"; go(`handeln/${o.id}`); } }] : []),
@@ -1163,14 +1185,28 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     chips.push({ text: "Meine Bereiche", sag: false, tun: () => go("pearl") });
     antworten(chips);
   };
-  const weiter = (quittung, kurz) => {
+  // Erst die Quittung als eigene kurze Nachricht, dann tippt Pearl kurz und bringt das Nächste. So liest es sich wie ein Gespräch.
+  const weiter = async (quittung, kurz) => {
     const naechste = schlange.find((x) => !spaeter.includes(x.id)) ?? null;
     if (!naechste) return ende(kurz);
-    zeige(naechste, `${quittung} ${ueberleitung(naechste)}`);
+    sag(quittung);
+    // Schreibt die Person in der Zwischenzeit selbst, hat ihre Nachricht Vorrang; das Nächste bietet Pearl danach nur an
+    aktuell = naechste; const runde = ++frei;
+    await tippt(calm() ? 0 : 900);
+    if (!document.body.contains(host) || runde !== frei) return;
+    zeige(naechste, ueberleitung(naechste));
   };
   // Frei schreiben läuft über die eine Eingabe des Gesprächs; hier nur: worauf es sich bezieht, und danach weiter wie vorher
-  let zurueck = null;
-  pgSteuer = { bezug: () => aktuell?.id ?? null, vor: () => { zurueck = letzte; weg(); }, nach: () => { if (zurueck && document.body.contains(host)) antworten(zurueck); zurueck = null; } };
+  let zurueck = null, frei = 0;
+  pgSteuer = { bezug: () => aktuell?.id ?? null, vor: () => { zurueck = letzte; frei++; weg(); }, nach: () => {
+    // Nach einer freien Antwort hat sich das Gespräch weiterbewegt: keine alten Vorschläge zurück, nur ein klar benannter Weg zur offenen Sache
+    zurueck = null;
+    const o = aktuell;
+    const name = o?.gegenueber ? kurzName(o.gegenueber) : `„${o?.title}“`;
+    if (o && document.body.contains(host)) antworten([gezeigt.has(o.id)
+      ? { text: `Zurück zu ${name}`, sag: false, tun: () => zeige(o, `„${o.title}“ ist noch offen.`, true) }
+      : { text: `Weiter mit ${name}`, sag: false, tun: () => zeige(o, ueberleitung(o)) }]);
+  } };
   // Einstieg: Pearls erste Worte (mit dem, was seit dem letzten Besuch kam), dann genau eine Sache
   const vorher = lageVorab === undefined ? letzterBesuch() : null;
   const anfang = async () => {
@@ -1201,6 +1237,8 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
       return;
     }
     const erst = schlange.find((x) => !spaeter.includes(x.id));
+    // Erst die Begrüßung, dann ein kurzes Tippen, dann die eine Sache. Nie alles auf einmal.
+    if (erst && !kurz) { await tippt(calm() ? 0 : 1100); if (!document.body.contains(host)) return; }
     if (erst) zeige(erst, null);
     else if (schlange.length) ende("");
   };
@@ -1215,19 +1253,15 @@ function lageSatz(l) {
   const wannSeit = h < 1.5 ? "" : seitD.toDateString() === new Date().toDateString() ? (seitD.getHours() < 12 ? "Seit heute Morgen" : "Seit heute Mittag") : h < 40 ? "Seit gestern" : "Seit deinem letzten Besuch";
   if (!wannSeit) return "";
   if (!l.neu && !l.werbung) return `${wannSeit} ist nichts Neues gekommen.`;
-  const g = (o) => kurzName(o.gegenueber) || "Jemand";
-  const satz = (o) => o.kind === "zahlung" ? `${g(o)} möchte ${o.amountCents ? eur(o.amountCents) : "Geld"}${o.gehoertZu ? ", das gehört zur schon offenen Rechnung" : ""}`
-    : o.kind === "antwort" ? `${g(o)} wartet auf eine Antwort`
-    : o.kind === "termin" ? `${g(o)} hat einen Termin geschickt`
-    : o.kind === "kuendigung" ? `bei ${g(o)} kannst du kündigen${o.dueLabel ? `, ${o.dueLabel.charAt(0).toLowerCase()}${o.dueLabel.slice(1)}` : ""}`
-    : o.gehoertZu ? `${g(o)} hat nachgehakt` : `von ${g(o)} kam etwas mit Frist${o.dueLabel ? `, ${o.dueLabel.charAt(0).toLowerCase()}${o.dueLabel.slice(1)}` : ""}`;
-  const w = l.wichtig.slice(0, 2), mehr = l.wichtig.length - w.length;
-  const kam = `${wannSeit} ${l.neu === 1 ? "kam eine Mail" : `kamen ${l.neu} Mails`}${l.werbung ? `${l.neu ? ", dazu" : ""} ${l.werbung} Werbemails` : ""}.`;
-  if (!w.length) return `${kam} Nichts davon braucht dich, ich habe alles abgelegt.`;
-  // Zwei Antworten an verschiedene Menschen in einem Satz statt zweimal „wartet auf eine Antwort“
-  const teile = w.length === 2 && w.every((o) => o.kind === "antwort") ? [`${g(w[0])} und ${g(w[1])} warten auf eine Antwort`] : w.map(satz);
-  const liste = teile.length === 2 ? `${teile[0]}, und ${teile[1]}` : teile[0];
-  return `${kam} ${w.length === 1 ? "Eins zählt" : "Das zählt"}: ${liste.charAt(0).toUpperCase()}${liste.slice(1)}${mehr ? `, dazu ${mehr === 1 ? "eine weitere Sache" : `${mehr} weitere`}` : ""}. Den Rest habe ich abgelegt.`;
+  if (!l.neu) return `${wannSeit} kam nur Werbung, die habe ich aussortiert.`;
+  // Kurz wie ein Mensch: wie viel kam, wie viel davon dich braucht, von wem. Die Einzelheiten kommen danach, eins nach dem anderen.
+  const kam = `${wannSeit} ${l.neu === 1 ? "kam eine Mail" : `kamen ${l.neu} Mails`}.`;
+  if (!l.wichtig.length) return `${kam} Nichts davon braucht dich, ich habe alles abgelegt.`;
+  const namen = [...new Set(l.wichtig.map((o) => kurzName(o.gegenueber)).filter(Boolean))];
+  const wer = namen.length ? namen.length === 1 ? namen[0] : `${namen[0]} und ${namen[1]}` : "";
+  const zahl = l.wichtig.length;
+  if (zahl === 1) return l.neu === 1 ? `${kam} Sie braucht dich.` : `${kam} ${wer ? `Nur die von ${wer} braucht dich` : "Eine davon braucht dich"}, den Rest habe ich abgelegt.`;
+  return `${kam} ${zahlwort(zahl)} brauchen dich${wer ? `, vor allem ${wer}` : ""}. Den Rest habe ich abgelegt.`;
 }
 /** Wann warst du zuletzt hier? Der Wert gilt für die ganze Sitzung, damit ein Neuladen den Bericht nicht leert. */
 function letzterBesuch() {
@@ -1387,9 +1421,10 @@ const BRIEF_ERKLAEREN = "Erklär mir einen Brief";
 const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Hilf mir, etwas zu planen", "Lern mich besser kennen"];
 
 function renderMsg(m) {
-  const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
-    ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
-    : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
+  // Quellen hängen klein an der Nachricht wie Dateien: ein Symbol, eine Zeile, nie umbrechend
+  const chips = (m.sources ?? []).slice(0, 3).map((s) => s.kind === "dokument"
+    ? `<button class="srcchip pg-anhang" data-doc="${esc(s.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>${esc(s.title)}</span></button>`
+    : `<button class="srcchip pg-anhang" data-go="zeit"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>${esc(s.title)}</span></button>`).join("");
   const abl = (m.role === "assistant" && m.id ? ablageZeile(m) : "") + (m.role === "assistant" && m.gemerkt?.length ? gemerktZeilen(m.gemerkt) : "")
     + (m.role === "assistant" ? werkzeugZeilen(m) : "");
   const lesen = m.role === "assistant" && "speechSynthesis" in window ? `<button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button>` : "";
@@ -1523,28 +1558,33 @@ async function gespraech() {
       !erst && richtungKarte(rctx(), document.getElementById("richtungjetzt")),
     ]).then(() => verdichteVorbereitet());
   }
-  const send = async (text, { tagesfrage = false } = {}) => {
+  const send = async (text, { tagesfrage = false, anhang = null } = {}) => {
     pgSteuer?.vor();
-    chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
+    if (anhang) chat.appendChild(anhangBlase(anhang));
+    if (text) chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
     chat.insertAdjacentHTML("beforeend", `<div class="msg assistant typing" id="wait"><span class="dots"><i></i><i></i><i></i></span></div>`);
     haptic();
     down();
     let r;
     try {
       const bezug = pgSteuer?.bezug();
-      r = await api("/api/chat", { method: "POST", body: { message: text, ...(tagesfrage ? { tagesfrage: true } : {}), ...(bezug ? { bezug } : {}) } });
+      const ki = anhang ? await anhangFuerKi(anhang) : null;
+      r = await api("/api/chat", { method: "POST", body: { message: text, ...(tagesfrage ? { tagesfrage: true } : {}), ...(bezug ? { bezug } : {}), ...(ki ? { anhang: ki } : {}) } });
+      // Ohne KI kann Pearl den Anhang nicht ansehen: dann wird er wie bisher sicher abgelegt und gelesen, sobald es geht
+      if (anhang && r.ki !== "claude") { document.getElementById("wait").remove(); await ablegenFluss(anhang); pgSteuer?.nach(); down(); return r; }
       document.getElementById("wait").outerHTML = renderMsg(r);
+      if (anhang && r.anhangAblegen) ablegenStill(anhang, [...chat.querySelectorAll(".msg.assistant")].pop() ?? chat.lastElementChild);
       if (aktuellerLook() === "unnoise") entrausche([...chat.querySelectorAll(".msg.assistant .mtext")].pop());
       if (me?.preferences?.vorlesen) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
     }
     catch (e) {
       // Warten, Fehler, Kontingent: immer als ruhige Nachricht von Pearl, nie als roher Fehlertext
       const w = document.getElementById("wait");
-      const leer = e.status === 402 || e.status === 429;
+      const leer = e.status === 402 || e.status === 429 || e.status === 413 || e.status === 415;
       w.outerHTML = `<div class="pg-msg pearl fehler"><p>${esc(leer ? e.message : "Das hat gerade nicht geklappt. Deine Nachricht ist nicht verloren.")}</p></div>`;
       if (!leer) {
         const z = document.getElementById("pgvorschlaege");
-        if (z) { z.innerHTML = `<div class="pg-antworten"><button class="haupt" id="pgnochmal">Nochmal senden</button></div>`; document.getElementById("pgnochmal").onclick = () => { haptic(); z.innerHTML = ""; chat.lastElementChild?.remove(); chat.lastElementChild?.remove(); send(text, { tagesfrage }); }; }
+        if (z) { z.innerHTML = `<div class="pg-antworten"><button class="haupt" id="pgnochmal">Nochmal senden</button></div>`; document.getElementById("pgnochmal").onclick = () => { haptic(); z.innerHTML = ""; chat.lastElementChild?.remove(); if (text) chat.lastElementChild?.remove(); if (anhang) chat.lastElementChild?.remove(); send(text, { tagesfrage, anhang }); }; }
         return r;
       }
     }
@@ -1554,29 +1594,49 @@ async function gespraech() {
     down();
     return r;
   };
-  form.onsubmit = (e) => { e.preventDefault(); const t = form.m.value.trim(); if (t) { form.m.value = ""; send(t); } };
+  // Ein gewählter Anhang wartet klein über dem Eingabefeld, bis man abschickt. Dazu schreiben, was man möchte, wie bei jeder KI.
+  let wartet = null;
+  const vorschau = () => {
+    let v = document.getElementById("pganhang");
+    if (!wartet) { v?.remove(); form.m.placeholder = "Schreib Pearl etwas"; return; }
+    if (!v) { v = document.createElement("div"); v.id = "pganhang"; v.className = "pg-wartet"; form.parentElement.insertBefore(v, form); }
+    const bild = wartet.type.startsWith("image/");
+    v.innerHTML = `${bild ? `<img alt="" src="${URL.createObjectURL(wartet)}">` : `<span class="pg-wdoc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg></span>`}<span class="pg-wname">${esc(bild ? "Bild" : wartet.name || "Dokument")}</span><button type="button" class="pg-wweg" aria-label="Anhang entfernen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>`;
+    v.querySelector(".pg-wweg").onclick = () => { wartet = null; vorschau(); };
+    form.m.placeholder = "Was soll ich damit machen?";
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault(); const t = form.m.value.trim();
+    if (!t && !wartet) return;
+    const a = wartet; wartet = null; vorschau(); form.m.value = ""; send(t, { anhang: a });
+  };
   // Anhängen wie in einem Messenger: Foto aufnehmen, Bild aus der Mediathek oder Datei (das Menü dazu zeigt das Telefon selbst).
   // Die Datei steht an der eigenen Nachricht, Pearl liest sie, legt sie ab und sagt im Gespräch, was es ist.
   const datei = document.getElementById("chatdatei");
   document.getElementById("briefcam").onclick = () => { haptic(); datei.click(); };
-  datei.onchange = async () => {
+  datei.onchange = () => {
     const f0 = datei.files?.[0]; datei.value = "";
     if (!f0) return;
-    pgSteuer?.vor();
-    const bild = f0.type.startsWith("image/");
+    wartet = f0; vorschau(); form.m.focus({ preventScroll: true });
+  };
+  /** Die eigene Nachricht mit Anhang: Bild als kleines Foto, PDF als Datei-Zeile. */
+  const anhangBlase = (f) => {
     const u = document.createElement("div"); u.className = "msg user pg-mitanhang";
-    u.innerHTML = bild ? `<img class="pg-bild" alt="" src="${URL.createObjectURL(f0)}">` : `<span class="pg-anhang ich"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>${esc(f0.name || "Dokument")}</span></span>`;
-    chat.appendChild(u);
+    u.innerHTML = f.type.startsWith("image/") ? `<img class="pg-bild" alt="" src="${URL.createObjectURL(f)}">` : `<span class="pg-anhang ich"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>${esc(f.name || "Dokument")}</span></span>`;
+    return u;
+  };
+  /** Ablegen wie bisher (ohne KI oder ausdrücklich Post): hochladen, lesen lassen, in einem Satz sagen, was es ist. */
+  const ablegenFluss = async (f0) => {
     const w = document.createElement("div"); w.className = "msg assistant typing"; w.innerHTML = `<span class="dots" aria-label="Pearl liest"><i></i><i></i><i></i></span>`;
-    chat.appendChild(w); down(); haptic();
+    chat.appendChild(w); down();
     const pearlSagt = (text, docId) => {
       w.className = "pg-msg pearl"; w.innerHTML = `<p>${esc(text)}</p>`;
-      if (docId) { const a = document.createElement("button"); a.className = "pg-anhang"; a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>Ansehen</span>`; a.onclick = () => { haptic(); window.open(`/api/documents/${docId}/file`, "_blank"); }; w.appendChild(a); }
+      if (docId) { const a = document.createElement("button"); a.className = "pg-anhang"; a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>Ansehen</span>`; a.onclick = () => window.open(`/api/documents/${docId}/file`, "_blank"); w.appendChild(a); }
       down();
     };
     let r;
-    try { const form = new FormData(); const f = await verkleinern(f0); form.append("file", f, f.name); r = await api("/api/documents", { method: "POST", form }); }
-    catch (e) { pearlSagt(e.status === 415 || e.status === 413 ? e.message : "Das Hochladen hat gerade nicht geklappt. Versuch es bitte noch einmal."); pgSteuer?.nach(); return; }
+    try { const fd = new FormData(); const f = await verkleinern(f0); fd.append("file", f, f.name); r = await api("/api/documents", { method: "POST", form: fd }); }
+    catch (e) { pearlSagt(e.status === 415 || e.status === 413 ? e.message : "Das Hochladen hat gerade nicht geklappt. Versuch es bitte noch einmal."); return; }
     // Lesen dauert ein paar Sekunden. Pearl wartet höchstens eine Minute und sagt dann ehrlich, wie es steht.
     let k = null;
     for (let i = 0; i < 30 && document.body.contains(w); i++) {
@@ -1594,7 +1654,24 @@ async function gespraech() {
       if (k.bereich && !k.werbung) teile.push(`Abgelegt unter ${k.bereich}.`);
       pearlSagt(teile.join(" "), r.id);
     }
-    pgSteuer?.nach();
+  };
+  /** Pearl hat im Gespräch erkannt, dass es echte Post ist: still ablegen, darunter eine leise Zeile, sobald es liegt. */
+  const ablegenStill = async (f0, nach) => {
+    const z = document.createElement("div"); z.className = "ablage"; z.innerHTML = `<span>Wird abgelegt …</span>`;
+    nach?.after(z);
+    try {
+      const fd = new FormData(); const f = await verkleinern(f0); fd.append("file", f, f.name);
+      const r = await api("/api/documents", { method: "POST", form: fd });
+      let k = null;
+      for (let i = 0; i < 24 && document.body.contains(z); i++) {
+        await new Promise((ok) => setTimeout(ok, i < 5 ? 1500 : 2500));
+        try { k = await api(`/api/documents/${r.id}/kurz`); } catch { k = null; }
+        if (k?.gelesen) break;
+      }
+      const auf = k?.aufgaben?.length ? ` · ${k.aufgaben.length === 1 ? "eine Aufgabe" : `${k.aufgaben.length} Aufgaben`} notiert` : "";
+      z.innerHTML = `<span>${k?.bereich ? `In <b>${esc(k.bereich)}</b> abgelegt${auf}` : "Sicher abgelegt"}</span><button class="ablage-ae" type="button">ansehen</button>`;
+      z.querySelector("button").onclick = () => window.open(`/api/documents/${r.id}/file`, "_blank");
+    } catch { z.innerHTML = `<span>Ablegen hat nicht geklappt. Schick es mir gern noch einmal.</span>`; }
   };
   // Tastatur: Eingabe sitzt genau darüber, der Verlauf rutscht mit, nichts überlappt
   const vv = window.visualViewport;
@@ -2122,6 +2199,22 @@ async function verkleinern(f) {
     if (!blob || blob.size >= f.size) return f;
     return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
   } catch { return f; }
+}
+
+/** Anhang für Pearls Blick: Bilder auf höchstens 1600 px (mehr sieht die KI ohnehin nicht), PDFs unverändert bis 6 MB. */
+async function anhangFuerKi(f) {
+  const base64 = (blob) => new Promise((ok, nein) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = nein; r.readAsDataURL(blob); });
+  if (f.type === "application/pdf") { if (f.size > 6 * 1024 * 1024) throw Object.assign(new Error("Das PDF ist zu groß. Bis 6 MB geht es."), { status: 413 }); return { mime: "application/pdf", daten: await base64(f) }; }
+  try {
+    const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    if (blob) return { mime: "image/jpeg", daten: await base64(blob) };
+  } catch {}
+  if (/^image\/(jpeg|png|webp)$/.test(f.type)) return { mime: f.type, daten: await base64(f) };
+  throw Object.assign(new Error("Dieses Bild kann ich nicht öffnen. JPEG, PNG oder ein Foto gehen."), { status: 415 });
 }
 
 $file.onchange = async () => {

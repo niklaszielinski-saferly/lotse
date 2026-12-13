@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
-import { pruefeAntwort } from "../src/pearl.js";
+import { glaetteAntwort, pruefeAntwort } from "../src/pearl.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ID_F = "11111111-1111-4111-8111-111111111111";
@@ -319,4 +319,11 @@ test("Werkzeuge nur bei Fragen und Bitten, nicht wenn die Person nur erzählt", 
     assert.equal(brauchtWerkzeuge(s), true, s);
   for (const s of ["Der neue Rentenbescheid ist gekommen.", "Am 14. ist Elternabend in der Kita.", "Danke dir!", "Mein Vermieter will die Kaution noch mal sehen.", "ok"])
     assert.equal(brauchtWerkzeuge(s), false, s);
+});
+
+test("Antworten ohne Gedankenstriche und ohne Markdown", () => {
+  assert.equal(glaetteAntwort("Das geht so – erst die Seite öffnen."), "Das geht so, erst die Seite öffnen.");
+  assert.equal(glaetteAntwort("**Wichtig** ist nur eins."), "Wichtig ist nur eins.");
+  assert.equal(glaetteAntwort("## Schritte\n1. Öffnen"), "Schritte\n1. Öffnen");
+  assert.equal(glaetteAntwort("Bis 15.–20. Dezember"), "Bis 15.–20. Dezember");
 });
