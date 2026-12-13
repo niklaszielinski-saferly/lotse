@@ -183,3 +183,15 @@
 .ank-lern-beispiele .ank-fein { margin: 0 0 6px; min-height: 0; }
 .ank-lern-bsp { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; animation: ank-rein .5s cubic-bezier(.22, .8, .2, 1) both; }
 .ank-haupt[hidden], .ank-neben[hidden] { display: none; }
+/* Registrierung auf kleinen Höhen (Safari mit Leisten, rund 660 px): Kugel und Kopf kleiner, damit „Konto anlegen“ ohne Scrollen sichtbar ist */
+@media (max-height: 780px) {
+  .auth { margin-top: max(2vh, env(safe-area-inset-top)); }
+  .auth .authkopf { margin-bottom: 16px; }
+  .auth .authkugel { width: 92px; height: 92px; margin-bottom: 6px; }
+  .auth .authkopf .date { display: none; }
+  .auth form input { padding-top: 12px; padding-bottom: 12px; }
+  .auth .zustimmung { margin: 2px 0; }
+  .auth .authkopf h1 { font-size: 28px; }
+  .auth .authkopf .authlead { margin-top: 6px; font-size: 15px; }
+  .auth form { gap: 10px; }
+}

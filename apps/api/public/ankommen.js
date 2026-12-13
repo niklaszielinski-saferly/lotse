@@ -165,7 +165,7 @@ export async function ankommen(c) {
         <div class="ank-reihe"><span>Melden</span>${seg("ruhe", [["wenig", "Selten"], ["normal", "Normal"], ["viel", "Öfter"]])}</div>
       </div>
       <p class="ank-fein">Nach außen passiert nichts ohne dein Ja. Wie frei ich sonst sein darf, stellst du jederzeit in den Einstellungen ein.</p>
-      ${knoepfe("Fertig")}`, (s) => {
+      ${knoepfe("Weiter")}`, (s) => {
       s.querySelectorAll(".ank-seg").forEach((g) => g.onclick = (e) => {
         const b = e.target.closest("[data-v]"); if (!b) return;
         haptic(); wahl[g.dataset.feld] = b.dataset.v;
