@@ -35,7 +35,9 @@ function standard(a: KiAnfrage): string {
   if (s?.properties?.tasks) return JSON.stringify({
     title: "Nebenkostenabrechnung 2025", summary: "Deine Hausverwaltung hat abgerechnet. Du musst 123,45 Euro nachzahlen, bis zum 15. Januar.",
     sender_name: "Hausverwaltung Meier", sender_kind: "organisation", area: "Wohnen", urgency: "gelb", werbung: false,
-    tasks: [{ kind: "zahlung", title: "Nebenkosten nachzahlen", due: "2027-01-15", amount_cents: 12345, excerpt: "zahlbar bis 15.01.2027" }],
+    bezug: "Abrechnung 2025, Kundennummer 40-118", antwort_an: "",
+    tasks: [{ kind: "zahlung", title: "Nebenkosten nachzahlen", due: "2027-01-15", amount_cents: 12345, excerpt: "zahlbar bis 15.01.2027",
+      iban: "DE02 1203 0000 0000 2020 51", empfaenger: "Hausverwaltung Meier", verwendungszweck: "NK 2025 40-118" }],
   });
   if (s?.properties?.betreff) return JSON.stringify({ betreff: "Ihr Schreiben vom 3.12.2026", text: "Sehr geehrte Damen und Herren,\n\n[Text]\n\nMit freundlichen Grüßen", hinweis: "" });
   if (s?.properties?.next) return JSON.stringify({ reaction: "", extract: { area: "", actor_name: "", actor_kind: "", task_title: "", task_kind: "", task_due: "", label: "", private: false }, next: { done: false, text: "Wie wohnst du gerade?", type: "choice", topic: "Wohnen", options: ["Miete", "Eigentum", "WG"], placeholder: "" } });

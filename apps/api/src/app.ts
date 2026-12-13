@@ -33,6 +33,7 @@ import { CARDS, nextCard, progress, normalizeAnswer, areaFor, EINWILLIGUNG_THEME
 import { buildExport } from "./export.js";
 import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen, betaTag, ERSTE_TESTER, ERSTE_WELLE } from "./beta.js";
 import { briefPdf } from "./pdf.js";
+import { VORLAGEN, adressePruefen, beratungZeigen, findeAntwortAdresse, findeBezug, handlungText, handlungsLabel, ibanSchoen, neueFrist, vorlageSchreiben, vorlagenFuer, wunschFuer, zahlungAus, type Vorlage } from "./handeln.js";
 import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
 import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
@@ -181,6 +182,9 @@ function mapObligation(o: Record<string, any>, now = new Date()) {
     sourceExcerpt: o.source_excerpt,
     kuemmert: o.kuemmert ?? null,
     kuemmertNotiz: o.kuemmert_notiz ?? null,
+    // Handeln aus der App: Beschriftung des Knopfs neben „Erledigt“ und was zuletzt schon passiert ist
+    handeln: o.status === "offen" ? handlungsLabel(o as { kind: string; source_document_id?: string | null }) : null,
+    handlung: handlungText(o.handlung),
   };
 }
 
@@ -745,6 +749,117 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, `frist_${status}`, { id, title: row.title }, "ok");
       return mapObligation(row);
+    });
+
+    // ---------- Aus der App heraus handeln ----------
+    // Ohne KI: Vorlagen, Überweisungsdaten und Antwortadresse aus dem Gelesenen. Pearl verschickt nichts und bewegt kein Geld.
+    const VORLAGE_LABEL: Record<Vorlage, string> = {
+      raten: "In Raten zahlen", stundung: "Später zahlen", zahlfrist: "Etwas mehr Zeit", antwort: "Antworten",
+      mehr_zeit: "Um mehr Zeit bitten", kuendigung: "Kündigen", termin_verschieben: "Termin verschieben",
+    };
+    const handelnLaden = async (userId: string, id: string) => {
+      const r = await asUser(pool, userId, async (c) => {
+        const o = (await c.query(
+          `SELECT o.*, a.name AS life_area_name, s.name AS von_name
+             FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id LEFT JOIN actors s ON s.id = o.counterparty WHERE o.id = $1`, [id])).rows[0];
+        if (!o) return null;
+        const d = o.source_document_id ? (await c.query(
+          `SELECT d.id, d.title, d.summary, d.text_content, d.sender_address, d.antwort_an, d.bezug, d.source, s.name AS von_name
+             FROM documents d LEFT JOIN actors s ON s.id = d.sender_id WHERE d.id = $1`, [o.source_document_id])).rows[0] ?? null : null;
+        const vertrag = (await c.query("SELECT id, contact_email, customer_number FROM contracts WHERE reminder_obligation_id = $1 LIMIT 1", [id])).rows[0] ?? null;
+        const offeneZahlungen = Number((await c.query("SELECT count(*) AS n FROM obligations WHERE status = 'offen' AND kind = 'zahlung'")).rows[0].n);
+        const me = (await c.query("SELECT display_name FROM users WHERE id = $1", [userId])).rows[0];
+        return { o, d, vertrag, offeneZahlungen, name: (me?.display_name as string | null) ?? null };
+      });
+      if (!r) throw new HttpError(404, "Nicht gefunden");
+      const { o, d, vertrag } = r;
+      const von = (d?.von_name ?? o.von_name ?? null) as string | null;
+      // Antwortadresse: aus dem Brief gelesen, sonst Absender der Mail, sonst Vertrag. Nie eine no-reply-Adresse.
+      const an = adressePruefen(d?.antwort_an) ?? adressePruefen(d?.sender_address) ?? adressePruefen(vertrag?.contact_email) ?? adressePruefen(findeAntwortAdresse(d?.text_content)) ?? null;
+      const bezug = (d?.bezug as string | null) ?? findeBezug(d?.text_content) ?? (vertrag?.customer_number ? `Kundennummer ${vertrag.customer_number}` : null);
+      // Überweisungsdaten: beim Lesen gemerkt; bei älteren Briefen aus dem Text, aber nur wenn dort von Überweisung die Rede ist
+      const text = d?.text_content as string | null;
+      const zahlung = o.kind !== "zahlung" ? null
+        : o.zahlung ?? (text && /überweis|zahlbar|bankverbindung|empfänger|kontoinhaber/i.test(text) ? zahlungAus(null, text, { empfaenger: von, zweck: bezug }) : null);
+      return { ...r, von, an, bezug, zahlung };
+    };
+    const tagFeld = (body: unknown, key: string): string | null => {
+      const v = (body as Record<string, unknown> | null)?.[key];
+      if (v === undefined || v === null || v === "") return null;
+      if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) throw new HttpError(400, "Das Datum sieht nicht richtig aus.");
+      return v;
+    };
+    const vorlageFeld = (body: unknown): Vorlage => {
+      const v = str(body, "vorlage", { max: 40 })!;
+      if (!(VORLAGEN as readonly string[]).includes(v)) throw new HttpError(400, "Unbekannte Vorlage.");
+      return v as Vorlage;
+    };
+    const rateFeld = (body: unknown): number | null => {
+      const v = (body as Record<string, unknown> | null)?.rateCents;
+      if (v === undefined || v === null || v === "") return null;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 100 || n > 1e9) throw new HttpError(400, "Die Rate sieht nicht richtig aus.");
+      return n;
+    };
+
+    /** Alles, was es braucht, um eine Aufgabe direkt aus der App heraus anzugehen. */
+    priv.get("/api/obligations/:id/handeln", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const h = await handelnLaden(req.userId!, id);
+      const { o, d } = h;
+      return {
+        aufgabe: mapObligation(o),
+        von: h.von,
+        an: h.an,
+        bezug: h.bezug,
+        dokument: d ? { id: d.id, title: d.title, summary: d.summary } : null,
+        vertragId: h.vertrag?.id ?? null,
+        zahlung: h.zahlung ? { ...h.zahlung, ibanSchoen: ibanSchoen(h.zahlung.iban), betragCents: o.amount_cents === null ? null : Number(o.amount_cents) } : null,
+        vorlagen: vorlagenFuer(o.kind).map((v) => ({ id: v, label: VORLAGE_LABEL[v] })),
+        beratung: o.kind === "zahlung" && beratungZeigen({ offeneZahlungen: h.offeneZahlungen, text: [d?.title, d?.summary, o.title].filter(Boolean).join(" ") }),
+        name: h.name,
+      };
+    });
+
+    /** Text aus einer festen Vorlage, ohne KI. Fehlendes steht in [eckigen Klammern]. */
+    priv.post("/api/obligations/:id/handeln/vorlage", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const vorlage = vorlageFeld(req.body);
+      const bis = tagFeld(req.body, "bis"), ab = tagFeld(req.body, "ab"), rateCents = rateFeld(req.body);
+      const h = await handelnLaden(req.userId!, id);
+      const brief = vorlageSchreiben({
+        vorlage, titel: h.o.title, betragCents: h.o.amount_cents === null ? null : Number(h.o.amount_cents), bezug: h.bezug, von: h.von, name: h.name,
+        bis, ab, rateCents, terminAm: h.o.due_at ? isoDay(new Date(h.o.due_at)) : null,
+      });
+      return { ...brief, an: h.an, wunsch: wunschFuer(vorlage, { rateCents, ab, bis }), neueFrist: neueFrist(vorlage, { bis, ab }) };
+    });
+
+    /** Die Person hat gehandelt (z. B. um Raten gebeten und selbst abgeschickt): merken und, wenn erbeten, die neue Frist eintragen. */
+    priv.post("/api/obligations/:id/handeln", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const vorlage = vorlageFeld(req.body);
+      const bis = tagFeld(req.body, "bis"), ab = tagFeld(req.body, "ab");
+      const frist = neueFrist(vorlage, { bis, ab });
+      const handlung = { art: vorlage, am: new Date().toISOString(), bis: frist };
+      const row = await asUser(pool, req.userId!, async (c) => (await c.query(
+        `UPDATE obligations SET handlung = $2,
+                due_at = COALESCE($3::date::timestamptz, due_at),
+                reminded_at = CASE WHEN $3::text IS NULL THEN reminded_at ELSE NULL END
+          WHERE id = $1 AND status = 'offen' RETURNING *`, [id, handlung, frist])).rows[0]);
+      if (!row) throw new HttpError(404, "Nicht gefunden");
+      await logAction(req.userId!, null, `handlung_${vorlage}`, { id, title: row.title, neueFrist: frist }, "ok");
+      return mapObligation(row);
+    });
+
+    /** Ein Termin als Kalenderdatei, für Apple oder Google Kalender. */
+    priv.get("/api/obligations/:id/termin.ics", async (req, reply) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const o = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT id, kind, title, due_at, amount_cents FROM obligations WHERE id = $1", [id])).rows[0]);
+      if (!o || !o.due_at) throw new HttpError(404, "Nicht gefunden");
+      const base = process.env.PUBLIC_BASE_URL ?? "";
+      const ics = buildIcs([{ id: o.id, kind: o.kind, title: o.title, dueAt: new Date(o.due_at), amountCents: o.amount_cents === null ? null : Number(o.amount_cents) }], { appUrl: `${base}/#aufgaben` })
+        .replace(/REFRESH-INTERVAL[^\r\n]*\r?\n|X-PUBLISHED-TTL[^\r\n]*\r?\n/g, "");
+      return reply.header("content-type", "text/calendar; charset=utf-8").header("content-disposition", 'attachment; filename="termin.ics"').send(ics);
     });
 
     // ---------- Verträge ----------
