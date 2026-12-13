@@ -6,6 +6,8 @@
 export interface Neuigkeit { id: string; datum: string; titel: string; text: string; wo?: string }
 
 export const NEUIGKEITEN: readonly Neuigkeit[] = [
+  { id: "2026-12-13-aufraeumen", datum: "2026-12-13", titel: "Großes Aufräumen", wo: "aufraeumen",
+    text: "Pearl schaut einmal über alles, was sie von dir kennt, und zeigt, was sich aufräumen lässt: im Leben, etwa Doppeltes, lange Offenes oder viel Rauschen aus einer Quelle, und in Pearl selbst. Wo sie unsicher ist, fragt sie nach. Was sie selbst ordnen darf, macht sie erst nach deinem Ja." },
   { id: "2026-12-13-sprechweise", datum: "2026-12-13", titel: "Wie Pearl mit dir spricht", wo: "mehr",
     text: "Unter Einstellungen bei Pearl wählst du, wie sie im Gespräch klingt: knapp, trocken, warm oder ausführlicher erklärend. Oder du beschreibst es in eigenen Worten. Bei ernsten Themen bleibt sie immer sachlich." },
   { id: "2026-12-13-suche", datum: "2026-12-13", titel: "Suche nach Bedeutung", wo: "suche",
