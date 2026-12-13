@@ -2710,9 +2710,20 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
         // Ohne KI keine Antwort, aber kein toter Punkt: zeigen, wo etwas zur Frage steht
         const treffer = trefferOhneKi(message, chatCtx.obligations, chatCtx.documents);
+        const frei = await freieBriefe(sys, req.userId!).catch(() => null);
+        const wartend = Number((await als(pool, req.userId!).query("SELECT count(*) AS n FROM documents WHERE status = 'wartet_auf_ki'")).rows[0]?.n ?? 0);
+        // Was ohne KI geht: der Lesestand dieses Monats, in einem ruhigen Satz
+        const lesestand = frei && frei.limit > 0
+          ? (frei.rest > 0
+            ? ` Diesen Monat lese ich dir noch ${frei.rest === 1 ? "einen wichtigen Brief" : `${frei.rest} wichtige Briefe`}, die wichtigsten zuerst.`
+            : wartend > 0 ? ` Meine ${frei.limit} Briefe für diesen Monat habe ich gelesen, ${wartend === 1 ? "einer wartet" : `${wartend} warten`} sicher abgelegt.` : "")
+          : "";
+        const naechste = chatCtx.obligations.filter((o) => o.status === "offen").sort((a, b) => (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999")).slice(0, 2);
         reply = treffer.length
-          ? { text: `Ohne KI kann ich dir zeigen, wo das steht. Mit Pearl lese ich es dir und sage dir, was zu tun ist.`, sources: treffer, provider: "schlaeft" }
-          : { text: SCHLAEFT, sources: [], provider: "schlaeft" };
+          ? { text: `Ohne KI kann ich dir zeigen, wo das steht.${lesestand} Mit Pearl lese ich alles und sage dir, was zu tun ist.`, sources: treffer, provider: "schlaeft" }
+          : naechste.length
+            ? { text: `Frei antworten kann ich ohne KI nicht. Als Nächstes steht das hier an.${lesestand} Mit Pearl antworte ich dir auf alles.`, sources: naechste.map((o) => ({ kind: "frist" as const, id: o.id, title: o.title })), provider: "schlaeft" }
+            : { text: `${SCHLAEFT}${lesestand}`, sources: [], provider: "schlaeft" };
       } else if (ai.name !== "platzhalter" && !((tagesfrage && (await takeAi(sys, req.userId!, "tagesfrage"))) || (await takeAi(sys, req.userId!, "gespraech")))) {
         // Die Tagesfrage hat eine eigene Zählart (eine am Tag), erst danach zählt sie als normales Gespräch
         const kl = await kennenlernenStand(sys, req.userId!);
