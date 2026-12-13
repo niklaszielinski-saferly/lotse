@@ -173,9 +173,13 @@ export async function saveReading(
     }
     // Hat der Nutzer den Absender ausdrücklich als Post markiert, bleibt es Post
     const rule = (await c.query(
-      "SELECT r.verdict FROM documents d JOIN sender_rules r ON r.sender_address = d.sender_address WHERE d.id = $1", [docId],
+      `SELECT r.verdict FROM documents d JOIN sender_rules r
+          ON r.sender_address = d.sender_address OR (r.sender_address LIKE '@%' AND d.sender_address LIKE '%' || r.sender_address)
+        WHERE d.id = $1 ORDER BY (r.sender_address = d.sender_address) DESC LIMIT 1`, [docId],
     )).rows[0]?.verdict;
-    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
+    // Wer die Mail beim Durchsehen behalten hat, dem sortiert Pearl sie nicht nachträglich aus
+    const behalten = (await c.query("SELECT wisch FROM documents WHERE id = $1", [docId])).rows[0]?.wisch === "behalten";
+    const werbung = r.werbung && r.tasks.length === 0 && rule !== "post" && !behalten;
     // Alte Post: abgelaufene oder fristlose Aufgaben entstehen nicht mehr, und ohne offene Aufgabe ist sie nicht dringend
     const now = opts.now ?? new Date();
     const tasks = opts.empfangen ? nochRelevant(r.tasks, opts.empfangen, now) : r.tasks;
