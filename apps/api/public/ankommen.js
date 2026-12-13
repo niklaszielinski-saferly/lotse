@@ -319,9 +319,39 @@ export async function ankommen(c) {
       }
       setTimeout(tick, 2000);
     };
-    haupt.onclick = () => { haptic(); aus = true; fertig(); };
+    haupt.onclick = () => { haptic(); aus = true; enthuellen(); };
     tick();
   });
+
+  // 8 · Die Enthüllung: was Pearl über dein Leben herausgefunden hat. Jede Aussage belegt, antippen zeigt woraus.
+  // Danach drei Dinge, die schon vorbereitet sind. Gibt es zu wenig zu sagen, geht es direkt weiter.
+  const enthuellen = async () => {
+    const [en, netz] = await Promise.all([c.api("/api/enthuellung").catch(() => null), c.api("/api/netz").catch(() => null)]);
+    if (!en || (en.erkenntnisse?.length ?? 0) < 2) return fertig();
+    // Die Kugel ordnet sich: aus den Farben der Bereiche wird die echte Wolke
+    if (netz?.nodes?.some((n) => n.type === "bereich")) { quellen = () => netz; pk.quellen(netz); }
+    const kurz = (t) => new Date(`${t}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+    const beleg = (b) => `<li>${esc(b.titel)}${b.datum ? `<span> · ${esc(kurz(b.datum))}</span>` : ""}</li>`;
+    zeige(8, `
+      <div class="ank-text"><h1>Das habe ich herausgefunden.</h1><p class="ank-lead">Aus deiner Post, Satz für Satz belegt. Tipp einen an, dann siehst du, woraus.</p></div>
+      <ol class="ank-funde">${en.erkenntnisse.map((e, i) => `<li class="ank-fund" style="--i:${i}" ${e.belege.length ? `data-fund="${i}" role="button" tabindex="0" aria-expanded="false"` : ""}>
+          <p>${esc(e.text)}</p>${e.belege.length ? `<ul class="ank-belege" hidden>${e.belege.map(beleg).join("")}</ul>` : ""}</li>`).join("")}</ol>
+      ${en.vorbereitet.length ? `<h2 class="ank-zwischen" style="--i:${en.erkenntnisse.length}">${en.vorbereitet.length === 1 ? "Eins habe ich schon vorbereitet" : `${en.vorbereitet.length === 2 ? "Zwei" : "Drei"} Dinge habe ich schon vorbereitet`}</h2>
+      <div class="ank-vorbereitet" style="--i:${en.erkenntnisse.length + 1}">${en.vorbereitet.map((v) => `<button class="ank-bereit" data-bereit="${esc(v.id)}"><span><b>${esc(v.titel)}</b><small>${esc(v.handlung)}${v.von ? ` · ${esc(v.von)}` : ""}</small></span><i aria-hidden="true">›</i></button>`).join("")}</div>
+      <p class="ank-fein" style="--i:${en.erkenntnisse.length + 2}">Du schaust drüber und gibst frei. Nach außen geht nichts ohne dein Ja.</p>` : ""}
+      ${knoepfe("Weiter")}`, (s) => {
+      haptic("stark"); chime("fertig");
+      s.querySelectorAll("[data-fund]").forEach((el) => {
+        const auf = () => { const ul = el.querySelector(".ank-belege"); const zu = ul.hidden; ul.hidden = !zu; el.setAttribute("aria-expanded", String(zu)); haptic(); };
+        el.onclick = auf; el.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); auf(); } };
+      });
+      // Ein vorbereitetes Ding antippen: Ankommen abschließen und direkt dort weitermachen
+      s.querySelectorAll("[data-bereit]").forEach((el) => el.onclick = () => {
+        haptic(); document.documentElement.classList.remove("ank-an"); pk.stop(); c.fertig(`handeln/${el.dataset.bereit}`);
+      });
+      s.querySelector("[data-weiter]").onclick = () => { haptic(); fertig(); };
+    });
+  };
 
   // 5 · Fertig: die Pearl mit deinen Farben, dann fliegt sie an ihren Platz
   const fertig = () => zeige(5, `
@@ -342,5 +372,5 @@ export async function ankommen(c) {
   });
 
   // Wer die App während des Kennenlernens geschlossen hat, landet beim Öffnen wieder hier
-  if (c.start === "lernen") lernen(); else erwachen();
+  if (c.start === "lernen") lernen(); else if (c.start === "enthuellung") enthuellen(); else erwachen();
 }

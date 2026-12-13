@@ -372,6 +372,11 @@ for (let tag = 0; tag < TAGE; tag++) {
         }
         e.durchsehen = { offen: ds.offen, behalten, aussortiert: weg };
       }
+      // Enthüllung am Ende des Kennenlernens: was Pearl herausgefunden hat, mit Belegen (für die Auswertung: stimmt es?)
+      if (tag <= 1) {
+        const en = (await api(s, "GET", "/api/enthuellung")).json;
+        e.enthuellung = { erkenntnisse: (en?.erkenntnisse ?? []).map((x: any) => ({ art: x.art, text: x.text, belege: x.belege?.length ?? 0 })), vorbereitet: (en?.vorbereitet ?? []).map((x: any) => `${x.handlung}: ${x.titel}`) };
+      }
       // Großes Aufräumen: läuft einmal von selbst, sobald genug gelesen ist (wie die Karte auf der Übersicht), dann ein paar Schritte entscheiden
       const au = (await api(s, "GET", "/api/aufraeumen")).json;
       const z = au?.vorschau?.zahlen;
