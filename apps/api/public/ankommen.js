@@ -367,7 +367,7 @@ export async function ankommen(c) {
       const knopf = kugelEl;
       const ende = () => { document.documentElement.classList.remove("ank-an"); pk.stop(); c.fertig(ziel); };
       if (wartet || calm()) return ende();
-      hinueber(knopf, quellen(), ende, "#startpearl", { kraft, hue });
+      hinueber(knopf, quellen(), ende, "#kopfpearl, #startpearl", { kraft, hue });
     };
   });
 
