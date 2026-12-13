@@ -253,7 +253,9 @@ export async function ankommen(c) {
     stand();
   });
 
-  // 7 · Kennenlernen: Pearl liest das Wichtige zuerst und zeigt ehrlich, wie weit sie ist. Man kann jederzeit schon in die App.
+  // 7 · Kennenlernen: Pearl liest das Wichtige zuerst und zeigt ehrlich, wie weit sie ist. In die App geht es erst, wenn das
+  // erste Bild steht. Damit niemand festhängt: Stockt es mehrere Minuten oder antwortet der Server nicht, darf man trotzdem rein.
+  // Man kann die App jederzeit schließen; mit Mitteilungen sagt Pearl Bescheid, sobald sie fertig ist.
   let ergebnis = null;
   const lernen = () => zeige(7, `
       <div class="ank-text mitte"><h1 id="lerntitel">Ich lerne dich gerade kennen</h1>
@@ -263,15 +265,34 @@ export async function ankommen(c) {
         <div class="ank-lern-zahlen" id="lernzahlen"></div>
         <div class="ank-lern-beispiele" id="lernbeispiele"></div>
       </div>
-      ${knoepfe("Schon mal umsehen")}
-      <p class="ank-fein mitte" id="lernfein">Du kannst die App schon nutzen. Ich sage dir Bescheid, wenn ich fertig bin.</p>`, (s) => {
-    const haupt = s.querySelector("[data-weiter]");
-    let aus = false, runde = 0;
+      ${knoepfe("Weiter", c.pushAn ? "Bescheid geben, wenn du fertig bist" : "")}
+      <p class="ank-fein mitte" id="lernfein">Das dauert meist ein paar Minuten. Du kannst die App solange auch schließen.</p>`, (s) => {
+    const haupt = s.querySelector("[data-weiter]"), neben = s.querySelector("[data-neben]"), fein = s.querySelector("#lernfein");
+    haupt.hidden = true;
+    let aus = false, runde = 0, fehlversuche = 0, letzterStand = -1, seit = Date.now();
+    const start = Date.now();
+    const notausgang = (text) => {
+      if (!haupt.hidden) return;
+      haupt.textContent = "Schon mal umsehen"; haupt.hidden = false;
+      fein.textContent = text;
+    };
+    if (neben) neben.onclick = async () => {
+      haptic(); neben.disabled = true;
+      const ok = await c.pushAn().catch(() => false);
+      if (ok) { neben.remove(); fein.textContent = "Ich sage dir Bescheid, sobald ich fertig bin. Du kannst die App jetzt schließen."; }
+      else { neben.disabled = false; fein.textContent = "Mitteilungen sind für Pearl in den Einstellungen des Geräts ausgeschaltet. Schau einfach später wieder rein."; }
+    };
     const zahl = (n) => Number(n).toLocaleString("de-DE");
     const zeile = (n, text) => `<div><b>${zahl(n)}</b><span>${esc(text)}</span></div>`;
     const tick = async () => {
       if (aus || !document.body.contains(s)) return;
-      let st; try { st = await c.api("/api/ankommen/stand"); } catch { st = null; }
+      let st; try { st = await c.api("/api/ankommen/stand"); fehlversuche = 0; } catch { st = null; fehlversuche++; }
+      if (!st && fehlversuche >= 5) notausgang("Ich erreiche gerade den Server nicht. Du kannst schon rein, ich lese im Hintergrund weiter.");
+      if (st && !st.fertig) {
+        const fortschritt = st.gelesen + st.post + st.aussortiert;
+        if (fortschritt !== letzterStand) { letzterStand = fortschritt; seit = Date.now(); }
+        if (Date.now() - seit > 3 * 60_000 || Date.now() - start > 15 * 60_000) notausgang("Das dauert länger als gedacht. Du kannst schon rein, ich lese im Hintergrund weiter und sage dir Bescheid.");
+      }
       if (st) {
         const abgeholt = st.post + st.aussortiert;
         const teil = st.ziel ? Math.min(100, Math.round((st.gelesen / st.ziel) * 100)) : 0;
@@ -282,7 +303,7 @@ export async function ankommen(c) {
         s.querySelector("#lernzahlen").innerHTML = [
           abgeholt ? zeile(abgeholt, abgeholt === 1 ? "Mail und Brief da" : "Mails und Briefe da") : "",
           st.aussortiert ? zeile(st.aussortiert, "Werbung aussortiert") : "",
-          zeile(st.gelesen, "gelesen"),
+          zeile(st.gelesen, "geordnet"),
           zeile(st.fristen, st.fristen === 1 ? "Frist gefunden" : "Fristen gefunden"),
           st.absender ? zeile(st.absender, "Absender kennengelernt") : "",
         ].join("");
@@ -291,7 +312,7 @@ export async function ankommen(c) {
         if (st.fertig) {
           ergebnis = st; aus = true; chime("fertig"); haptic("stark");
           s.querySelector("#lerntitel").textContent = "Ich kenne dich jetzt ein Stück";
-          haupt.textContent = "Weiter";
+          haupt.textContent = "Weiter"; haupt.hidden = false; neben?.remove();
           s.querySelector("#lernfein").textContent = st.wartet ? `Den Rest (${zahl(st.wartet)}) lese ich ${st.heuteRest ? "gleich" : "ab morgen"} in Ruhe weiter.` : "";
           return;
         }
@@ -305,7 +326,7 @@ export async function ankommen(c) {
   // 5 · Fertig: die Pearl mit deinen Farben, dann fliegt sie an ihren Platz
   const fertig = () => zeige(5, `
       <div class="ank-text mitte"><h1>Deine Pearl ist bereit.</h1>
-      <p class="ank-lead">${ergebnis ? `Ich habe ${Number(ergebnis.gelesen).toLocaleString("de-DE")} Mails und Briefe gelesen${ergebnis.fristen ? ` und ${ergebnis.fristen === 1 ? "eine Frist" : `${ergebnis.fristen} Fristen`} gefunden` : ""}. ` : ""}${wahl.bereiche.length ? `${wahl.bereiche.length === 1 ? "Ein Bereich" : `${wahl.bereiche.length} Bereiche`} für den Anfang. Sie wächst mit allem, was du ihr gibst.` : "Noch ist sie leer. Sie füllt sich mit allem, was du ihr gibst."}</p>
+      <p class="ank-lead">${ergebnis ? `Ich habe ${Number(ergebnis.gelesen).toLocaleString("de-DE")} Mails und Briefe gelesen${ergebnis.fristen ? ` und ${ergebnis.fristen === 1 ? "eine Frist" : `${ergebnis.fristen} Fristen`} gefunden` : ""}. ` : ""}${wahl.bereiche.length ? `${wahl.bereiche.length === 1 ? "Ein Bereich" : `${wahl.bereiche.length} Bereiche`} für den Anfang. Sie wächst mit allem, was du ihr gibst.` : ergebnis ? "Sie wächst mit allem, was du ihr gibst." : "Noch ist sie leer. Sie füllt sich mit allem, was du ihr gibst."}</p>
       ${wahl.bereiche.length ? `<div class="ank-namen">${wahl.bereiche.map((n) => `<span style="--h:${farbton(n)}"><i></i>${esc(n)}</span>`).join("")}</div>` : ""}</div>
       ${knoepfe("Los geht’s")}`, (s) => {
     haptic("stark"); chime("fertig");
@@ -320,5 +341,6 @@ export async function ankommen(c) {
     };
   });
 
-  erwachen();
+  // Wer die App während des Kennenlernens geschlossen hat, landet beim Öffnen wieder hier
+  if (c.start === "lernen") lernen(); else erwachen();
 }

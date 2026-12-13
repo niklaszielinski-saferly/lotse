@@ -182,3 +182,4 @@
 .ank-lern-beispiele { margin-top: 14px; }
 .ank-lern-beispiele .ank-fein { margin: 0 0 6px; min-height: 0; }
 .ank-lern-bsp { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; animation: ank-rein .5s cubic-bezier(.22, .8, .2, 1) both; }
+.ank-haupt[hidden], .ank-neben[hidden] { display: none; }

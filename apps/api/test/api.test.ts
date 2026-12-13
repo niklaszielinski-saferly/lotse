@@ -17,7 +17,7 @@ import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskT
 import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, kennenlernenStand, kennenlernenAktiv } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
-import { readPending, saveReading } from "../src/lesen.js";
+import { Leser, readPending, saveReading } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen } from "../src/radar.js";
 import { briefPdf, umbrechen } from "../src/pdf.js";
@@ -1130,6 +1130,34 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   } finally { delete process.env.AI_LIMIT_LESEN; }
   const lim = (await pool.query("SELECT status, read_attempts, read_error FROM documents WHERE user_id = $1 AND source_ref = 'm-limit'", [uid])).rows[0];
   assert.deepEqual([lim.status, lim.read_attempts, lim.read_error], ["wartet_auf_ki", 0, null]);
+});
+
+test("Drosselung: kein verlorenes Kontingent, der Leser versucht es nach kurzer Pause nochmal", async () => {
+  const c = await register("drossel@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'drossel@test.de'")).rows[0].id;
+  await pool.query("UPDATE users SET plan = 'pearl' WHERE id = $1", [uid]);
+  await pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', 'm-dr', 'Ihre Rechnung', 'Bitte zahlen Sie 10 €', 'wartet_auf_ki')", [uid]);
+  let mal = 0;
+  const ki = new (class extends PlaceholderProvider {
+    async read(doc: ReadInput): Promise<DocReading | null> {
+      if (doc.title !== "Ihre Rechnung") return null;
+      if (++mal === 1) throw Object.assign(new Error("Drosselung"), { status: 429 });
+      return { title: "Rechnung", summary: "Bitte 10 € zahlen.", sender: null, area: null, urgency: "gruen", werbung: false, tasks: [] };
+    }
+  })();
+  (ki as unknown as { name: string }).name = "claude";
+  const r1 = await readPending(serverPool, ki as any, filesDir);
+  assert.ok(r1.fehler >= 1);
+  const genutzt = async () => (await pool.query("SELECT coalesce(sum(calls), 0)::int AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n;
+  assert.equal(await genutzt(), 0, "der gedrosselte Versuch zählt nicht");
+  // Der Leser wartet kurz und liest dann weiter, statt bis zum nächsten Takt liegen zu bleiben
+  mal = 0;
+  await pool.query("UPDATE documents SET read_attempts = 0 WHERE user_id = $1", [uid]);
+  const alt = Leser.PAUSE_MS; Leser.PAUSE_MS = 10;
+  try { await new Leser(serverPool, ki as any, filesDir).kick(); } finally { Leser.PAUSE_MS = alt; }
+  assert.equal((await pool.query("SELECT status FROM documents WHERE user_id = $1 AND source_ref = 'm-dr'", [uid])).rows[0].status, "verarbeitet");
+  assert.equal(await genutzt(), 1);
+  void c;
 });
 
 test("Gelesenes wird geprüft, bevor es gespeichert wird", () => {

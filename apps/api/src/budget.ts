@@ -82,6 +82,16 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
 }
 
 /** Ausgaben über alle Personen in Mikro-Euro: heute, diesen Monat, diesen Monat für Free und Probe (Berliner Zeit). */
+/**
+ * Gibt einen vorher mit takeAi gebuchten Aufruf zurück, wenn die KI gar nicht geantwortet hat (Drosselung, Netzfehler).
+ * Sonst frisst eine Drosselung das Kontingent, ohne dass etwas gelesen wurde.
+ */
+export async function aiZurueck(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<void> {
+  const day = berlinDay(now);
+  await asUser(pool, userId, (c) => c.query(
+    "UPDATE ai_usage SET calls = calls - 1 WHERE user_id = $1 AND day = $2::date AND kind = $3 AND calls > 0", [userId, day, kind]));
+}
+
 export async function ausgaben(pool: pg.Pool, now = new Date()): Promise<{ tag: number; monat: number; free: number }> {
   const r = (await pool.query(
     `SELECT coalesce(sum(a.kosten_mikroeur) FILTER (WHERE a.day = $1::date), 0)::bigint AS tag,
@@ -130,7 +140,9 @@ export async function tagesLimit(pool: pg.Pool, userId: string, kind: AiKind, no
  * Rechnung auf Haiku 4.5: 100 Dokumente ≈ 45 ct, 10 Gespräche ≈ 18 ct, Fragen beim Ankommen ≈ 15 ct, Aufräumen ≈ 8 ct.
  * Der Kostendeckel (KENNENLERNEN_EUR, Standard 1 €) beendet das Kennenlernen in jedem Fall.
  */
-const KENNENLERNEN: Record<AiKind, number> = { gespraech: 10, kennenlernen: 20, lesen: 100, entwurf: 2, aufraeumen: 2, festigen: 6, tagesfrage: 3 };
+// lesen 150: in echten Postfächern sind nach der Ablage ohne KI oft über 100 Mails wichtig, die sollen alle drankommen.
+// Der Kostendeckel bleibt die harte Grenze.
+const KENNENLERNEN: Record<AiKind, number> = { gespraech: 10, kennenlernen: 20, lesen: 150, entwurf: 2, aufraeumen: 2, festigen: 6, tagesfrage: 3 };
 export function kennenlernenGrenze(kind: AiKind): number {
   const roh = process.env[`KENNENLERNEN_${kind.toUpperCase()}`]?.trim();
   const v = roh ? Number(roh) : NaN;
