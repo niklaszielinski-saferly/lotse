@@ -125,3 +125,26 @@ button.orbtap { padding: 0; border: 0; cursor: pointer; }
 .netzwrap.wolkig canvas { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%); }
 .netzwrap canvas.netzgl { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .netzwrap.wolkig canvas#netz { position: relative; }
+/* Unter der Wolke: Bereiche als ruhige Reihe, drinnen die Arten und eine kurze Liste. Die Wolke selbst bleibt ohne Schrift. */
+.netzreihe { display: flex; gap: 8px; overflow-x: auto; margin: -4px -20px 0; padding: 2px 20px 6px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 24px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 24px), transparent 100%); }
+.netzreihe::-webkit-scrollbar { display: none; }
+.netzreihe[hidden] { display: none; }
+.nchip { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 500;
+  color: var(--ink); background: color-mix(in srgb, var(--card) 70%, transparent); border: 0.5px solid color-mix(in srgb, var(--ink) 10%, transparent); cursor: pointer; transition: background .2s ease, transform .15s ease; }
+.nchip i { width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 8px currentColor; }
+.nchip span { color: var(--quiet); font-variant-numeric: tabular-nums; }
+.nchip.an { background: var(--ink); color: var(--bg); }
+.nchip.an span { color: color-mix(in srgb, var(--bg) 60%, transparent); }
+.nchip:active { transform: scale(.97); }
+.netzliste { display: grid; margin-top: 10px; border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--card) 70%, transparent); border: 0.5px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+.netzliste[hidden] { display: none; }
+.netzliste > p { margin: 0; padding: 14px 16px; }
+.nzeile { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 16px; text-align: left; font: inherit; font-size: 15px; color: var(--ink); background: none; border: 0; border-radius: 0; cursor: pointer; }
+.nzeile + .nzeile { box-shadow: inset 0 0.5px 0 color-mix(in srgb, var(--ink) 9%, transparent); }
+.nzeile i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.nzeile .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nzeile .muted { flex: none; }
+.nzeile.an { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.nzeile.mehr { color: var(--quiet); justify-content: center; }
+@media (prefers-reduced-motion: no-preference) { .netzliste:not([hidden]) { animation: pfadrein .3s ease-out both; } }
