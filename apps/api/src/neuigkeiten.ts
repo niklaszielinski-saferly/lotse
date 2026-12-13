@@ -6,6 +6,10 @@
 export interface Neuigkeit { id: string; datum: string; titel: string; text: string; wo?: string }
 
 export const NEUIGKEITEN: readonly Neuigkeit[] = [
+  { id: "2026-12-13-sprechweise", datum: "2026-12-13", titel: "Wie Pearl mit dir spricht", wo: "mehr",
+    text: "Unter Einstellungen bei Pearl wählst du, wie sie im Gespräch klingt: knapp, trocken, warm oder ausführlicher erklärend. Oder du beschreibst es in eigenen Worten. Bei ernsten Themen bleibt sie immer sachlich." },
+  { id: "2026-12-13-suche", datum: "2026-12-13", titel: "Suche nach Bedeutung", wo: "suche",
+    text: "Die Suche findet jetzt auch Dokumente, in denen dein Wort gar nicht vorkommt, die aber inhaltlich passen. Solche Treffer sind mit „passt inhaltlich“ markiert. Pearl nutzt dieselbe Suche, wenn sie im Gespräch nachsieht." },
   { id: "2026-12-13-pearl", datum: "2026-12-13", titel: "Die App heißt jetzt Pearl",
     text: "Du fragst Pearl, also heißt die App auch so. Unnoise bleibt der Name dahinter, an deinen Daten, deinem Tarif und deinem Zugang ändert sich nichts. Liegt die App auf deinem Home-Bildschirm, füg sie einmal neu hinzu, dann steht dort Pearl." },
   { id: "2026-12-13-runde", datum: "2026-12-13", titel: "Deine Runde am Morgen", wo: "jetzt",
