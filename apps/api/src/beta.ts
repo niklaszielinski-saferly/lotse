@@ -63,7 +63,9 @@ export async function naechsteFrage(c: pg.PoolClient, userId: string, now = new 
   for (const t of TAGESFRAGEN) if (tag >= t.tag && !erledigt.has(`${t.frage.id}|`)) return t.frage;
 
   const brief = (await c.query(
+    // Nur Post, aus der eine Aufgabe wurde: Werbung und Belege ohne Aufgabe sind keine Frage wert, schon gar nicht am ersten Tag
     `SELECT d.id, d.title FROM documents d WHERE d.summary IS NOT NULL AND d.created_at > $1::timestamptz - interval '3 days'
+       AND d.category IS DISTINCT FROM 'newsletter' AND EXISTS (SELECT 1 FROM obligations o WHERE o.source_document_id = d.id)
        AND NOT EXISTS (SELECT 1 FROM beta_antworten a WHERE a.frage = 'brief' AND a.bezug = d.id)
      ORDER BY d.created_at DESC LIMIT 1`, [now])).rows[0];
   if (brief) return { id: "brief", text: "Hat Pearl den Brief richtig verstanden?", art: "wahl", optionen: DAUMEN, bezug: brief.id, bezugTitel: brief.title };

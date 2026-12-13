@@ -2772,6 +2772,9 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   assert.equal((await inj("GET", "/api/beta/frage", normalC)).json().frage, null);
   // Nach einem gelesenen Brief: Daumen-Frage zu genau diesem Brief
   const doc = (await pool.query("INSERT INTO documents (user_id, source, title, summary) VALUES ($1, 'foto', 'Rundfunkbeitrag', 'Zahlung bis 15.') RETURNING id", [u.id])).rows[0].id;
+  // Ohne Aufgabe daraus keine Frage (Werbung und Belege sind keine Rückfrage wert)
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().frage, null);
+  await pool.query("INSERT INTO obligations (user_id, kind, title, source_document_id) VALUES ($1, 'zahlung', 'Rundfunkbeitrag zahlen', $2)", [u.id, doc]);
   f = (await inj("GET", "/api/beta/frage", anna)).json();
   assert.equal(f.frage.id, "brief");
   assert.equal(f.frage.bezug, doc);
@@ -4057,4 +4060,40 @@ test("Ankommen: Startschwung, Wichtiges zuerst, Stand fürs Kennenlernen, eine M
   const neu = fakePush.sent.slice(vorher).filter((x) => x.target.endpoint.endsWith("/nele"));
   assert.deepEqual(neu.map((x) => x.message.title), ["Ich kenne dich jetzt ein Stück"]);
   assert.ok((await pool.query("SELECT preferences->>'kennengelernt' AS k FROM users WHERE id = $1", [uid])).rows[0].k);
+});
+
+test("0.3: Bereich als Ordner, Übersicht ohne überholte Schreiben, Lage seit dem letzten Besuch, nur eigene", async () => {
+  const c = await register("ordner@test.de");
+  const fremd = await register("ordner-fremd@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'ordner@test.de'")).rows[0].id;
+  const lies = async (ref: string, tageAlt: number, name: string, betrag: number, titel: string) => {
+    const doc = (await pool.query(
+      `INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', $2, $3, 'Text', 'wartet_auf_ki', now() - make_interval(days => $4)) RETURNING id`, [uid, ref, titel, tageAlt])).rows[0].id;
+    await saveReading(serverPool, uid, doc, {
+      title: titel, summary: `${titel} über ${betrag / 100} Euro.`, sender: { name, kind: "organisation" }, area: "Geld", urgency: "gelb", werbung: false, bezug: null, antwortAn: null,
+      tasks: [{ kind: "zahlung", title: `${titel} bezahlen`, due: new Date(Date.now() + (10 - tageAlt) * 86_400_000).toISOString().slice(0, 10), amountCents: betrag, excerpt: "" }],
+    });
+  };
+  await lies("o-1", 20, "Beispielbank", 6490, "Rechnung");
+  await lies("o-2", 2, "Beispielbank AG", 7490, "Mahnung");
+  const r = await app.inject({ method: "GET", url: "/api/bereich/Geld/ordner", headers: { cookie: c } });
+  assert.equal(r.statusCode, 200, r.body);
+  const o = r.json().gruppen[0].ordner[0];
+  assert.equal(r.json().gruppen[0].art, "zahlen");
+  assert.equal(o.vorgaenge.length, 1);
+  assert.equal(o.vorgaenge[0].haupt.title, "Mahnung bezahlen");
+  assert.equal(o.vorgaenge[0].frueher.length, 1);
+  assert.equal(o.schreibenGesamt, 2);
+  // Übersicht: nur das neueste Schreiben, mit Zahl dazu
+  const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
+  const offen = [b.next, ...b.naechste].filter(Boolean).filter((x: { title: string }) => x.title.endsWith("bezahlen"));
+  assert.deepEqual([...new Set(offen.map((x: { title: string }) => x.title))], ["Mahnung bezahlen"]);
+  assert.equal(offen[0].zusammen, 2);
+  // Lage: seit gestern kam die Mahnung, sie gehört zu einem bekannten Vorgang
+  const l = (await app.inject({ method: "GET", url: `/api/lage?seit=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}`, headers: { cookie: c } })).json();
+  assert.equal(l.neu, 2);
+  assert.deepEqual(l.wichtig.map((x: { title: string; gehoertZu: boolean }) => [x.title, x.gehoertZu]), [["Mahnung bezahlen", true]]);
+  // Fremde sehen nichts
+  assert.equal((await app.inject({ method: "GET", url: "/api/bereich/Geld/ordner", headers: { cookie: fremd } })).statusCode, 404);
+  assert.equal((await app.inject({ method: "GET", url: "/api/lage", headers: { cookie: fremd } })).json().neu, 0);
 });
