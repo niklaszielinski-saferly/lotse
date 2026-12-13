@@ -267,6 +267,7 @@ for (let tag = 0; tag < TAGE; tag++) {
     await einTagVergeht();
     for (const s of sitze) if (s.p.postfach) for (const m of mailsFuer(s.p, 0, s.r, s.nr, simTag)) postfach.legeAb(`${s.p.key}@icloud.com`, m, simTag);
   }
+  for (const s of sitze) if (s.p.zahltAbTag === tag) await admin.query("UPDATE users SET plan = 'pearl', abo_status = 'active' WHERE email = $1", [s.p.email]);
   for (const s of sitze) for (const b of s.p.briefe.filter((x) => x.amTag === tag)) await hochladen(s, b.datei, b.wahr);
   const kiVorher = ki.lesen;
   await hintergrund();
@@ -274,11 +275,11 @@ for (let tag = 0; tag < TAGE; tag++) {
     const e: any = { tag, oeffnet: s.p.oeffnet(tag) };
     const st = (await api(s, "GET", "/api/documents/stand")).json;
     e.eingang = { gesamt: zahl(st.gesamt), gelesen: zahl(st.gelesen), wartet: zahl(st.wartet), aussortiert: zahl(st.aussortiert), braucht: zahl(st.braucht), heuteRest: zahl(st.heuteRest), probeVoll: st.probeVoll };
-    const docs = (await admin.query("SELECT d.source_ref, d.status, d.category FROM documents d JOIN users u ON u.id = d.user_id WHERE u.email = $1 AND d.source = 'mail'", [s.p.email])).rows;
+    const docs = (await admin.query("SELECT d.source_ref, d.status, d.category, d.summary LIKE 'Automatische Benachrichtigung%' AS auto FROM documents d JOIN users u ON u.id = d.user_id WHERE u.email = $1 AND d.source = 'mail'", [s.p.email])).rows;
     const w = docs.filter((d) => wichtig.get(d.source_ref));
-    e.wichtig = { abgeholt: w.length, gelesen: w.filter((d) => d.status === "verarbeitet").length, kiFuerUnwichtiges: docs.filter((d) => !wichtig.get(d.source_ref) && d.status === "verarbeitet" && d.category !== "newsletter").length };
+    e.wichtig = { abgeholt: w.length, gelesen: w.filter((d) => d.status === "verarbeitet").length, kiFuerUnwichtiges: docs.filter((d) => !wichtig.get(d.source_ref) && d.status === "verarbeitet" && d.category !== "newsletter" && !d.auto).length, ohneKiAbgelegt: docs.filter((d) => d.auto).length };
     const me = (await api(s, "GET", "/api/me")).json;
-    e.tarif = { plan: me?.plan?.id, probe: me?.plan?.probe, probeTage: me?.plan?.probeTage, pearl: me?.plan?.pearl };
+    e.tarif = { plan: me?.plan?.id, probe: me?.plan?.probe, probeTage: me?.plan?.probeTage, pearl: me?.plan?.pearl, kennenlernen: me?.plan?.kennenlernen, kennengelernt: me?.plan?.kennengelernt };
     const obl = (await api(s, "GET", "/api/obligations")).json;
     const offen = Array.isArray(obl) ? obl.filter((o: any) => o.status === "offen") : [];
     e.aufgaben = { offen: offen.length, ueberfaellig: offen.filter((o: any) => o.dueAt && new Date(o.dueAt) < new Date()).length, arten: offen.reduce((m: any, o: any) => ((m[o.kind] = (m[o.kind] ?? 0) + 1), m), {}) };
