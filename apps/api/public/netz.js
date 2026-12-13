@@ -114,6 +114,16 @@ export class Netz {
     return c;
   }
 
+  /** Aura: satter und etwas dunkler als die Punkte, damit sie farbig leuchtet statt milchig zu wirken (HDR statt Nebel). */
+  auraRgb(h) {
+    const key = `aura|${h}|${this.pal.dark}|${aktuellerLook()}`;
+    this.rgbs ??= new Map();
+    let c = this.rgbs.get(key);
+    if (!c) { const k = LOOKS[aktuellerLook()]?.kraft ?? 0.85; c = WolkenGL.oklch(this.pal.dark ? 0.64 : 0.6, 0.2 * k, h); this.rgbs.set(key, c); }
+    return c;
+  }
+  auraCss(h, a) { const k = LOOKS[aktuellerLook()]?.kraft ?? 0.85; return `oklch(${this.pal.dark ? 0.64 : 0.6} ${(0.2 * k).toFixed(3)} ${h} / ${a})`; }
+
   /** Neue Daten einmischen: Bestehendes bleibt, wo es ist; Neues wächst aus dem Nachbarn heraus. */
   set(data) {
     const incoming = new Map(data.nodes.map((n) => [n.id, n]));
@@ -379,7 +389,7 @@ export class Netz {
       for (const [hx, hy, hz, hs] of this.huelle) {
         const [px, py, sc] = this.project(hx * RH, hy * RH, hz * RH);
         const tief = Math.max(0, Math.min(1, (sc - 0.6) * 1.6));
-        dot(px, py, hs * (0.5 + 0.5 * tief) / Math.sqrt(k) / 2, (0.07 + 0.26 * tief) * (P.dark ? 1 : 0.8));
+        dot(px, py, hs * (0.5 + 0.5 * tief) / Math.sqrt(k) / 2, (0.035 + 0.13 * tief) * (P.dark ? 1 : 0.8));
       }
       if (G) G.flush("over");
     }
@@ -763,9 +773,9 @@ export class Netz {
           const g = wiegen(b); if (g <= 0.02) continue;
           b.hues.slice(0, 4).forEach((hh, i) => {
             const w = i * 2.1 + b.phase, ax = b._p[0] + Math.cos(w) * 10 * (i > 0), ay = b._p[1] + Math.sin(w) * 10 * (i > 0), R = (60 - i * 8) * (b === this.fokus ? 1.8 : 1);
-            if (G) { G.pt(gx + ax * v.k, gy + ay * v.k, R * v.k, 2, ...this.rgbVon(hh), (P.dark ? 0.22 : 0.15) * Math.min(1, g)); return; }
+            if (G) { G.pt(gx + ax * v.k, gy + ay * v.k, R * v.k, 2, ...this.auraRgb(hh), (P.dark ? 0.24 : 0.15) * Math.min(1, g)); return; }
             const au = ctx.createRadialGradient(ax, ay, 0, ax, ay, R);
-            au.addColorStop(0, this.farbe(hh, P.dark ? 0.22 : 0.15)); au.addColorStop(1, this.farbe(hh, 0));
+            au.addColorStop(0, this.auraCss(hh, P.dark ? 0.24 : 0.15)); au.addColorStop(1, this.auraCss(hh, 0));
             ctx.globalAlpha = Math.min(1, g); ctx.fillStyle = au; ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.283); ctx.fill();
           });
           continue;
@@ -774,10 +784,11 @@ export class Netz {
         const h = this.heimat.get(b.id); if (h == null) continue;
         const g = wiegen(b); if (g <= 0.02) continue;
         const gg = Math.sqrt((b.menge ?? 1) / this.mengeMax), atem = still ? 1 : 1 + 0.06 * Math.sin(t * 0.4 + b.phase);
-        const ax = mitte._p[0] + (b._p[0] - mitte._p[0]) * 0.8, ay = mitte._p[1] + (b._p[1] - mitte._p[1]) * 0.8, R = (55 + gg * 70) * atem;
-        if (G) { G.pt(gx + ax * v.k, gy + ay * v.k, R * v.k, 2, ...this.rgbVon(h), (P.dark ? 0.22 : 0.15) * (0.45 + 0.55 * gg) * Math.min(1, g) * (near ? 0.6 : 1)); continue; }
+        // Auf dem Bereich statt zur Mitte gerückt: weniger Überlagerung, damit sich die Farben nicht zu einem milchigen Weiß mischen
+        const ax = mitte._p[0] + (b._p[0] - mitte._p[0]) * 0.97, ay = mitte._p[1] + (b._p[1] - mitte._p[1]) * 0.97, R = (44 + gg * 56) * atem;
+        if (G) { G.pt(gx + ax * v.k, gy + ay * v.k, R * v.k, 2, ...this.auraRgb(h), (P.dark ? 0.26 : 0.16) * (0.5 + 0.5 * gg) * Math.min(1, g) * (near ? 0.6 : 1)); continue; }
         const au = ctx.createRadialGradient(ax, ay, 0, ax, ay, R);
-        au.addColorStop(0, this.farbe(h, (P.dark ? 0.22 : 0.15) * (0.45 + 0.55 * gg))); au.addColorStop(1, this.farbe(h, 0));
+        au.addColorStop(0, this.auraCss(h, (P.dark ? 0.26 : 0.16) * (0.5 + 0.5 * gg))); au.addColorStop(1, this.auraCss(h, 0));
         ctx.globalAlpha = Math.min(1, g) * (near ? 0.6 : 1); ctx.fillStyle = au; ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.283); ctx.fill();
       }
       if (G) G.flush("over");
