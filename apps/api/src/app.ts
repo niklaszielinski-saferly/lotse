@@ -2462,6 +2462,26 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/sprachen", async () => SPRACHEN);
 
     /** Was Pearl zu diesem Brief schon erklärt hat: die Erklärung in der Sprache und alle Rückfragen. */
+    // Kurzer Stand eines Dokuments für das Gespräch: gelesen?, worum es geht, wo abgelegt, welche Aufgaben daraus wurden
+    priv.get("/api/documents/:id/kurz", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const d = await asUser(pool, req.userId!, async (c) => {
+        const doc = (await c.query(
+          `SELECT d.id, d.status, d.title, d.summary, d.category, d.source, a.name AS bereich, s.name AS von
+             FROM documents d LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id WHERE d.id = $1`, [id])).rows[0];
+        if (!doc) return null;
+        const aufgaben = (await c.query("SELECT * FROM obligations WHERE source_document_id = $1 AND status = 'offen' ORDER BY due_at NULLS LAST LIMIT 5", [id])).rows;
+        return { doc, aufgaben };
+      });
+      if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
+      return {
+        id: d.doc.id, gelesen: d.doc.status !== "wartet_auf_ki", status: d.doc.status, title: d.doc.title, summary: d.doc.summary,
+        bereich: d.doc.bereich ?? null, von: d.doc.von ?? null, werbung: d.doc.category === "newsletter",
+        aufgaben: d.aufgaben.map((o) => mapObligation(o)),
+      };
+    });
+
     priv.get("/api/documents/:id/erklaeren", async (req) => {
       const { id } = req.params as { id: string };
       if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");

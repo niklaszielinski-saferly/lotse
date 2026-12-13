@@ -4105,3 +4105,24 @@ test("0.3: Bereich als Ordner, Übersicht ohne überholte Schreiben, Lage seit d
   assert.equal((await app.inject({ method: "GET", url: "/api/bereich/Geld/ordner", headers: { cookie: fremd } })).statusCode, 404);
   assert.equal((await app.inject({ method: "GET", url: "/api/lage", headers: { cookie: fremd } })).json().neu, 0);
 });
+
+test("Chat: Anhang-Stand eines Dokuments für das Gespräch, nur eigene", async () => {
+  const c = await register("anhang@test.de");
+  const fremd = await register("anhang-fremd@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'anhang@test.de'")).rows[0].id;
+  const doc = (await pool.query(
+    "INSERT INTO documents (user_id, source, title, text_content, status) VALUES ($1, 'foto', 'Foto', 'Text', 'wartet_auf_ki') RETURNING id", [uid])).rows[0].id;
+  const vorher = (await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: c } })).json();
+  assert.equal(vorher.gelesen, false);
+  await saveReading(serverPool, uid, doc, {
+    title: "Jahresabrechnung", summary: "Du bekommst Geld zurück.", sender: { name: "Beispielwerke", kind: "organisation" }, area: "Wohnen", urgency: "gruen", werbung: false, bezug: null, antwortAn: null,
+    tasks: [{ kind: "frist", title: "Zählerstand prüfen", due: new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10), amountCents: null, excerpt: "" }],
+  });
+  const k = (await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: c } })).json();
+  assert.equal(k.gelesen, true);
+  assert.equal(k.summary, "Du bekommst Geld zurück.");
+  assert.equal(k.bereich, "Wohnen");
+  assert.equal(k.von, "Beispielwerke");
+  assert.equal(k.aufgaben.length, 1);
+  assert.equal((await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: fremd } })).statusCode, 404);
+});
