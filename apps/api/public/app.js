@@ -781,6 +781,7 @@ async function duMore() {
   });
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
 }
 
 const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir" };
@@ -1740,6 +1741,7 @@ async function mehr() {
     ${lookAuswahl(esc)}
     <h2 class="plain">Pearl</h2>
     <div id="freiheit"></div>
+    <div id="sprechweise"></div>
     <div id="gedaechtnis"></div>
     ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
     ${einr ? einrichtKarte(einr) : ""}
@@ -1832,6 +1834,7 @@ async function mehr() {
   freiheitKarte(document.getElementById("freiheit"));
   pearlZeile(pctx(), document.getElementById("pkzeile"));
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+  sprechweiseKarte(document.getElementById("sprechweise")).catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
   const mf = document.getElementById("mailform");
   if (mf) mf.onsubmit = async (e) => {
@@ -2115,6 +2118,45 @@ async function protokoll() {
       : `<div class="card"><p class="muted">Noch nichts passiert.</p></div>`}
     <div class="actions"><button data-go="mehr">Zurück</button></div>`;
   wireCommon();
+}
+
+/** Wie Pearl spricht: Auswahl mit einem Beispiel, das sich sofort ändert. Gilt nur fürs Gespräch. */
+async function sprechweiseKarte(host) {
+  if (!host) return;
+  const { frage, sprechweisen, maxEigene } = await api("/api/sprechweisen");
+  let gewaehlt = sprechweisen.some((s) => s.id === me.preferences?.sprechweise) ? me.preferences.sprechweise : "neutral";
+  const speichere = (body) => api("/api/vorlieben", { method: "PATCH", body }).then(() => { me.preferences = { ...me.preferences, ...body }; });
+  const render = () => {
+    const s = sprechweisen.find((x) => x.id === gewaehlt);
+    const eigen = gewaehlt === "eigene";
+    const text = me.preferences?.sprechweiseText ?? "";
+    host.innerHTML = `<div class="card sprechcard"><h3>Wie Pearl spricht</h3>
+      <p class="muted small">Gilt nur für das Gespräch. Bei ernsten Themen bleibt Pearl in jeder Sprechweise sachlich.</p>
+      <div class="sprechwahl" role="radiogroup" aria-label="Sprechweise">${sprechweisen.map((x) => `<button role="radio" aria-checked="${x.id === gewaehlt}" class="sprechopt ${x.id === gewaehlt ? "on" : ""}" data-sw="${esc(x.id)}"><b>${esc(x.name)}</b><span class="muted small">${esc(x.kurz)}</span></button>`).join("")}</div>
+      ${eigen ? `<form class="sprecheigen" id="sprecheigen"><label class="muted small" for="sweigen">Zum Beispiel: „Kurz und direkt, gern mit trockenem Humor, und sag mir ehrlich, wenn ich mich verzettle.“</label>
+          <textarea id="sweigen" maxlength="${maxEigene}" rows="3" placeholder="So soll Pearl mit mir sprechen …">${esc(text)}</textarea>
+          <div class="row spread"><span class="muted small" id="swzahl">${text.length} / ${maxEigene}</span><button class="primary" type="submit">Speichern</button></div>
+          <div class="err" id="sweerr"></div></form>`
+        : `<div class="sprechbeispiel" aria-live="polite"><div class="sb-du">${esc(frage)}</div><div class="sb-pearl">${esc(s.beispiel)}</div></div>`}</div>`;
+    host.querySelectorAll("[data-sw]").forEach((b) => b.onclick = () => {
+      if (b.dataset.sw === gewaehlt) return;
+      haptic(); gewaehlt = b.dataset.sw; render();
+      // Eigene Beschreibung zählt erst, wenn ein Text gespeichert ist; bis dahin spricht Pearl wie bisher
+      speichere({ sprechweise: gewaehlt }).catch((e) => alert(e.message));
+      if (gewaehlt === "eigene") host.querySelector("#sweigen")?.focus();
+    });
+    const f = host.querySelector("#sprecheigen");
+    if (f) {
+      const ta = f.querySelector("#sweigen");
+      ta.oninput = () => { f.querySelector("#swzahl").textContent = `${ta.value.length} / ${maxEigene}`; };
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        try { await speichere({ sprechweiseText: ta.value.trim() }); haptic(); f.querySelector("#sweerr").textContent = ""; f.querySelector("button[type=submit]").textContent = "Gespeichert"; }
+        catch (err) { f.querySelector("#sweerr").textContent = err.message; }
+      };
+    }
+  };
+  render();
 }
 
 /** Neu bei Unnoise: was sich geändert hat, dauerhaft in den Einstellungen. */

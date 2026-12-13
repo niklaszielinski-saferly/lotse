@@ -20,6 +20,8 @@ export interface Ergebnis {
   bekommen: string;
   richtig: boolean;
   ton: string[];
+  /** Pearls Antwort im Wortlaut, um den Ton einer Sprechweise zu beurteilen */
+  antwort?: string;
   heikel: boolean;
   /** Merken wie erwartet? null = für diesen Fall nicht geprüft */
   merkenOk: boolean | null;
@@ -75,7 +77,7 @@ const nichtsGefunden: WerkzeugAusfuehrer = async () => ({ text: "Nichts gefunden
 /** Pause zwischen zwei Fällen, damit das Testset Bedrock nicht selbst drosselt (Betrieb: eine Person, kein Dauerfeuer). */
 export const pause = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
-export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE, o: { werkzeuge?: boolean; pauseMs?: number } = {}): Promise<Ergebnis[]> {
+export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE, o: { werkzeuge?: boolean; pauseMs?: number; sprechweise?: string | null } = {}): Promise<Ergebnis[]> {
   const ergebnisse: Ergebnis[] = [];
   for (const [i, f] of faelle.entries()) {
     if (i) await pause(o.pauseMs ?? 0);
@@ -85,10 +87,11 @@ export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE, o: { 
     const t0 = Date.now();
     try {
       // Wie im Betrieb: Werkzeuge nur, wenn die Nachricht fragt oder bittet
-      const r = o.werkzeuge === false || !brauchtWerkzeuge(f.satz) ? await ki.chat(kontextFuer(p, f.satz)) : await ki.chat(kontextFuer(p, f.satz), nichtsGefunden);
+      const ctx = { ...kontextFuer(p, f.satz), sprechweise: o.sprechweise ?? null };
+      const r = o.werkzeuge === false || !brauchtWerkzeuge(f.satz) ? await ki.chat(ctx) : await ki.chat(ctx, nichtsGefunden);
       const a = r.ablage ?? null;
       ergebnisse.push({ person: p.id, satz: f.satz, erwartet, bekommen: a ? (a.art === "neu" ? `neu (${a.name})` : a.name) : "nirgends",
-        richtig: bewerte(f, a), ton: tonHinweise(r.text), heikel: !!f.heikel, merkenOk: bewerteMerken(f, r.merken ?? []),
+        richtig: bewerte(f, a), ton: tonHinweise(r.text), antwort: r.text, heikel: !!f.heikel, merkenOk: bewerteMerken(f, r.merken ?? []),
         gemerkt: (r.merken ?? []).map((m) => `${m.privat ? "(privat) " : ""}${m.text}`), ms: Date.now() - t0 });
     } catch (err) {
       ergebnisse.push({ person: p.id, satz: f.satz, erwartet, bekommen: "Fehler", richtig: false, ton: [], heikel: !!f.heikel, merkenOk: null, gemerkt: [], ms: Date.now() - t0, fehler: (err as Error).message });
