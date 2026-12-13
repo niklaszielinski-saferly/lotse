@@ -96,6 +96,13 @@ export const TON_BEISPIELE = [
 ].join("\n");
 
 /**
+ * Kurze Erinnerung ganz am Ende des Kontexts, direkt vor der Nachricht: dort wirkt sie am stärksten.
+ * Der Prüfsatz zeigte, dass Pearl die Regeln oben sonst oft mit einem Einstieg wie „Das ist frustrierend“ oder einer Anleitung umgeht.
+ */
+export const ABLIEFERN_ERINNERUNG =
+  "Bevor du antwortest: Der erste Satz ist die Antwort oder das Wichtigste, nicht ein Gefühl und keine Erklärung des Begriffs (bei Kummer darf ein kurzer halber Satz Mitgefühl vorangehen). Passt ein Schreiben (Mail, Kündigung, Bitte, Mangel, Nachricht), schreib es jetzt ganz aus, statt Schritte aufzuzählen. Nichts erfinden.";
+
+/**
  * Prüft eine fertige Antwort auf Behauptungen, Pearl habe selbst etwas nach außen getan.
  * Das darf nie passieren. Statt die Antwort zu verwerfen, hängt sie eine klare Richtigstellung an.
  */
