@@ -2661,6 +2661,14 @@ test("Faire Plätze: Studienrabatt vormerken, freie Plätze nur im Kontingent un
   await pool.query("UPDATE users SET is_admin = true WHERE email = 'fair-admin@test.de'");
   const req = (method: string, url: string, cookie: string, payload?: unknown) => app.inject({ method: method as any, url, headers: { ...H, cookie }, payload: payload as any });
 
+  // Ohne Schalter gibt es Faire Plätze nicht
+  delete process.env.FAIRE_PLAETZE;
+  assert.equal((await req("GET", "/api/me", c)).json().studi, null);
+  assert.equal((await req("POST", "/api/studi/vormerken", c)).statusCode, 404);
+  assert.equal((await req("GET", "/api/admin/freie-plaetze", admin)).statusCode, 404);
+  process.env.FAIRE_PLAETZE = "1";
+  try {
+
   // Studienrabatt: halber Preis auf Lite und Standard, vormerken und zurücknehmen
   let me = (await req("GET", "/api/me", c)).json();
   assert.deepEqual(me.studi.plaene, [{ id: "lite", preis: 10.5 }, { id: "standard", preis: 27.3 }]);
@@ -2709,6 +2717,7 @@ test("Faire Plätze: Studienrabatt vormerken, freie Plätze nur im Kontingent un
   assert.equal(me.plan.freierPlatz, null);
   assert.equal((await req("DELETE", "/api/admin/freier-platz", admin, { email: "fair-nutzer@test.de" })).statusCode, 404);
   await pool.query("DELETE FROM users WHERE email LIKE '%@fair.test'");
+  } finally { delete process.env.FAIRE_PLAETZE; }
 });
 
 test("Creator-Codes: Beta-Plätze, 10 % Rabatt beim Buchen, 10 % Provision für 12 Monate, Einblick ohne Namen", async () => {
