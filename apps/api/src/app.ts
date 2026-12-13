@@ -16,7 +16,7 @@ import { takeAi, usageToday, ausgaben, imSparmodus } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
+import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, PROBE_TAGE, isPlan, isIntervall, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -394,8 +394,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await client.query("BEGIN");
       const u = await client.query(
         // Wer sich als Erstes registriert, betreibt die Instanz (Backups)
-        "INSERT INTO users (email, display_name, is_admin, probe_bis, preisgruppe) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(days => $3), $4) ON CONFLICT (email) DO NOTHING RETURNING id",
-        [email, displayName, PROBE_TAGE, neuePreisgruppe()],
+        "INSERT INTO users (email, display_name, is_admin, probe_bis) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(days => $3)) ON CONFLICT (email) DO NOTHING RETURNING id",
+        [email, displayName, PROBE_TAGE],
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
       await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
@@ -503,7 +503,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (ai.name === "platzhalter") return ai.name;
     return (await pearlWach(sys, userId)) ? ai.name : "schlaeft";
   }
-  const SCHLAEFT = "In der kostenlosen Version erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Lite.";
+  const SCHLAEFT = "In der kostenlosen Version erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Pearl.";
 
   // ---------- Backup ----------
   async function requireAdmin(userId: string) {
@@ -589,7 +589,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const bereichArten = Object.fromEntries((await als(pool, req.userId!).query("SELECT name, grundart FROM life_areas WHERE grundart IS NOT NULL")).rows.map((r) => [r.name, r.grundart]));
       return { partner, bereichArten, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, freigabe: await freigabeFuer(sys, req.userId!), verbindungen: { postfach: !!opts.mail, bank: !!opts.bank },
-        plaene: plaene(plan.preisgruppe), studi: faireAn() ? studiAngebot(plan.preisgruppe) : null, bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+        plaene: plaene(), studi: faireAn() ? studiAngebot() : null, bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -1338,7 +1338,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;
-      const me = await als(pool, req.userId!).query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
+      const me = await als(pool, req.userId!).query("SELECT display_name, preferences, created_at > now() - interval '7 days' AS neu FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
           `SELECT o.*, a.name AS life_area_name,
@@ -1422,6 +1422,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         naechsteFrist: items.find((i) => i.dueAt && (i.kind === "frist" || i.kind === "zahlung" || i.kind === "kuendigung")) ?? null,
         bereiche: d.areas.map((a) => ({ name: a.name, offen: a.open, kontakte: a.kontakte, naechstes: a.naechstes })),
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
+        // In der ersten Woche gibt es noch keinen Wochenrückblick
+        neu: me.rows[0].neu === true,
         ki,
         // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
         pearlHaette: ki === "schlaeft" ? { briefe: d.wartend, frei } : null,
@@ -1836,7 +1838,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
            FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0]);
       if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
       if (ai.name === "platzhalter") throw new HttpError(503, "Antworten entwerfen kann ich, sobald mein KI-Schlüssel da ist.");
-      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl ab Lite.");
+      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl, sobald du Pearl gebucht hast.");
       if (!(await takeAi(sys, req.userId!, "entwurf"))) throw new HttpError(429, "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       let draft;
@@ -1894,7 +1896,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       // Schon erklärt: sofort zurück, ohne zweiten KI-Aufruf
       if (!frage && erst) return { sprache: s, text: erst.antwort, gespeichert: true };
       if (ai.name === "platzhalter" || !ai.erklaere) throw new HttpError(503, "Erklären kann ich, sobald mein KI-Schlüssel da ist.");
-      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl ab Lite.");
+      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl, sobald du Pearl gebucht hast.");
       if (!(await takeAi(sys, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute habe ich genug erklärt. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       if (!file && !d.text_content) throw new HttpError(422, "Diesen Brief kann ich nicht öffnen. Fotografier ihn bitte nochmal.");
@@ -1987,9 +1989,29 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await logAction(req.userId!, id, `freigabe_${decision}`, { title: result.proposal.title }, result.status);
       if (result.status === "freigegeben") {
         const executed = await execute(req.userId!, id);
-        return { status: executed };
+        // Vertrauen wächst im Moment: Nach dem zweiten Ja zu einem Termin von Pearl fragt die App einmal, ob Pearl das künftig selbst darf
+        let frage: string | null = null;
+        if (executed === "ausgefuehrt" && result.proposal.action_kind === "termin_eintragen" && result.proposal.payload?.von === "pearl") {
+          const r = (await als(pool, req.userId!).query(
+            `SELECT (preferences->'selbstGefragt'->>'termine') = 'true' AS gefragt, (preferences->'selbst'->>'termine') = 'true' AS selbst,
+                    (SELECT count(*)::int FROM proposals WHERE action_kind = 'termin_eintragen' AND status = 'ausgefuehrt' AND payload->>'von' = 'pearl') AS ja
+               FROM users WHERE id = $1`, [req.userId])).rows[0];
+          if (r && !r.gefragt && !r.selbst && r.ja >= 2) frage = "termine";
+        }
+        return { status: executed, frage, art: result.proposal.action_kind };
       }
       return { status: result.status };
+    });
+
+    /** Was Pearl selbst darf, je Art. Nach außen und Geld gibt es hier bewusst nicht: das bleibt immer bei der Person. */
+    priv.put("/api/selbst", async (req) => {
+      const b = (req.body ?? {}) as { art?: unknown; an?: unknown };
+      if (b.art !== "termine" || typeof b.an !== "boolean") throw new HttpError(400, "Das kann Pearl nicht selbst übernehmen.");
+      await als(pool, req.userId!).query(
+        `UPDATE users SET preferences = jsonb_set(jsonb_set(preferences, '{selbst}', coalesce(preferences->'selbst', '{}'::jsonb) || jsonb_build_object($2::text, $3::boolean)),
+           '{selbstGefragt}', coalesce(preferences->'selbstGefragt', '{}'::jsonb) || jsonb_build_object($2::text, true)) WHERE id = $1`, [req.userId, b.art, b.an]);
+      await logAction(req.userId!, null, "selbst_geaendert", { title: b.an ? "Pearl trägt Termine selbst ein" : "Pearl fragt vor Terminen", art: b.art, an: b.an }, "ok");
+      return { art: b.art, an: b.an };
     });
 
     priv.get("/api/actions", async (req) => {
@@ -2319,10 +2341,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.patch("/api/admin/plan", async (req) => {
       await requireAdmin(req.userId!);
       const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
-      const { plan, preisgruppe } = (req.body ?? {}) as { plan?: unknown; preisgruppe?: unknown };
+      const { plan } = (req.body ?? {}) as { plan?: unknown };
       if (!isPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
-      if (preisgruppe !== undefined && !isPreisgruppe(preisgruppe)) throw new HttpError(400, "Unbekannte Preisgruppe.");
-      const r = await sys.query("UPDATE users SET plan = $2, preisgruppe = coalesce($3, preisgruppe) WHERE lower(email) = $1 RETURNING id", [email, plan, preisgruppe ?? null]);
+      const r = await sys.query("UPDATE users SET plan = $2 WHERE lower(email) = $1 RETURNING id", [email, plan]);
       if (!r.rowCount) throw new HttpError(404, "Kein Konto mit dieser Adresse.");
       await logAction(r.rows[0].id, null, "tarif_geaendert", { plan }, "ok");
       return { ok: true, plan };
@@ -2378,42 +2399,42 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // ---------- Bezahlen ----------
     const appBase = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
-    async function stripeKunde(userId: string): Promise<{ customerId: string; gruppe: "a" | "b"; probeBis: Date | null; aboAktiv: boolean }> {
-      const u = (await sys.query("SELECT email, display_name, preisgruppe, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
+    async function stripeKunde(userId: string): Promise<{ customerId: string; probeBis: Date | null; aboAktiv: boolean }> {
+      const u = (await sys.query("SELECT email, display_name, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
       let customerId: string = u.stripe_customer_id;
       if (!customerId) {
         customerId = await opts.zahlung!.kunde({ userId, email: u.email, name: u.display_name });
         await sys.query("UPDATE users SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1", [userId, customerId]);
       }
-      return { customerId, gruppe: u.preisgruppe, probeBis: u.probe_bis, aboAktiv: !!u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status) };
+      return { customerId, probeBis: u.probe_bis, aboAktiv: !!u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status) };
     }
 
     // Tarif buchen: führt zu Stripe Checkout. Wer schon ein Abo hat, wechselt im Kundenportal.
     priv.post("/api/abo/checkout", async (req) => {
       if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Pearl startet.");
-      const { plan } = (req.body ?? {}) as { plan?: unknown };
+      const { plan, intervall = "monat" } = (req.body ?? {}) as { plan?: unknown; intervall?: unknown };
       if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
+      if (!isIntervall(intervall)) throw new HttpError(400, "Bitte monatlich oder jährlich wählen.");
       if (faireAn() && (await sys.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
       const k = await stripeKunde(req.userId!);
       const base = appBase(req);
-      if (k.aboAktiv) return { url: (await opts.zahlung.portal({ customerId: k.customerId, gruppe: k.gruppe, returnUrl: `${base}/#mehr` })).url, portal: true };
+      if (k.aboAktiv) return { url: (await opts.zahlung.portal({ customerId: k.customerId, returnUrl: `${base}/#mehr` })).url, portal: true };
       const r = await opts.zahlung.checkout({
-        userId: req.userId!, customerId: k.customerId, plan, gruppe: k.gruppe,
-        gruender: process.env.GRUENDERPREIS !== "0",
+        userId: req.userId!, customerId: k.customerId, plan, intervall,
         partnerCode: (await partnerStand(req.userId!))?.code ?? null,
         trialEnd: k.probeBis,
         successUrl: `${base}/?abo=danke#mehr`, cancelUrl: `${base}/#mehr`,
       });
-      await logAction(req.userId!, null, "checkout_gestartet", { plan }, "ok");
+      await logAction(req.userId!, null, "checkout_gestartet", { plan, intervall }, "ok");
       return { url: r.url, portal: false };
     });
 
     // Kundenportal: Tarif wechseln, Zahlungsart, Rechnungen, kündigen
     priv.post("/api/abo/portal", async (req) => {
       if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
-      const u = (await sys.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
+      const u = (await sys.query("SELECT stripe_customer_id FROM users WHERE id = $1", [req.userId])).rows[0];
       if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
-      return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
+      return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, returnUrl: `${appBase(req)}/#mehr` })).url };
     });
 
     // ---------- Creator-Code ----------
@@ -2515,11 +2536,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Die eine Frage, die gerade dran ist (oder null). Nur für Beta-Tester.
     priv.get("/api/beta/frage", async (req) => asUser(pool, req.userId!, async (c) => {
       const frage = await naechsteFrage(c, req.userId!);
-      // Ab Tag 21 und ohne Reservierung: Hinweis auf den Gründerplatz
-      // Erste Tester (Welle 0) kommen im offenen Start und können direkt buchen, für sie gibt es keinen Gründerplatz
-      const g = (await c.query("SELECT beta_welle, beta_seit, beta_seit <= now() - interval '21 days' AS faellig, EXISTS (SELECT 1 FROM beta_reservierungen) AS hat FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
+      // Seit dem Preiskonzept vom 13.12.2026 gibt es keinen Gründerpreis mehr, also auch keinen Hinweis auf den Gründerplatz
+      const g = (await c.query("SELECT beta_welle, beta_seit FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
       // tester: ab Tag 1 bis Woche 5 ein leiser Weg für Rückmeldungen in Jetzt
-      return { frage, gruenderplatz: !!g?.faellig && !g?.hat && g.beta_welle !== ERSTE_WELLE, tester: !!g && betaTag(new Date(g.beta_seit)) >= 1 && betaTag(new Date(g.beta_seit)) <= 35 };
+      return { frage, gruenderplatz: false, tester: !!g && betaTag(new Date(g.beta_seit)) >= 1 && betaTag(new Date(g.beta_seit)) <= 35 };
     }));
 
     priv.post("/api/beta/antwort", async (req) => {
@@ -2560,22 +2580,22 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { rueckmeldungen: rows.map((r) => ({ id: r.id, text: r.text, ort: r.ort, at: r.created_at, name: r.display_name ?? null, email: r.email, welle: r.beta_welle })) };
     });
 
-    // Gründerplatz: Stufe reservieren, ohne Zahlung. Beta-Tester und Betreiber.
-    const RESERVIERBAR = ["lite", "standard", "suite"] as const;
+    // Pearl vormerken (früher Gründerplatz): ohne Zahlung, nur als Zeichen. Beta-Tester und Betreiber.
+    const RESERVIERBAR = ["pearl"] as const;
     async function reservierungStand(userId: string) {
-      const u = (await sys.query("SELECT beta_welle, is_admin, preisgruppe FROM users WHERE id = $1", [userId])).rows[0];
+      const u = (await sys.query("SELECT beta_welle, is_admin FROM users WHERE id = $1", [userId])).rows[0];
       const r = await asUser(pool, userId, async (c) => (await c.query("SELECT plan, updated_at FROM beta_reservierungen")).rows[0]);
       return {
         darf: u?.beta_welle != null || !!u?.is_admin,
         plan: r?.plan ?? null, seit: r?.updated_at ?? null,
-        plaene: plaene(isPreisgruppe(u?.preisgruppe) ? u.preisgruppe : "a").filter((p) => (RESERVIERBAR as readonly string[]).includes(p.id)).map((p) => ({ id: p.id, name: p.name, text: p.text, preis: p.preis, gruenderpreis: p.gruenderpreis, gruenderMonate: p.gruenderMonate })),
+        plaene: plaene().filter((p) => (RESERVIERBAR as readonly string[]).includes(p.id)).map((p) => ({ id: p.id, name: p.name, text: p.text, preis: p.preis, jahrespreis: p.jahrespreis })),
       };
     }
     priv.get("/api/beta/reservierung", async (req) => reservierungStand(req.userId!));
     priv.put("/api/beta/reservierung", async (req) => {
       const plan = str(req.body, "plan", { max: 20 })!;
       if (!(RESERVIERBAR as readonly string[]).includes(plan)) throw new HttpError(400, "Unbekannte Stufe.");
-      if (!(await reservierungStand(req.userId!)).darf) throw new HttpError(403, "Gründerplätze gibt es gerade nur in der Beta.");
+      if (!(await reservierungStand(req.userId!)).darf) throw new HttpError(403, "Vormerken gibt es gerade nur in der Beta.");
       await asUser(pool, req.userId!, (c) => c.query(
         "INSERT INTO beta_reservierungen (user_id, plan) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET plan = EXCLUDED.plan, updated_at = now()", [req.userId, plan]));
       await logAction(req.userId!, null, "gruenderplatz_reserviert", { plan }, "ok");

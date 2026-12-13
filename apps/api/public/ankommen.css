@@ -1,0 +1,151 @@
+/* Ankommen: der erste Weg nach der Registrierung. Ruhig, groß, nah an iOS: Systemschrift, fette Titel, gruppierte Listen. */
+.ank {
+  --kg: 280px; --s: 1; --y: 0px; --oben: 330px;
+  position: fixed; inset: 0; z-index: 30; background: var(--bg); color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+:root.ank-an body { overflow: hidden; }
+:root.ank-an .askdock, :root.ank-an #tabs { display: none !important; }
+
+.ank-kugel {
+  position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 28px); width: var(--kg); height: var(--kg);
+  margin-left: calc(var(--kg) / -2); transform-origin: 50% 0; transform: translateY(var(--y)) scale(var(--s));
+  transition: transform .9s cubic-bezier(.22, .8, .2, 1), opacity .2s; pointer-events: none; z-index: 1;
+}
+.ank-kugel canvas { width: 100%; height: 100%; display: block; }
+
+/* Wo die Kugel in welchem Schritt steht, und wie viel Platz der Text darunter braucht */
+.ank[data-schritt="0"] { --s: 1.12; --y: 9vh; --oben: calc(9vh + 360px); }
+.ank[data-schritt="1"] { --s: .46; --oben: 170px; }
+.ank[data-schritt="2"] { --s: .7;  --oben: 230px; }
+.ank[data-schritt="3"] { --s: .46; --oben: 170px; }
+.ank[data-schritt="4"] { --s: .34; --oben: 140px; }
+.ank[data-schritt="5"] { --s: 1.12; --y: 6vh; --oben: calc(6vh + 360px); }
+@media (max-height: 700px) {
+  .ank[data-schritt="0"], .ank[data-schritt="5"] { --s: .9; --y: 3vh; --oben: calc(3vh + 290px); }
+  .ank[data-schritt="2"] { --s: .56; --oben: 190px; }
+}
+
+.ank-buehne {
+  position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; z-index: 2;
+  padding: calc(env(safe-area-inset-top) + var(--oben)) 24px 0; transition: padding-top .9s cubic-bezier(.22, .8, .2, 1);
+}
+.ank-seite { display: flex; flex-direction: column; min-height: calc(100% - 1px); max-width: 480px; margin: 0 auto; animation: ank-rein .55s cubic-bezier(.22, .8, .2, 1) both; }
+.ank-seite.weg { animation: ank-raus .26s ease both; }
+@keyframes ank-rein { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes ank-raus { to { opacity: 0; transform: translateY(-8px); } }
+
+.ank-text h1 { font-size: 34px; line-height: 1.08; font-weight: 700; letter-spacing: -.025em; margin: 0; text-wrap: balance; font-family: inherit; }
+.ank-text.mitte { text-align: center; }
+.ank-lead { font-size: 17px; line-height: 1.42; color: var(--quiet); margin: 10px 0 0; text-wrap: pretty; }
+.ank-text.mitte .ank-lead { max-width: 330px; margin-left: auto; margin-right: auto; }
+.ank-lead.spaet { animation: ank-rein .8s 1.5s cubic-bezier(.22, .8, .2, 1) both; }
+.ank-fein { font-size: 13px; line-height: 1.4; color: var(--quiet); margin: 14px 2px 0; min-height: 18px; }
+.ank-fein.err { color: var(--rot); margin: 0 0 10px; text-align: center; }
+
+/* Drei Zeilen wie bei Apple */
+.ank-zeilen { list-style: none; padding: 0; margin: 30px 0 0; display: grid; gap: 26px; }
+.ank-zeilen li { display: grid; grid-template-columns: 40px 1fr; gap: 16px; align-items: start; animation: ank-rein .6s cubic-bezier(.22, .8, .2, 1) both; }
+.ank-zeilen li:nth-child(2) { animation-delay: .12s; } .ank-zeilen li:nth-child(3) { animation-delay: .24s; }
+.ank-zeilen svg { width: 36px; height: 36px; fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; margin-top: 1px; }
+.ank-zeilen b { display: block; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.ank-zeilen span { display: block; font-size: 15px; line-height: 1.4; color: var(--quiet); margin-top: 3px; }
+
+/* Bereiche als ruhige Kapseln. Angetippt: Farbe des Bereichs als zarte Fläche und Punkt. */
+.ank-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.ank-chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 15px; border-radius: 19px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500;
+  cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color .25s, border-color .25s, transform .18s cubic-bezier(.3, 1.4, .5, 1);
+}
+.ank-chip:active { transform: scale(.96); }
+.ank-chip i { width: 7px; height: 7px; border-radius: 50%; background: oklch(.72 .13 var(--h)); display: none; }
+.ank-chip.an { background: oklch(.955 .035 var(--h)); border-color: oklch(.85 .07 var(--h)); color: oklch(.38 .1 var(--h)); }
+.ank-chip.an i { display: block; }
+.ank-chip.privat.an i { display: none; }
+.ank-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ank-chip.privat:not(.an) svg { display: none; }
+.ank-chip.eigen { color: var(--quiet); border-style: dashed; background: transparent; }
+@media (prefers-color-scheme: dark) {
+  .ank-chip.an { background: oklch(.3 .05 var(--h)); border-color: oklch(.45 .08 var(--h)); color: oklch(.9 .06 var(--h)); }
+}
+.ank-eigen { display: flex; gap: 8px; margin-top: 12px; }
+.ank-eigen input { flex: 1; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 16px; padding: 0 14px; }
+.ank-eigen button { height: 44px; border-radius: 12px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; padding: 0 16px; }
+
+.ank-feld {
+  margin-top: 24px; width: 100%; box-sizing: border-box; border-radius: 14px; border: 1px solid var(--line); background: var(--card);
+  color: var(--ink); font: inherit; font-size: 17px; line-height: 1.4; padding: 14px 16px; resize: none; min-height: 112px;
+}
+.ank-feld:focus, .ank-eigen input:focus { outline: none; border-color: color-mix(in srgb, var(--ink) 35%, var(--line)); }
+
+/* iOS: gruppierte Liste mit Segmenten und Auswahl mit Haken */
+.ank-kopf { font-size: 13px; color: var(--quiet); margin: 26px 16px 7px; }
+.ank-gruppe { background: var(--card); border-radius: 14px; overflow: hidden; border: 1px solid var(--line); margin-top: 24px; }
+.ank-kopf + .ank-gruppe { margin-top: 0; }
+.ank-reihe { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; min-height: 52px; box-sizing: border-box; }
+.ank-reihe + .ank-reihe, .ank-wahl + .ank-wahl { border-top: 1px solid var(--line); }
+.ank-reihe > span { font-size: 17px; }
+.ank-seg { display: flex; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.ank-seg button { border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 500; height: 30px; padding: 0 13px; border-radius: 7px; cursor: pointer; transition: background-color .2s, box-shadow .2s; }
+.ank-seg button.an { background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .14), 0 0 0 .5px rgba(0, 0, 0, .04); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .ank-seg button.an { background: color-mix(in srgb, var(--ink) 22%, var(--card)); } }
+.ank-wahl { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; background: none; border: 0; color: var(--ink); font: inherit; padding: 12px 14px 12px 16px; cursor: pointer; }
+.ank-wahl div { flex: 1; }
+.ank-wahl b { display: block; font-size: 17px; font-weight: 500; }
+.ank-wahl span { display: block; font-size: 13px; line-height: 1.35; color: var(--quiet); margin-top: 2px; }
+.ank-wahl svg { width: 22px; height: 22px; fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .2s; }
+.ank-wahl.an svg { opacity: 1; }
+
+.ank-namen { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; margin-top: 18px; font-size: 13px; color: var(--quiet); }
+.ank-namen span { display: inline-flex; align-items: center; gap: 6px; }
+.ank-namen i { width: 6px; height: 6px; border-radius: 50%; background: oklch(.72 .13 var(--h)); }
+
+/* Knöpfe unten, wie in iOS-Einführungen */
+.ank-unten {
+  position: sticky; bottom: 0; margin: auto -24px 0; padding: 24px 24px calc(env(safe-area-inset-bottom) + 18px);
+  background: linear-gradient(to top, var(--bg) 70%, color-mix(in srgb, var(--bg) 0%, transparent)); display: grid; gap: 4px;
+}
+.ank-haupt {
+  height: 52px; border-radius: 14px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-size: 17px; font-weight: 600;
+  cursor: pointer; transition: transform .18s cubic-bezier(.3, 1.4, .5, 1), opacity .2s;
+}
+.ank-haupt:active { transform: scale(.98); }
+.ank-haupt:disabled { opacity: .6; }
+.ank-neben { height: 44px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 17px; cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ank-kugel, .ank-buehne { transition: none; }
+  .ank-seite, .ank-seite.weg, .ank-zeilen li, .ank-lead.spaet { animation: none; }
+}
+:root.look-ruhig .ank-kugel, :root.look-ruhig .ank-buehne { transition: none; }
+:root.look-ruhig .ank-seite, :root.look-ruhig .ank-zeilen li, :root.look-ruhig .ank-lead.spaet { animation: none; }
+
+/* Anmeldung: die Pearl als leere Hülle über dem Formular, alles mittig wie bei iOS */
+.auth .authkopf { text-align: center; margin-bottom: 26px; }
+.auth .authkugel { width: 190px; height: 190px; margin: 0 auto 18px; }
+.auth .authkugel canvas { width: 100%; height: 100%; display: block; }
+.auth .authkopf h1 { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif; font-size: 34px; font-weight: 700; letter-spacing: -.025em; line-height: 1.08; margin: 6px 0 0; text-wrap: balance; }
+.auth .authkopf .authlead { margin: 10px auto 0; max-width: 34ch; color: var(--quiet); text-wrap: pretty; }
+.auth { margin-top: max(4vh, env(safe-area-inset-top)); padding: 0 4px; }
+
+/* Übersicht am ersten Tag: drei erste Schritte als ruhige iOS-Liste */
+.erstschritte .erstzeile { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--ink); font: inherit; text-align: left; cursor: pointer; justify-content: flex-start; }
+.erstschritte .erstzeile:last-child { border-bottom: 0; }
+.erstschritte .erstzeile b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.erstschritte .erstzeile .muted { display: block; margin-top: 2px; }
+.erstschritte .ersticon { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.erstschritte .ersticon svg { width: 19px; height: 19px; fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.erstschritte .weiter { width: 16px; height: 16px; fill: none; stroke: var(--quiet); stroke-width: 2; opacity: .6; flex: none; }
+
+/* Vertrauen wächst im Moment: einmalige Frage, ob Pearl etwas künftig selbst darf */
+.vertrauen { position: fixed; inset: 0; z-index: 200; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .28); animation: ank-rein .3s ease both; }
+.vertrauen.out { animation: ank-raus .22s ease both; }
+.vertrauen-in { width: 100%; max-width: 480px; box-sizing: border-box; background: color-mix(in srgb, var(--bg) 97%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); color: var(--ink); border-radius: 22px 22px 0 0; padding: 26px 22px calc(env(safe-area-inset-bottom) + 18px); display: grid; gap: 10px; box-shadow: 0 -10px 40px rgba(0, 0, 0, .18); }
+.vertrauen .vertrauen-in p.vertrauen-titel { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; margin: 0 0 2px; text-transform: none; color: var(--ink); }
+.vertrauen .vertrauen-in > p:not(.muted):not(.vertrauen-titel) { font-size: 16px; line-height: 1.45; color: var(--quiet); margin: 0 0 8px; }
+.vertrauen-in .muted { text-align: center; margin: 4px 0 0; }
+.selbst .selbstzeile b { display: block; font-weight: 600; }
+.selbst .selbstzeile .muted { display: block; margin-top: 2px; }
+.selbst .selbstzeile { gap: 14px; }

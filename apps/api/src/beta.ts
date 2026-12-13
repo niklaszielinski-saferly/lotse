@@ -99,7 +99,7 @@ export interface Wochenzahlen {
   briefRichtig: { basis: number; anteil: number | null };
   aktivNach4Wochen: { basis: number; anteil: number | null };
   sehrEnttaeuscht: { basis: number; anteil: number | null };
-  reserviert: { basis: number; anteil: number | null; lite: number; standard: number; suite: number };
+  reserviert: { basis: number; anteil: number | null; pearl: number };
   genervt: string[];
 }
 
@@ -135,7 +135,7 @@ export async function wochenzahlen(pool: pg.Pool, welle: number | null, now = ne
   const proPlan = (p: string) => res.find((x) => x.plan === p)?.n ?? 0;
   const briefe = ant.filter((a) => a.frage === "brief");
   const ohne = ant.filter((a) => a.frage === "tag14-ohne");
-  const reserviert = proPlan("lite") + proPlan("standard") + proPlan("suite");
+  const reserviert = proPlan("pearl");
   return {
     welle,
     tester: r.tester,
@@ -146,7 +146,7 @@ export async function wochenzahlen(pool: pg.Pool, welle: number | null, now = ne
     briefRichtig: quote(briefe.filter((a) => a.antwort === "ja").length, briefe.length),
     aktivNach4Wochen: quote(r.aktiv_w4, r.w4_basis),
     sehrEnttaeuscht: quote(ohne.filter((a) => a.antwort === "sehr").length, ohne.length),
-    reserviert: { ...quote(reserviert, r.tester), lite: proPlan("lite"), standard: proPlan("standard"), suite: proPlan("suite") },
+    reserviert: { ...quote(reserviert, r.tester), pearl: proPlan("pearl") },
     genervt: ant.filter((a) => a.frage === "tag7-genervt").slice(0, 20).map((a) => a.antwort as string),
   };
 }

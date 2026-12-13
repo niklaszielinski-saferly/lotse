@@ -3,31 +3,31 @@
  * Webhooks setzen den Tarif. Stripe ist die Quelle für bezahlte Tarife, users.plan bleibt das, was die App prüft.
  *
  * Ohne STRIPE_SECRET_KEY ist Bezahlen aus, dann setzt weiter nur der Betreiber Tarife unter „Mehr“.
- * Produkte, Preise, Gründer-Coupons und Portal-Konfigurationen legt `npm run stripe:einrichten -w @lotse/api` an.
+ * Produkt, Preise (Monat, Jahr), Coupons und Portal-Konfiguration legt `npm run stripe:einrichten -w @lotse/api` an.
  * Sie werden über feste Namen gefunden (Lookup-Keys, Coupon-IDs, Metadaten), nicht über IDs in der Konfiguration.
  */
 import crypto from "node:crypto";
 import type pg from "pg";
-import { plaene, type PlanId, type Preisgruppe } from "./plan.js";
-import { PARTNER_COUPON, PARTNER_SUFFIX, gruenderPartnerRabattCent, provisionBuchen } from "./partner.js";
+import { type Intervall, type PlanId } from "./plan.js";
+import { PARTNER_COUPON, provisionBuchen } from "./partner.js";
 
 export type BezahlPlan = Exclude<PlanId, "free">;
-export const BEZAHLPLAENE: BezahlPlan[] = ["lite", "standard", "suite"];
+export const BEZAHLPLAENE: BezahlPlan[] = ["pearl"];
 export const isBezahlPlan = (v: unknown): v is BezahlPlan => BEZAHLPLAENE.includes(v as BezahlPlan);
 
 /** Feste Namen in Stripe. Gleich in Test und Live, damit nichts umkonfiguriert werden muss. */
 export const produktId = (p: BezahlPlan) => `unnoise_${p}`;
-export const preisKey = (p: BezahlPlan, g: Preisgruppe) => `unnoise_${p}_${g}`;
-export const gruenderCoupon = (p: BezahlPlan, g: Preisgruppe) => `unnoise_gruender_${p}_${g}`;
-/** Studienrabatt (30 % auf Lite und Standard). Wird erst ausgegeben, wenn ein Prüfdienst den Nachweis übernimmt. */
-export const STUDI_COUPON = "unnoise_studi_30";
+export const preisKey = (p: BezahlPlan, i: Intervall) => `unnoise_${p}_${i}`;
+/** Studienrabatt (30 % auf Pearl). Wird erst ausgegeben, wenn ein Prüfdienst den Nachweis übernimmt. */
+export const STUDI_COUPON = "unnoise_pearl_studi_30";
+/** Kennzeichen der Portal-Konfiguration in Stripe */
+export const PORTAL_KENNUNG = "pearl";
 
 export interface CheckoutAuftrag {
   userId: string;
   customerId: string;
   plan: BezahlPlan;
-  gruppe: Preisgruppe;
-  gruender: boolean;
+  intervall: Intervall;
   /** Creator-Code, über den die Person kam: 10 % Rabatt in den ersten 12 Monaten */
   partnerCode?: string | null;
   /** Restliche Testtage nicht doppelt bezahlen: erste Abbuchung erst, wenn die Probezeit endet */
@@ -49,7 +49,7 @@ export const rechtsLinks = (env = process.env) => ({
 export function checkoutTexte(links = rechtsLinks()) {
   return {
     haekchen: `Ich akzeptiere die [AGB](${links.agb}) und möchte, dass Unnoise sofort startet. Mir ist bekannt, dass ich bei einem Widerruf innerhalb von 14 Tagen für die Zeit bis dahin anteilig zahle und mein [Widerrufsrecht](${links.widerruf}) erlischt, sobald der Vertrag vollständig erfüllt ist.`,
-    button: "Mit Klick auf „Abonnieren“ buchst du zahlungspflichtig. Monatlich kündbar, jederzeit in der App unter Einstellungen → „Verträge hier kündigen“.",
+    button: "Mit Klick auf „Abonnieren“ buchst du zahlungspflichtig. Kündbar zum Ende der bezahlten Zeit, jederzeit in der App unter Einstellungen → „Verträge hier kündigen“.",
     fusszeile: `AGB: ${links.agb} · Widerrufsbelehrung: ${links.widerruf} · Kündigen jederzeit in der App unter Einstellungen → Verträge hier kündigen.`,
   };
 }
@@ -58,12 +58,7 @@ export interface Zahlung {
   readonly name: string;
   kunde(o: { userId: string; email: string; name?: string | null }): Promise<string>;
   checkout(o: CheckoutAuftrag): Promise<{ url: string }>;
-  portal(o: { customerId: string; gruppe: Preisgruppe; returnUrl: string }): Promise<{ url: string }>;
-  /**
-   * Gründerpreis beim Tarifwechsel mitnehmen: Hat das Abo einen Gründer-Coupon für einen anderen Tarif,
-   * kommt der passende für den neuen Tarif drauf, nur für die restlichen Monate der ursprünglichen 12.
-   */
-  gruenderMitnehmen(aboId: string, plan: BezahlPlan, gruppe: Preisgruppe): Promise<string | null>;
+  portal(o: { customerId: string; returnUrl: string }): Promise<{ url: string }>;
   /** Kündigen zum Ende der bezahlten Zeit (Kündigungsbutton). Gibt das Ende zurück. */
   kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }>;
   /** Sofort beenden, z. B. wenn jemand sein Konto löscht */
@@ -108,7 +103,7 @@ export function formular(obj: Record<string, unknown>, prefix = "", out = new UR
 export class StripeZahlung implements Zahlung {
   readonly name = "stripe";
   private preise = new Map<string, { id: string; at: number }>();
-  private portale = new Map<Preisgruppe, { id: string | null; at: number }>();
+  private portalCache: { id: string | null; at: number } | null = null;
   constructor(
     private key: string,
     private webhookSecret: string,
@@ -140,8 +135,8 @@ export class StripeZahlung implements Zahlung {
     return j;
   }
 
-  private async preisId(plan: BezahlPlan, g: Preisgruppe): Promise<string> {
-    const key = preisKey(plan, g);
+  private async preisId(plan: BezahlPlan, i: Intervall): Promise<string> {
+    const key = preisKey(plan, i);
     const c = this.preise.get(key);
     if (c && Date.now() - c.at < 3600_000) return c.id;
     const r = await this.call("GET", "/v1/prices", { "lookup_keys[]": key, active: true, limit: 1 });
@@ -151,12 +146,12 @@ export class StripeZahlung implements Zahlung {
     return id;
   }
 
-  private async portalId(g: Preisgruppe): Promise<string | null> {
-    const c = this.portale.get(g);
+  private async portalId(): Promise<string | null> {
+    const c = this.portalCache;
     if (c && Date.now() - c.at < 3600_000) return c.id;
     const r = await this.call("GET", "/v1/billing_portal/configurations", { active: true, limit: 100 });
-    const id = (r.data ?? []).find((x: any) => x.metadata?.app === "unnoise" && x.metadata?.preisgruppe === g)?.id ?? null;
-    this.portale.set(g, { id, at: Date.now() });
+    const id = (r.data ?? []).find((x: any) => x.metadata?.app === "unnoise" && x.metadata?.tarif === PORTAL_KENNUNG)?.id ?? null;
+    this.portalCache = { id, at: Date.now() };
     return id;
   }
 
@@ -174,10 +169,10 @@ export class StripeZahlung implements Zahlung {
       customer: o.customerId,
       client_reference_id: o.userId,
       locale: "de",
-      line_items: [{ price: await this.preisId(o.plan, o.gruppe), quantity: 1 }],
-      // Checkout nimmt nur einen Rabatt: mit Creator-Code die Gründer-Variante, die die 10 % schon enthält
-      discounts: o.gruender ? [{ coupon: gruenderCoupon(o.plan, o.gruppe) + (o.partnerCode ? PARTNER_SUFFIX : "") }] : o.partnerCode ? [{ coupon: PARTNER_COUPON }] : undefined,
-      subscription_data: { metadata: { user_id: o.userId, plan: o.plan, preisgruppe: o.gruppe, partner: o.partnerCode ?? undefined }, trial_end: trialEnd },
+      line_items: [{ price: await this.preisId(o.plan, o.intervall), quantity: 1 }],
+      // Ein Rabatt je Abo: Creator-Code (Studienrabatt kommt später und gilt dann statt, nicht zusätzlich)
+      discounts: o.partnerCode ? [{ coupon: PARTNER_COUPON }] : undefined,
+      subscription_data: { metadata: { user_id: o.userId, plan: o.plan, intervall: o.intervall, partner: o.partnerCode ?? undefined }, trial_end: trialEnd },
       metadata: { user_id: o.userId, plan: o.plan },
       // Rechnungen mit deutscher Umsatzsteuer: Stripe Tax rechnet aus der Rechnungsadresse
       automatic_tax: this.o.steuer ? { enabled: true } : undefined,
@@ -193,34 +188,10 @@ export class StripeZahlung implements Zahlung {
     return { url: r.url };
   }
 
-  async portal(o: { customerId: string; gruppe: Preisgruppe; returnUrl: string }): Promise<{ url: string }> {
-    const configuration = await this.portalId(o.gruppe);
+  async portal(o: { customerId: string; returnUrl: string }): Promise<{ url: string }> {
+    const configuration = await this.portalId();
     const r = await this.call("POST", "/v1/billing_portal/sessions", { customer: o.customerId, return_url: o.returnUrl, locale: "de", configuration: configuration ?? undefined });
     return { url: r.url };
-  }
-
-  async gruenderMitnehmen(aboId: string, plan: BezahlPlan, gruppe: Preisgruppe): Promise<string | null> {
-    const sub = await this.call("GET", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { "expand[]": "discounts" });
-    const alle: any[] = (sub.discounts ?? []).filter((d: any) => typeof d === "object");
-    const d = alle.find((x) => String(x?.coupon?.id ?? x?.source?.coupon?.id ?? x?.source?.coupon ?? "").startsWith("unnoise_gruender_"));
-    if (!d) return null;
-    const alt = String(d.coupon?.id ?? d.source?.coupon?.id ?? d.source?.coupon);
-    if (alt.startsWith(`unnoise_gruender_${plan}_`)) return null;
-    const monate = restMonate(d.end ?? null);
-    if (monate <= 0) return null;
-    // Mit Creator-Code: die 10 % wandern mit
-    const partner = alt.endsWith(PARTNER_SUFFIX);
-    const id = gruenderCouponFuer(plan, gruppe, monate) + (partner ? PARTNER_SUFFIX : "");
-    const p = plaene(gruppe).find((x) => x.id === plan)!;
-    const rabatt = partner ? gruenderPartnerRabattCent(p.preis, p.gruenderpreis ?? p.preis) : (p.preis - (p.gruenderpreis ?? p.preis)) * 100;
-    try { await this.call("GET", `/v1/coupons/${id}`); }
-    catch {
-      await this.call("POST", "/v1/coupons", { id, name: partner ? "Gründerpreis mit Creator-Code" : "Gründerpreis", amount_off: rabatt, currency: "eur", duration: "repeating", duration_in_months: monate, applies_to: { products: [produktId(plan)] }, metadata: { app: "unnoise", plan, preisgruppe: gruppe } }, `coupon-${id}`);
-    }
-    // Andere Rabatte bleiben, nur der Gründer-Coupon wird getauscht
-    const rest = alle.filter((x) => x !== d).map((x) => ({ discount: x.id }));
-    await this.call("POST", `/v1/subscriptions/${encodeURIComponent(aboId)}`, { discounts: [...rest, { coupon: id }] }, `gruender-${aboId}-${id}`);
-    return id;
   }
 
   async kuendigen(aboId: string, zum?: Date | null): Promise<{ bis: Date | null }> {
@@ -241,15 +212,6 @@ export class StripeZahlung implements Zahlung {
   }
 }
 
-/** Volle Monate, die vom Gründerpreis noch übrig sind (aufgerundet, angefangene zählen). Ohne Ende: unbegrenzt, also 12. */
-export function restMonate(endeSek: number | null, jetzt = Date.now()): number {
-  if (!endeSek) return 12;
-  const tage = (endeSek * 1000 - jetzt) / 86400000;
-  return tage <= 0 ? 0 : Math.min(12, Math.ceil(tage / 30.44));
-}
-/** Coupon für die Restlaufzeit; bei vollen 12 Monaten der normale */
-export const gruenderCouponFuer = (p: BezahlPlan, g: Preisgruppe, monate: number) => (monate >= 12 ? gruenderCoupon(p, g) : `${gruenderCoupon(p, g)}_${monate}m`);
-
 /** Status, bei denen der bezahlte Tarif gilt. past_due: Stripe versucht noch abzubuchen, Pearl bleibt so lange wach. */
 const AKTIV = new Set(["active", "trialing", "past_due"]);
 /** Status, bei denen es zurück auf Free geht. incomplete (erste Zahlung offen) ändert nichts. */
@@ -268,7 +230,7 @@ export interface WebhookErgebnis { verarbeitet: boolean; userId?: string; plan?:
  * Ein Stripe-Ereignis auf die Datenbank anwenden. Idempotent: jedes Ereignis zählt nur einmal,
  * und ältere Abo-Ereignisse überschreiben keine neueren.
  */
-export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (userId: string, typ: string, details: Record<string, unknown>) => Promise<void>, zahlung?: Zahlung | null): Promise<WebhookErgebnis> {
+export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (userId: string, typ: string, details: Record<string, unknown>) => Promise<void>, _zahlung?: Zahlung | null): Promise<WebhookErgebnis> {
   const neu = await pool.query("INSERT INTO stripe_events (id, typ) VALUES ($1, $2) ON CONFLICT DO NOTHING", [ev.id, ev.type]);
   if (!neu.rowCount) return { verarbeitet: false, grund: "schon verarbeitet" };
   const o = ev.data?.object ?? {};
@@ -295,7 +257,7 @@ export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (user
 
   const kunde = typeof o.customer === "string" ? o.customer : o.customer?.id;
   const u = (await pool.query(
-    "SELECT id, plan, preisgruppe, abo_id, abo_status, abo_stand FROM users WHERE id::text = $1 OR stripe_customer_id = $2 ORDER BY (id::text = $1) DESC LIMIT 1",
+    "SELECT id, plan, abo_id, abo_status, abo_stand FROM users WHERE id::text = $1 OR stripe_customer_id = $2 ORDER BY (id::text = $1) DESC LIMIT 1",
     [String(o.metadata?.user_id ?? ""), kunde ?? ""],
   )).rows[0];
   if (!u) return { verarbeitet: false, grund: "Nutzer unbekannt" };
@@ -319,16 +281,5 @@ export async function webhookAnwenden(pool: pg.Pool, ev: StripeEvent, log: (user
   );
   if (plan !== u.plan) await log(u.id, "tarif_geaendert", { plan, von: u.plan, quelle: "stripe", status });
 
-  // Wechsel zwischen bezahlten Tarifen: Gründerpreis mitnehmen. Klappt das nicht, soll Stripe das Ereignis noch einmal schicken.
-  if (zahlung && ev.type === "customer.subscription.updated" && u.abo_id === o.id && isBezahlPlan(u.plan) && isBezahlPlan(plan) && plan !== u.plan) {
-    try {
-      const coupon = await zahlung.gruenderMitnehmen(o.id, plan, u.preisgruppe);
-      if (coupon) await log(u.id, "gruenderpreis_mitgenommen", { plan, coupon });
-    } catch (e) {
-      await pool.query("UPDATE users SET plan = $2 WHERE id = $1", [u.id, u.plan]);
-      await pool.query("DELETE FROM stripe_events WHERE id = $1", [ev.id]);
-      throw e;
-    }
-  }
   return { verarbeitet: true, userId: u.id, plan };
 }

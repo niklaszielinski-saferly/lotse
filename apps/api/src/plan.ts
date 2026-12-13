@@ -1,47 +1,46 @@
 /**
- * Free und Bezahlt. Im Free-Tarif erklärt Pearl bis zu 5 Briefe im Monat kurz und hält die Fristen daraus im Blick.
- * Gespräch, Entwürfe und unbegrenztes Lesen gibt es ab Lite. Neue Konten bekommen einmalig 14 Tage Pearl zum Testen.
- * Namen und Preise kommen aus der Launch-Strategie und stehen nur hier.
+ * Free und Pearl. Im Free-Tarif erklärt Pearl bis zu 5 Briefe im Monat kurz und hält die Fristen daraus im Blick.
+ * Gespräch, Entwürfe und unbegrenztes Lesen gibt es mit Pearl. Neue Konten bekommen einmalig 14 Tage Pearl zum Testen,
+ * ohne Zahlungsdaten. Namen und Preise stehen nur hier (Preiskonzept vom 13.12.2026).
  */
 import type pg from "pg";
 
-export type PlanId = "free" | "lite" | "standard" | "suite";
+export type PlanId = "free" | "pearl";
 export const PROBE_TAGE = 14;
 
-export type Preisgruppe = "a" | "b";
-export const PREISGRUPPEN: Preisgruppe[] = ["a", "b"];
+/** Abrechnung im Monat oder im Jahr (zwei Monate geschenkt). */
+export type Intervall = "monat" | "jahr";
+export const INTERVALLE: Intervall[] = ["monat", "jahr"];
+export const isIntervall = (v: unknown): v is Intervall => INTERVALLE.includes(v as Intervall);
 
-/** Listenpreise je Preisgruppe (Preistest in Beta 2). Gründerpreise gelten 12 Monate und sind für alle gleich. */
-const PREISE: Record<Preisgruppe, Record<PlanId, number>> = {
-  a: { free: 0, lite: 15, standard: 39, suite: 99 },
-  b: { free: 0, lite: 19, standard: 49, suite: 129 },
+/** Preise in Euro inklusive MwSt. */
+const PREISE: Record<PlanId, Record<Intervall, number>> = {
+  free: { monat: 0, jahr: 0 },
+  pearl: { monat: 12, jahr: 120 },
 };
-const GRUENDERPREIS: Record<PlanId, number | null> = { free: null, lite: 12, standard: 29, suite: 79 };
 
 const PLAN_TEXTE: { id: PlanId; name: string; pearl: boolean; text: string }[] = [
   { id: "free", name: "Free", pearl: false, text: "Dauerhaft ohne Abo: Briefe verstehen (5 im Monat, kurz erklärt), Fristen im Blick mit Erinnerung, Kalender-Abo, Listen, Dokumente und gemeinsame Vorhaben. Keine Werbung, kein Verkauf von Daten." },
-  { id: "lite", name: "Lite", pearl: true, text: "Pearl lebt: liest deine Briefe und dein Postfach, findet Fristen, merkt sich, was dir wichtig ist, schreibt Entwürfe und denkt mit dir mit." },
-  { id: "standard", name: "Standard", pearl: true, text: "Alles aus Lite, dazu Bank, Geld-Radar und fertige Briefe, sobald sie da sind." },
-  { id: "suite", name: "Suite", pearl: true, text: "Alles aus Standard, dazu der Post-Service, sobald er da ist." },
+  { id: "pearl", name: "Pearl", pearl: true, text: "Pearl ist wach: liest deine Briefe und dein Postfach, findet Fristen, merkt sich, was dir wichtig ist, schreibt Entwürfe und denkt mit dir mit." },
 ];
 
-export function plaene(gruppe: Preisgruppe = "a") {
-  return PLAN_TEXTE.map((p) => ({ ...p, preis: PREISE[gruppe][p.id], gruenderpreis: GRUENDERPREIS[p.id], gruenderMonate: GRUENDERPREIS[p.id] ? 12 : null }));
-}
-export const PLAENE = plaene("a");
-export const isPreisgruppe = (v: unknown): v is Preisgruppe => PREISGRUPPEN.includes(v as Preisgruppe);
-/** Neue Konten: ohne Preistest alle in a, mit PREISTEST=1 je zur Hälfte a und b. */
-export const neuePreisgruppe = (): Preisgruppe => (process.env.PREISTEST === "1" && Math.random() < 0.5 ? "b" : "a");
+export const preis = (plan: PlanId, intervall: Intervall = "monat") => PREISE[plan][intervall];
 
-/** Studienrabatt: 30 % auf Lite und Standard. Nachweis später über einen Prüfdienst (etwa UNiDAYS). */
+export function plaene() {
+  return PLAN_TEXTE.map((p) => ({ ...p, preis: PREISE[p.id].monat, jahrespreis: PREISE[p.id].jahr }));
+}
+export const PLAENE = plaene();
+
+/** Studienrabatt: 30 % auf Pearl, nicht kombinierbar mit dem Creator-Code. Nachweis später über einen Prüfdienst (etwa UNiDAYS). */
 export const STUDI_RABATT_PROZENT = 30;
-export const STUDI_PLAENE: PlanId[] = ["lite", "standard"];
+export const STUDI_PLAENE: PlanId[] = ["pearl"];
 /** Freie Plätze: einer auf je 10 zahlende Konten, dazu ein Startkontingent (FREIE_PLAETZE_START, Standard 0). */
 export const ZAHLENDE_JE_FREIER_PLATZ = 10;
-export const FREIER_PLATZ_PLAN: PlanId = "lite";
+export const FREIER_PLATZ_PLAN: PlanId = "pearl";
 
-export function studiAngebot(gruppe: Preisgruppe = "a") {
-  return { prozent: STUDI_RABATT_PROZENT, bald: true, plaene: STUDI_PLAENE.map((id) => ({ id, preis: PREISE[gruppe][id] * (100 - STUDI_RABATT_PROZENT) / 100 })) };
+const rabattiert = (n: number) => Math.round(n * (100 - STUDI_RABATT_PROZENT)) / 100;
+export function studiAngebot() {
+  return { prozent: STUDI_RABATT_PROZENT, bald: true, plaene: STUDI_PLAENE.map((id) => ({ id, preis: rabattiert(PREISE[id].monat), jahrespreis: rabattiert(PREISE[id].jahr) })) };
 }
 
 export interface Kontingent { zahlende: number; start: number; gesamt: number; vergeben: number; frei: number }
@@ -88,16 +87,16 @@ export async function freieBriefe(pool: pg.Pool, userId: string, now = new Date(
 }
 
 export interface AboStand { status: string; bis: string | null; kuendigt: boolean }
-export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; preisgruppe: Preisgruppe; abo: AboStand | null; freierPlatz: { partner: string; seit: string } | null; studiVorgemerkt: boolean }
+export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; abo: AboStand | null; freierPlatz: { partner: string; seit: string } | null; studiVorgemerkt: boolean }
 
 export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStand> {
-  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, preisgruppe, freier_platz_partner, freier_platz_seit, studi_vorgemerkt, abo_id, abo_status, abo_bis, abo_kuendigt, ${pearlWachSql()} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
-  if (!r) return { id: "free", name: "Free", pearl: false, probe: false, probeBis: null, probeTage: null, preisgruppe: "a", abo: null, freierPlatz: null, studiVorgemerkt: false };
-  const p = PLAN_TEXTE.find((x) => x.id === r.plan)!;
+  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, freier_platz_partner, freier_platz_seit, studi_vorgemerkt, abo_id, abo_status, abo_bis, abo_kuendigt, ${pearlWachSql()} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
+  if (!r) return { id: "free", name: "Free", pearl: false, probe: false, probeBis: null, probeTage: null, abo: null, freierPlatz: null, studiVorgemerkt: false };
+  const p = PLAN_TEXTE.find((x) => x.id === r.plan) ?? PLAN_TEXTE[0];
   const probe = r.plan === "free" && !r.is_admin && r.wach;
   const bis: Date | null = r.probe_bis;
   return {
-    id: p.id, name: p.name, pearl: !!r.wach, probe, preisgruppe: r.preisgruppe,
+    id: p.id, name: p.name, pearl: !!r.wach, probe,
     probeBis: probe && bis ? bis.toISOString() : null,
     probeTage: probe && bis ? Math.max(1, Math.ceil((bis.getTime() - Date.now()) / 86400000)) : null,
     freierPlatz: r.freier_platz_partner ? { partner: r.freier_platz_partner, seit: new Date(r.freier_platz_seit).toISOString() } : null,
@@ -117,13 +116,13 @@ export async function pearlWach(pool: pg.Pool, userId: string): Promise<boolean>
  */
 export type Funktion = "postfach" | "bank" | "radar" | "postservice";
 export const FREISCHALTUNG: Record<Funktion, { ab: PlanId; name: string }> = {
-  postfach: { ab: "lite", name: "Postfach verbinden" },
-  bank: { ab: "standard", name: "Bank verbinden" },
-  radar: { ab: "standard", name: "Geld-Radar und Kontoauszug" },
-  postservice: { ab: "suite", name: "Post-Service" },
+  postfach: { ab: "pearl", name: "Postfach verbinden" },
+  bank: { ab: "pearl", name: "Bank verbinden" },
+  radar: { ab: "pearl", name: "Geld-Radar und Kontoauszug" },
+  postservice: { ab: "pearl", name: "Post-Service" },
 };
-export const TARIF_RANG: Record<PlanId, number> = { free: 0, lite: 1, standard: 2, suite: 3 };
-const PLAN_NAME = (id: PlanId) => PLAN_TEXTE.find((p) => p.id === id)!.name;
+export const TARIF_RANG: Record<PlanId, number> = { free: 0, pearl: 1 };
+const PLAN_NAME = (id: PlanId) => PLAN_TEXTE.find((p) => p.id === id)?.name ?? id;
 
 /** SQL-Bedingung (Tabelle users, Alias a): der Tarif schaltet mindestens ab frei. */
 export function abSql(ab: PlanId, a = "users"): string {
@@ -136,7 +135,7 @@ export interface Freigabe { rang: number; offen: boolean; frei: Funktion[]; gesp
 /** Freigeschaltete Funktionen aus Tarif, Testphase und Betreiber-Rolle. */
 export function freigabe(r: { plan: PlanId; is_admin: boolean; probe_bis: Date | null }, now = new Date()): Freigabe {
   const offen = !!r.is_admin || (!!r.probe_bis && new Date(r.probe_bis) > now);
-  const rang = offen ? TARIF_RANG.suite : TARIF_RANG[r.plan] ?? 0;
+  const rang = offen ? TARIF_RANG.pearl : TARIF_RANG[r.plan] ?? 0;
   const alle = Object.keys(FREISCHALTUNG) as Funktion[];
   const frei = alle.filter((f) => rang >= TARIF_RANG[FREISCHALTUNG[f].ab]);
   return { rang, offen, frei, gesperrt: alle.filter((f) => !frei.includes(f)).map((f) => ({ id: f, name: FREISCHALTUNG[f].name, ab: FREISCHALTUNG[f].ab, abName: PLAN_NAME(FREISCHALTUNG[f].ab) })) };
@@ -150,7 +149,7 @@ export async function freigabeFuer(pool: pg.Pool, userId: string): Promise<Freig
 /** Eine Funktion ist im Tarif nicht drin: Der Server antwortet mit 402 und sagt, ab welchem Tarif. */
 export class TarifSperre extends Error {
   constructor(public funktion: Funktion) {
-    super(`${FREISCHALTUNG[funktion].name} gibt es ab ${PLAN_NAME(FREISCHALTUNG[funktion].ab)}.`);
+    super(`${FREISCHALTUNG[funktion].name} gibt es mit ${PLAN_NAME(FREISCHALTUNG[funktion].ab)}.`);
   }
   get ab() { return FREISCHALTUNG[this.funktion].ab; }
 }
