@@ -1,0 +1,36 @@
+/* Pearl sendet selbst: Freigabe-Blatt, Karten im Gespräch, Stand in der Akte. Ruhig, nah an iOS, keine Effekte. */
+
+.ss-hinter { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: flex-end; justify-content: center;
+  background: rgba(10, 12, 18, 0); transition: background .26s ease; }
+.ss-hinter.auf { background: rgba(10, 12, 18, .32); }
+.ss-blatt { width: min(560px, 100%); max-height: 88vh; overflow: auto; padding: 8px 20px calc(18px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0; background: var(--bg, #fbfbfd); color: var(--ink); box-shadow: 0 -8px 40px rgba(0,0,0,.14);
+  transform: translateY(100%); transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+.ss-hinter.auf .ss-blatt { transform: none; }
+@media (prefers-reduced-motion: reduce) { .ss-hinter, .ss-blatt { transition: none; } }
+.ss-griff { width: 36px; height: 5px; border-radius: 3px; margin: 4px auto 14px; background: var(--line); }
+.ss-blatt .ss-titel { margin: 0 0 2px; font-size: 24px; line-height: 1.2; font-weight: 700; letter-spacing: -.015em; }
+.ss-blatt .decide { position: static; margin: 0; }
+.ss-von { margin: 0 0 14px; }
+.ss-kopf { display: grid; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--card, #fff); border: 1px solid var(--line); }
+.ss-kopf div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ss-kopf b { font-weight: 600; overflow-wrap: anywhere; }
+.ss-text { margin-top: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; white-space: pre-wrap; line-height: 1.5; background: var(--card, #fff);
+  font-size: 15px; max-height: 38vh; overflow: auto; }
+.ss-notiz { margin: 12px 2px 14px; line-height: 1.45; }
+.ss-blatt .decide button svg, .hd-senden svg { width: 17px; height: 17px; margin-right: 6px; vertical-align: -3px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* In der Akte */
+.ss-punkt { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; border: 2px solid var(--quiet); }
+.ss-punkt.wartet { border-color: var(--p-sky, #79b8f2); }
+.ss-punkt.da { background: var(--p-mint, #5fc8a8); border-color: var(--p-mint, #5fc8a8); }
+.ss-punkt.fertig { background: var(--quiet); border-color: var(--quiet); opacity: .5; }
+.ss-punkt.fehler { border-color: var(--p-peach, #f2a97e); }
+.ss-akte .ak-schritt { cursor: default; }
+.ss-akte .srcchip { margin-top: 6px; align-self: flex-start; }
+.ss-akte .grow { display: flex; flex-direction: column; gap: 2px; }
+
+/* Neben „Pearl sendet es“: selbst senden als ruhiger Zweitweg */
+.decide a.btnlike.hd-mail.ss-zweit { flex: 1; background: var(--card, #fff); color: var(--ink); border: 1px solid var(--line); box-shadow: none; }
+.decide button.hd-senden { flex: 1.4; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }

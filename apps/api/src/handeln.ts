@@ -279,7 +279,7 @@ export function neueFrist(v: Vorlage, p: { bis?: string | null; ab?: string | nu
 }
 
 /** Kurzer, neutraler Satz, was zuletzt aus der App heraus passiert ist. */
-export function handlungText(h: { art?: string; am?: string; bis?: string | null } | null | undefined): string | null {
+export function handlungText(h: { art?: string; am?: string; bis?: string | null; gesendet?: boolean } | null | undefined): string | null {
   if (!h?.art || !tagGueltig(h.am?.slice(0, 10))) return null;
   const am = datumDe(h.am!);
   const bis = tagGueltig(h.bis) ? `, neue Frist ${datumDe(h.bis)}` : "";
@@ -287,5 +287,5 @@ export function handlungText(h: { art?: string; am?: string; bis?: string | null
     raten: "Um Raten gebeten", stundung: "Um Stundung gebeten", zahlfrist: "Um mehr Zeit gebeten", mehr_zeit: "Um mehr Zeit gebeten",
     antwort: "Geantwortet", kuendigung: "Kündigung geschickt", termin_verschieben: "Um neuen Termin gebeten",
   };
-  return was[h.art] ? `${was[h.art]} am ${am}${bis}` : null;
+  return was[h.art] ? `${was[h.art]} am ${am}${h.gesendet ? " (Pearl hat gesendet)" : ""}${bis}` : null;
 }

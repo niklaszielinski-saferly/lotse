@@ -13,6 +13,7 @@ import { aufraeumen, aufraeumenTeaser } from "/aufraeumen.js";
 import { tagesfrageKarte, tagebuchSchreiben, tagebuchSeite } from "/tagesfrage.js";
 import { richtungSeite, richtungKarte, richtungZeile } from "/richtung.js";
 import { handeln, handelnKnopf } from "/handeln.js";
+import { nachhalten, sendungenInAkte } from "/senden.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -1215,34 +1216,41 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     let lage = lageVorab ?? null;
     if (vorher) { try { lage = { ...(await api(`/api/lage?seit=${encodeURIComponent(vorher)}`)), vorher }; } catch {} }
     if (!document.body.contains(host)) return;
-    host.classList.add("sofort");
-    requestAnimationFrame(() => setTimeout(() => host.classList.remove("sofort"), 60));
-    const naechsteSache = schlange.find((x) => !spaeter.includes(x.id)) ?? null;
-    const merkLage = () => { try { sessionStorage.setItem("pearl-lage-gesagt", "1"); } catch {} };
-    setTimeout(merkLage, 0);
-    if (kurz) {
-      // Zurück im Gespräch: nur was neu ist, dann die offene Sache in einem Satz
-      // Was seit dem letzten Besuch kam, sagt Pearl einmal je Sitzung, nicht bei jedem Zurückkommen
-      let gesagt = false; try { gesagt = sessionStorage.getItem("pearl-lage-gesagt") === "1"; } catch {}
-      const neu = lage && !gesagt ? lageSatz(lage) : "";
-      if (neu && lage.neu) sag(neu);
-      if (b.freigabe) sag(`Eine Sache braucht noch dein Ja: ${b.freigabe.title.replace(/\.$/, "")}.`);
-      else if (naechsteSache) { zeige(naechsteSache, `Noch offen ist „${naechsteSache.title}“${naechsteSache.dueLabel ? `, ${klein(naechsteSache.dueLabel)}` : ""}.`, true); return; }
-      else if (!neu) return;
-    } else sag(`${anrede ? `${anrede} ` : ""}${pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage)}`);
-    if (b.freigabe) {
-      // Die Freigabe als Gespräch: Pearl sagt, worum es geht; die Antworten lösen die gewohnten Schritte aus
-      const d = document.createElement("div"); d.innerHTML = freigabeHtml; d.hidden = true; host.appendChild(d); wireCommon();
-      if (b.freigabe.reason) sag(b.freigabe.reason);
-      const klick = (sel) => () => d.querySelector(sel)?.click();
-      antworten([{ text: "Ja, erledigen", haupt: true, folge: "Ich erledige es so, wie vorgeschlagen.", tun: klick("[data-fja]") }, { text: "Erst ansehen", sag: false, folge: "Ich zeige dir alles, bevor etwas passiert.", tun: klick("[data-fopen]") }, { text: "Nein", folge: "Es passiert nichts.", tun: klick("[data-fnein]") }]);
-      return;
-    }
-    const erst = schlange.find((x) => !spaeter.includes(x.id));
-    // Erst die Begrüßung, dann ein kurzes Tippen, dann die eine Sache. Nie alles auf einmal.
-    if (erst && !kurz) { await tippt(calm() ? 0 : 1100); if (!document.body.contains(host)) return; }
-    if (erst) zeige(erst, null);
-    else if (schlange.length) ende("");
+    // Gruß nur einmal: vor Pearls erstem Satz, egal ob der vom Nachhalten oder vom Tag kommt
+    let gruss = anrede ? `${anrede} ` : "";
+    const tag = async () => {
+      host.classList.add("sofort");
+      requestAnimationFrame(() => setTimeout(() => host.classList.remove("sofort"), 60));
+      const naechsteSache = schlange.find((x) => !spaeter.includes(x.id)) ?? null;
+      const merkLage = () => { try { sessionStorage.setItem("pearl-lage-gesagt", "1"); } catch {} };
+      setTimeout(merkLage, 0);
+      if (kurz) {
+        // Zurück im Gespräch: nur was neu ist, dann die offene Sache in einem Satz
+        // Was seit dem letzten Besuch kam, sagt Pearl einmal je Sitzung, nicht bei jedem Zurückkommen
+        let gesagt = false; try { gesagt = sessionStorage.getItem("pearl-lage-gesagt") === "1"; } catch {}
+        const neu = lage && !gesagt ? lageSatz(lage) : "";
+        if (neu && lage.neu) sag(neu);
+        if (b.freigabe) sag(`Eine Sache braucht noch dein Ja: ${b.freigabe.title.replace(/\.$/, "")}.`);
+        else if (naechsteSache) { zeige(naechsteSache, `Noch offen ist „${naechsteSache.title}“${naechsteSache.dueLabel ? `, ${klein(naechsteSache.dueLabel)}` : ""}.`, true); return; }
+        else if (!neu) return;
+      } else { sag(`${gruss}${pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage)}`); gruss = ""; }
+      if (b.freigabe) {
+        // Die Freigabe als Gespräch: Pearl sagt, worum es geht; die Antworten lösen die gewohnten Schritte aus
+        const d = document.createElement("div"); d.innerHTML = freigabeHtml; d.hidden = true; host.appendChild(d); wireCommon();
+        if (b.freigabe.reason) sag(b.freigabe.reason);
+        const klick = (sel) => () => d.querySelector(sel)?.click();
+        antworten([{ text: "Ja, erledigen", haupt: true, folge: "Ich erledige es so, wie vorgeschlagen.", tun: klick("[data-fja]") }, { text: "Erst ansehen", sag: false, folge: "Ich zeige dir alles, bevor etwas passiert.", tun: klick("[data-fopen]") }, { text: "Nein", folge: "Es passiert nichts.", tun: klick("[data-fnein]") }]);
+        return;
+      }
+      const erst = schlange.find((x) => !spaeter.includes(x.id));
+      // Erst die Begrüßung, dann ein kurzes Tippen, dann die eine Sache. Nie alles auf einmal.
+      if (erst && !kurz) { await tippt(calm() ? 0 : 1100); if (!document.body.contains(host)) return; }
+      if (erst) zeige(erst, null);
+      else if (schlange.length) ende("");
+    };
+    // Zuerst, was aus dem geworden ist, was Pearl gesendet hat (nur mit Schalter „selbst senden“), danach der Tag
+    if (!kurz && await nachhalten({ api, esc, haptic, chime, go }, { sag: (t) => { const d = sag(`${gruss}${t}`); gruss = ""; return d; }, antworten, weiter: tag })) return;
+    await tag();
   };
   return anfang();
 }
@@ -1376,11 +1384,13 @@ async function akteSeite(bereich, key) {
     ${stand}
     ${o.vorgaenge.map((x, i) => vorgang(x, i === 0)).join("")}
     ${o.vertraege.length ? `<h2 class="plain bsek"><span>Verträge</span></h2><div class="card list">${o.vertraege.map((x) => `<button class="item" data-go="vertraege"><div class="grow">${esc(x.name)}</div><span class="muted">${x.amountCents ? esc(eur(x.amountCents)) : ""}</span></button>`).join("")}</div>` : ""}
+    <div id="akSendungen"></div>
     ${verlauf}
     <button class="card bfrag" data-frag><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl zu ${esc(o.name)} fragen</span><span class="chev" aria-hidden="true">›</span></button>`;
   document.getElementById("back").onclick = () => { haptic(); zurueck(); };
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   $app.querySelector("[data-frag]").onclick = () => { haptic(); pendingQuestion = `Was ist bei ${o.name} gerade los?`; go("gespraech"); };
+  sendungenInAkte(document.getElementById("akSendungen"), o, { api, esc, haptic });
   aufgabenVerdrahten(() => akteSeite(bereich, key), `akte/${encodeURIComponent(d.name)}/${encodeURIComponent(key)}`);
   $app.querySelectorAll("[data-erledigt]").forEach((el) => el.onclick = async () => {
     const t = o.vorgaenge.find((x) => x.haupt.id === el.dataset.erledigt);

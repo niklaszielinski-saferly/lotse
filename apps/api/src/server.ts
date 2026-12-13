@@ -9,6 +9,7 @@ import { createAiProvider } from "./ai.js";
 import { StripeZahlung } from "./stripe.js";
 import { ResendVersand } from "./versand.js";
 import { ImapFetcher, syncAll } from "./mail.js";
+import { SmtpSender } from "./senden.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 import { platzRun } from "./platz.js";
 import { pruefeUmgebung } from "./startpruefung.js";
@@ -53,6 +54,8 @@ const app = await buildApp({
   bank: EnableBanking.fromEnv(),
   zahlung: StripeZahlung.fromEnv(),
   versand: ResendVersand.fromEnv(),
+  // Selbst senden: nur für Konten mit Schalter selbst_senden; SELBST_SENDEN=aus schaltet es für alle ab
+  postfachSender: process.env.SELBST_SENDEN === "aus" ? null : new SmtpSender(),
   filesDir,
   inviteCode: process.env.INVITE_CODE || undefined,
   offen: process.env.REGISTRIERUNG_OFFEN?.trim() === "1",

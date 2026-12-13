@@ -55,6 +55,8 @@ import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { einstellungen as pkEinstellungen, oeffentlich as pkOeffentlich, immerPrivat as pkImmerPrivat, neuerCode as pkNeuerCode, codeHash as pkCodeHash, normCode as pkNormCode, istCode as pkIstCode, freieFenster as pkFreieFenster, freigabe as pkFreigabe, darfSehen as pkDarfSehen, fragPrompt as pkFragPrompt, CODE_MINUTEN as PK_CODE_MINUTEN, type Bereich as PkBereich } from "./pearlkarte.js";
 import { ordne, ueberholt, schluessel, type OAufgabe } from "./ordner.js";
+import { sendenRoutes } from "./senden-routes.js";
+import type { PostfachSender } from "./senden.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 /** Faire Plätze (Studienrabatt vormerken, freie Plätze) erst mit FAIRE_PLAETZE=1. */
@@ -85,6 +87,8 @@ export interface AppOptions {
   versand?: Versand | null;
   /** Suche nach Bedeutung (Bedrock in Frankfurt); null = nur Suche nach Wörtern */
   einbetter?: Einbetter | null;
+  /** Pearl sendet selbst aus dem Postfach der Person (SMTP); null = aus. Zusätzlich braucht das Konto den Schalter selbst_senden. */
+  postfachSender?: PostfachSender | null;
 }
 
 /** Fassung der AGB, der bei der Registrierung zugestimmt wird. Bei geänderten AGB per AGB_VERSION hochzählen. */
@@ -108,7 +112,7 @@ export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
  * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
  * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
  */
-export const RESET_TABELLEN = ["aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+export const RESET_TABELLEN = ["sendungen", "aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
   "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
@@ -3033,6 +3037,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     zieleRoutes(priv, { pool, server: sys, ai, log: logAction, warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
+    sendenRoutes(priv, { pool, server: sys, sender: opts.postfachSender ?? null, log: logAction, warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
 
     priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(sys, req.userId!), sparmodus: await imSparmodus(sys, req.userId!) }));
 
