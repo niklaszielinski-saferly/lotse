@@ -7,7 +7,7 @@ import type { AiProvider, DocReading, ReadInput } from "./ai.js";
 import { startLesen, takeAi } from "./budget.js";
 import { mitKiKontext } from "./ki-kosten.js";
 import { freieBriefe, freiLesenSql, pearlWachSql } from "./plan.js";
-import { notifyLetter, sendToUser, type PushSender } from "./push.js";
+import { letterNotice, sendLetters, sendToUser, type PushMessage, type PushSender } from "./push.js";
 import { adressePruefen, findeAntwortAdresse, findeBezug, zahlungAus } from "./handeln.js";
 
 const MAX_ATTEMPTS = 3;
@@ -70,13 +70,21 @@ export interface ReadResult { gelesen: number; fehler: number; imLimit: number }
  * dann Mails mit Geld, Fristen, Verträgen oder Ämtern im Betreff, Antworten in einem Gespräch und Mails von Menschen.
  * Automatische Absender (noreply, Versand, Belege) zuletzt. Newsletter erreichen das Lesen gar nicht, sie sind schon aussortiert.
  */
-export const WICHTIG_MUSTER = "(rechnung|mahnung|zahlungserinnerung|forderung|inkasso|frist|kündig|vertrag|termin|bescheid|zahlung|beitrag|steuer|finanzamt|versicherung|anpassung|nachzahlung|abrechnung|unterlagen|antrag|bafög|jobcenter|krankenkasse|rente|miete|vermiet|gericht|behörde|amt\\M|bewerbung|einladung)";
+export const WICHTIG_MUSTER = "(rechnung|mahnung|zahlungserinnerung|forderung|inkasso|frist|kündig|vertrag|termin|bescheid|zahlung|beitrag|steuer|finanzamt|versicherung|anpassung|nachzahlung|abrechnung|unterlagen|antrag|bafög|jobcenter|krankenkasse|rente|miete|vermiet|gericht|behörde|amt\\M|bewerbung|einladung|abschlag|preiserhöhung|preisänderung|mitgliedschaft|wichtige information|sonderkündigung)";
+/** Betreffs von Belegen und Versandmails: schon bezahlt oder nur zur Info. Zählen weniger als ein Geld-Wort im Betreff. */
+export const BELEG_MUSTER = "(beleg für|deine rechnung von|ihre rechnung von [a-z]+ (ist|liegt)|zahlungsbestätigung|zahlung (ist eingegangen|erhalten)|bestellbestätigung|ihre bestellung|deine bestellung|wurde versandt|ist unterwegs|zugestellt|kontoauszug|fahrt am|receipt|your order|order confirmation|payment received)";
 export const WERT_SQL = `(CASE WHEN d.storage_key IS NOT NULL THEN 100 ELSE 0 END
   + CASE WHEN d.title ~* '${WICHTIG_MUSTER}' THEN 40 ELSE 0 END
   + CASE WHEN d.title ~* '^\\s*(re|aw|antw|wg|fw|fwd)\\s*:' THEN 25 ELSE 0 END
   + CASE WHEN d.sender_address ~* '@(gmail|googlemail|gmx|web|icloud|me|mac|t-online|outlook|hotmail|live|yahoo|posteo|mailbox|freenet|aol)\\.' THEN 30 ELSE 0 END
-  - CASE WHEN d.sender_address ~* '(no-?reply|notification|newsletter|marketing|versand|shipping|receipt|beleg|bestaetigung)' THEN 20 ELSE 0 END
+  - CASE WHEN d.title ~* '${BELEG_MUSTER}' THEN 60 ELSE 0 END
+  - CASE WHEN d.sender_address ~* '(no[-_.]?reply|do[-_.]?not[-_.]?reply|notification|newsletter|marketing|versand|shipping|receipt|beleg|bestaetigung)' THEN 20 ELSE 0 END
   + CASE WHEN d.received_at > now() - interval '7 days' THEN 15 ELSE 0 END)`;
+
+/** Automatische Benachrichtigungen ohne Anzeichen für eine Aufgabe ohne KI ablegen (läuft im Kontext der Person). */
+const OHNE_KI_ABLEGEN = `UPDATE documents d SET status = 'verarbeitet', category = COALESCE(d.category, 'post'), read_at = now(),
+        summary = 'Automatische Benachrichtigung ohne Aufgabe, ohne KI abgelegt.'
+  WHERE d.status = 'wartet_auf_ki' AND d.source = 'mail' AND d.read_at IS NULL AND d.read_attempts = 0 AND ${WERT_SQL} < 0`;
 
 /**
  * Das erste Kennenlernen (nur mit verbundenem Postfach, sonst gibt es nichts nachzulesen) ist fertig,
@@ -91,7 +99,7 @@ async function meldeKennengelernt(pool: pg.Pool, userId: string, limit: boolean,
   await pool.query("UPDATE users SET preferences = jsonb_set(coalesce(preferences, '{}'::jsonb), '{kennengelernt}', to_jsonb(now()::text)) WHERE id = $1", [userId]);
   if (!push) return;
   const offen = z.offen === 0 ? "Gerade braucht nichts dich." : z.offen === 1 ? "Eine Sache braucht dich." : `${z.offen} Sachen brauchen dich.`;
-  await sendToUser(pool, userId, { title: "Ich kenne dich jetzt ein Stück", body: `${z.gelesen} Mails und Briefe gelesen und geordnet. ${offen}`, url: "/#jetzt", tag: "kennengelernt" }, push);
+  await sendToUser(pool, userId, { title: "Ich kenne dich jetzt ein Stück", body: `${z.gelesen} Mails und Briefe durchgesehen und geordnet. ${offen}`, url: "/#jetzt", tag: "kennengelernt" }, push);
 }
 
 export async function readPending(
@@ -102,8 +110,12 @@ export async function readPending(
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
   const { stunden } = startLesen();
-  const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach, created_at > now() - make_interval(hours => $1) AS neu,
+  const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach, (created_at > now() - make_interval(hours => $1) OR (plan = 'free' AND NOT is_admin AND kennenlernen AND probe_bis > now())) AS neu,
       preferences->>'kennengelernt' IS NOT NULL OR NOT EXISTS (SELECT 1 FROM mail_accounts m WHERE m.user_id = users.id) AS gemeldet FROM users WHERE ${pearlWachSql()} OR ${freiLesenSql()}`, [stunden])).rows;
+  // Konten ohne Pearl (Free nach dem Kennenlernen): Benachrichtigungen ohne Aufgabe trotzdem ohne KI ablegen,
+  // damit der Eingang ruhig bleibt. Kostet nichts.
+  const ruhend = (await pool.query(`SELECT id FROM users WHERE NOT ${pearlWachSql()} AND NOT ${freiLesenSql()} AND EXISTS (SELECT 1 FROM mail_accounts m WHERE m.user_id = users.id)`)).rows;
+  for (const u of ruhend) await asUser(pool, u.id, (c) => c.query(OHNE_KI_ABLEGEN)).catch((e) => log(`Ablegen ${u.id}: ${(e as Error).message}`));
   for (const u of users) {
     // Free: nur so viele, wie diesen Monat noch frei sind
     let max = opts.perUser ?? 10;
@@ -114,10 +126,7 @@ export async function readPending(
     }
     // Automatische Benachrichtigungen ohne Anzeichen für eine Aufgabe (Versand, Belege, noreply) legt Pearl ohne KI ab.
     // Das spart das Kontingent für das, was zählt. Mit „Neu lesen“ liest sie so eine Mail trotzdem.
-    await asUser(pool, u.id, (c) => c.query(
-      `UPDATE documents d SET status = 'verarbeitet', category = COALESCE(d.category, 'post'), read_at = now(),
-              summary = 'Automatische Benachrichtigung ohne Aufgabe, ohne KI abgelegt.'
-        WHERE d.status = 'wartet_auf_ki' AND d.source = 'mail' AND d.read_at IS NULL AND d.read_attempts = 0 AND ${WERT_SQL} < 0`));
+    await asUser(pool, u.id, (c) => c.query(OHNE_KI_ABLEGEN));
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts
@@ -125,12 +134,19 @@ export async function readPending(
       )).rows,
     );
     let gelesenHier = 0, limitHier = false;
+    // Mitteilungen zu neuer Post sammeln und nach der Runde gebündelt schicken
+    const meldungen: PushMessage[] | undefined = opts.push ? [] : undefined;
     for (const d of docs) {
       // Eigener Zählkontext je Brief: Tokens landen bei genau dieser Person, auch im Hintergrund.
       // Während Pearl jemanden neu kennenlernt, meldet sie nicht jeden Brief einzeln, sondern einmal am Ende.
-      const r = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, u.neu && !u.gemeldet ? undefined : opts.push));
+      const r = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, u.neu && !u.gemeldet ? undefined : meldungen));
       if (r === "limit") { result.imLimit++; limitHier = true; break; } // Tageslimit erreicht: Rest dieser Person wartet bis morgen
       if (r === "gelesen") { result.gelesen++; gelesenHier++; } else result.fehler++;
+    }
+    if (opts.push && meldungen?.length) {
+      await sendLetters(pool, opts.push, u.id, meldungen, opts.now ?? new Date())
+        .then((ok) => { if (ok) log(`Mitteilung zu neuer Post gesendet (${meldungen.length} Brief${meldungen.length > 1 ? "e" : ""})`); })
+        .catch((err) => log(`Mitteilung zu neuer Post: ${(err as Error).message}`));
     }
     if (u.neu && !u.gemeldet && gelesenHier > 0) await meldeKennengelernt(pool, u.id, limitHier, opts.push).catch((e) => log(`Kennengelernt ${u.id}: ${(e as Error).message}`));
   }
@@ -149,7 +165,7 @@ async function fail(pool: pg.Pool, userId: string, docId: string, attempts: numb
 
 async function readOne(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
-  u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void, push?: PushSender,
+  u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void, meldungen?: PushMessage[],
 ): Promise<"gelesen" | "fehler" | "limit"> {
   let file: ReadInput["file"] = null;
   if (d.storage_key) {
@@ -197,9 +213,9 @@ async function readOne(
   const empfangen = new Date(d.received_at);
   const saved = await saveReading(pool, u.id, d.id, reading, { empfangen, now });
   // Nachgelesene alte Post meldet sich nicht, sie liegt still im Archiv und ist durchsuchbar
-  if (push && !saved.werbung && alterInTagen(empfangen, now) < FRISCH_TAGE) {
-    await notifyLetter(pool, push, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
-      .then((gesendet) => { if (gesendet) log(`Mitteilung zu neuer Post gesendet, Eingang vor ${Math.floor(alterInTagen(empfangen, now))} Tagen`); })
+  if (meldungen && !saved.werbung && alterInTagen(empfangen, now) < FRISCH_TAGE) {
+    await letterNotice(pool, u.id, { id: d.id, title: reading.title, from: reading.sender?.name ?? null, urgency: reading.urgency }, saved.tasks, now)
+      .then((m) => { if (m) meldungen.push(m); })
       .catch((err) => log(`Mitteilung zu ${d.id}: ${(err as Error).message}`));
   }
   return "gelesen";
