@@ -1173,8 +1173,8 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
   (altLeser as unknown as { name: string }).name = "claude";
   await readPending(serverPool, altLeser, filesDir, { now: tag, push: fakePush });
   assert.equal(mine().length, 1, "alte Post meldet sich nicht");
-  const altDoc = (await pool.query("SELECT status, urgency FROM documents WHERE user_id = $1 AND source_ref = 'anja-alt'", [uid])).rows[0];
-  assert.deepEqual([altDoc.status, altDoc.urgency], ["verarbeitet", "gruen"]);
+  const altDoc = (await pool.query("SELECT status, urgency, pruefen_grund FROM documents WHERE user_id = $1 AND source_ref = 'anja-alt'", [uid])).rows[0];
+  assert.deepEqual([altDoc.status, altDoc.urgency, altDoc.pruefen_grund], ["verarbeitet", "gruen", "alt_dringend"]);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1 AND title IN ('Alte Rechnung zahlen', 'Ohne Frist')", [uid])).rows[0].n, 0);
 
   // Vortag-Erinnerung: abends, einmal, nur für morgen
