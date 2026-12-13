@@ -248,7 +248,7 @@ export async function pearlVerbindung(c, id) {
         <input id="pkvhtitel" maxlength="120" placeholder="Neues gemeinsames Vorhaben" aria-label="Titel"><button class="small primary">Anlegen</button></form>
     </div>
     <h2 class="plain">Termin finden</h2>
-    <div class="card">${!d.ichKalender ? `<p class="muted">Du hast „Frei oder belegt“ unten ausgeschaltet.</p>` : !d.sieKalender ? `<p class="muted">${name} hat „Frei oder belegt“ gerade nicht freigegeben.</p>`
+    <div class="card">${!d.ichKalender ? `<p class="muted">Schalte unten „Frei oder belegt“ ein. Sobald ${name} es auch tut, zeigt Pearl hier Zeiten, in denen ihr beide frei seid.</p>` : !d.sieKalender ? `<p class="muted">${name} hat „Frei oder belegt“ gerade nicht freigegeben.</p>`
       : frei.fenster.length ? `<p class="muted small">In den nächsten Tagen habt ihr beide Zeit. Was ihr sonst vorhabt, sieht niemand.</p><div class="pkfenster">${frei.fenster.map((f) => `<button class="chip" data-beginn="${c.esc(f.beginn)}" data-ende="${c.esc(f.ende)}">${c.esc(wannText(f))}</button>`).join("")}</div>`
       : `<p class="muted">In den nächsten sieben Tagen findet Pearl kein gemeinsames freies Fenster.</p>`}
       ${meine.length ? `<div class="list pkvorschlaege">${meine.map((x) => `<div class="item"><span class="grow"><b>${c.esc(x.titel)}</b><span class="muted small">${c.esc(wannText(x))}</span></span><span class="muted small">${x.status === "zugesagt" ? "Steht im Kalender" : x.status === "abgelehnt" ? "Passt nicht" : `Wartet auf ${name}`}</span></div>`).join("")}</div>` : ""}
