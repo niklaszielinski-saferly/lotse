@@ -64,7 +64,7 @@ export const WERKZEUGE: WerkzeugDefinition[] = [
   },
   {
     name: "termin_vorschlagen",
-    description: "Schlägt einen Termin oder eine Erinnerung vor. Es wird nichts eingetragen: Die Person sieht den Vorschlag unter 'Braucht dein Ja' und entscheidet selbst. Nur wenn die Person das möchte oder ausdrücklich ein Termin genannt wurde, und höchstens einmal pro Antwort. Sag in der Antwort, dass der Vorschlag auf ihr Ja wartet.",
+    description: "Schlägt einen Termin oder eine Erinnerung vor. Normalerweise wird nichts eingetragen: Die Person sieht den Vorschlag unter 'Braucht dein Ja' und entscheidet selbst. Hat sie Pearl erlaubt, Termine selbst einzutragen, steht er direkt im Kalender. Das Ergebnis sagt dir, was passiert ist; gib genau das wieder. Nur wenn die Person das möchte oder ausdrücklich ein Termin genannt wurde, und höchstens einmal pro Antwort.",
     input_schema: obj({
       titel: str("Kurz, als Tätigkeit, z. B. 'Zahnarzt anrufen'"),
       datum: str("JJJJ-MM-TT"),
@@ -235,9 +235,17 @@ async function terminVorschlagen(c: pg.PoolClient, userId: string, i: Record<str
   if (datum < heute) return fehler("Das Datum liegt in der Vergangenheit. Frag die Person nach dem richtigen Tag.");
   const offen = Number((await c.query("SELECT count(*) FROM proposals WHERE status IN ('offen','geaendert')")).rows[0].count);
   if (offen >= 20) return fehler("Es warten schon viele Vorschläge auf ein Ja. Leg keinen neuen an und sag der Person, dass sie erst die offenen ansehen kann.");
+  // Hat die Person Pearl erlaubt, Termine selbst einzutragen (Vertrauen wächst im Moment, nicht im Fragebogen): direkt in den Kalender
+  const selbst = (await c.query("SELECT (preferences->'selbst'->>'termine') = 'true' AS ja FROM users WHERE id = $1", [userId])).rows[0]?.ja === true;
+  if (selbst) {
+    const o = (await c.query("INSERT INTO obligations (user_id, kind, title, due_at, source_excerpt) VALUES ($1, 'termin', $2, $3, $4) RETURNING id",
+      [userId, titel, `${datum}T09:00:00Z`, grund ? `Von Pearl eingetragen: ${grund}` : "Von Pearl eingetragen"])).rows[0];
+    await c.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'termin_selbst', $2, 'ok')", [userId, { title: titel, datum }]);
+    return { text: `Eingetragen: „${titel}" am ${datum}. Die Person hat erlaubt, dass du Termine selbst einträgst. Sag ihr, dass es im Kalender steht und sie es dort jederzeit löschen kann.`, belege: [{ kind: "frist", id: o.id, title: titel }] };
+  }
   const p = (await c.query(
     "INSERT INTO proposals (user_id, action_kind, title, reason, payload) VALUES ($1, 'termin_eintragen', $2, $3, $4) RETURNING id",
-    [userId, titel, grund, { title: titel, dueAt: `${datum}T09:00:00Z`, von: "pearl" }])).rows[0];
+    [userId, titel, grund ?? "", { title: titel, dueAt: `${datum}T09:00:00Z`, von: "pearl" }])).rows[0];
   return { text: `Vorschlag angelegt: „${titel}" am ${datum}. Er wartet unter 'Braucht dein Ja' auf die Person. Eingetragen ist noch nichts.`, belege: [], vorschlag: { id: p.id, titel } };
 }
 

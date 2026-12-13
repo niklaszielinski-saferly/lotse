@@ -6,6 +6,8 @@ import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
+import { ankommen } from "/ankommen.js";
+import { kugel } from "/kugel.js";
 import { sichtenTeaser, durchsehen, absenderRegelnKarte } from "/sichten.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
@@ -393,7 +395,7 @@ function showAuth(mode, msg = "") {
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
   }
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Pearl von Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl hilft dir, den Überblick zu behalten: über das, was ansteht, und das, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div></div>
+    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl von Unnoise</div><h1>${reg ? "Willkommen bei Pearl." : "Schön, dass du da bist."}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Ein ruhiger Ort für alles, was in deinem Leben ansteht. Pearl ordnet es und richtet sich nach dir.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div>
     ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
@@ -408,6 +410,7 @@ function showAuth(mode, msg = "") {
       <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : offen ? "Neu hier? Kostenlos starten" : "Ich habe eine Einladung"}</button>
       ${reg ? "" : `<button type="button" class="link small" id="vergessen">Passwort vergessen?</button>`}
     </form></div>`;
+  authKugel();
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth(reg ? "login" : "register");
   document.getElementById("vergessen")?.addEventListener("click", () => showAuth("vergessen"));
@@ -432,6 +435,12 @@ function showAuth(mode, msg = "") {
   };
 }
 
+/** Vor der Anmeldung: die Pearl als leere Hülle. Sie dreht sich, in ihr liegt noch nichts. */
+function authKugel() {
+  const cv = document.querySelector(".authkugel canvas");
+  if (cv) kugel(cv, [], { leer: true, kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 });
+}
+
 /** Pflicht-Häkchen bei jeder Registrierung: AGB und Datenschutz, bei Beta zusätzlich die Beta-Bedingungen */
 function zustimmungHtml(beta) {
   const r = authStart?.recht ?? {};
@@ -442,7 +451,7 @@ function zustimmungHtml(beta) {
 
 function showVergessen(msg = "") {
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Pearl</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl</div><h1>Neues Passwort.</h1></div>
     <form id="f">
       <p class="muted">${authStart?.mail === false ? "Der Versand ist gerade noch nicht eingerichtet. Schreib uns kurz an hallo@unnoise.app, dann helfen wir dir." : "Gib deine E-Mail-Adresse ein. Wenn es dazu ein Konto gibt, schicken wir dir einen Link, mit dem du ein neues Passwort festlegst."}</p>
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
@@ -450,6 +459,7 @@ function showVergessen(msg = "") {
       <button class="primary">Link schicken</button>
       <button type="button" id="switch">Zurück zur Anmeldung</button>
     </form></div>`;
+  authKugel();
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth("login");
   f.onsubmit = async (e) => {
@@ -464,12 +474,13 @@ function showVergessen(msg = "") {
 
 function showReset(token) {
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Pearl</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <div class="authkopf"><div class="authkugel" aria-hidden="true"><canvas></canvas></div><div class="date">Pearl</div><h1>Neues Passwort.</h1></div>
     <form id="f">
       <input name="password" type="password" placeholder="Neues Passwort (mind. 10 Zeichen)" autocomplete="new-password" minlength="10" required>
       <div class="err" id="err"></div>
       <button class="primary">Passwort speichern</button>
     </form></div>`;
+  authKugel();
   const f = document.getElementById("f");
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -501,6 +512,16 @@ const vhAuthText = (p) => `<span class="label">${esc(p.typName)}</span><b>${esc(
 // ---------- Onboarding als Gespräch ----------
 async function onboarding() {
   $tabs.hidden = true;
+  // Wer neu ist, kommt über „Ankommen“ an: die Pearl entsteht, Bereiche antippen, fertig. Ohne KI-Aufrufe.
+  if (!me.preferences?.onboarded) {
+    return ankommen({ $app, $tabs, api, esc, haptic, chime, me,
+      fertig: async (ziel) => {
+        me = await api("/api/me"); setzeBereichArten(me.bereichArten);
+        $tabs.hidden = false;
+        if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+        go(ziel);
+      } });
+  }
   const { catalog, questions, ki } = await api("/api/onboarding");
   $app.innerHTML = `<div class="intro"><div class="intro-orb">${orb()}</div><div id="introchat"></div></div>`;
   const chat = new Chat(document.getElementById("introchat"));
@@ -509,7 +530,7 @@ async function onboarding() {
 
   if (!again) {
     await chat.say("Hallo. Ich bin Pearl.");
-    await chat.say("Ich halte deinen Alltag zusammen: Post, Fristen, Verträge, Geld und das, was du erreichen willst. Ohne dein Ja passiert nie etwas nach außen.");
+    await chat.say("Ich ordne, was in deinem Leben ansteht, und richte mich dabei nach dir. Ohne dein Ja passiert nie etwas nach außen.");
     const name = await chat.ask({ placeholder: "Dein Vorname", value: me.displayName ?? "", skip: "Später" });
     body.displayName = name ?? "";
     await chat.say(name ? `Schön, dass du da bist, ${name}.` : "Kein Problem.");
@@ -539,16 +560,6 @@ async function onboarding() {
     if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
 
-  // Freiheit wählen gibt es ab Lite (und in der Testphase); im Free-Tarif bleibt es ruhig bei Verstehen
-  const mitPearl = (me.freigabe?.rang ?? 0) >= 1;
-  if (mitPearl) await chat.say("Wie viel darf ich für dich tun?");
-  const ab = (t) => { const h = stufeHinweis(t); return h ? ` ${h}` : ""; };
-  if (mitPearl) body.tier = await chat.ask({ type: "cards", options: [
-    { value: "versteht", label: "Verstehen", hint: "Ich lese mit, erkläre Post in einfachen Worten und erinnere an Fristen." },
-    { value: "organisiert", label: "Organisieren", hint: `Dazu lege ich ab, trage Termine ein und schlage Antworten vor.${ab("organisiert")}` },
-    { value: "managt", label: "Erledigen", hint: `Dazu bereite ich Kündigungen und Widersprüche fertig vor, du gibst nur noch frei. Geld bewegst immer du.${ab("managt")}` },
-  ] });
-  if (mitPearl && stufeHinweis(body.tier)) await chat.say("Gute Wahl. Deine Stufe ist gespeichert und gilt voll, sobald dein Tarif das hergibt. Unter Mehr findest du die Tarife.");
   await chat.say("Und wie oft soll ich mich melden?");
   body.ruhe = await chat.ask({ type: "choice", options: [{ value: "wenig", label: "Nur wenn es zählt" }, { value: "normal", label: "Normal" }, { value: "viel", label: "Gern öfter" }] });
 
@@ -556,7 +567,7 @@ async function onboarding() {
   haptic("stark");
   document.querySelector(".intro")?.classList.add("done");
   await chat.say(`Fertig. ${r.areas ? `Ich habe ${r.areas} Lebensbereich${r.areas === 1 ? "" : "e"} angelegt` : "Wir starten ganz leicht"}${r.tasks ? ` und ${r.tasks} Aufgabe${r.tasks === 1 ? "" : "n"} notiert` : ""}.`);
-  await chat.say("Unter „Du“ wächst ab jetzt dein Netz. Jede Antwort, jeder Brief macht es dichter.");
+  await chat.say("Deine Pearl wächst mit jedem Gespräch und allem, was du ihr gibst.");
   me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const wartet = location.hash.match(/^#(vorhaben\/[0-9a-f-]{36})$/)?.[1];
   let go2;
@@ -567,7 +578,7 @@ async function onboarding() {
       go2 = await chat.ask({ type: "choice", options: [{ value: "einrichtung", label: "Jetzt verbinden" }, { value: "jetzt", label: "Später" }] });
     }
   }
-  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
+  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "karte", label: "Pearl ansehen" }, { value: "jetzt", label: "Los geht's" }] });
   $tabs.hidden = false;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
@@ -730,43 +741,30 @@ async function wireEinwilligung() {
   });
 }
 
-/**
- * Freiheit und Tarif sind zwei Regler: die Stufe sagt, wie viel Pearl darf (Vertrauen, frei wählbar),
- * der Tarif, was sie kann. Wirkt eine Stufe im aktuellen Tarif noch nicht voll, sagen wir das ehrlich dazu.
- */
-const STUFE_AB = { versteht: null, organisiert: "lite", managt: "standard" };
-const TARIF_RANG = { free: 0, lite: 1, standard: 2, suite: 3 };
-function stufeHinweis(tier, plan = me?.plan) {
-  const ab = STUFE_AB[tier];
-  if (!ab || plan?.probe) return null;
-  const rang = TARIF_RANG[plan?.id] ?? 0;
-  if (rang >= TARIF_RANG[ab]) return null;
-  if (rang === 0) return ab === "lite" ? "Gilt, sobald Pearl wach ist (ab Lite)." : "Gilt, sobald Pearl wach ist (ab Lite). Fertig vorbereitete Briefe gibt es ab Standard.";
-  return "Fertig vorbereitete Briefe gibt es ab Standard. Bis dahin organisiert Pearl für dich.";
+/** Einstellungen › Pearl: was Pearl selbst darf. Kein Stufenwahl-Regler mehr: Vertrauen wächst je Art, im Moment. */
+function selbstHtml() {
+  const termine = me?.preferences?.selbst?.termine === true;
+  const zeile = (titel, text, rechts) => `<div class="item selbstzeile"><span class="grow"><b>${titel}</b><span class="muted small">${text}</span></span>${rechts}</div>`;
+  const fest = (t) => `<span class="zpill info">${t}</span>`;
+  return `<div class="card list freiheit selbst"><h3>Was Pearl selbst darf</h3>
+    ${zeile("Ablegen und Fristen merken", "Ordnet ein und erinnert dich. Du kannst alles verschieben.", fest("Macht Pearl"))}
+    ${zeile("Termine eintragen", termine ? "Trägt direkt in deinen Kalender ein." : "Schlägt vor, du sagst Ja.", `<input type="checkbox" role="switch" class="pkschalter" data-selbst="termine" aria-label="Termine selbst eintragen" ${termine ? "checked" : ""}>`)}
+    ${zeile("Briefe, Mails und Kündigungen", "Bereitet vor, raus geht es erst mit deinem Ja.", fest("Immer dein Ja"))}
+    ${zeile("Geld", "Überweisen und bezahlen machst du selbst.", fest("Nur du"))}
+    <p class="muted small">Wenn Pearl etwas öfter für dich vorbereitet, fragt sie einmal, ob sie es künftig selbst erledigen darf.</p></div>`;
 }
-
-/** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Pearl sein darf. */
-const FREIHEIT = [
-  ["Fristen und Ablage", { versteht: ["Erinnert dich", "info"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
-  ["Termine im Kalender", { versteht: ["Fragt vorher", "wait"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
-  ["Briefe und Kündigungen", { versteht: ["Erklärt nur", "info"], organisiert: ["Fragt vorher", "wait"], managt: ["Bereitet vor, du gibst frei", "wait"] }],
-  ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
-];
-/** Einstellungen › Pearl: wie frei Pearl sein darf. */
+function wireSelbst(host, neu) {
+  host.querySelectorAll("[data-selbst]").forEach((el) => el.onchange = async () => {
+    haptic();
+    try { await api("/api/selbst", { method: "PUT", body: { art: el.dataset.selbst, an: el.checked } }); me = await api("/api/me"); setzeBereichArten(me.bereichArten); }
+    catch { el.checked = !el.checked; }
+    neu();
+  });
+}
 function freiheitKarte(host) {
   if (!host) return;
-  const tier = me?.tier ?? "versteht";
-  host.innerHTML = `<div class="card list freiheit"><h3>Wie frei darf Pearl sein?</h3>${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
-      <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
-      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
-      <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
-  host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
-    haptic();
-    await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
-    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
-    freiheitKarte(host);
-  });
-  host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  host.innerHTML = selbstHtml();
+  wireSelbst(host, () => freiheitKarte(host));
 }
 
 async function duMore() {
@@ -774,7 +772,6 @@ async function duMore() {
   const [hh, vl, zl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
   const host = document.getElementById("dumore");
   if (!host) return;
-  const tier = me?.tier ?? "versteht";
   const vf = vt?.naechsteFrist;
   host.innerHTML = `<button class="card vteaser" data-go="vertraege"><span class="label">Verträge &amp; Fixkosten</span>
       <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
@@ -786,17 +783,8 @@ async function duMore() {
     ${vl ? vorhabenTeaser(vl) : ""}
     <div id="gedaechtnis"></div><div id="absenderregeln"></div>
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
-    <h2 class="plain">Wie frei darf Pearl sein?</h2>
-    <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
-      <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
-      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
-      <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
-  host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
-    haptic();
-    await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
-    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
-    duMore();
-  });
+    <div id="selbstdu">${selbstHtml()}</div>`;
+  wireSelbst(host, () => duMore());
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
   absenderRegelnKarte(sctx(), document.getElementById("absenderregeln")).catch(() => {});
@@ -989,7 +977,7 @@ async function jetzt() {
   $app.innerHTML = `${top("Übersicht")}
     <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
-    ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
+    ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 && !b.neu ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     <div id="rundejetzt"></div><div id="sichtenjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
@@ -999,7 +987,7 @@ async function jetzt() {
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
   if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
-  einrichtungJetzt();
+  if (!erst) einrichtungJetzt();
   betaKarte();
   rundeJetzt();
   sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
@@ -1013,11 +1001,17 @@ function danachListe(b, n) {
     return `<button class="item danachzeile" data-go="zeit"><span class="dot" style="background:${fg}" aria-hidden="true"></span><span class="grow">${esc(o.title)}</span><span class="when">${esc(o.dueAt ? new Date(o.dueAt).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }).replace(",", "") : "")}</span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`; }).join("")}</div>`;
 }
 
-/** Erster Start: noch kein Brief da. Ein klarer Weg statt leerer Zahlen. */
+/** Erster Start: noch nichts da. Eine ruhige Karte mit drei ersten Schritten statt leerer Zahlen und vieler Karten. */
+const ERST_ANLIEGEN = "pearl-erstes-anliegen";
 function ersterBrief() {
-  return `<section class="card erstbrief"><span class="label">So fängst du an</span><h3>Gib Pearl, was dich gerade beschäftigt.</h3>
-    <ol class="erstweg"><li><b>Reingeben</b><span>Ein Satz, eine Notiz, ein Foto oder ein Brief</span></li><li><b>Eingeordnet</b><span>Pearl legt es in den passenden Bereich</span></li><li><b>Im Blick</b><span>Fristen und nächste Schritte, ohne dass du dran denkst</span></li></ol>
-    <div class="decide"><button class="primary" data-go="gespraech">Mit Pearl sprechen</button><button data-erstbrief>Etwas fotografieren</button></div></section>`;
+  let anliegen = null; try { anliegen = localStorage.getItem(ERST_ANLIEGEN); } catch {}
+  const zeile = (attr, titel, text, icon) => `<button class="item erstzeile" ${attr}><span class="ersticon" aria-hidden="true"><svg viewBox="0 0 24 24">${icon}</svg></span><span class="grow"><b>${titel}</b><span class="muted small">${text}</span></span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  return `<h2 class="plain naechstlabel">Erste Schritte</h2><section class="card list erstschritte">
+    ${anliegen ? zeile("data-erstanliegen", "Mit Pearl darüber sprechen", `„${esc(anliegen.length > 60 ? `${anliegen.slice(0, 58)}…` : anliegen)}“`, '<path d="M5 6.5h14v9H10l-4 3v-3H5z"/>')
+      : zeile('data-go="gespraech"', "Erzähl Pearl, was ansteht", "Ein Satz reicht, Pearl ordnet es ein", '<path d="M5 6.5h14v9H10l-4 3v-3H5z"/>')}
+    ${zeile("data-erstbrief", "Etwas fotografieren", "Ein Brief, ein Zettel, ein Beleg", '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>')}
+    ${zeile('data-go="einrichtung"', "Pearl einrichten", "Mitteilungen, Kalender und Postfach", '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6"/>')}
+  </section>`;
 }
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
@@ -1097,6 +1091,11 @@ function ueberblick(b, parts) {
 
 function wireCommon() {
   document.querySelector("[data-erstbrief]")?.addEventListener("click", () => { haptic(); $file.click(); });
+  document.querySelector("[data-erstanliegen]")?.addEventListener("click", () => {
+    haptic(); let a = null; try { a = localStorage.getItem(ERST_ANLIEGEN); localStorage.removeItem(ERST_ANLIEGEN); } catch {}
+    if (a) pendingQuestion = `Was mich gerade beschäftigt: ${a}`;
+    go("gespraech");
+  });
   wireSwipe(); countUp();
   const here = () => location.hash.slice(1) || "jetzt";
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
@@ -1301,9 +1300,35 @@ async function decide(id, decision, back = null) {
   let r;
   try { r = await api(`/api/proposals/${id}/decision`, { method: "POST", body: { decision } }); }
   catch (err) { return alert(err.message); }
-  const after = () => (back ? back() : go(location.hash.slice(1) || "jetzt"));
-  if (decision === "ja") reward("Ist raus.", r?.status === "ausgefuehrt" ? "Erledigt. Ich achte auf die Antwort." : "Ich sage dir Bescheid, sobald sich etwas tut.", { after });
+  const weiter = () => (back ? back() : go(location.hash.slice(1) || "jetzt"));
+  const after = r?.frage ? () => vertrauenFrage(r.frage, weiter) : weiter;
+  if (decision === "ja" && r?.art === "termin_eintragen") reward("Eingetragen.", "Steht jetzt in deinem Kalender.", { after });
+  else if (decision === "ja") reward("Ist raus.", r?.status === "ausgefuehrt" ? "Erledigt. Ich achte auf die Antwort." : "Ich sage dir Bescheid, sobald sich etwas tut.", { after });
   else { haptic(); after(); }
+}
+
+/**
+ * Vertrauen wächst im Moment: Nach dem zweiten Ja zu derselben Art fragt Pearl einmal, ob sie das künftig selbst darf.
+ * Nach außen und Geld gehören nie dazu.
+ */
+const VERTRAUEN = {
+  termine: { frage: "Soll ich Termine künftig selbst eintragen?", text: "Du hast schon zweimal Ja gesagt. Ich trage sie dann direkt in deinen Kalender ein, du siehst jeden dort und kannst ihn löschen. Nach außen geht weiter nichts ohne dein Ja.", ja: "Ja, künftig selbst", nein: "Lieber weiter fragen" },
+};
+function vertrauenFrage(art, weiter) {
+  const v = VERTRAUEN[art]; if (!v) return weiter();
+  document.querySelector(".vertrauen")?.remove();
+  const el = document.createElement("div");
+  el.className = "vertrauen"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
+  el.innerHTML = `<div class="vertrauen-in"><p class="vertrauen-titel">${esc(v.frage)}</p><p>${esc(v.text)}</p>
+    <button class="primary" data-v="1">${esc(v.ja)}</button><button class="ghost" data-v="0">${esc(v.nein)}</button>
+    <p class="muted small">Ändern kannst du das jederzeit in den Einstellungen unter „Was Pearl selbst darf“.</p></div>`;
+  document.body.appendChild(el);
+  el.querySelectorAll("[data-v]").forEach((b) => b.onclick = async () => {
+    haptic(); el.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    await api("/api/selbst", { method: "PUT", body: { art, an: b.dataset.v === "1" } }).catch(() => {});
+    me = await api("/api/me").catch(() => me);
+    el.classList.add("out"); setTimeout(() => el.remove(), 220); weiter();
+  });
 }
 
 /** Freigabe mit Vorschau: Warum, was genau rausgeht, woher Pearl das weiß. */
