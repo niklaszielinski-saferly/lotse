@@ -163,10 +163,31 @@ async function api(s: Sitz, method: string, pfad: string, body?: unknown) {
   const r = await fetch(B + pfad, { method, headers: { cookie: s.cookie, "x-lotse": "1", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const t = await r.text(); try { return { status: r.status, json: JSON.parse(t) }; } catch { return { status: r.status, json: t }; }
 }
+/** Ein echter, lesbarer Brief als PDF (eine Seite, Helvetica), erfunden aus der Wahrheit der Person. */
+function briefPdf(titel: string, w: Wahrheit): Buffer {
+  const heute = new Date(Date.now() + simTag * 86_400_000).toLocaleDateString("de-DE");
+  const umbrechen = (t: string) => { const z: string[] = []; let l = ""; for (const wort of t.split(/\s+/)) { if ((l + " " + wort).length > 80) { z.push(l); l = wort; } else l = l ? `${l} ${wort}` : wort; } if (l) z.push(l); return z; };
+  const aufgaben = (w.tasks ?? []).map((t) => `${t.title}${t.inTagen != null ? ` bis zum ${new Date(Date.now() + (simTag + t.inTagen) * 86_400_000).toLocaleDateString("de-DE")}` : ""}.`);
+  const zeilen = [w.sender ?? "Absender", "", `Datum: ${heute}`, "", `Betreff: ${titel}`, "", "Sehr geehrte Damen und Herren,", "", ...umbrechen(w.summary ?? ""), "", ...aufgaben.flatMap(umbrechen), "", "Mit freundlichen Grüßen", w.sender ?? ""];
+  const esc = (t: string) => t.replace(/[\\()]/g, (m) => "\\" + m);
+  const strom = `BT /F1 11 Tf 56 780 Td 15 TL ${zeilen.map((z) => `(${esc(z)}) '`).join(" ")} ET`;
+  const obj = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    `<< /Length ${Buffer.byteLength(strom, "latin1")} >>\nstream\n${strom}\nendstream`,
+  ];
+  let out = "%PDF-1.4\n"; const off: number[] = [];
+  obj.forEach((o, i) => { off.push(Buffer.byteLength(out, "latin1")); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = Buffer.byteLength(out, "latin1");
+  out += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${obj.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
 async function hochladen(s: Sitz, titel: string, w: Wahrheit) {
   wahrheiten.set(titel, { w, ankunft: simTag });
   const fd = new FormData();
-  fd.append("file", new Blob([fs.readFileSync(path.resolve("sim/brief.pdf"))], { type: "application/pdf" }), `${titel}.pdf`);
+  fd.append("file", new Blob([briefPdf(titel, w)], { type: "application/pdf" }), `${titel}.pdf`);
   const r = await fetch(B + "/api/documents", { method: "POST", headers: { cookie: s.cookie, "x-lotse": "1" }, body: fd });
   if (!r.ok) console.log("Hochladen", titel, r.status, await r.text());
 }
@@ -363,6 +384,13 @@ for (let tag = 0; tag < TAGE; tag++) {
         const offen = lauf.schritte.filter((x: any) => x.status === "offen").slice(0, 2);
         e.aufraeumenSchritte = [];
         for (const x of offen) { const ent = s.r() < s.p.fleiss ? "ja" : "spaeter"; const r = await api(s, "POST", `/api/aufraeumen/${lauf.id}/schritt`, { nr: x.nr, entscheidung: ent }); e.aufraeumenSchritte.push(`${ent}: ${x.titel ?? x.text ?? ""} (${r.status})`); }
+        // Fragen beantworten (erste Option) und den Plan einmal anpassen lassen, wie eine gewissenhafte Person es täte
+        const fragen = (lauf.fragen ?? []).filter((f: any) => !f.antwort && f.optionen?.length);
+        if (fragen.length && !lauf.angepasstAm && s.r() < s.p.fleiss) {
+          for (const f of fragen) await api(s, "POST", `/api/aufraeumen/${lauf.id}/frage`, { nr: f.nr, antwort: f.optionen[0] });
+          const r = await api(s, "POST", `/api/aufraeumen/${lauf.id}/anpassen`);
+          e.aufraeumenAngepasst = r.status < 300 ? { bild: String(r.json?.lauf?.bild ?? "").slice(0, 300), schritte: r.json?.lauf?.schritte?.length, fragenOffen: (r.json?.lauf?.fragen ?? []).filter((f: any) => !f.antwort).length } : { fehler: r.status, text: r.json?.error };
+        }
       }
       if ([0, 1, 3, 7, 13, 14, 15].includes(tag)) {
         e.sicht = { jetzt: await bild(s, "jetzt", "jetzt"), eingang: await bild(s, "eingang", "eingang") };

@@ -34,3 +34,26 @@ export function punkte(felder: { titel: string | null; rest: (string | null)[] }
   }
   return p;
 }
+
+const FUELLWOERTER = new Set(("ich du er sie es wir ihr mir mich dir dich mein meine meinen meinem meiner dein deine was wann wo wie wer wen wem warum wieso weshalb welche welcher welches " +
+  "ist sind war bin bist hat habe hast haben hatte muss musst müssen kann kannst soll sollte wird werden noch schon mal bitte danke hallo hey hi " +
+  "der die das den dem des ein eine einen einem einer und oder aber auch nicht kein keine mit von vom zum zur für auf aus bei bis im in an am um zu " +
+  "da dann denn doch ja nein so etwas alles gibt gibts neues sag sagen zeig zeige weißt weisst eigentlich gerade heute morgen").split(" "));
+
+/**
+ * Ohne KI (Free oder Pearl schläft): wenigstens zeigen, wo etwas zur Frage steht. Reine Wortsuche über Titel, Zusammenfassung und Absender.
+ * Gibt die besten drei Treffer zurück, Aufgaben vor Briefen bei gleicher Güte.
+ */
+export function trefferOhneKi(
+  frage: string,
+  aufgaben: { id: string; title: string; status?: string; from?: string | null; excerpt?: string | null }[],
+  briefe: { id: string; title: string | null; summary?: string | null; from?: string | null }[],
+): { kind: "frist" | "dokument"; id: string; title: string }[] {
+  const ws = begriffe(frage).filter((w) => !FUELLWOERTER.has(w) && w.length >= 3);
+  if (!ws.length) return [];
+  const kandidaten = [
+    ...aufgaben.filter((o) => (o.status ?? "offen") === "offen").map((o) => ({ kind: "frist" as const, id: o.id, title: o.title, p: punkte({ titel: o.title, rest: [o.from ?? null, o.excerpt ?? null] }, ws) + 0.5 })),
+    ...briefe.map((d) => ({ kind: "dokument" as const, id: d.id, title: d.title ?? "Dokument", p: punkte({ titel: d.title, rest: [d.summary ?? null, d.from ?? null] }, ws) })),
+  ].filter((k) => k.p >= 1.5);
+  return kandidaten.sort((a, b) => b.p - a.p).slice(0, 3).map(({ kind, id, title }) => ({ kind, id, title }));
+}
