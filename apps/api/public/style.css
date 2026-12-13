@@ -1112,6 +1112,14 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 .gedaechtnis details { margin-top: 10px; }
 .ablage.gemerkt::before { background: var(--quiet); }
 
+/* Anmeldung: ein Satz, worum es geht; Codes nur auf Wunsch */
+.auth .authlead { font-size: 16px; margin-top: 10px; max-width: 34ch; }
+.auth details.codes { display: grid; gap: 10px; }
+.auth details.codes > summary { cursor: pointer; list-style: none; padding: 4px 2px; }
+.auth details.codes > summary::-webkit-details-marker { display: none; }
+.auth details.codes[open] > summary { margin-bottom: 10px; }
+.auth details.codes > input + input, .auth details.codes > p + input { margin-top: 10px; }
+
 /* ---------- Neue Struktur: Übersicht, Bereiche, Kalender, Suche ---------- */
 .bkopf { display: flex; align-items: center; justify-content: space-between; margin: 30px 0 12px; }
 .bkopf h2 { margin: 0; }
