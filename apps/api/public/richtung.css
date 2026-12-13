@@ -1,0 +1,32 @@
+/* Richtung: ein Satz in eigenen Worten. Ruhig, nah an iOS: Schrift und Abstand statt Effekte. Teilt sich Karte
+   und Schreibblatt mit tagesfrage.css (tf-*). */
+.ri-blatt { max-width: 620px; margin: 18px auto 0; padding-bottom: 120px; }
+.ri-blatt > .label { display: block; margin: 0 2px 10px; }
+.ri-satz { margin: 0 0 14px; padding: 0; font-size: 28px; line-height: 1.3; letter-spacing: -.02em; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.ri-merkmal { margin: 0 0 10px; font-size: 17px; line-height: 1.45; }
+.ri-merkmal .muted { display: block; margin-bottom: 2px; }
+.ri-seit { margin: 0 2px 20px; }
+.ri-bewegt { padding: 14px 20px; }
+.ri-bewegt p { margin: 2px 0 0; font-size: 16px; line-height: 1.45; }
+.ri-wie h3 { margin: 0 0 6px; }
+.ri-wie p { margin: 0; line-height: 1.45; }
+.ri-wie .pkarte, .ri-wie .card { margin: 12px 0 0; }
+.ri-blatt .decide { margin-top: 18px; }
+.ri-frueher { margin: 22px 2px 0; }
+.ri-frueher summary { cursor: pointer; font-size: 15px; }
+.ri-alt { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ri-alt:last-child { border-bottom: 0; }
+.ri-alt p { margin: 4px 0 0; font-size: 16px; line-height: 1.45; }
+.ri-privat { margin: 22px 2px 0; }
+.ri-blatt .tf-unten button.sicher { color: #c0392b; }
+.ri-text { min-height: 120px; font-size: 19px; }
+.ri-merk { min-height: 72px; }
+.ri-label { display: block; margin: 18px 2px 8px; font-size: 15px; font-weight: 600; }
+.ri-label .muted { font-weight: 400; }
+.ri-schreiben .tf-impulse .chip { text-align: left; }
+.ri-zeile .muted { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ri-ziele { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; }
+.ri-ziele .grow { min-width: 0; }
+.ri-ziele svg { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ri-blatt .decide { flex-wrap: wrap; }
+.ri-schreiben .tf-impulse .chip { font-size: 15px; padding: 8px 14px; }

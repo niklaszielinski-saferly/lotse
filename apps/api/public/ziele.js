@@ -16,6 +16,16 @@ const BEISPIELE = ["10 km am Stück laufen", "Notgroschen von 3 Monatsgehältern
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const heuteIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
 
+/** Über den Zielen: die eigene Richtung als ruhige Zeile, damit Ziele und Richtung zusammen gesehen werden. */
+async function richtungHinweis(c, host) {
+  let s;
+  try { s = await c.api("/api/richtung"); } catch { return; }
+  if (!host || !document.body.contains(host)) return;
+  const r = s.richtung;
+  host.innerHTML = `<button class="card ri-ziele" data-ri><span class="grow"><span class="label">Deine Richtung</span><div>${c.esc(r ? r.text : "Noch nicht aufgeschrieben. Ein Satz reicht, wohin es gehen soll.")}</div></span>${svgI('<path d="M9 6l6 6-6 6"/>')}</button>`;
+  host.querySelector("[data-ri]").onclick = () => { c.haptic(); c.go("richtung"); };
+}
+
 /** Teaser unter „Du“. */
 export function zieleTeaser(c, zl) {
   const { esc } = c;
@@ -83,6 +93,7 @@ export async function zieleAnsicht(c) {
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
     <h1>Ziele und ${scrib("Wünsche", "var(--p-mint)")}</h1>
     <p class="lead small-lead">Groß oder klein: Geld, Sport, Job, Reisen, ein Traum. Schreib es auf. Ich schlage dir einen Weg vor und erinnere dich an den nächsten Schritt.</p>
+    <div id="zrichtung"></div>
     ${dran.length ? `<h2 class="plain">Gerade dran</h2>${dran.map(karte).join("")}` : ""}
     <h2 class="plain">Wunschliste</h2>
     <section class="card list">
@@ -98,6 +109,7 @@ export async function zieleAnsicht(c) {
     <div class="err" id="zerr"></div>`;
   const err = (e) => { document.getElementById("zerr").textContent = e.message; };
   document.getElementById("back").onclick = () => go("du");
+  richtungHinweis(c, document.getElementById("zrichtung"));
   $app.querySelectorAll("[data-z]").forEach((b) => b.onclick = () => { haptic(); go(`ziele/${b.dataset.z}`); });
   $app.querySelectorAll("[data-weg]").forEach((b) => b.onclick = () => { haptic(); planZeigen(c, b.dataset.weg); });
   const f = document.getElementById("wneu");
