@@ -11,6 +11,8 @@ import { asUser, als } from "./db.js";
 import { decryptFile } from "./security.js";
 
 export const EXPORT_TABLES = ["life_areas", "actors", "obligations", "documents", "contracts", "geld_funde", "einwilligungen", "tresor", "ziele", "ziel_schritte", "ziel_eintraege", "proposals", "goals", "chat_messages", "gedaechtnis", "profile_answers", "sender_rules", "mail_accounts", "bank_links", "action_log", "ai_usage", "beta_antworten", "beta_reservierungen", "rueckmeldungen"] as const;
+/** Weitere eigene und mit anderen geteilte Daten (Tagesrunde, Erklärungen, Wunschliste, Verbindungen, gemeinsame Vorhaben). RLS zeigt nur, was die Person selbst sehen darf. */
+export const EXPORT_WEITERE = ["tagesrunde", "erklaerungen", "pearl_wuensche", "pearl_verbindungen", "pearl_vorschlaege", "vorhaben", "vorhaben_teilnehmer", "vorhaben_schritte", "vorhaben_kosten", "vorhaben_hinweise"] as const;
 const SECRET = /secret|hash|token|embedding|storage_key|_enc$|^keys$|^p256dh$|^auth$/;
 
 /** Minimaler ZIP-Schreiber (Deflate), reicht für einen Export. */
@@ -51,7 +53,7 @@ export async function buildExport(pool: pg.Pool, filesDir: string, userId: strin
   const user = (await pool.query("SELECT email, display_name, autonomy_tier, preferences, created_at, push_morning FROM users WHERE id = $1", [userId])).rows[0];
   const tables = await asUser(pool, userId, async (c) => {
     const out: Record<string, Record<string, unknown>[]> = {};
-    for (const t of EXPORT_TABLES) out[t] = (await c.query(`SELECT * FROM ${t}`)).rows.map(clean);
+    for (const t of [...EXPORT_TABLES, ...EXPORT_WEITERE]) out[t] = (await c.query(`SELECT * FROM ${t}`)).rows.map(clean);
     return out;
   });
   // Begleiten: eigene Verbindungen in beide Richtungen, ohne Daten der anderen Person

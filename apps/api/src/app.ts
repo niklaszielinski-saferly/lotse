@@ -102,6 +102,13 @@ export const RESET_TABELLEN = ["erklaerungen", "vorhaben_hinweise", "ziel_eintra
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
+const ADMIN_OHNE_2FA = "Betreiber-Funktionen gehen nur mit Zwei-Faktor-Anmeldung. Richte sie in den Einstellungen ein.";
+/** Content-Security-Policy für HTML-Seiten. Exportiert für Tests. */
+export const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+  "media-src 'self' blob:", "font-src 'self'", "connect-src 'self'", "worker-src 'self'", "manifest-src 'self'",
+  "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'",
+].join("; ");
 const MAX_UPLOAD = 20 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["application/pdf", "image/jpeg", "image/png", "image/heic", "image/webp"]);
 
@@ -217,6 +224,19 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (r.rowCount === 0) throw new HttpError(401, "Bitte melde dich an.");
     req.userId = r.rows[0].user_id;
   }
+
+  // Sicherheits-Header für jede Antwort. Die CSP ist das Netz unter der Anzeige fremder Inhalte (Mails, Briefe):
+  // nur eigene Skripte, keine fremden Verbindungen, keine Einbettung in fremde Seiten. Inline-Styles bleiben erlaubt.
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Referrer-Policy", "same-origin");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()");
+    if (opts.secureCookies) reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    const typ = String(reply.getHeader("content-type") ?? "");
+    if (typ.startsWith("text/html")) reply.header("Content-Security-Policy", CSP);
+    return payload;
+  });
 
   // KI-Kosten: jede Anfrage bekommt einen eigenen Zählkontext, damit Tokens bei der richtigen Person landen
   app.addHook("onRequest", kiKontextHook);
@@ -506,9 +526,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const SCHLAEFT = "In der kostenlosen Version erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Pearl.";
 
   // ---------- Backup ----------
+  // Betreiber-Funktionen reichen an die Daten aller Personen heran (Backup, Nutzerlisten). Deshalb nur mit Zwei-Faktor.
   async function requireAdmin(userId: string) {
-    const r = await sys.query("SELECT is_admin FROM users WHERE id = $1", [userId]);
+    const r = await sys.query("SELECT u.is_admin, c.totp_enabled FROM users u LEFT JOIN credentials c ON c.user_id = u.id WHERE u.id = $1", [userId]);
     if (!r.rows[0]?.is_admin) throw new HttpError(403, "Das darf nur, wer Unnoise betreibt.");
+    if (!r.rows[0].totp_enabled) throw new HttpError(403, ADMIN_OHNE_2FA);
   }
 
   // Abruf per Kurzbefehl (Bearer-Token) oder angemeldet im Browser. Erstellt das Backup frisch und verschlüsselt.
@@ -593,6 +615,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
+      // Ist Zwei-Faktor schon aktiv, darf ihn nur ersetzen, wer Passwort und aktuellen Code kennt. Sonst reicht eine gestohlene Sitzung.
+      const aktiv = (await sys.query("SELECT totp_enabled FROM credentials WHERE user_id = $1", [req.userId])).rows[0]?.totp_enabled;
+      if (aktiv) await confirmIdentity(req);
       const secret = newTotpSecret();
       await sys.query("UPDATE credentials SET totp_secret = $2, totp_enabled = false, updated_at = now() WHERE user_id = $1", [req.userId, secret]);
       const me = await als(pool, req.userId!).query("SELECT email FROM users WHERE id = $1", [req.userId]);
@@ -2295,8 +2320,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // KI-Check für den Betreiber: einmal kurz anklopfen, ohne Nutzerdaten
     priv.post("/api/ki-check", async (req) => {
-      const admin = (await sys.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
-      if (!admin) throw new HttpError(403, "Nur für den Betreiber.");
+      await requireAdmin(req.userId!);
       if (ai.name !== "platzhalter" && !(await takeAi(sys, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute ist das Limit erreicht.");
       const started = Date.now();
       const r = await ai.ping();
@@ -4127,8 +4151,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // Erzeugt Wiederherstellungscode und Kurzbefehl-Schlüssel. Beides wird nur dieses eine Mal angezeigt.
+    // Wer das Backup neu einrichtet, bekommt danach eine Komplettsicherung aller Konten: nur mit Passwort und Code, und alle Betreiber erfahren es.
     priv.post("/api/backup/setup", async (req) => {
       await requireAdmin(req.userId!);
+      await confirmIdentity(req);
       const replace = (req.body as { replace?: unknown } | null)?.replace === true;
       const exists = (await sys.query("SELECT 1 FROM backup_config WHERE id = 1")).rowCount;
       if (exists && !replace) throw new HttpError(409, "Backup ist schon eingerichtet. Neu einrichten ersetzt den alten Code.");
@@ -4141,6 +4167,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         [publicKey, sha256(token), req.userId],
       );
       await logAction(req.userId!, null, "backup_eingerichtet", { title: replace ? "Backup neu eingerichtet" : "Backup eingerichtet" }, "ok");
+      app.log.warn({ event: "backup_eingerichtet", replace }, "Backup wurde (neu) eingerichtet");
+      if (opts.push) {
+        const admins = (await sys.query("SELECT id FROM users WHERE is_admin")).rows;
+        for (const a of admins) sendToUser(sys, a.id, { title: "Backup neu eingerichtet", body: "Das Backup wurde gerade neu eingerichtet. Warst du das nicht, ändere sofort dein Passwort.", url: "/#mehr", tag: "backup" }, opts.push).catch(() => {});
+      }
       const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
       return { recoveryCode, token, downloadUrl: `${base}/api/backup/download` };
     });

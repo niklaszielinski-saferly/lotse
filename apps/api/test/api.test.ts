@@ -9,7 +9,7 @@ import pg from "pg";
 import { fileURLToPath } from "node:url";
 import { migrate } from "../src/migrate.js";
 import { APP_ROLE, SERVER_ROLE, als } from "../src/db.js";
-import { buildApp, RESET_TABELLEN } from "../src/app.js";
+import { buildApp, RESET_TABELLEN, CSP } from "../src/app.js";
 import { ClaudeProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
@@ -172,6 +172,19 @@ before(async () => {
   sqlDirForTests = sqlDir;
   const applied = await migrate(pool, sqlDir);
   assert.equal(applied.length, fs.readdirSync(sqlDir).length);
+  // Betreiber-Funktionen brauchen Zwei-Faktor. In den Tests bekommt jedes Betreiber-Konto automatisch einen bekannten Schlüssel.
+  await pool.query(`
+    CREATE FUNCTION test_betreiber_2fa() RETURNS trigger LANGUAGE plpgsql AS $f$
+    BEGIN
+      IF TG_TABLE_NAME = 'credentials' THEN
+        IF (SELECT is_admin FROM users WHERE id = NEW.user_id) THEN NEW.totp_enabled := true; NEW.totp_secret := coalesce(NEW.totp_secret, '${TEST_TOTP}'); END IF;
+      ELSIF NEW.is_admin AND NOT coalesce(OLD.is_admin, false) THEN
+        UPDATE credentials SET totp_enabled = true, totp_secret = coalesce(totp_secret, '${TEST_TOTP}') WHERE user_id = NEW.id;
+      END IF;
+      RETURN NEW;
+    END $f$;
+    CREATE TRIGGER test_betreiber_2fa BEFORE INSERT ON credentials FOR EACH ROW EXECUTE FUNCTION test_betreiber_2fa();
+    CREATE TRIGGER test_betreiber_2fa AFTER UPDATE OF is_admin ON users FOR EACH ROW EXECUTE FUNCTION test_betreiber_2fa();`);
   filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "lotse-files-"));
   process.env.FILES_KEY = crypto.randomBytes(32).toString("hex");
   appPool = new pg.Pool({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`), options: `-c role=${APP_ROLE}` });
@@ -189,6 +202,10 @@ after(async () => {
   await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
   await admin.end();
 });
+
+/** Zwei-Faktor-Schlüssel, den die Tests jedem Betreiber-Konto geben (siehe before). */
+const TEST_TOTP = "JBSWY3DPEHPK3PXP";
+const betreiberCode = () => totpCode(TEST_TOTP);
 
 async function register(email: string): Promise<string> {
   const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", zustimmung: true, displayName: email.split("@")[0], inviteCode: "einladung-123" } });
@@ -435,7 +452,7 @@ test("Mails durchsehen: Karten mit Vorschlag, Wischen lernt Absender ohne KI, al
 
 test("Backup: nur für den Betreiber, verschlüsselt, vollständig wiederherstellbar", async () => {
   // Der zuerst registrierte Nutzer (kopf@test.de) betreibt die Instanz
-  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw", totp: betreiberCode() } });
   const adminCookie = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
   assert.equal((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: adminCookie } })).json().isAdmin, true);
   const other = await register("ida@test.de");
@@ -443,15 +460,25 @@ test("Backup: nur für den Betreiber, verschlüsselt, vollständig wiederherstel
   assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: other } })).statusCode, 403);
   assert.equal((await app.inject({ method: "GET", url: "/api/backup/download" })).statusCode, 404);
 
-  const setup = await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie } });
+  const kopfId = (await pool.query("SELECT id FROM users WHERE email = 'kopf@test.de'")).rows[0].id;
+  await pool.query("INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, 'https://web.push.apple.com/backup-test', 'k', 'a')", [kopfId]);
+  fakePush.sent = [];
+  // Neu einrichten heißt Zugriff auf alle Konten: ohne Passwort und Code geht es nicht, auch nicht mit gültiger Sitzung
+  assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie }, payload: {} })).statusCode, 400);
+  assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie }, payload: { password: "falsch-falsch", totp: betreiberCode() } })).statusCode, 401);
+  assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie }, payload: { password: "sehr-geheimes-pw" } })).statusCode, 401);
+  const setup = await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie }, payload: { password: "sehr-geheimes-pw", totp: betreiberCode() } });
   assert.equal(setup.statusCode, 200, setup.body);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(fakePush.sent.some((p) => JSON.stringify(p.message).includes("Backup neu eingerichtet")), "Betreiber bekommt eine Mitteilung");
+  await pool.query("DELETE FROM push_subscriptions WHERE endpoint = 'https://web.push.apple.com/backup-test'");
   const { recoveryCode, token, downloadUrl } = setup.json();
   assert.match(recoveryCode, /^LOTSE-[A-Z0-9-]+$/);
   assert.ok(downloadUrl.endsWith("/api/backup/download"));
   // Der Server speichert weder Code noch Schlüssel im Klartext
   const cfg = (await pool.query("SELECT public_key, token_hash FROM backup_config")).rows[0];
   assert.notEqual(cfg.token_hash, token);
-  assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie } })).statusCode, 409);
+  assert.equal((await app.inject({ method: "POST", url: "/api/backup/setup", headers: { ...H, cookie: adminCookie }, payload: { password: "sehr-geheimes-pw", totp: betreiberCode() } })).statusCode, 409);
 
   assert.equal((await app.inject({ method: "GET", url: "/api/backup/download", headers: { authorization: "Bearer falsch" } })).statusCode, 401);
   assert.equal((await app.inject({ method: "GET", url: "/api/backup/download", headers: { cookie: other } })).statusCode, 403);
@@ -2184,7 +2211,7 @@ test("Kern: Nebenmodule stehen unter Bald, Vorschau nur für den Betreiber", asy
   // Erster Start: noch kein Brief da
   assert.equal((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().counts.dokumente, 0);
 
-  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw", totp: betreiberCode() } });
   const admin = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
   assert.equal((await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: admin }, payload: { vorschau: true } })).statusCode, 200);
   const am = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: admin } })).json();
@@ -2270,7 +2297,7 @@ test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Testphase 14 Tage
 
     // Nur der Betreiber setzt Tarife
     assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: c }, payload: { email: "free@test.de", plan: "pearl" } })).statusCode, 403);
-    const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw", totp: betreiberCode() } });
     const admin = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
     assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: admin }, payload: { email: "free@test.de", plan: "gold" } })).statusCode, 400);
     assert.equal((await app.inject({ method: "PATCH", url: "/api/admin/plan", headers: { ...H, cookie: admin }, payload: { email: "free@test.de", plan: "lite" } })).statusCode, 400, "alte Tarife gibt es nicht mehr");
@@ -2963,7 +2990,7 @@ test("Speicher: Betreiber sieht die Belegung, ab 70 % kommt höchstens eine Warn
 
   const c = await register("platz@test.de");
   assert.equal((await app.inject({ method: "GET", url: "/api/admin/platz", headers: { cookie: c } })).statusCode, 403);
-  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw", totp: betreiberCode() } });
   const admin = `lotse_session=${login.cookies.find((x) => x.name === "lotse_session")!.value}`;
   const r = (await app.inject({ method: "GET", url: "/api/admin/platz", headers: { cookie: admin } })).json();
   assert.equal(typeof r.prozent, "number");
@@ -3696,4 +3723,68 @@ test("Pearl-Karte: freie Fenster in Berliner Zeit", async () => {
   const sommer = freieFenster([], new Date("2026-07-06T06:00:00Z"), 1); // Sommerzeit
   assert.equal(sommer[0].beginn, "2026-07-06T08:00:00.000Z");
   assert.ok(istCode(neuerCode()));
+});
+
+test("Sicherheit: Betreiber nur mit Zwei-Faktor, Zwei-Faktor nicht per Sitzung ersetzbar, Sicherheits-Header", async () => {
+  const c = await register("sicher-admin@test.de");
+  const id = (await pool.query("SELECT id FROM users WHERE email = 'sicher-admin@test.de'")).rows[0].id;
+  // is_admin direkt setzen, ohne den Test-Trigger: so sieht ein Betreiber ohne Zwei-Faktor aus
+  await pool.query("ALTER TABLE users DISABLE TRIGGER test_betreiber_2fa");
+  await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [id]);
+  await pool.query("ALTER TABLE users ENABLE TRIGGER test_betreiber_2fa");
+  for (const url of ["/api/backup", "/api/admin/ki-kosten", "/api/admin/rueckmeldungen"]) {
+    const r = await app.inject({ method: "GET", url, headers: { cookie: c } });
+    assert.equal(r.statusCode, 403, url);
+    assert.match(r.json().error, /Zwei-Faktor/);
+  }
+  assert.equal((await app.inject({ method: "POST", url: "/api/ki-check", headers: { ...H, cookie: c } })).statusCode, 403);
+
+  // Zwei-Faktor einrichten geht mit Sitzung, solange er aus ist
+  const s1 = (await app.inject({ method: "POST", url: "/api/auth/totp/setup", headers: { ...H, cookie: c } })).json();
+  assert.equal((await app.inject({ method: "POST", url: "/api/auth/totp/enable", headers: { ...H, cookie: c }, payload: { code: totpCode(s1.secret) } })).statusCode, 200);
+  assert.equal((await app.inject({ method: "GET", url: "/api/backup", headers: { cookie: c } })).statusCode, 200);
+  // Ist er an, ersetzt ihn nur, wer Passwort und aktuellen Code kennt
+  assert.equal((await app.inject({ method: "POST", url: "/api/auth/totp/setup", headers: { ...H, cookie: c }, payload: {} })).statusCode, 400);
+  assert.equal((await app.inject({ method: "POST", url: "/api/auth/totp/setup", headers: { ...H, cookie: c }, payload: { password: "sehr-geheimes-pw" } })).statusCode, 401);
+  assert.equal((await pool.query("SELECT totp_secret FROM credentials WHERE user_id = $1", [id])).rows[0].totp_secret, s1.secret);
+  const s2 = await app.inject({ method: "POST", url: "/api/auth/totp/setup", headers: { ...H, cookie: c }, payload: { password: "sehr-geheimes-pw", totp: totpCode(s1.secret) } });
+  assert.equal(s2.statusCode, 200, s2.body);
+  await pool.query("UPDATE users SET is_admin = false WHERE id = $1", [id]);
+
+  // Header: überall die Grundschutz-Header, CSP auf HTML-Antworten
+  const api = await app.inject({ method: "GET", url: "/api/auth/start" });
+  assert.equal(api.headers["x-content-type-options"], "nosniff");
+  assert.equal(api.headers["x-frame-options"], "DENY");
+  assert.equal(api.headers["referrer-policy"], "same-origin");
+  assert.equal(api.headers["content-security-policy"], undefined);
+  assert.match(CSP, /script-src 'self'(;|$)/);
+  assert.match(CSP, /frame-ancestors 'none'/);
+  assert.match(CSP, /connect-src 'self'/);
+});
+
+test("Statische Seiten: CSP gesetzt, keine Inline-Skripte oder Inline-Handler", async () => {
+  const pub = path.resolve(here, "../public");
+  const mitSeiten = await buildApp({ pool: appPool, server: serverPool, ai: testAi, filesDir, publicDir: pub, secureCookies: true });
+  try {
+    for (const url of ["/", "/kuendigen"]) {
+      const r = await mitSeiten.inject({ method: "GET", url });
+      assert.equal(r.statusCode, 200, url);
+      assert.equal(r.headers["content-security-policy"], CSP, url);
+      assert.match(String(r.headers["strict-transport-security"]), /max-age=31536000/);
+      assert.doesNotMatch(r.body, /<script>(?!<\/script>)|<script(?![^>]*\bsrc=)[^>]*>/, `${url}: Inline-Skript`);
+    }
+  } finally { await mitSeiten.close(); }
+  for (const f of fs.readdirSync(pub).filter((x) => /\.(js|html)$/.test(x))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(pub, f), "utf8"), /\son(click|load|error|input|change|submit)="/, `${f}: Inline-Handler`);
+  }
+});
+
+test("Export enthält auch Tagesrunde, Erklärungen, Wunschliste, Verbindungen und Vorhaben", async () => {
+  const c = await register("export-voll@test.de");
+  const r = await app.inject({ method: "POST", url: "/api/me/export", headers: { ...H, cookie: c }, payload: { password: "sehr-geheimes-pw" } });
+  assert.equal(r.statusCode, 200, r.body);
+  const files = unzipEntries(r.rawPayload);
+  const name = [...files.keys()].find((n) => n.endsWith(".json"))!;
+  const daten = JSON.parse(files.get(name)!.toString("utf8"));
+  for (const t of ["tagesrunde", "erklaerungen", "pearl_wuensche", "pearl_verbindungen", "pearl_vorschlaege", "vorhaben", "vorhaben_schritte", "gedaechtnis", "chat_messages"]) assert.ok(Array.isArray(daten[t]), t);
 });
