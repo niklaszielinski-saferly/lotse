@@ -20,6 +20,7 @@ export interface Person {
   /** Anteil offener Aufgaben, die die Person beim Öffnen abhakt */
   fleiss: number;
   fragen: string[];
+  schaufensterFragen?: string[];
 }
 
 const NEWS = [
@@ -119,6 +120,7 @@ export const PERSONEN: Person[] = [
     ],
     oeffnet: () => true, fleiss: 0.8,
     fragen: ["Was steht diese Woche für die Kinder an?", "Ist die Nebenkostennachzahlung normal?"],
+    schaufensterFragen: ["Was muss ich diesen Monat bezahlen?", "Was hat die AOK geschrieben?", "Was kann ich getrost liegen lassen?"],
   },
   {
     key: "herbert", name: "Herbert", email: "herbert@sim.de", alter: 68,
