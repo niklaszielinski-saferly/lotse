@@ -1827,6 +1827,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                   (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz,
                   (SELECT dd.source FROM documents dd WHERE dd.id = o.source_document_id) AS source_kind,
                   (SELECT dd.received_at FROM documents dd WHERE dd.id = o.source_document_id) AS quelle_am,
+                  (SELECT dd.summary FROM documents dd WHERE dd.id = o.source_document_id) AS worum,
                   COALESCE((SELECT x.name FROM actors x WHERE x.id = o.counterparty),
                            (SELECT x.name FROM documents dd JOIN actors x ON x.id = dd.sender_id WHERE dd.id = o.source_document_id)) AS gegenueber
              FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
@@ -1868,7 +1869,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       }));
       // Mehrere Schreiben zur selben Sache (Rechnung, Erinnerung, Mahnung) zählen als ein Vorgang: das neueste gilt
       const bund = ueberholt(d.open as OAufgabe[]);
-      const items = d.open.filter((o) => !bund.weg.has(o.id)).map((o) => ({ ...mapObligation(o), gegenueber: o.gegenueber ?? null, zusammen: bund.zusammen.get(o.id) ?? 1 }));
+      const items = d.open.filter((o) => !bund.weg.has(o.id)).map((o) => ({ ...mapObligation(o), gegenueber: o.gegenueber ?? null, zusammen: bund.zusammen.get(o.id) ?? 1,
+        // Worum es geht, in einem Satz aus dem Schreiben (wie in der Runde), und wann es kam
+        worum: o.worum ? (o.worum.length > 220 ? `${o.worum.slice(0, 219).trimEnd()}…` : o.worum) : null,
+        quelleAm: o.quelle_am ? new Date(o.quelle_am).toISOString() : null }));
       const red = items.filter((i) => i.urgency === "rot");
       const yellow = items.filter((i) => i.urgency === "gelb");
       const pending = d.proposals.length;
@@ -2696,6 +2700,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       // Antwort auf „Gibt's was Neues?“: steht zusätzlich im Tagebuch, Pearl bekommt eigene Regeln dafür
       const tagesfrage = (req.body as { tagesfrage?: unknown } | null)?.tagesfrage === true;
+      // Aus der Übersicht geschrieben: welche Sache dort gerade gezeigt wird, damit Pearl sich darauf beziehen kann
+      const bezugRoh = (req.body as { bezug?: unknown } | null)?.bezug;
+      const bezug = typeof bezugRoh === "string" && /^[0-9a-f-]{36}$/i.test(bezugRoh) ? bezugRoh : null;
       const ctx = await asUser(pool, req.userId!, async (c) => {
         // Gespräche als Erlebnisse: jede Nachricht gehört zu einer Episode (reine Zuordnung, ohne KI)
         const episode = await episodeFuer(c, req.userId!);
@@ -2781,6 +2788,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         sprechweiseText: typeof ctx.me.preferences?.sprechweiseText === "string" ? ctx.me.preferences.sprechweiseText : null,
         nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
         tagesfrage,
+        bezug: bezug && ctx.obligations.some((o) => o.id === bezug) ? bezug : null,
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
