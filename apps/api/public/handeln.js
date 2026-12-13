@@ -2,6 +2,9 @@
 // Pearl schreibt vor, die Person sendet über ihre eigene Mail-App oder kopiert den Text. Geld bewegt nur die Person selbst.
 // Ruhig gehalten: keine Wertung, gleiche Sprache für jedes Thema, keine Effekte.
 // Bekommt die Helfer der App über ctx: { $app, api, esc, haptic, chime, reward, zurueck, erledigt, kuendigeVertrag, eur }.
+// Mit Schalter am Konto sendet Pearl nach Freigabe auch selbst aus dem Postfach (senden.js).
+
+import { sendenStand, freigabeBlatt, neuerSchluessel, I_SENDEN } from "/senden.js";
 
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const I_KOPIE = svg('<rect x="8" y="8" width="11" height="12" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>');
@@ -111,6 +114,7 @@ export async function handeln(ctx, id) {
     let r;
     const holen = async () => api(`/api/obligations/${id}/handeln/vorlage`, { method: "POST", body: { vorlage, bis: werte.bis, ab: werte.ab, rateCents: werte.rateCents } });
     try { r = await holen(); } catch (e) { return alert(e.message); }
+    const selbst = await sendenStand(api);
     $app.innerHTML = `${kopf()}
       ${felder ? `<section class="card hd-felder">${felder}</section>` : ""}
       <section class="card hd-brief">
@@ -124,8 +128,10 @@ export async function handeln(ctx, id) {
         zahlBitte ? "Eine Bitte um Raten oder Aufschub kann als Anerkennung der Forderung gelten. Hältst du die Rechnung für falsch, schreib lieber einen Widerspruch." : "",
         r.an ? "" : "Die Adresse des Absenders kenne ich nicht. Sie steht meist im Briefkopf oder auf der Website.",
       ].filter(Boolean).join(" "))}</p>
-      <div class="decide sticky"><a class="btnlike primary hd-mail" id="fMail" href="#">${I_MAIL}Per Mail senden</a><button id="fKopie">Text kopieren</button></div>
-      <button class="card hd-weg" id="fGesendet"><span class="grow"><b>Abgeschickt</b><span class="muted">${r.neueFrist ? "Pearl merkt sich die neue Frist und erinnert dich rechtzeitig" : "Pearl merkt sich, dass du geantwortet hast"}</span></span>${I_WEITER}</button>`;
+      ${selbst.an
+        ? `<div class="decide sticky"><button class="primary hd-senden" id="fPearl">${I_SENDEN}Pearl sendet es</button><a class="btnlike hd-mail ss-zweit" id="fMail" href="#">${I_MAIL}Selbst senden</a></div>`
+        : `<div class="decide sticky"><a class="btnlike primary hd-mail" id="fMail" href="#">${I_MAIL}Per Mail senden</a><button id="fKopie">Text kopieren</button></div>`}
+      <button class="card hd-weg" id="fGesendet"><span class="grow"><b>${selbst.an ? "Schon selbst abgeschickt" : "Abgeschickt"}</b><span class="muted">${r.neueFrist ? "Pearl merkt sich die neue Frist und erinnert dich rechtzeitig" : "Pearl merkt sich, dass du geantwortet hast"}</span></span>${I_WEITER}</button>`;
     wireKopf();
     document.getElementById("back").onclick = () => { haptic(); zurueck(); };
     const $t = document.getElementById("fText"), $b = document.getElementById("fBetreff"), $an = document.getElementById("fAn");
@@ -144,7 +150,24 @@ export async function handeln(ctx, id) {
       haptic();
       e.currentTarget.href = `mailto:${encodeURIComponent($an.value.trim())}?subject=${encodeURIComponent($b.value)}&body=${encodeURIComponent($t.value)}`;
     };
-    document.getElementById("fKopie").onclick = (e) => kopieren(`${$b.value}\n\n${$t.value}`, e.currentTarget, haptic);
+    const fKopie = document.getElementById("fKopie");
+    if (fKopie) fKopie.onclick = (e) => kopieren(`${$b.value}\n\n${$t.value}`, e.currentTarget, haptic);
+    // Pearl sendet: erst das Freigabe-Blatt mit allem, was rausgeht, dann genau dieser Text aus dem eigenen Postfach
+    const fPearl = document.getElementById("fPearl");
+    if (fPearl) fPearl.onclick = async () => {
+      haptic();
+      const brief = { an: $an.value.trim(), betreff: $b.value.trim(), text: $t.value };
+      const offen = [...new Set(`${brief.betreff}\n${brief.text}`.match(/\[[^\]\n]{1,60}\]/g) ?? [])];
+      if (offen.length) return alert(`Im Text steht noch ${offen.length === 1 ? `eine offene Stelle: ${offen[0]}` : `${offen.length} offene Stellen, z. B. ${offen[0]}`}. Füll sie aus, dann sende ich.`);
+      if (!brief.an) { $an.focus(); return alert("An wen soll ich senden? Die Adresse steht meist im Briefkopf."); }
+      if (!(await freigabeBlatt(ctx, { ...brief, postfach: selbst.postfach }))) return;
+      fPearl.disabled = true; fPearl.textContent = "Pearl sendet …";
+      try {
+        await api(`/api/obligations/${id}/senden`, { method: "POST", body: { ...brief, vorlage, bis: werte.bis, ab: werte.ab, schluessel: neuerSchluessel() } });
+      } catch (err) { fPearl.disabled = false; fPearl.innerHTML = `${I_SENDEN}Pearl sendet es`; return alert(err.message); }
+      ctx.chime?.("erledigt");
+      ctx.reward("Gesendet.", r.neueFrist ? `Neue Frist: ${datumLang(r.neueFrist)}. Ich behalte es im Blick und sage dir, wenn die Antwort da ist.` : "Ich behalte es im Blick und sage dir, wenn die Antwort da ist.", { after: () => ctx.zurueck() });
+    };
     const pf = document.getElementById("pearlFormuliert");
     if (pf) pf.onclick = async () => {
       pf.disabled = true; pf.textContent = "Pearl schreibt …";

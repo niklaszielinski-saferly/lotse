@@ -5,6 +5,7 @@ import { abSql, FREISCHALTUNG } from "./plan.js";
 import { asUser } from "./db.js";
 import { encryptFile, decryptFile } from "./security.js";
 import { domainSchluessel } from "./durchsehen.js";
+import { antwortenZuordnen, type Eingang } from "./senden.js";
 
 export interface MailCredentials {
   host: string;
@@ -32,7 +33,7 @@ export interface MailFetcher {
     Promise<{ uidValidity: number; mails: FetchedMail[] }>;
 }
 
-const KEEP_HEADERS = ["list-unsubscribe", "list-id", "precedence", "auto-submitted", "x-campaign", "x-mailchimp-campaign", "feedback-id", "x-csa-complaints"];
+const KEEP_HEADERS = ["in-reply-to", "references", "list-unsubscribe", "list-id", "precedence", "auto-submitted", "x-campaign", "x-mailchimp-campaign", "feedback-id", "x-csa-complaints"];
 
 export interface MailVerdict {
   category: "post" | "newsletter";
@@ -147,6 +148,8 @@ export async function syncAccount(pool: pg.Pool, userId: string, accountId: stri
       const rules = new Map<string, string>(
         (await c.query("SELECT sender_address, verdict FROM sender_rules")).rows.map((r) => [r.sender_address, r.verdict]),
       );
+      // Post, die eine Antwort auf etwas sein kann, das Pearl gesendet hat
+      const eingang: (Eingang & { documentId: string })[] = [];
       for (const m of mails) {
         const title = (m.subject?.trim() || "(ohne Betreff)").slice(0, 300);
         const v = classifyMail(m);
@@ -158,12 +161,17 @@ export async function syncAccount(pool: pg.Pool, userId: string, accountId: stri
           `INSERT INTO documents (user_id, source, source_ref, title, text_content, received_at, status, mime_type, size_bytes, original_name,
                                   category, sender_address, unsubscribe_url, summary)
            VALUES ($1, 'mail', $2, $3, $4, $5, $6, 'text/plain', $7, $8, $9, $10, $11, $12)
-           ON CONFLICT (user_id, source_ref) WHERE source = 'mail' DO NOTHING`,
+           ON CONFLICT (user_id, source_ref) WHERE source = 'mail' DO NOTHING RETURNING id`,
           [userId, m.messageId, title, m.from ? `Von: ${m.from}\n\n${m.text}` : m.text, m.date,
             isNews ? "verarbeitet" : "wartet_auf_ki", Buffer.byteLength(m.text), m.from, category, v.senderAddress, v.unsubscribeUrl, isNews ? "Newsletter oder Werbung, automatisch aussortiert." : null],
         );
         added += r.rowCount ?? 0;
+        if (r.rows[0] && !isNews) eingang.push({ documentId: r.rows[0].id, from: m.from, subject: m.subject, date: m.date, headers: m.headers });
         lastUid = Math.max(lastUid, m.uid);
+      }
+      if (eingang.length) {
+        const beantwortet = await antwortenZuordnen(c, eingang);
+        if (beantwortet.length) await c.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'antwort_erkannt', $2, 'ok')", [userId, { title: `Antwort auf ${beantwortet.length === 1 ? "eine Nachricht" : `${beantwortet.length} Nachrichten`}, die Pearl gesendet hat`, ids: beantwortet.map((b) => b.id) }]);
       }
       await c.query(
         "UPDATE mail_accounts SET uid_validity = $2, last_uid = $3, last_sync_at = now(), last_error = NULL WHERE id = $1",

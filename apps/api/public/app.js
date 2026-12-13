@@ -13,6 +13,7 @@ import { aufraeumen, aufraeumenTeaser } from "/aufraeumen.js";
 import { tagesfrageKarte, tagebuchSchreiben, tagebuchSeite } from "/tagesfrage.js";
 import { richtungSeite, richtungKarte, richtungZeile } from "/richtung.js";
 import { handeln, handelnKnopf } from "/handeln.js";
+import { nachhaltenImGespraech, sendungenInAkte } from "/senden.js";
 import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
@@ -1313,6 +1314,8 @@ function pearlGespraech(b, freigabeHtml) {
     let lage = null;
     if (vorher) { try { lage = { ...(await api(`/api/lage?seit=${encodeURIComponent(vorher)}`)), vorher }; } catch {} }
     if (!document.body.contains(host)) return;
+    // Zuerst, was aus dem geworden ist, was Pearl gesendet hat (nur mit Schalter „selbst senden“), dann der Tag
+    await nachhaltenImGespraech(host, { api, esc, haptic, chime, go });
     sag(pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage));
     if (b.freigabe) { const d = document.createElement("div"); d.innerHTML = freigabeHtml; host.appendChild(d.firstElementChild); wireCommon(); return; }
     const erst = schlange.find((x) => !spaeter.includes(x.id));
@@ -1505,11 +1508,13 @@ async function akteSeite(bereich, key) {
     ${stand}
     ${o.vorgaenge.map((x, i) => vorgang(x, i === 0)).join("")}
     ${o.vertraege.length ? `<h2 class="plain bsek"><span>Verträge</span></h2><div class="card list">${o.vertraege.map((x) => `<button class="item" data-go="vertraege"><div class="grow">${esc(x.name)}</div><span class="muted">${x.amountCents ? esc(eur(x.amountCents)) : ""}</span></button>`).join("")}</div>` : ""}
+    <div id="akSendungen"></div>
     ${verlauf}
     <button class="card bfrag" data-frag><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl zu ${esc(o.name)} fragen</span><span class="chev" aria-hidden="true">›</span></button>`;
   document.getElementById("back").onclick = () => { haptic(); zurueck(); };
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
   $app.querySelector("[data-frag]").onclick = () => { haptic(); pendingQuestion = `Was ist bei ${o.name} gerade los?`; go("gespraech"); };
+  sendungenInAkte(document.getElementById("akSendungen"), o, { api, esc, haptic });
   aufgabenVerdrahten(() => akteSeite(bereich, key), `akte/${encodeURIComponent(d.name)}/${encodeURIComponent(key)}`);
   $app.querySelectorAll("[data-erledigt]").forEach((el) => el.onclick = async () => {
     const t = o.vorgaenge.find((x) => x.haupt.id === el.dataset.erledigt);
