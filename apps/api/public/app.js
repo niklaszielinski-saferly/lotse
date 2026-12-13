@@ -546,18 +546,34 @@ async function creatorCodeUebernehmen() {
 
 const vhAuthText = (p) => `<span class="label">${esc(p.typName)}</span><b>${esc(p.von)} lädt dich zu „${esc(p.titel)}“ ein.</b><span class="muted small">Leg dir kostenlos ein Konto an. Ihr teilt nur den Plan, alles andere bleibt privat.</span>`;
 
+// ---------- Ankommen ----------
+function ankommenStarten(start) {
+  return ankommen({ $app, $tabs, api, esc, haptic, chime, me, start,
+    // Mitteilungen einschalten, damit Pearl Bescheid sagt, wenn das Kennenlernen fertig ist
+    pushAn: kannPush() && Notification.permission !== "denied" ? async () => pushAbonnieren((await api("/api/push")).publicKey) : null,
+    fertig: async (ziel) => {
+      me = await api("/api/me"); setzeBereichArten(me.bereichArten);
+      $tabs.hidden = false;
+      if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+      go(ziel);
+    } });
+}
+
+/** Läuft das erste Kennenlernen noch (etwas verbunden, erstes Bild noch nicht fertig)? Dann zurück auf den Wartebildschirm. */
+async function nochImKennenlernen() {
+  if (!me.plan?.kennenlernen || me.preferences?.kennengelernt) return false;
+  try {
+    const st = await api("/api/ankommen/stand");
+    return !st.fertig && (st.postfaecher > 0 || st.post + st.aussortiert + st.wartet > 0);
+  } catch { return false; }
+}
+
 // ---------- Onboarding als Gespräch ----------
 async function onboarding() {
   $tabs.hidden = true;
   // Wer neu ist, kommt über „Ankommen“ an: die Pearl entsteht, Bereiche antippen, fertig. Ohne KI-Aufrufe.
   if (!me.preferences?.onboarded) {
-    return ankommen({ $app, $tabs, api, esc, haptic, chime, me,
-      fertig: async (ziel) => {
-        me = await api("/api/me"); setzeBereichArten(me.bereichArten);
-        $tabs.hidden = false;
-        if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-        go(ziel);
-      } });
+    return ankommenStarten();
   }
   const { catalog, questions, ki } = await api("/api/onboarding");
   $app.innerHTML = `<div class="intro"><div class="intro-orb">${orb()}</div><div id="introchat"></div></div>`;
@@ -1023,6 +1039,7 @@ async function start() {
   zugang();
   ladeSprachen();
   if (!me.preferences?.onboarded) return onboarding();
+  if (await nochImKennenlernen()) { $tabs.hidden = true; return ankommenStarten("lernen"); }
   $tabs.hidden = false;
   // Schnellaktionen vom App-Symbol
   const h = location.hash.slice(1);

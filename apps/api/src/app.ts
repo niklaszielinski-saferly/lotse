@@ -2050,7 +2050,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const ziel = z.gelesen + Math.min(z.wartet, probeVoll ? 0 : heuteRest);
       return {
         ...z, kalender: !!u?.kalender, ziel, heuteRest, kennenlernenVoll,
-        fertig: !!u?.fertig || (z.wartet === 0 && z.postfaecher > 0 && z.post + z.aussortiert > 0) || (z.wartet > 0 && (heuteRest === 0 || probeVoll || !wach)),
+        fertig: !!u?.fertig || (z.wartet === 0 && (z.postfaecher > 0 ? z.post + z.aussortiert > 0 : z.post > 0)) || (z.wartet > 0 && (heuteRest === 0 || probeVoll || !wach)),
       };
     });
 

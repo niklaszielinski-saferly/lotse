@@ -4,7 +4,7 @@ import type pg from "pg";
 import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
-import { startLesen, takeAi } from "./budget.js";
+import { aiZurueck, startLesen, takeAi } from "./budget.js";
 import { mitKiKontext } from "./ki-kosten.js";
 import { freieBriefe, freiLesenSql, pearlWachSql } from "./plan.js";
 import { letterNotice, sendLetters, sendToUser, type PushMessage, type PushSender } from "./push.js";
@@ -206,10 +206,15 @@ async function readOne(
     });
   } catch (err) {
     log(`Dokument ${d.id}: ${(err as Error).message}`);
+    await aiZurueck(pool, u.id, "lesen", now).catch(() => {});
     await fail(pool, u.id, d.id, d.read_attempts, "Beim Lesen ist etwas schiefgelaufen. Ich versuche es nochmal.");
     return "fehler";
   }
-  if (!reading) return "fehler";
+  if (!reading) {
+    // Antwort ohne brauchbares Ergebnis: als Versuch zählen, damit dasselbe Dokument nicht endlos (und kostenpflichtig) wiederholt wird
+    await fail(pool, u.id, d.id, d.read_attempts, "Ich konnte das Dokument nicht sicher verstehen. Ich versuche es nochmal.");
+    return "fehler";
+  }
   const empfangen = new Date(d.received_at);
   const saved = await saveReading(pool, u.id, d.id, reading, { empfangen, now });
   // Nachgelesene alte Post meldet sich nicht, sie liegt still im Archiv und ist durchsuchbar
@@ -287,6 +292,8 @@ export async function saveReading(
 
 /** Sorgt dafür, dass nie zwei Leseläufe gleichzeitig laufen. kick() startet einen Lauf, wenn gerade keiner läuft. */
 export class Leser {
+  static WIEDERHOLUNGEN = 4;
+  static PAUSE_MS = 15_000;
   private running = false;
   private again = false;
   constructor(private pool: pg.Pool, private ai: AiProvider, private filesDir: string, private log: (m: string) => void = () => {}, private push?: PushSender) {}
@@ -297,11 +304,16 @@ export class Leser {
       try {
         // Weiterlesen, solange etwas gelesen wurde: sonst schafft ein Anstoß nur 10 je Person und der Rest wartet auf den nächsten Takt.
         // Grenzen (Tageslimit, Testphase, Budget) beenden die Schleife von selbst, weil dann nichts mehr gelesen wird.
-        let r: ReadResult;
-        do {
+        // Schlägt eine ganze Runde fehl (meist Drosselung der KI), kurz warten und weiter, statt bis zum nächsten Takt (5 Minuten)
+        // liegen zu bleiben. Höchstens ein paar Mal hintereinander, dann übernimmt wieder der Takt.
+        let pannen = 0;
+        for (;;) {
           this.again = false;
-          r = await readPending(this.pool, this.ai, this.filesDir, { log: this.log, push: this.push });
-        } while (this.again || r.gelesen > 0);
+          const r: ReadResult = await readPending(this.pool, this.ai, this.filesDir, { log: this.log, push: this.push });
+          if (r.gelesen > 0) { pannen = 0; continue; }
+          if (r.fehler > 0 && ++pannen <= Leser.WIEDERHOLUNGEN) { await new Promise((ok) => setTimeout(ok, Leser.PAUSE_MS * pannen)); continue; }
+          if (!this.again) break;
+        }
       } catch (err) {
         this.log(`Leselauf: ${(err as Error).message}`);
       } finally {
