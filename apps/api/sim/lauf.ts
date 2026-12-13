@@ -29,6 +29,8 @@ const OUT = process.env.SIM_OUT ?? "/tmp/sim";
 const ADMIN = process.env.SIM_ADMIN_DB ?? "postgres://lotse@localhost:5499/postgres";
 const PORT = 4299, B = `http://127.0.0.1:${PORT}`;
 const TAG_MS = 86_400_000;
+// Kostenstopp: bricht ab, sobald die KI-Kosten aller Personen zusammen diesen Betrag (EUR) erreichen
+const KOSTEN_MAX = Number(process.env.SIM_KOSTEN_MAX ?? 8);
 fs.mkdirSync(path.join(OUT, "bilder"), { recursive: true });
 
 // ---------- Datenbank ----------
@@ -335,8 +337,13 @@ for (let tag = 0; tag < TAGE; tag++) {
     }
     protokoll[s.p.key].push(e);
   }
+  const gesamtEur = Number((await admin.query("SELECT coalesce(sum(kosten_mikroeur),0)::bigint AS m FROM ai_usage")).rows[0].m) / 1e6;
+  console.log(`Tag ${tag}: KI bisher ${gesamtEur.toFixed(2)} EUR`);
+  if (gesamtEur >= KOSTEN_MAX) { (ki as any).abbruch = `Kostenstopp bei ${gesamtEur.toFixed(2)} EUR nach Tag ${tag}`; console.log((ki as any).abbruch); fs.writeFileSync(path.join(OUT, "protokoll.json"), JSON.stringify({ personen: PERSONEN.map(({ oeffnet, ...p }) => p), protokoll, ki, mitteilungen }, null, 1)); break; }
   console.log(`Tag ${tag}: KI-Lesungen ${ki.lesen - kiVorher}, Mitteilungen ${mitteilungen.filter((m) => m.tag === simTag).length}`);
   fs.writeFileSync(path.join(OUT, "protokoll.json"), JSON.stringify({ personen: PERSONEN.map(({ oeffnet, ...p }) => p), protokoll, ki, mitteilungen }, null, 1));
 }
 await browser?.close(); await app.close(); await appPool.end(); await serverPool.end(); await admin.end();
+// Wegwerf-Datenbank wieder löschen (SIM_BEHALTEN=1 lässt sie stehen)
+if (process.env.SIM_BEHALTEN !== "1") { const a = new pg.Client({ connectionString: ADMIN }); await a.connect(); await a.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`); await a.end(); console.log("Gelöscht:", dbName); }
 console.log("Fertig:", path.join(OUT, "protokoll.json"));
