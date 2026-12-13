@@ -280,6 +280,15 @@ export async function saveReading(
     for (const t of werbung ? [] : tasks) {
       const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
       if (dup.rowCount) continue;
+      // Dieselbe Sache vom selben Absender (Erinnerung, zweite Mail): nicht noch einmal anlegen, solange sie offen ist,
+      // kurz nachdem sie erledigt wurde, oder wenn die Person sie als „brauche ich nicht“ weggelegt hat
+      if (senderId) {
+        const schon = await c.query(
+          `SELECT 1 FROM obligations WHERE counterparty = $1 AND lower(title) = lower($2)
+              AND (status = 'offen' OR (status = 'verworfen' AND created_at > now() - interval '90 days') OR (status = 'erledigt' AND done_at > now() - interval '14 days'))`,
+          [senderId, t.title]);
+        if (schon.rowCount) continue;
+      }
       await c.query(
         `INSERT INTO obligations (user_id, kind, title, due_at, amount_cents, counterparty, source_document_id, source_excerpt, life_area_id, zahlung)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,

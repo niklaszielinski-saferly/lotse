@@ -44,6 +44,19 @@ export async function handeln(ctx, id) {
     $app.querySelectorAll("[data-erledigt]").forEach((el) => el.onclick = () => { haptic(); ctx.erledigt(a, el.dataset.erledigt || ""); });
   };
 
+  // „Will ich nicht“: die Aufgabe ist vom Tisch, Pearl legt sie aus demselben Anlass nicht wieder an.
+  const abo = h.vorlagen.some((v) => v.id === "kuendigung") && a.kind === "zahlung";
+  const brauchNicht = `<button class="card hd-weg" id="brauchNicht"><span class="grow"><b>Brauche ich nicht</b><span class="muted">Pearl legt die Aufgabe weg und merkt sich das</span></span>${I_WEITER}</button>`;
+  const wireBrauchNicht = () => {
+    const b = document.getElementById("brauchNicht");
+    if (b) b.onclick = async () => {
+      haptic();
+      try { await api(`/api/obligations/${id}`, { method: "PATCH", body: { status: "verworfen" } }); }
+      catch (err) { return alert(err.message); }
+      ctx.reward("Weggelegt.", "Ich frage dazu nicht wieder.", { after: () => ctx.zurueck() });
+    };
+  };
+
   // ---------- Zahlung: Überweisungsdaten zum Kopieren, daneben „Kann ich gerade nicht zahlen“ ----------
   const zahlungSeite = () => {
     const z = h.zahlung;
@@ -59,13 +72,17 @@ export async function handeln(ctx, id) {
     $app.innerHTML = `${kopf()}
       <h2 class="plain">Überweisen</h2>${daten}
       <div class="decide"><button class="primary" data-erledigt="Überwiesen.">Überwiesen</button></div>
-      <h2 class="plain">Passt gerade nicht?</h2>
-      <button class="card hd-weg" id="nichtZahlen"><span class="grow"><b>Kann ich gerade nicht zahlen</b><span class="muted">Um Raten, Aufschub oder mehr Zeit bitten</span></span>${I_WEITER}</button>`;
+      <h2 class="plain">${abo ? "Willst du das gar nicht mehr?" : "Passt gerade nicht?"}</h2>
+      ${abo ? `<button class="card hd-weg" id="aboBeenden"><span class="grow"><b>Abo beenden</b><span class="muted">Ich schreibe die Kündigung vor, du schickst sie selbst ab</span></span>${I_WEITER}</button>` : ""}
+      <button class="card hd-weg" id="nichtZahlen"><span class="grow"><b>Kann ich gerade nicht zahlen</b><span class="muted">Um Raten, Aufschub oder mehr Zeit bitten</span></span>${I_WEITER}</button>
+      ${brauchNicht}`;
     wireKopf();
     $app.querySelectorAll("[data-kopie]").forEach((el) => el.onclick = () => kopieren(el.dataset.kopie, el, haptic));
     const alles = document.getElementById("allesKopieren");
     if (alles) alles.onclick = () => kopieren([z.empfaenger && `Empfänger: ${z.empfaenger}`, `IBAN: ${z.ibanSchoen}`, z.bic && `BIC: ${z.bic}`, betrag && `Betrag: ${ctx.eur(betrag)}`, z.verwendungszweck && `Verwendungszweck: ${z.verwendungszweck}`].filter(Boolean).join("\n"), alles, haptic);
     document.getElementById("nichtZahlen").onclick = () => { haptic(); nichtZahlen(); };
+    const ab = document.getElementById("aboBeenden"); if (ab) ab.onclick = () => { haptic(); brief("kuendigung", zahlungSeite); };
+    wireBrauchNicht();
   };
 
   // ---------- Kann ich gerade nicht zahlen ----------
@@ -159,8 +176,10 @@ export async function handeln(ctx, id) {
         ${vertrag ? `<button class="item hd-wegzeile" id="zumVertrag"><span class="grow"><b>Kündigung schreiben</b><span class="muted small">Mit Vertragsdaten, als Mail oder PDF-Brief</span></span>${I_WEITER}</button>` : ""}
         ${h.vorlagen.filter((v) => !(vertrag && v.id === "kuendigung")).map((v) => `<button class="item hd-wegzeile" data-v="${esc(v.id)}"><span class="grow"><b>${esc(v.label)}</b><span class="muted small">${esc(UNTER[v.id] ?? "")}</span></span>${I_WEITER}</button>`).join("")}
       </div>
-      <div class="decide"><button class="${kuendigen ? "" : "primary"}" data-erledigt="${kuendigen ? "Behalten." : ""}">${kuendigen ? "Behalten" : "Erledigt"}</button></div>`;
+      <div class="decide"><button class="${kuendigen ? "" : "primary"}" data-erledigt="${kuendigen ? "Behalten." : ""}">${kuendigen ? "Behalten" : "Erledigt"}</button></div>
+      ${kuendigen ? "" : brauchNicht}`;
     wireKopf();
+    wireBrauchNicht();
     $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = () => { haptic(); brief(el.dataset.v, auswahl); });
     const zv = document.getElementById("zumVertrag"); if (zv) zv.onclick = () => { haptic(); ctx.kuendigeVertrag(h.vertragId); };
   };

@@ -15,7 +15,7 @@ import { aktivitaet, aehnlich, ausduennen, fristWichtig, zusammen, type Spur } f
 import { MIN_NAEHE } from "./einbetten.js";
 import { episodeFuer, erinnern, erinnernNachBedeutung } from "./erinnern.js";
 import { Leser, loadFile } from "./lesen.js";
-import { takeAi, usageToday, ausgaben, imSparmodus, probeLesen, kennenlernenStand, kannNoch, type AiKind } from "./budget.js";
+import { aiZurueck, takeAi, usageToday, ausgaben, imSparmodus, probeLesen, kennenlernenStand, kannNoch, type AiKind } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
@@ -166,6 +166,9 @@ function throttle(key: string) {
   else a.n++;
 }
 
+/** Pausen (ms), mit denen ein Gespräch bei Drosselung nachfasst. Über .env: CHAT_WIEDERHOLUNG_MS="2000,5000". */
+const CHAT_WIEDERHOLUNGEN = (process.env.CHAT_WIEDERHOLUNG_MS ?? "2000,5000").split(",").map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+
 function mapObligation(o: Record<string, any>, now = new Date()) {
   const due = o.due_at ? new Date(o.due_at) : null;
   return {
@@ -203,8 +206,20 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD, files: 1 } });
   if (opts.publicDir && fs.existsSync(opts.publicDir)) {
-    await app.register(fastifyStatic, { root: opts.publicDir, prefix: "/" });
+    // Nach jedem Ausrollen sofort die neue Oberfläche: HTML, JS und CSS immer beim Server nachfragen (ETag macht das billig)
+    await app.register(fastifyStatic, {
+      root: opts.publicDir, prefix: "/",
+      setHeaders: (res, p) => { if (/\.(html|js|css|webmanifest)$/.test(p)) res.header("cache-control", "no-cache"); },
+    });
   }
+  // Stand der Oberfläche: ändert sich, sobald sich eine Datei ändert. Die App lädt neu, wenn sie zurückkommt und der Stand ein anderer ist.
+  const oberflaecheStand = (() => {
+    if (!opts.publicDir || !fs.existsSync(opts.publicDir)) return "dev";
+    const h = crypto.createHash("sha256");
+    for (const f of fs.readdirSync(opts.publicDir).filter((n) => /\.(html|js|css)$/.test(n)).sort()) h.update(f).update(fs.readFileSync(path.join(opts.publicDir, f)));
+    return h.digest("hex").slice(0, 12);
+  })();
+  app.get("/api/stand", async (_req, reply) => reply.header("cache-control", "no-store").send({ stand: oberflaecheStand }));
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
@@ -839,7 +854,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         dokument: d ? { id: d.id, title: d.title, summary: d.summary } : null,
         vertragId: h.vertrag?.id ?? null,
         zahlung: h.zahlung ? { ...h.zahlung, ibanSchoen: ibanSchoen(h.zahlung.iban), betragCents: o.amount_cents === null ? null : Number(o.amount_cents) } : null,
-        vorlagen: vorlagenFuer(o.kind).map((v) => ({ id: v, label: VORLAGE_LABEL[v] })),
+        vorlagen: vorlagenFuer(o.kind, [o.title, d?.title, d?.summary].filter(Boolean).join(" ")).map((v) => ({ id: v, label: VORLAGE_LABEL[v] })),
         beratung: o.kind === "zahlung" && beratungZeigen({ offeneZahlungen: h.offeneZahlungen, text: [d?.title, d?.summary, o.title].filter(Boolean).join(" ") }),
         name: h.name,
       };
@@ -868,8 +883,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const row = await asUser(pool, req.userId!, async (c) => (await c.query(
         `UPDATE obligations SET handlung = $2,
                 due_at = COALESCE($3::date::timestamptz, due_at),
-                reminded_at = CASE WHEN $3::text IS NULL THEN reminded_at ELSE NULL END
-          WHERE id = $1 AND status = 'offen' RETURNING *`, [id, handlung, frist])).rows[0]);
+                reminded_at = CASE WHEN $3::text IS NULL THEN reminded_at ELSE NULL END,
+                -- Ein Abo gekündigt statt die Zahlung erneuert: die Zahlungsaufgabe ist damit vom Tisch
+                status = CASE WHEN $4 AND kind = 'zahlung' THEN 'erledigt' ELSE status END,
+                done_at = CASE WHEN $4 AND kind = 'zahlung' THEN now() ELSE done_at END
+          WHERE id = $1 AND status = 'offen' RETURNING *`, [id, handlung, frist, vorlage === "kuendigung"])).rows[0]);
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, `handlung_${vorlage}`, { id, title: row.title, neueFrist: frist }, "ok");
       return mapObligation(row);
@@ -2650,9 +2668,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
           const werkzeug = async (name: string, input: unknown) =>
             asUser(pool, req.userId!, (c) => fuehreAus(c, req.userId!, name, input, heute(), opts.einbetter));
-          reply = await ai.chat(chatCtx, tagesfrage || brauchtWerkzeuge(message) ? werkzeug : undefined);
+          // Drosselung oder kurze Störung: zweimal mit Pause nachfassen, bevor Pearl aufgibt. Sonst bekommt gerade am ersten Tag,
+          // wenn viel gelesen wird, fast jede Frage „Ich komme nicht an meine KI heran“.
+          for (let versuch = 0; ; versuch++) {
+            try { reply = await ai.chat(chatCtx, tagesfrage || brauchtWerkzeuge(message) ? werkzeug : undefined); break; }
+            catch (err) {
+              const st = (err as { status?: number }).status;
+              const voruebergehend = st === undefined || st === 429 || st === 408 || st === 529 || st >= 500;
+              if (!voruebergehend || versuch >= CHAT_WIEDERHOLUNGEN.length) throw err;
+              await new Promise((ok) => setTimeout(ok, CHAT_WIEDERHOLUNGEN[versuch]));
+            }
+          }
         } catch (err) {
-          app.log.warn({ err: (err as Error).message }, "Gespräch: KI nicht erreichbar");
+          app.log.warn({ err: (err as Error).message, status: (err as { status?: number }).status }, "Gespräch: KI nicht erreichbar");
+          // Nicht beantwortet: der Aufruf zählt nicht gegen das Kontingent
+          await aiZurueck(sys, req.userId!, tagesfrage ? "tagesfrage" : "gespraech").catch(() => {});
           reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };
         }
       }
