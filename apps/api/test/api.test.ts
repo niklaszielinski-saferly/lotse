@@ -1151,8 +1151,8 @@ test("Drosselung: kein verlorenes Kontingent, der Leser versucht es nach kurzer 
   const genutzt = async () => (await pool.query("SELECT coalesce(sum(calls), 0)::int AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n;
   assert.equal(await genutzt(), 0, "der gedrosselte Versuch zählt nicht");
   // Der Leser wartet kurz und liest dann weiter, statt bis zum nächsten Takt liegen zu bleiben
+  assert.deepEqual((await pool.query("SELECT status, read_attempts FROM documents WHERE user_id = $1 AND source_ref = 'm-dr'", [uid])).rows[0], { status: "wartet_auf_ki", read_attempts: 0 }, "Drosselung verbraucht keinen Versuch");
   mal = 0;
-  await pool.query("UPDATE documents SET read_attempts = 0 WHERE user_id = $1", [uid]);
   const alt = Leser.PAUSE_MS; Leser.PAUSE_MS = 10;
   try { await new Leser(serverPool, ki as any, filesDir).kick(); } finally { Leser.PAUSE_MS = alt; }
   assert.equal((await pool.query("SELECT status FROM documents WHERE user_id = $1 AND source_ref = 'm-dr'", [uid])).rows[0].status, "verarbeitet");

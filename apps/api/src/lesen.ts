@@ -59,7 +59,7 @@ function berlinTag(now: Date): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(now);
 }
 
-export interface ReadResult { gelesen: number; fehler: number; imLimit: number }
+export interface ReadResult { gelesen: number; fehler: number; imLimit: number; /** davon vorübergehend (Drosselung, Netz) */ voruebergehend?: number }
 
 /**
  * Liest wartende Dokumente aller Nutzer, bei denen Pearl wach ist. Ohne KI-Schlüssel oder im Free-Tarif warten die Dokumente weiter.
@@ -141,7 +141,7 @@ export async function readPending(
       // Während Pearl jemanden neu kennenlernt, meldet sie nicht jeden Brief einzeln, sondern einmal am Ende.
       const r = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, u.neu && !u.gemeldet ? undefined : meldungen));
       if (r === "limit") { result.imLimit++; limitHier = true; break; } // Tageslimit erreicht: Rest dieser Person wartet bis morgen
-      if (r === "gelesen") { result.gelesen++; gelesenHier++; } else result.fehler++;
+      if (r === "gelesen") { result.gelesen++; gelesenHier++; } else { result.fehler++; if (r === "pause") result.voruebergehend = (result.voruebergehend ?? 0) + 1; }
     }
     if (opts.push && meldungen?.length) {
       await sendLetters(pool, opts.push, u.id, meldungen, opts.now ?? new Date())
@@ -166,7 +166,7 @@ async function fail(pool: pg.Pool, userId: string, docId: string, attempts: numb
 async function readOne(
   pool: pg.Pool, ai: AiProvider, filesDir: string,
   u: { id: string; display_name: string | null }, d: any, now: Date, log: (m: string) => void, meldungen?: PushMessage[],
-): Promise<"gelesen" | "fehler" | "limit"> {
+): Promise<"gelesen" | "fehler" | "limit" | "pause"> {
   let file: ReadInput["file"] = null;
   if (d.storage_key) {
     if (!READABLE.has(d.mime_type)) {
@@ -205,8 +205,12 @@ async function readOne(
       actors: known.actors,
     });
   } catch (err) {
-    log(`Dokument ${d.id}: ${(err as Error).message}`);
+    const e = err as { status?: number; message?: string; name?: string };
+    // Drosselung, Zeitüberschreitung, Netz oder Störung beim Anbieter: kein Versuch verbraucht, das Dokument wartet einfach weiter
+    const voruebergehend = e.status === undefined || e.status === 429 || e.status === 408 || e.status === 529 || e.status >= 500;
+    log(`Dokument ${d.id}: ${voruebergehend ? "vorübergehend" : "Fehler"} ${e.status ?? e.name ?? ""} ${e.message ?? ""}`.trim());
     await aiZurueck(pool, u.id, "lesen", now).catch(() => {});
+    if (voruebergehend) return "pause";
     await fail(pool, u.id, d.id, d.read_attempts, "Beim Lesen ist etwas schiefgelaufen. Ich versuche es nochmal.");
     return "fehler";
   }
@@ -311,7 +315,7 @@ export class Leser {
           this.again = false;
           const r: ReadResult = await readPending(this.pool, this.ai, this.filesDir, { log: this.log, push: this.push });
           if (r.gelesen > 0) { pannen = 0; continue; }
-          if (r.fehler > 0 && ++pannen <= Leser.WIEDERHOLUNGEN) { await new Promise((ok) => setTimeout(ok, Leser.PAUSE_MS * pannen)); continue; }
+          if ((r.voruebergehend ?? 0) > 0 && ++pannen <= Leser.WIEDERHOLUNGEN) { await new Promise((ok) => setTimeout(ok, Leser.PAUSE_MS * pannen)); continue; }
           if (!this.again) break;
         }
       } catch (err) {
