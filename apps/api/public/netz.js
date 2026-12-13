@@ -466,6 +466,30 @@ export class Netz {
     return set;
   }
 
+  /** Für die Reihe unter der Wolke: die Bereiche (größte zuerst) und, eingetaucht, was darin ist. */
+  bereicheListe() {
+    return [...this.nodes.values()].filter((n) => n.type === "bereich" || n.type === "pearl")
+      .sort((a, b) => (a.type === "pearl") - (b.type === "pearl") || (b.menge ?? 0) - (a.menge ?? 0) || a.label.localeCompare(b.label, "de"))
+      .map((n) => ({ id: n.id, label: n.label, farbe: this.color(n), type: n.type, menge: n.menge ?? 0 }));
+  }
+  innenListe() {
+    if (!this.innen) return [];
+    return [...this.innen].map((id) => this.nodes.get(id)).filter((n) => n && n !== this.fokus && n.type !== "ich")
+      .sort((a, b) => (b.wichtig ?? 0) - (a.wichtig ?? 0) || (b.aktiv ?? 0) - (a.aktiv ?? 0) || a.label.localeCompare(b.label, "de"))
+      .map((n) => ({ id: n.id, label: n.label, type: n.type, typeLabel: TYPE_LABEL[n.type] ?? "", farbe: this.color(n) }));
+  }
+  /** Nur eine Art hervorheben (null = alles). */
+  setFilter(type) { this.filter = type || null; if (this.sel && type && this.sel.type !== type) this.select(null); this.lastTouch = performance.now(); }
+  /** Einen Punkt aus der Liste wählen, als hätte man ihn angetippt. */
+  waehle(id) { const n = this.nodes.get(id); if (n) { if (this.sel === n) return; this.select(n); this.lastTouch = performance.now(); } }
+  /** Aus der Reihe in einen Bereich: steckt man schon in einem anderen, erst heraus, dann hinein. */
+  zuBereich(id) {
+    const b = this.nodes.get(id); if (!b || b === this.fokus) return;
+    if (!this.fokus) { this.eintauchen(b); return; }
+    this.auftauchen();
+    setTimeout(() => this.eintauchen(this.nodes.get(id)), calm() ? 0 : 560);
+  }
+
   /** In einen Bereich hineinfliegen. Ruhig (reduzierte Bewegung, reizarmer Look): ohne Flug. */
   eintauchen(b) {
     if (!b || (b.type !== "bereich" && b.type !== "pearl") || this.fokus || this.game) return;
@@ -490,7 +514,7 @@ export class Netz {
     // Inhalte wachsen nacheinander aus der Mitte heraus (bei Ruhe sofort da)
     const t0 = performance.now() + 260;
     ids.forEach((id, i) => { this.nodes.get(id).born = t0 + i * 35; });
-    this.fokus = b;
+    this.fokus = b; this.filter = null;
     this.cam = { ...KAMERA, vy: 0, vp: 0 };
     this.alpha = Math.max(this.alpha, 0.6);
     this.lastTouch = performance.now();
@@ -506,7 +530,7 @@ export class Netz {
   auftauchen() {
     if (!this.fokus) return;
     if (this.uebersicht) for (const n of this.nodes.values()) { const p = this.uebersicht.get(n.id); if (p) [n.x, n.y, n.z] = p; n.vx = n.vy = n.vz = 0; }
-    this.fokus = null; this.innen = null; this.uebersicht = null; this.sel = null; this.onSelect?.(null);
+    this.fokus = null; this.innen = null; this.uebersicht = null; this.sel = null; this.filter = null; this.onSelect?.(null);
     this.cam = { ...KAMERA, vy: 0, vp: 0 };
     this.lastTouch = performance.now();
     if (calm()) this.view = { x: 0, y: 0, k: 1 };
@@ -678,7 +702,9 @@ export class Netz {
     ctx.translate(this.w / 2 + v.x, this.h / 2 + v.y);
     ctx.scale(v.k, v.k);
 
-    const near = this.sel ? new Set([this.sel.id, ...this.links.filter((l) => l.a === this.sel.id || l.b === this.sel.id).flatMap((l) => [l.a, l.b])]) : null;
+    // Hervorgehoben: der gewählte Punkt mit seinen Nachbarn, sonst die unten gewählte Art (z. B. nur Verträge)
+    const near = this.sel ? new Set([this.sel.id, ...this.links.filter((l) => l.a === this.sel.id || l.b === this.sel.id).flatMap((l) => [l.a, l.b])])
+      : this.filter && this.innen ? new Set([...this.innen].filter((id) => id === this.fokus?.id || this.nodes.get(id)?.type === this.filter)) : null;
     const grow = (n) => {
       if (still) return 1;
       const x = Math.min(1, Math.max(0, (now - n.born) / 650));
@@ -906,7 +932,8 @@ export class Netz {
           for (let i = 0; i < n._wolke.length; i += 4) { ctx.globalAlpha = n._wolke[i + 3] * 0.45 * g * (dim ? 0.3 : 1); const wr = n._wolke[i + 2] * 0.5 / Math.sqrt(v.k); ctx.fillRect(n._wolke[i] - wr, n._wolke[i + 1] - wr, wr * 2, wr * 2); }
         }
         const vorn = false, innenLabel = this.fokus && (n.type !== "post" || this.innen.size <= 16);
-        const showLabel = n.type === "ich" || n.type === "bereich" || n.type === "pearl" || n.type === "geteilt" || innenLabel || this.sel === n || (near && near.has(n.id)) || v.k > 1.9 || vorn;
+        // Wolke: keine Schrift im Bild. Die Namen stehen in der Reihe darunter, der gewählte Punkt in der Karte unten.
+        const showLabel = this.wolkig ? false : n.type === "ich" || n.type === "bereich" || n.type === "pearl" || n.type === "geteilt" || innenLabel || this.sel === n || (near && near.has(n.id)) || v.k > 1.9 || vorn;
         if (showLabel && g > 0.6) {
           const fs = (mitte ? 13 : n.type === "bereich" || n.type === "pearl" ? 12 : 10.5) / Math.max(1, v.k * 0.8);
           const prio = mitte ? 9 : this.sel === n ? 8 : n.type === "bereich" || n.type === "pearl" ? 2 : 0;
