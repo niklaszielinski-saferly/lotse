@@ -49,8 +49,9 @@ export async function erkenntnisse(c: pg.PoolClient, now = new Date(), max = 5):
       GROUP BY s.name HAVING count(*) >= 6 ORDER BY count(*) DESC LIMIT 2`, [now])).rows;
   if (v.length) {
     const [a, b] = v;
-    const takt = a.n >= 30 ? " Das ist mehr als eine am Tag." : a.n >= 15 ? " Das ist jeden zweiten Tag eine." : "";
-    out.push({ art: "vielschreiber", gewicht: 80 + Math.min(15, a.n), belege: a.docs.slice(0, 5).map((d: { id: string; titel: string; datum: string }) => ({ art: "dokument" as const, id: d.id, titel: d.titel, datum: d.datum })),
+    const takt = a.n >= 35 ? " Das ist mehr als eine am Tag." : a.n >= 25 ? " Das ist fast jeden Tag eine." : a.n >= 13 ? ` Das sind etwa ${zahl(Math.round(a.n / 30 * 7))} in der Woche.` : "";
+    // Eine Zählung, kein Zusammenhang: kommt nach Preisen, Verträgen, Vorgängen und Wartendem
+    out.push({ art: "vielschreiber", gewicht: 60 + Math.min(10, Math.round(a.n / 5)), belege: a.docs.slice(0, 5).map((d: { id: string; titel: string; datum: string }) => ({ art: "dokument" as const, id: d.id, titel: d.titel, datum: d.datum })),
       text: `In den letzten 30 Tagen kamen ${zahl(a.n)} Mails von ${a.name}${b ? ` und ${zahl(b.n)} von ${b.name}` : ""}.${takt}` });
   }
 
@@ -143,7 +144,7 @@ export async function erkenntnisse(c: pg.PoolClient, now = new Date(), max = 5):
               (SELECT count(*)::int FROM obligations WHERE status = 'offen') AS offen,
               (SELECT count(*)::int FROM obligations WHERE status = 'offen' AND due_at IS NOT NULL) AS fristen FROM documents`)).rows[0];
     if (g2.gelesen > 0) out.push({ art: "gelesen", gewicht: 10, belege: [],
-      text: `Ich habe ${g2.gelesen === 1 ? "einen Brief" : `${zahl(g2.gelesen)} Mails und Briefe`} durchgesehen${g2.offen ? `. ${g2.offen === 1 ? `Eine Sache braucht dich${g2.fristen ? ", sie hat eine Frist" : ""}` : `${zahl(g2.offen)} Sachen brauchen dich${g2.fristen ? `, ${g2.fristen === 1 ? "eine davon hat eine Frist" : `${zahl(g2.fristen)} davon haben eine Frist`}` : ""}`}` : ", und nichts davon braucht dich gerade"}. Je mehr du mir gibst, desto mehr Zusammenhänge sehe ich.` });
+      text: `Ich habe ${g2.gelesen === 1 ? "einen Brief" : `${zahl(g2.gelesen)} Mails und Briefe`} durchgesehen${g2.offen ? `. ${g2.offen === 1 ? `Eine Sache braucht dich${g2.fristen ? ", sie hat eine Frist" : ""}` : `${zahl(g2.offen)} Sachen brauchen dich${g2.fristen ? `, ${g2.fristen >= g2.offen ? "alle mit Frist" : g2.fristen === 1 ? "eine davon hat eine Frist" : `${zahl(g2.fristen)} davon haben eine Frist`}` : ""}`}` : ", und nichts davon braucht dich gerade"}. Je mehr du mir gibst, desto mehr Zusammenhänge sehe ich.` });
   }
   return out.sort((a, b) => b.gewicht - a.gewicht).slice(0, max);
 }
