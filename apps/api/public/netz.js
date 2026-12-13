@@ -23,9 +23,18 @@ const STYLE = {
   wissen:       { r: 3.5 },
   pearl:        { r: 9 },
   geteilt:      { r: 4.5 },
+  vertrag:      { r: 4.5 },
 };
-const REST = { ich: 95, bereich: 46, person: 34, organisation: 34, aufgabe: 28, post: 24, wissen: 22, pearl: 150, geteilt: 70 };
-const TYPE_LABEL = { ich: "Du", bereich: "Lebensbereich", person: "Mensch", organisation: "Firma oder Amt", aufgabe: "Aufgabe", post: "Post", wissen: "Was ich über dich weiß", pearl: "Verbundene Pearl", geteilt: "Geteilt" };
+const REST = { ich: 95, bereich: 46, person: 34, organisation: 34, aufgabe: 28, post: 24, wissen: 22, pearl: 150, geteilt: 70, vertrag: 26 };
+const TYPE_LABEL = { ich: "Du", bereich: "Lebensbereich", person: "Mensch", organisation: "Firma oder Amt", aufgabe: "Aufgabe", post: "Post", wissen: "Was ich über dich weiß", pearl: "Verbundene Pearl", geteilt: "Geteilt", vertrag: "Vertrag oder Dokument" };
+
+/**
+ * Wie ein Gehirn (nur die Funktionsweise): Aktivität verblasst mit der Zeit, Wichtigkeit bleibt.
+ * Präsenz = wie hell und nah ein Ding gerade ist. Wichtiges bleibt hell, auch wenn man es lange nicht angefasst hat.
+ */
+const praesenz = (n) => (n?.aktiv == null ? 1 : Math.max((n.wichtig ?? 0) * 0.95, 0.3 + 0.7 * n.aktiv));
+/** Stärke einer Verbindung: Querlinien haben ihre eigene, sonst folgt sie dem Ding, an dem sie hängt. */
+const staerke = (l, b) => (l.quer ? l.w ?? 0.4 : b?.aktiv == null ? 0.7 : 0.35 + 0.65 * Math.max(b.aktiv, (b.wichtig ?? 0) * 0.6));
 
 function palette() {
   const cs = getComputedStyle(document.documentElement);
@@ -110,7 +119,8 @@ export class Netz {
     const incoming = new Map(data.nodes.map((n) => [n.id, n]));
     for (const id of [...this.nodes.keys()]) if (!incoming.has(id)) this.nodes.delete(id);
     const neighbor = new Map();
-    for (const l of data.links) { if (!neighbor.has(l.b)) neighbor.set(l.b, l.a); if (!neighbor.has(l.a)) neighbor.set(l.a, l.b); }
+    for (const l of data.links) {
+      if (l.quer) continue; if (!neighbor.has(l.b)) neighbor.set(l.b, l.a); if (!neighbor.has(l.a)) neighbor.set(l.a, l.b); }
     let fresh = 0;
     // Bereiche mit gleichem Farbton (z. B. Arbeit und Firma) sollen nicht übereinander starten: Mindestabstand auf der Bahn
     const platz = new Map(), bs = data.nodes.filter((n) => n.type === "bereich"), luecke = Math.max(40, Math.min(100, 288 / Math.max(1, bs.length)));
@@ -136,6 +146,8 @@ export class Netz {
       fresh++;
     }
     this.links = data.links.filter((l) => this.nodes.has(l.a) && this.nodes.has(l.b));
+    // Gerüst (woran etwas hängt) ohne Querlinien: bestimmt Farbe, Bereich und Größe
+    this.struktur = this.links.filter((l) => !l.quer);
     // Gespräche je Bereich als Wolke aus feinen Punkten (fester Zufall je Bereich, damit sie beim Nachladen nicht springt)
     this.wolken = new Map();
     for (const n of this.nodes.values()) {
@@ -148,11 +160,11 @@ export class Netz {
       this.wolken.set(n.id, Array.from({ length: m }, () => ({ dx: gauss() * sig, dy: gauss() * sig * 0.7, dz: gauss() * sig, r: 0.7 + rnd() * 1.3, o: 0.35 + rnd() * 0.5, w: 0.6 + rnd() * 0.8 })));
     }
     this.deg = new Map();
-    for (const l of this.links) { this.deg.set(l.a, (this.deg.get(l.a) ?? 0) + 1); this.deg.set(l.b, (this.deg.get(l.b) ?? 0) + 1); }
+    for (const l of this.struktur) { this.deg.set(l.a, (this.deg.get(l.a) ?? 0) + 1); this.deg.set(l.b, (this.deg.get(l.b) ?? 0) + 1); }
     // Heimat: jeder Punkt trägt den Farbton des Bereichs, an dem er hängt (über Verbindungen, ohne Umweg über dich)
     this.heimat = new Map();
     const nach = new Map();
-    for (const l of this.links) { (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
+    for (const l of this.struktur) { (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
     const q = [];
     for (const n of this.nodes.values()) if (n.type === "bereich") { const h = bereichHue(n.label, n.grundart); if (h != null) { this.heimat.set(n.id, h); q.push(n.id); } }
     while (q.length) { const id = q.shift(), h = this.heimat.get(id); for (const m of nach.get(id) ?? []) { const o = this.nodes.get(m); if (!o || o.type === "ich" || o.type === "pearl" || this.heimat.has(m)) continue; this.heimat.set(m, h); q.push(m); } }
@@ -196,8 +208,9 @@ export class Netz {
       const p = this.nodes.get(l.a), q = this.nodes.get(l.b);
       if (!this.sichtbar(p) || !this.sichtbar(q)) continue;
       const dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z, d = Math.hypot(dx, dy, dz) || 1;
-      const rest = (REST[q.type] ?? 30) * (this.fokus ? 1.7 : 1); // im Bereich mehr Luft
-      const k = 0.06 * a * (d - rest) / d;
+      // Aktives liegt nah, Ruhendes rückt etwas nach außen. Querlinien ziehen nur sanft, je nach Stärke.
+      const rest = l.quer ? 70 : (REST[q.type] ?? 30) * (this.fokus ? 1.7 : 1) * (q.aktiv == null ? 1 : 1.3 - 0.5 * Math.max(q.aktiv, (q.wichtig ?? 0) * 0.5));
+      const k = 0.06 * a * (d - rest) / d * (l.quer ? 0.2 * (l.w ?? 0.4) : 1);
       const bp = 1 / (1 + (this.deg.get(l.a) ?? 1) * 0.15), bq = 1 / (1 + (this.deg.get(l.b) ?? 1) * 0.15);
       if (p !== mitte) { p.vx += dx * k * bp; p.vy += dy * k * bp; p.vz += dz * k * bp; }
       if (q !== mitte) { q.vx -= dx * k * bq; q.vy -= dy * k * bq; q.vz -= dz * k * bq; }
@@ -384,7 +397,7 @@ export class Netz {
         this.schwarm.set(n.id, sw);
       }
       const h = this.heimat.get(n.id), col = n.type === "ich" ? tinte : h != null ? this.farbe(h) : P.quiet;
-      const dim = near && !near.has(n.id) ? 0.25 : 1;
+      const dim = (near && !near.has(n.id) ? 0.25 : 1) * (n.type === "bereich" || n.type === "pearl" ? 1 : praesenz(n));
       setz(n.type === "ich" ? "tinte" : h, col);
       const [x, y] = n._p, raum = !this.eben;
       const bunt = n.type === "pearl" && n.hues?.length > 1 ? n.hues : null;
@@ -399,22 +412,24 @@ export class Netz {
         dot(px, py, p.r * sc / Math.sqrt(k) * 0.9, p.o * dim * nb * Math.min(1, g) * (P.dark ? 0.75 : 0.85) * (1 - Math.min(0.7, p.d / (sig * 3.2)))); // Quadrate statt Kreise: bei dieser Größe gleich, aber viel schneller
       }
     }
-    // Signale auf den Verbindungen: ein paar Punkte, die von dir in die Bereiche und weiter fließen
+    // Signale auf den Verbindungen: viele auf starken, wenige auf ruhenden. Was Pearl gerade gebraucht hat, sendet hinaus.
     for (const l of this.links) {
-      const a = this.nodes.get(l.a), b = this.nodes.get(l.b);
+      let a = this.nodes.get(l.a), b = this.nodes.get(l.b);
+      if (b?.jetzt && !a?.jetzt) [a, b] = [b, a];
+      const s = staerke(l, b), heiss = !!(a?.jetzt || b?.jetzt);
       if (!a?._p || !b?._p || !this.sichtbar(a) || !this.sichtbar(b)) continue;
       const g = Math.min(wiegen(a), wiegen(b)); if (g <= 0.02) continue;
-      const lit = near && near.has(a.id) && near.has(b.id);
+      const lit = (near && near.has(a.id) && near.has(b.id)) || (!near && heiss);
       const [x1, y1] = a._p, [x2, y2] = b._p, cx = (x1 + x2) / 2 - (y2 - y1) * l.bog, cy = (y1 + y2) / 2 + (x2 - x1) * l.bog;
-      const h = this.heimat.get(b.id) ?? this.heimat.get(a.id);
+      const h = l.quer ? this.heimat.get(a.id) ?? this.heimat.get(b.id) : this.heimat.get(b.id) ?? this.heimat.get(a.id);
       setz(h, h != null ? this.farbe(h) : P.quiet);
-      const m = lit ? 14 : 6;
+      const m = lit ? 14 : Math.max(1, Math.round(1 + s * 6));
       for (let i = 0; i < m; i++) {
         // Ein Lichtpunkt mit kurzem Schweif, wie in deiner Pearl
         for (let j = 0; j < (still ? 1 : 4); j++) {
           const u = (((still ? 0 : t * 0.05) + l.ph + i / m - j * 0.012) % 1 + 1) % 1, e = Math.sin(u * Math.PI), q = 1 - u;
           const px = q * q * x1 + 2 * q * u * cx + u * u * x2 + Math.sin(i * 7.1 + t * 0.6) * 1.4, py = q * q * y1 + 2 * q * u * cy + u * u * y2 + Math.cos(i * 5.3 + t * 0.5) * 1.4;
-          dot(px, py, (lit ? 0.9 : 0.6) * (1 - j * 0.15) / Math.sqrt(k), (near ? (lit ? 0.8 : 0.05) : 0.45) * e * Math.min(1, g) * (1 - j / 4));
+          dot(px, py, (lit ? 0.9 : 0.6) * (1 - j * 0.15) / Math.sqrt(k), (lit ? 0.8 : near ? 0.05 : 0.2 + 0.35 * s) * e * Math.min(1, g) * (1 - j / 4));
         }
       }
     }
@@ -441,7 +456,7 @@ export class Netz {
   /** Alles, was an einem Bereich hängt: von ihm aus weiter, aber nicht zurück zu dir oder in andere Bereiche. */
   inhalt(b) {
     const nach = new Map();
-    for (const l of this.links) { (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
+    for (const l of this.struktur ?? this.links) { (nach.get(l.a) ?? nach.set(l.a, []).get(l.a)).push(l.b); (nach.get(l.b) ?? nach.set(l.b, []).get(l.b)).push(l.a); }
     const set = new Set([b.id]), q = [b.id];
     while (q.length) for (const id of nach.get(q.shift()) ?? []) {
       const n = this.nodes.get(id);
@@ -800,18 +815,24 @@ export class Netz {
         if (!this.linien && !lit) continue;
         const farbe = this.heimat.has(q.id) ? this.farbe(this.heimat.get(q.id)) : P.quiet;
         const cx = (x1 + x2) / 2 - (y2 - y1) * l.bog, cy = (y1 + y2) / 2 + (x2 - x1) * l.bog;
-        ctx.globalAlpha = (near ? (lit ? 0.7 : 0.05) : 0.32) * Math.min(1, g);
-        ctx.strokeStyle = farbe; ctx.lineWidth = (lit ? 1.1 : 0.7) / Math.sqrt(v.k);
+        const s = staerke(l, q);
+        ctx.globalAlpha = (near ? (lit ? 0.7 : 0.05) : 0.12 + 0.3 * s) * Math.min(1, g);
+        ctx.strokeStyle = farbe; ctx.lineWidth = (lit ? 1.1 : 0.4 + 0.5 * s) / Math.sqrt(v.k);
+        if (l.quer) ctx.setLineDash([2 / Math.sqrt(v.k), 3 / Math.sqrt(v.k)]);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(cx, cy, x2, y2); ctx.stroke();
+        if (l.quer) ctx.setLineDash([]);
         continue;
       }
       if (fl) {
         // Feine, leicht gebogene Fäden wie Nervenbahnen; ab und zu wandert ein Lichtpunkt hinaus
         const cx = (x1 + x2) / 2 - (y2 - y1) * l.bog, cy = (y1 + y2) / 2 + (x2 - x1) * l.bog;
         const farbe = this.heimat.has(q.id) ? this.farbe(this.heimat.get(q.id)) : P.quiet;
-        ctx.globalAlpha = (near ? (lit ? 0.7 : 0.03) : 0.16) * Math.min(1, g);
-        ctx.strokeStyle = lit ? farbe : P.quiet; ctx.lineWidth = (lit ? 1.1 : 0.6) / Math.sqrt(v.k);
+        const s = staerke(l, q);
+        ctx.globalAlpha = (near ? (lit ? 0.7 : 0.03) : 0.06 + 0.16 * s) * Math.min(1, g);
+        ctx.strokeStyle = lit ? farbe : P.quiet; ctx.lineWidth = (lit ? 1.1 : 0.4 + 0.4 * s) / Math.sqrt(v.k);
+        if (l.quer) ctx.setLineDash([2 / Math.sqrt(v.k), 3 / Math.sqrt(v.k)]);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(cx, cy, x2, y2); ctx.stroke();
+        if (l.quer) ctx.setLineDash([]);
         if (l.puls && !still && !near) {
           const u = (t * 0.07 + l.ph) % 1, e = Math.sin(u * Math.PI), m = 1 - u;
           const px = m * m * x1 + 2 * m * u * cx + u * u * x2, py = m * m * y1 + 2 * m * u * cy + u * u * y2;
@@ -820,10 +841,13 @@ export class Netz {
         }
         continue;
       }
-      ctx.globalAlpha = (near ? (lit ? 0.75 : 0.06) : 0.34) * Math.min(1, g) * nebel((s1 + s2) / 2);
+      const s = staerke(l, q);
+      ctx.globalAlpha = (near ? (lit ? 0.75 : 0.06) : 0.12 + 0.3 * s) * Math.min(1, g) * nebel((s1 + s2) / 2);
       ctx.strokeStyle = lit ? this.color(q) : P.quiet;
-      ctx.lineWidth = (lit ? 1.6 : 1) * Math.sqrt((s1 + s2) / 2) / Math.sqrt(v.k);
+      ctx.lineWidth = (lit ? 1.6 : 0.6 + 0.6 * s) * Math.sqrt((s1 + s2) / 2) / Math.sqrt(v.k);
+      if (l.quer) ctx.setLineDash([3, 4]);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      if (l.quer) ctx.setLineDash([]);
     }
 
     // Punkte: von hinten nach vorn, damit Vorderes Hinteres verdeckt
@@ -864,14 +888,15 @@ export class Netz {
         }
         if (this.wolkig && n.type !== "pearl" && n.type !== "bereich" && !mitte) {
           // Wie in deiner Pearl: jedes Ding ein klarer kleiner Lichtkern mit Schein in der Farbe seines Bereichs
-          const sr = 7 * g * gross;
-          if (G) { G.pt(gx + x * v.k, gy + y * v.k, sr * v.k, 2, ...this.rgbVon(h ?? 250), (P.dark ? 0.35 : 0.25) * (dim ? 0.25 : 1)); }
-          else { ctx.globalAlpha = dim ? 0.25 : 1; ctx.drawImage(this.schein(h ?? 250), x - sr, y - sr, sr * 2, sr * 2); }
-          ctx.globalAlpha = dim ? 0.3 : 0.95;
+          // Präsenz: Aktives leuchtet, Ruhendes wird leiser; Wichtiges behält seinen klaren Kern
+          const pr = praesenz(n), sr = 7 * g * gross * (0.75 + 0.35 * pr);
+          if (G) { G.pt(gx + x * v.k, gy + y * v.k, sr * v.k, 2, ...this.rgbVon(h ?? 250), (P.dark ? 0.35 : 0.25) * (dim ? 0.25 : 1) * (0.3 + 0.7 * pr)); }
+          else { ctx.globalAlpha = (dim ? 0.25 : 1) * (0.3 + 0.7 * pr); ctx.drawImage(this.schein(h ?? 250), x - sr, y - sr, sr * 2, sr * 2); }
+          ctx.globalAlpha = (dim ? 0.3 : 0.95) * Math.max(0.45 + 0.55 * pr, n.wichtig ?? 0);
           ctx.fillStyle = n.type === "aufgabe" && n.urgency === "rot" ? P.rot : `oklch(${P.dark ? 0.94 : 0.42} ${P.dark ? 0.05 : 0.09} ${h ?? 250})`;
           ctx.beginPath(); ctx.arc(x, y, Math.max(1, rr * 0.7), 0, 6.283); ctx.fill();
         } else if (n.type !== "pearl" || mitte) {
-          ctx.globalAlpha = (dim ? 0.25 : n.type === "bereich" || mitte ? 1 : 0.85);
+          ctx.globalAlpha = (dim ? 0.25 : n.type === "bereich" || mitte ? 1 : 0.85 * (0.4 + 0.6 * praesenz(n)));
           ctx.fillStyle = fc; ctx.beginPath(); ctx.arc(x, y, rr, 0, 6.283); ctx.fill();
         }
         if (this.sel === n) { ctx.globalAlpha = 0.55; ctx.strokeStyle = fc; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, rr + 5, 0, 6.283); ctx.stroke(); }

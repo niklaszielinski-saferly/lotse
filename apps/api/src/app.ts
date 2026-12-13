@@ -11,6 +11,8 @@ import type pg from "pg";
 import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
+import { aktivitaet, aehnlich, ausduennen, fristWichtig, zusammen, type Spur } from "./gehirn.js";
+import { MIN_NAEHE } from "./einbetten.js";
 import { episodeFuer, erinnern, erinnernNachBedeutung } from "./erinnern.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, probeLesenGrenze } from "./budget.js";
@@ -4211,17 +4213,23 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/netz", async (req) => {
-      const netz: { nodes: Record<string, unknown>[]; links: { a: string; b: string }[] } = await asUser(pool, req.userId!, async (c) => {
+      const netz: { nodes: Record<string, unknown>[]; links: { a: string; b: string; w?: number; quer?: string }[] } = await asUser(pool, req.userId!, async (c) => {
         const me = (await c.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
         const areas = (await c.query(
           "SELECT a.id, a.name, a.grundart, (SELECT count(*)::int FROM chat_messages m WHERE m.ablage_bereich = a.id AND m.role = 'assistant') AS gespraeche FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at")).rows;
         const actors = (await c.query("SELECT id, name, kind, life_area_id FROM actors ORDER BY created_at LIMIT 150")).rows;
-        const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
+        const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id, created_at FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
         const docs = (await c.query("SELECT id, title, life_area_id, sender_id, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 60")).rows;
         const facts = (await c.query(
-          "SELECT question_id, topic, answer, life_area_id, source, label, private FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
+          "SELECT question_id, topic, answer, life_area_id, source, label, private, created_at FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
         )).rows;
-        const gemerkt = (await c.query("SELECT id, text, privat, life_area_id FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
+        const gemerkt = (await c.query("SELECT id, text, privat, life_area_id, created_at FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
+        // Wichtiges, das man selten anfasst: laufende Verträge und Dokumente im Tresor (ohne Gesundheitskarte)
+        const vertraege = (await c.query("SELECT id, name, life_area_id, source_document_id, created_at FROM contracts WHERE status <> 'beendet' ORDER BY created_at LIMIT 40")).rows;
+        const tresor = (await c.query("SELECT id, titel, created_at FROM tresor WHERE art <> 'gesundheitskarte' ORDER BY created_at LIMIT 20")).rows;
+        // Pearls Antworten der letzten Monate: worauf sie sich gestützt hat (Nutzung und was zusammengehört)
+        const antworten = (await c.query(
+          "SELECT sources, created_at FROM chat_messages WHERE role = 'assistant' AND jsonb_array_length(sources) > 0 AND created_at > now() - interval '180 days' ORDER BY id DESC LIMIT 400")).rows;
         const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
         const nodes: { id: string; type: string; label: string; group?: string; urgency?: string; grundart?: string | null; gespraeche?: number }[] = [
           { id: "me", type: "ich", label: me.display_name || "Ich" },
@@ -4260,8 +4268,57 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           nodes.push({ id: `g:${g.id}`, type: "wissen", label: g.privat ? "Privat" : String(g.text).slice(0, 40), group: "Gedächtnis" });
           links.push({ a: areaKey(g.life_area_id), b: `g:${g.id}` });
         }
+        for (const v of vertraege) {
+          nodes.push({ id: `v:${v.id}`, type: "vertrag", label: String(v.name).slice(0, 40) });
+          links.push({ a: v.source_document_id && docs.some((d) => d.id === v.source_document_id) ? `d:${v.source_document_id}` : areaKey(v.life_area_id), b: `v:${v.id}` });
+        }
+        for (const t of tresor) { nodes.push({ id: `t:${t.id}`, type: "vertrag", label: String(t.titel).slice(0, 40) }); links.push({ a: "me", b: `t:${t.id}` }); }
         const ids = new Set(nodes.map((n) => n.id));
-        return { nodes, links: links.filter((l) => ids.has(l.a) && ids.has(l.b)) };
+        const struktur = links.filter((l) => ids.has(l.a) && ids.has(l.b));
+
+        // ---------- Wie ein Gehirn (nur die Funktionsweise): Aktivität verblasst, Wichtigkeit bleibt ----------
+        const beleg = (s: { kind?: string; id?: string }) => (s?.kind === "dokument" ? `d:${s.id}` : s?.kind === "frist" ? `o:${s.id}` : null);
+        const spuren: Spur[] = [];
+        const am = (x: unknown) => new Date(x as string);
+        for (const d of docs) spuren.push({ id: `d:${d.id}`, am: am(d.received_at), gewicht: 1 });
+        for (const o of obs) spuren.push({ id: `o:${o.id}`, am: am(o.created_at), gewicht: 1 });
+        for (const f of facts) spuren.push({ id: `f:${f.question_id}`, am: am(f.created_at), gewicht: 0.8 });
+        for (const g of gemerkt) spuren.push({ id: `g:${g.id}`, am: am(g.created_at), gewicht: 1 });
+        for (const v of vertraege) spuren.push({ id: `v:${v.id}`, am: am(v.created_at), gewicht: 0.6 });
+        for (const t of tresor) spuren.push({ id: `t:${t.id}`, am: am(t.created_at), gewicht: 0.6 });
+        const belegListen: { ids: string[]; am: Date }[] = [];
+        for (const a of antworten) {
+          const bs = (Array.isArray(a.sources) ? a.sources : []).map(beleg).filter((x: string | null): x is string => !!x && ids.has(x));
+          for (const b of bs) spuren.push({ id: b, am: am(a.created_at), gewicht: 0.7 });
+          if (bs.length > 1) belegListen.push({ ids: bs, am: am(a.created_at) });
+        }
+        const akt = aktivitaet(spuren);
+        const wichtig = new Map<string, number>();
+        for (const o of obs) wichtig.set(`o:${o.id}`, fristWichtig({ id: o.id, kind: o.kind, urgency: urgencyFor(o.due_at ? new Date(o.due_at) : null, now) }));
+        for (const o of obs) if (o.source_document_id) wichtig.set(`d:${o.source_document_id}`, Math.max(wichtig.get(`d:${o.source_document_id}`) ?? 0, 0.8));
+        for (const v of vertraege) { wichtig.set(`v:${v.id}`, 1); if (v.source_document_id) wichtig.set(`d:${v.source_document_id}`, 1); }
+        for (const t of tresor) wichtig.set(`t:${t.id}`, 1);
+        for (const n of nodes as Record<string, unknown>[]) {
+          if (["ich", "bereich", "person", "organisation"].includes(n.type as string)) continue;
+          n.aktiv = akt.get(n.id as string) ?? 0;
+          if (wichtig.has(n.id as string)) n.wichtig = wichtig.get(n.id as string);
+        }
+        // Gerade gefragt: die Belege von Pearls letzter Antwort (wenn sie keine zwei Stunden her ist) senden Signale
+        const letzte = antworten[0];
+        if (letzte && Date.now() - am(letzte.created_at).getTime() < 2 * 3600_000) {
+          for (const s of letzte.sources ?? []) { const b = beleg(s); const n = b ? (nodes as Record<string, unknown>[]).find((x) => x.id === b) : null; if (n) n.jetzt = true; }
+        }
+        // Querlinien: was in derselben Antwort vorkommt, und Dokumente mit ähnlicher Bedeutung (Vektoren der Suche)
+        const docIds = docs.map((d) => d.id);
+        const paare = docIds.length > 1 ? (await c.query(
+          `SELECT x.id AS a, y.id AS b, 1 - (x.embedding <=> y.embedding) AS naehe FROM documents x JOIN documents y ON x.id < y.id
+            WHERE x.id = ANY($1::uuid[]) AND y.id = ANY($1::uuid[]) AND x.embedding IS NOT NULL AND y.embedding IS NOT NULL
+              AND x.embedding_modell IS NOT DISTINCT FROM y.embedding_modell AND (x.sender_id IS DISTINCT FROM y.sender_id OR x.sender_id IS NULL)`, [docIds])).rows : [];
+        const quer = ausduennen([
+          ...zusammen(belegListen),
+          ...aehnlich(paare.map((p) => ({ a: `d:${p.a}`, b: `d:${p.b}`, naehe: Number(p.naehe) })), MIN_NAEHE),
+        ], struktur, ids);
+        return { nodes, links: [...struktur, ...quer] };
       });
       // Verbundene Pearls: eine eigene kleine Wolke in ihren Farben, ohne Inhalte. Verbunden ist sie nur über das, was ihr teilt.
       const vs = (await als(pool, req.userId!).query("SELECT id, a, b FROM pearl_verbindungen ORDER BY created_at LIMIT 30")).rows;
