@@ -39,6 +39,7 @@ import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./kont
 import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
 import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
 import { NEUIGKEITEN, ungelesen } from "./neuigkeiten.js";
+import { SPRECHWEISEN, BEISPIEL_FRAGE, MAX_EIGENE, istSprechweise, eigeneBeschreibung } from "./sprechweise.js";
 import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { einstellungen as pkEinstellungen, oeffentlich as pkOeffentlich, immerPrivat as pkImmerPrivat, neuerCode as pkNeuerCode, codeHash as pkCodeHash, normCode as pkNormCode, istCode as pkIstCode, freieFenster as pkFreieFenster, CODE_MINUTEN as PK_CODE_MINUTEN, type Bereich as PkBereich } from "./pearlkarte.js";
@@ -1303,6 +1304,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
+    // Wie Pearl spricht: Auswahl für die Einstellungen, ohne die Anweisungen an die KI
+    priv.get("/api/sprechweisen", async () => ({ frage: BEISPIEL_FRAGE, maxEigene: MAX_EIGENE, sprechweisen: SPRECHWEISEN.map(({ anweisung: _a, ...s }) => s) }));
     // Neu bei Unnoise: was sich geändert hat. Gesehen wird beim Öffnen vermerkt.
     priv.get("/api/neuigkeiten", async (req) => {
       const p = (await als(pool, req.userId!).query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences ?? {};
@@ -1499,6 +1502,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (b.sprache !== undefined) {
         if (!findeSprache(b.sprache)) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
         patch.sprache = b.sprache as string;
+      }
+      if (b.sprechweise !== undefined) {
+        if (!istSprechweise(b.sprechweise)) throw new HttpError(400, "Diese Sprechweise gibt es nicht.");
+        patch.sprechweise = b.sprechweise;
+      }
+      if (b.sprechweiseText !== undefined) {
+        const t = b.sprechweiseText === "" ? "" : eigeneBeschreibung(b.sprechweiseText);
+        if (t === null) throw new HttpError(400, `Beschreib es in 3 bis ${MAX_EIGENE} Zeichen.`);
+        patch.sprechweiseText = t;
       }
       if (typeof b.vorschau === "boolean") {
         const admin = (await sys.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
@@ -1986,6 +1998,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         history: ctx.history,
         message,
         sprache: typeof ctx.me.preferences?.sprache === "string" ? ctx.me.preferences.sprache : null,
+        sprechweise: istSprechweise(ctx.me.preferences?.sprechweise) ? ctx.me.preferences.sprechweise : null,
+        sprechweiseText: typeof ctx.me.preferences?.sprechweiseText === "string" ? ctx.me.preferences.sprechweiseText : null,
         nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
       };
       let reply;
