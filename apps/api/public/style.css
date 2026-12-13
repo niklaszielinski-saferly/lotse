@@ -1375,3 +1375,47 @@ body[data-view="jetzt"] main, body[data-view="gespraech"] main { padding-bottom:
 body[data-view="jetzt"] main, body[data-view="gespraech"] main { padding-bottom: 160px; }
 .pg-schreiben { grid-template-columns: minmax(0, 1fr); }
 body[data-view="jetzt"] main, body[data-view="gespraech"] main { padding-bottom: 190px; }
+
+/* Schliff: Nachrichten wie in iOS-Nachrichten. 17 px, ruhige Zeilenlänge, enge Abstände innerhalb eines Absenders, mehr beim Wechsel */
+:root .chat .pg-msg.pearl, :root .chat .msg.assistant, :root[data-look="unnoise"] .chat .msg.assistant { font-size: 17px; line-height: 1.42; letter-spacing: -.01em; padding: 10px 15px; max-width: 84%; border-radius: 20px 20px 20px 6px; }
+:root .chat .pg-msg.ich, :root .chat .msg.user, :root[data-look="unnoise"] .chat .msg.user { align-self: flex-end; max-width: 78%; padding: 9px 15px; border-radius: 20px 20px 6px 20px; background: var(--ink); color: var(--bg); font-size: 17px; line-height: 1.38; font-weight: 400; border: 0; box-shadow: none; }
+.chat > * { margin-top: 4px; }
+.chat > .pg-msg.pearl + .pg-msg.ich, .chat > .pg-msg.ich + .pg-msg.pearl, .chat > .msg.user + .msg.assistant, .chat > .msg.assistant + .msg.user,
+.chat > .pg-msg.ich + .msg.assistant, .chat > .msg.user + .pg-msg.pearl, .chat > .pg-msg.pearl + .msg.user, .chat > .msg.assistant + .pg-msg.ich { margin-top: 14px; }
+.chat .vorlesbtn { display: none; }
+body.vorlesen-an .chat .vorlesbtn { display: inline-grid; }
+.chat .ablage { font-size: 12.5px; margin: 4px 0 0 6px; opacity: .8; }
+.chat .srcchips { margin-top: 8px; }
+.chat .srcchip { font-size: 13px; padding: 5px 10px; min-height: 0; border-radius: 10px; }
+.chat .pg-msg.pearl.ruhe { background: color-mix(in srgb, var(--card) 78%, transparent); }
+.pg-msg.pearl.fehler p { color: var(--quiet); }
+.chat.sofort .pg-msg { animation: none; }
+.pg-msg, .chat .msg { animation: pg-ein .34s cubic-bezier(.2,.8,.2,1) both; }
+@media (prefers-reduced-motion: reduce) { .chat .msg { animation: none; } }
+/* Vorschläge: worauf sie sich beziehen, die empfohlene vorn */
+.pg-vorschlaege .pg-antworten { display: block; padding: 0; overflow: visible; }
+.pg-bezug { display: block; padding: 0 18px 6px; color: var(--quiet); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-wahl { display: flex; gap: 6px; overflow-x: auto; padding: 0 16px; scrollbar-width: none; }
+.pg-wahl::-webkit-scrollbar { display: none; }
+.pg-vorschlaege .pg-wahl button { flex: none; min-height: 0; padding: 7px 13px; border-radius: 99px; font-size: 15px; font-weight: 500; border: 1px solid var(--line); background: color-mix(in srgb, var(--card) 70%, transparent); color: var(--ink); box-shadow: none; display: inline-flex; align-items: center; gap: 7px; }
+.pg-vorschlaege .pg-wahl button.haupt { background: var(--ink); color: var(--bg); border-color: transparent; }
+.pg-wahl button small { font-size: 11px; font-weight: 600; letter-spacing: .02em; opacity: .7; text-transform: none; }
+/* Anhängen */
+.pg-plus svg { stroke-width: 2; }
+.pg-bild { display: block; max-width: 220px; max-height: 260px; border-radius: 16px; object-fit: cover; }
+.chat .msg.user.pg-mitanhang { padding: 3px; background: transparent; }
+.chat .msg.user.pg-mitanhang .pg-anhang.ich { margin: 0; background: var(--ink); color: var(--bg); border-color: transparent; padding: 10px 14px; border-radius: 16px; }
+/* Auswahl unter Pearls Nachricht: Handlungen mit Folge, die empfohlene oben. Nach der Wahl bleibt nur sie stehen */
+.chat .pg-entscheid { align-self: flex-start; width: min(84%, 420px); margin-top: 6px; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: color-mix(in srgb, var(--card) 60%, transparent); animation: pg-ein .34s cubic-bezier(.2,.8,.2,1) both; }
+.pg-option { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 0; padding: 11px 14px; border: 0; border-radius: 0; background: none; color: var(--ink); text-align: left; box-shadow: none; }
+.pg-option + .pg-option { border-top: 1px solid var(--line); }
+.pg-option:active { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.pg-otext { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.pg-otext b { font-size: 15.5px; font-weight: 600; letter-spacing: -.005em; }
+.pg-otext span { font-size: 13.5px; color: var(--quiet); line-height: 1.35; }
+.pg-oempf { flex: none; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 99px; color: var(--bg); background: var(--ink); }
+.pg-option.empfohlen { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.pg-entscheid.entschieden { opacity: .62; }
+.pg-entscheid.entschieden .pg-option { padding: 8px 14px; }
+.pg-entscheid.entschieden .pg-otext span, .pg-entscheid.entschieden .pg-oempf { display: none; }
+.pg-entscheid.entschieden .pg-otext b::before { content: "✓  "; font-weight: 600; }

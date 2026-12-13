@@ -1184,7 +1184,7 @@ const PG_EINGABE = `<div class="composer2 pg-schreiben schwebt"><form class="row
   <button type="button" class="icon briefcam" id="pgcam" aria-label="Brief fotografieren"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
   <label class="sr" for="pgm">Nachricht an Pearl</label><input id="pgm" name="m" dir="auto" placeholder="Schreib Pearl etwas" autocomplete="off" enterkeyhint="send">
   <button class="pg-senden" aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form></div>`;
-function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), anrede = "") {
+function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), anrede = "", lageVorab, kurz = false) {
   if (!host) return Promise.resolve();
   const heute = new Date().toISOString().slice(0, 10);
   // „Später“ gilt bis morgen, auch wenn die App zwischendurch zu war; dann bringt Pearl es wieder
@@ -1200,11 +1200,17 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   const unten = () => window.scrollTo({ top: document.body.scrollHeight, behavior: calm() ? "auto" : "smooth" });
   const sag = (text, cls = "") => { const d = document.createElement("div"); d.className = `pg-msg pearl ${cls}`; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); return d; };
   const ich = (text) => { const d = document.createElement("div"); d.className = "pg-msg ich"; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); };
-  const weg = () => { host.querySelector(".pg-antworten")?.remove(); document.querySelector("#pgvorschlaege .pg-antworten")?.remove(); };
+  /** Pearl tippt kurz, bevor sie antwortet: drei ruhige Punkte, dann die Nachricht. */
+  const tippt = (ms) => new Promise((ok) => {
+    if (!ms) return ok();
+    const t = document.createElement("div"); t.className = "pg-msg pearl tippt"; t.innerHTML = `<span class="dots" aria-label="Pearl schreibt"><i></i><i></i><i></i></span>`;
+    host.appendChild(t); unten(); setTimeout(() => { t.remove(); ok(); }, ms);
+  });
+  const weg = () => { host.querySelector(".pg-antworten")?.remove(); document.querySelector("#pgvorschlaege .pg-antworten")?.remove(); host.querySelectorAll(".pg-entscheid:not(.entschieden)").forEach((x) => x.remove()); };
   const kurzDatum = (t) => new Date(t).toLocaleDateString("de-DE", { day: "numeric", month: "long" });
   /** Eine Sache als normale Nachricht: was es ist, worum es geht, bis wann. Das Schreiben hängt klein daran wie eine Datei. */
-  const nachricht = (o, einleitung) => {
-    const worum = o.worum || o.sourceExcerpt;
+  const nachricht = (o, einleitung, kurz = false) => {
+    const worum = kurz ? "" : o.worum || o.sourceExcerpt;
     const kopf = einleitung || `„${o.title}“${o.dueLabel ? `, ${klein(o.dueLabel)}` : ""}.`;
     const teile = [kopf, worum, o.zusammen > 1 ? `Dazu gehören ${o.zusammen} Schreiben${o.gegenueber ? ` von ${kurzName(o.gegenueber)}` : ""}, es gilt das neueste.` : "", o.handlung, o.kuemmert ? `${o.kuemmert} kümmert sich darum.` : ""].filter(Boolean);
     const d = sag(teile.join(" "));
@@ -1218,18 +1224,43 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   };
   // Antwortvorschläge stehen als schlichte Zeile über dem Eingabefeld, nicht als Knöpfe im Verlauf
   const leiste = () => document.getElementById("pgvorschlaege");
+  // Jede Vorschlagszeile sagt, worauf sie sich bezieht; die empfohlene Handlung steht vorn und ist leise markiert
+  /**
+   * Antworten. Wo Pearl eine Entscheidung braucht (Einträge mit „folge“), hängt unter ihrer letzten Nachricht eine ruhige Auswahl:
+   * jede Handlung mit einem Satz, was dann passiert, die empfohlene oben und markiert. Nach der Wahl bleibt nur die gewählte stehen.
+   * Alles andere (Rückfragen, Weiter) steht als schlichte Zeile über dem Eingabefeld.
+   */
   const antworten = (liste) => {
     weg(); letzte = liste;
-    const d = document.createElement("div"); d.className = "pg-antworten";
-    d.innerHTML = liste.map((a, i) => `<button class="${a.haupt ? "haupt" : ""}" data-i="${i}">${esc(a.text)}</button>`).join("");
-    (leiste() ?? host).appendChild(d);
-    requestAnimationFrame(unten);
-    d.querySelectorAll("button").forEach((el) => el.onclick = async () => {
-      haptic(); const a = liste[Number(el.dataset.i)]; d.remove();
-      if (a.sag !== false) ich(a.text);
+    const handlungen = liste.filter((a) => a.folge), rest = liste.filter((a) => !a.folge);
+    const los = async (a, el) => {
+      haptic();
+      if (el?.closest(".pg-entscheid")) {
+        const box = el.closest(".pg-entscheid"); box.classList.add("entschieden");
+        box.querySelectorAll(".pg-option").forEach((x) => { if (x !== el) x.remove(); });
+        el.disabled = true; document.querySelector("#pgvorschlaege .pg-antworten")?.remove();
+        await tippt(calm() ? 0 : 420);
+      } else {
+        weg();
+        if (a.sag !== false) { ich(a.text); await tippt(calm() ? 0 : 420); }
+      }
       await a.tun();
       unten();
-    });
+    };
+    if (handlungen.length) {
+      const box = document.createElement("div"); box.className = "pg-entscheid"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Was möchtest du tun?");
+      const sortiert = [...handlungen.filter((a) => a.haupt), ...handlungen.filter((a) => !a.haupt)];
+      box.innerHTML = sortiert.map((a, i) => `<button class="pg-option${a.haupt ? " empfohlen" : ""}" data-i="${i}"><span class="pg-otext"><b>${esc(a.text)}</b><span>${esc(a.folge)}</span></span>${a.haupt ? `<span class="pg-oempf">Empfohlen</span>` : ""}</button>`).join("");
+      host.appendChild(box);
+      box.querySelectorAll(".pg-option").forEach((el) => el.onclick = () => los(sortiert[Number(el.dataset.i)], el));
+    }
+    if (rest.length) {
+      const d = document.createElement("div"); d.className = "pg-antworten";
+      d.innerHTML = `<div class="pg-wahl">${rest.map((a, i) => `<button class="${a.haupt && !handlungen.length ? "haupt" : ""}" data-i="${i}">${esc(a.text)}</button>`).join("")}</div>`;
+      (leiste() ?? host).appendChild(d);
+      d.querySelectorAll("button").forEach((el) => el.onclick = () => los(rest[Number(el.dataset.i)], null));
+    }
+    requestAnimationFrame(unten);
   };
   /** Was „Später“ bedeutet, ehrlich und mit Bezug auf die Frist: Pearl bringt es morgen wieder. */
   const spaeterSatz = (o) => {
@@ -1241,18 +1272,18 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     return eins([`Gut, bis dahin sind noch ${t} Tage. Ich bringe es morgen wieder.`, `Passt, ${t} Tage Luft. Morgen frage ich noch einmal.`]);
   };
   const ueberleitung = (n) => `${eins([`Dann schauen wir auf „${n.title}“`, `Als Nächstes wäre „${n.title}“`, `Was du noch angehen könntest: „${n.title}“`])}${n.dueLabel ? `, ${klein(n.dueLabel)}` : ""}.`;
-  const zeige = (o, einleitung) => {
+  const zeige = (o, einleitung, kurz = false) => {
     aktuell = o;
-    nachricht(o, einleitung);
+    nachricht(o, einleitung, kurz);
     antworten([
-      ...(o.handeln ? [{ text: o.handeln, haupt: true, sag: false, tun: () => { hub = "jetzt"; go(`handeln/${o.id}`); } }] : []),
-      { text: o.kind === "kuendigung" ? "Behalte ich" : "Erledigt", haupt: !o.handeln, tun: async () => {
+      ...(o.handeln ? [{ text: o.handeln, haupt: true, sag: false, folge: o.kind === "zahlung" ? "Ich bereite alles vor, du gibst es frei." : o.kind === "kuendigung" ? "Ich setze die Kündigung auf, du gibst sie frei." : "Ich schreibe dir einen Entwurf, du schickst ihn ab.", tun: () => { hub = "jetzt"; go(`handeln/${o.id}`); } }] : []),
+      { text: o.kind === "kuendigung" ? "Behalte ich" : "Ist erledigt", haupt: !o.handeln, folge: o.kind === "kuendigung" ? "Der Vertrag läuft weiter, ich frage nicht wieder." : "Ich hake es ab.", tun: async () => {
         try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return sag(err.message); }
         chime("erledigt"); schlange = schlange.filter((x) => x.id !== o.id);
         const lob = o.kind === "kuendigung" ? "Gut, dann bleibt es, wie es ist." : eins(LOB.filter((x) => x !== "Erledigt."));
         weiter(lob, lob);
       } },
-      { text: "Später", tun: () => { merkSpaeter(o.id); schlange = [...schlange.filter((x) => x.id !== o.id), o]; weiter(spaeterSatz(o), "Okay."); } },
+      { text: "Später", folge: "Ich bringe es morgen wieder.", tun: () => { merkSpaeter(o.id); schlange = [...schlange.filter((x) => x.id !== o.id), o]; weiter(spaeterSatz(o), "Okay."); } },
       { text: "Brauch ich nicht", tun: async () => {
         try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "verworfen" } }); } catch (err) { return sag(err.message); }
         schlange = schlange.filter((x) => x.id !== o.id); weiter("Weggelegt. Ich frage dazu nicht wieder.", "Weggelegt.");
@@ -1307,18 +1338,32 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   let zurueck = null;
   pgSteuer = { bezug: () => aktuell?.id ?? null, vor: () => { zurueck = letzte; weg(); }, nach: () => { if (zurueck && document.body.contains(host)) antworten(zurueck); zurueck = null; } };
   // Einstieg: Pearls erste Worte (mit dem, was seit dem letzten Besuch kam), dann genau eine Sache
-  const vorher = letzterBesuch();
+  const vorher = lageVorab === undefined ? letzterBesuch() : null;
   const anfang = async () => {
-    let lage = null;
+    let lage = lageVorab ?? null;
     if (vorher) { try { lage = { ...(await api(`/api/lage?seit=${encodeURIComponent(vorher)}`)), vorher }; } catch {} }
     if (!document.body.contains(host)) return;
-    sag(`${anrede ? `${anrede} ` : ""}${pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage)}`);
+    host.classList.add("sofort");
+    requestAnimationFrame(() => setTimeout(() => host.classList.remove("sofort"), 60));
+    const naechsteSache = schlange.find((x) => !spaeter.includes(x.id)) ?? null;
+    const merkLage = () => { try { sessionStorage.setItem("pearl-lage-gesagt", "1"); } catch {} };
+    setTimeout(merkLage, 0);
+    if (kurz) {
+      // Zurück im Gespräch: nur was neu ist, dann die offene Sache in einem Satz
+      // Was seit dem letzten Besuch kam, sagt Pearl einmal je Sitzung, nicht bei jedem Zurückkommen
+      let gesagt = false; try { gesagt = sessionStorage.getItem("pearl-lage-gesagt") === "1"; } catch {}
+      const neu = lage && !gesagt ? lageSatz(lage) : "";
+      if (neu && lage.neu) sag(neu);
+      if (b.freigabe) sag(`Eine Sache braucht noch dein Ja: ${b.freigabe.title.replace(/\.$/, "")}.`);
+      else if (naechsteSache) { zeige(naechsteSache, `Noch offen ist „${naechsteSache.title}“${naechsteSache.dueLabel ? `, ${klein(naechsteSache.dueLabel)}` : ""}.`, true); return; }
+      else if (!neu) return;
+    } else sag(`${anrede ? `${anrede} ` : ""}${pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage)}`);
     if (b.freigabe) {
       // Die Freigabe als Gespräch: Pearl sagt, worum es geht; die Antworten lösen die gewohnten Schritte aus
       const d = document.createElement("div"); d.innerHTML = freigabeHtml; d.hidden = true; host.appendChild(d); wireCommon();
       if (b.freigabe.reason) sag(b.freigabe.reason);
       const klick = (sel) => () => d.querySelector(sel)?.click();
-      antworten([{ text: "Ja, erledigen", haupt: true, tun: klick("[data-fja]") }, { text: "Erst ansehen", sag: false, tun: klick("[data-fopen]") }, { text: "Nein", tun: klick("[data-fnein]") }]);
+      antworten([{ text: "Ja, erledigen", haupt: true, folge: "Ich erledige es so, wie vorgeschlagen.", tun: klick("[data-fja]") }, { text: "Erst ansehen", sag: false, folge: "Ich zeige dir alles, bevor etwas passiert.", tun: klick("[data-fopen]") }, { text: "Nein", folge: "Es passiert nichts.", tun: klick("[data-fnein]") }]);
       return;
     }
     const erst = schlange.find((x) => !spaeter.includes(x.id));
@@ -1670,7 +1715,11 @@ function wireAblage(root) {
  * darunter eine einzige Eingabe. Alles andere liegt auf der Pearl-Seite (Kugel oben links).
  */
 async function gespraech() {
-  const [msgs, b] = await Promise.all([api("/api/chat"), api("/api/briefing").catch(() => null)]);
+  // Alles vorab laden, damit Pearls erste Worte mit der Seite zusammen dastehen: kein Nachladen, kein Springen
+  const vorher = letzterBesuch();
+  const [msgs, b, lageRoh] = await Promise.all([api("/api/chat"), api("/api/briefing").catch(() => null),
+    vorher ? api(`/api/lage?seit=${encodeURIComponent(vorher)}`).catch(() => null) : null]);
+  const lage = lageRoh ? { ...lageRoh, vorher } : null;
   if (b) badge(b.zahlen.heute);
   const ruhe = !!b?.ruhemodus, erst = !!b && !b.counts.dokumente && !b.next && !b.freigabe;
   const f = b?.freigabe;
@@ -1684,7 +1733,7 @@ async function gespraech() {
     <div class="chat" id="chat">${msgs.map(renderMsg).join("")}${msgs.length ? `<div class="pg-tag">Heute, ${esc(uhr)}</div>` : ""}</div>
     <section class="vorbereitet pg-vorb" aria-label="Für dich vorbereitet" hidden><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="richtungjetzt"></div><div id="fragejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div></section>
     <div class="composer2 pg-schreiben">${kiNote(me?.ki, null, "gespraech")}<div class="pg-vorschlaege" id="pgvorschlaege"></div>
-      <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="Schreib Pearl etwas" autocomplete="off" enterkeyhint="send">
+      <form class="row nowrap" id="send"><button type="button" class="icon briefcam pg-plus" id="briefcam" aria-label="Foto, Bild oder Datei anhängen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><input type="file" id="chatdatei" accept="image/*,application/pdf" hidden><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="Schreib Pearl etwas" autocomplete="off" enterkeyhint="send">
         <button class="pg-senden" aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
     </div>`;
   const kp = document.getElementById("kopfpearl");
@@ -1706,7 +1755,11 @@ async function gespraech() {
   // Pearl spricht zuerst: in denselben Verlauf, ohne KI
   const gruss = new Date().getHours() < 11 ? "Guten Morgen" : new Date().getHours() < 18 ? "Hallo" : "Guten Abend";
   const anrede = `${gruss}${me?.displayName ? `, ${me.displayName}` : ""}.`;
-  if (b && !erst && !ruhe) pearlGespraech(b, freigabe, chat, anrede).then(down);
+  // Einmal am Tag begrüßt Pearl ausführlich. Kommt man zurück, knüpft sie kurz an, statt alles neu zu erzählen
+  // (sonst rutscht das eigene Gespräch von eben hinter eine neue Begrüßung und wirkt verschwunden)
+  const tagHeute = new Date().toDateString();
+  let schonBegruesst = false; try { schonBegruesst = localStorage.getItem("pearl-begruesst") === tagHeute; localStorage.setItem("pearl-begruesst", tagHeute); } catch {}
+  if (b && !erst && !ruhe) pearlGespraech(b, freigabe, chat, schonBegruesst ? "" : anrede, lage, schonBegruesst).then(down);
   else {
     const d = document.createElement("div"); d.className = "pg-msg pearl";
     d.innerHTML = `<p>${esc(`${anrede} ${ruhe ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : msgs.length ? "Schreib mir einfach, was ansteht." : "Schön, dass du da bist. Schreib mir, was gerade ansteht, oder fotografier einen Brief. Den Rest ordne ich."}`)}</p>`;
@@ -1739,7 +1792,17 @@ async function gespraech() {
       if (aktuellerLook() === "unnoise") entrausche([...chat.querySelectorAll(".msg.assistant .mtext")].pop());
       if (me?.preferences?.vorlesen) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
     }
-    catch (e) { document.getElementById("wait").textContent = e.message; }
+    catch (e) {
+      // Warten, Fehler, Kontingent: immer als ruhige Nachricht von Pearl, nie als roher Fehlertext
+      const w = document.getElementById("wait");
+      const leer = e.status === 402 || e.status === 429;
+      w.outerHTML = `<div class="pg-msg pearl fehler"><p>${esc(leer ? e.message : "Das hat gerade nicht geklappt. Deine Nachricht ist nicht verloren.")}</p></div>`;
+      if (!leer) {
+        const z = document.getElementById("pgvorschlaege");
+        if (z) { z.innerHTML = `<div class="pg-antworten"><button class="haupt" id="pgnochmal">Nochmal senden</button></div>`; document.getElementById("pgnochmal").onclick = () => { haptic(); z.innerHTML = ""; chat.lastElementChild?.remove(); chat.lastElementChild?.remove(); send(text, { tagesfrage }); }; }
+        return r;
+      }
+    }
     pgSteuer?.nach();
     wireCommon();
     wireAblage(chat);
@@ -1747,7 +1810,58 @@ async function gespraech() {
     return r;
   };
   form.onsubmit = (e) => { e.preventDefault(); const t = form.m.value.trim(); if (t) { form.m.value = ""; send(t); } };
-  document.getElementById("briefcam").onclick = () => fotografierenUndFragen();
+  // Anhängen wie in einem Messenger: Foto aufnehmen, Bild aus der Mediathek oder Datei (das Menü dazu zeigt das Telefon selbst).
+  // Die Datei steht an der eigenen Nachricht, Pearl liest sie, legt sie ab und sagt im Gespräch, was es ist.
+  const datei = document.getElementById("chatdatei");
+  document.getElementById("briefcam").onclick = () => { haptic(); datei.click(); };
+  datei.onchange = async () => {
+    const f0 = datei.files?.[0]; datei.value = "";
+    if (!f0) return;
+    pgSteuer?.vor();
+    const bild = f0.type.startsWith("image/");
+    const u = document.createElement("div"); u.className = "msg user pg-mitanhang";
+    u.innerHTML = bild ? `<img class="pg-bild" alt="" src="${URL.createObjectURL(f0)}">` : `<span class="pg-anhang ich"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>${esc(f0.name || "Dokument")}</span></span>`;
+    chat.appendChild(u);
+    const w = document.createElement("div"); w.className = "msg assistant typing"; w.innerHTML = `<span class="dots" aria-label="Pearl liest"><i></i><i></i><i></i></span>`;
+    chat.appendChild(w); down(); haptic();
+    const pearlSagt = (text, docId) => {
+      w.className = "pg-msg pearl"; w.innerHTML = `<p>${esc(text)}</p>`;
+      if (docId) { const a = document.createElement("button"); a.className = "pg-anhang"; a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>Ansehen</span>`; a.onclick = () => { haptic(); window.open(`/api/documents/${docId}/file`, "_blank"); }; w.appendChild(a); }
+      down();
+    };
+    let r;
+    try { const form = new FormData(); const f = await verkleinern(f0); form.append("file", f, f.name); r = await api("/api/documents", { method: "POST", form }); }
+    catch (e) { pearlSagt(e.status === 415 || e.status === 413 ? e.message : "Das Hochladen hat gerade nicht geklappt. Versuch es bitte noch einmal."); pgSteuer?.nach(); return; }
+    // Lesen dauert ein paar Sekunden. Pearl wartet höchstens eine Minute und sagt dann ehrlich, wie es steht.
+    let k = null;
+    for (let i = 0; i < 30 && document.body.contains(w); i++) {
+      await new Promise((ok) => setTimeout(ok, i < 5 ? 1500 : 2500));
+      try { k = await api(`/api/documents/${r.id}/kurz`); } catch { k = null; }
+      if (k?.gelesen) break;
+    }
+    if (!document.body.contains(w)) return;
+    if (!k?.gelesen) pearlSagt("Hab ich sicher abgelegt. Gelesen habe ich es noch nicht, sobald das passiert ist, findest du es in deinen Bereichen.", r.id);
+    else {
+      const teile = [];
+      teile.push(k.werbung ? "Das ist Werbung, ich habe es aussortiert." : `${k.von && !/^unbekannt$/i.test(k.von) ? `Das ist von ${kurzName(k.von)}. ` : ""}${k.summary ?? k.title ?? "Ich habe es gelesen."}`);
+      if (k.aufgaben.length) teile.push(k.aufgaben.length === 1 ? `Daraus habe ich dir eine Aufgabe gemacht: „${k.aufgaben[0].title}“${k.aufgaben[0].dueLabel ? `, ${k.aufgaben[0].dueLabel.charAt(0).toLowerCase()}${k.aufgaben[0].dueLabel.slice(1)}` : ""}.` : `Daraus habe ich ${k.aufgaben.length} Aufgaben gemacht, die erste ist „${k.aufgaben[0].title}“.`);
+      else if (!k.werbung) teile.push("Zu tun ist nichts.");
+      if (k.bereich && !k.werbung) teile.push(`Abgelegt unter ${k.bereich}.`);
+      pearlSagt(teile.join(" "), r.id);
+    }
+    pgSteuer?.nach();
+  };
+  // Tastatur: Eingabe sitzt genau darüber, der Verlauf rutscht mit, nichts überlappt
+  const vv = window.visualViewport;
+  if (vv) {
+    const passen = () => {
+      if (!document.body.contains(unten)) { vv.removeEventListener("resize", passen); vv.removeEventListener("scroll", passen); unten.style.bottom = ""; return; }
+      const tief = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      unten.style.transform = tief ? `translateY(-${tief}px)` : "";
+      if (tief) down();
+    };
+    vv.addEventListener("resize", passen); vv.addEventListener("scroll", passen);
+  }
   if (pendingQuestion) { const q = pendingQuestion, tf = pendingTagesfrage; pendingQuestion = null; pendingTagesfrage = false; send(q, { tagesfrage: tf }); }
   pendingVoice = false;
 }
@@ -2113,6 +2227,7 @@ function zugang() {
   if (typeof p.look === "string" && LOOKS[p.look] && p.look !== document.documentElement.dataset.look) setzeLook(p.look);
   if (typeof p.netz === "string" && p.netz !== netzWahl()) setzeNetz(p.netz);
   document.documentElement.classList.toggle("gross", p.grossText === true);
+  document.body.classList.toggle("vorlesen-an", p.vorlesen === true);
   document.documentElement.classList.toggle("ruhig", p.ruhig === true);
 }
 
