@@ -2756,7 +2756,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Mit Anhang (Bild oder PDF, nur für diese Antwort, wird nicht gespeichert) darf der Körper größer sein
     priv.post("/api/chat", { bodyLimit: 9 * 1024 * 1024 }, async (req) => {
       const anhang = leseChatAnhang((req.body as { anhang?: unknown } | null)?.anhang);
-      const message = (str(req.body, "message", { max: 4000 }) ?? "").trim() || (anhang ? "Schau dir das bitte an." : "");
+      const message = (str(req.body, "message", { max: 4000, optional: !!anhang }) ?? "").trim() || (anhang ? "Schau dir das bitte an." : "");
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       // Antwort auf „Gibt's was Neues?“: steht zusätzlich im Tagebuch, Pearl bekommt eigene Regeln dafür
       const tagesfrage = (req.body as { tagesfrage?: unknown } | null)?.tagesfrage === true;
