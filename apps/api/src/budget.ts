@@ -44,6 +44,8 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
     const f = await freieBriefe(pool, userId, now);
     if (!f || f.rest <= 0) return false;
   }
+  // Testphase: höchstens PROBE_LESEN Dokumente insgesamt (Standard 300), der Rest wartet bis zur Buchung. Betreiber nie.
+  if (kind === "lesen" && (await probeLesenVoll(pool, userId))) return false;
   // Gesamtbudget über alle Personen (Tag, Monat, Free und Probe zusammen)
   if (!(await imBudget(pool, userId, now))) return false;
   const day = berlinDay(now);
@@ -89,6 +91,24 @@ async function imBudget(pool: pg.Pool, userId: string, now: Date): Promise<boole
   if (a.free < b.free * 1e6) return true;
   const u = (await pool.query("SELECT plan, is_admin FROM users WHERE id = $1", [userId])).rows[0];
   return !!u && (u.plan !== "free" || u.is_admin);
+}
+
+/** Grenze für gelesene Dokumente in der Testphase. Über .env anpassbar (PROBE_LESEN, 0 = aus). */
+export function probeLesenGrenze(): number {
+  const roh = process.env.PROBE_LESEN?.trim();
+  const v = roh ? Number(roh) : NaN;
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 300;
+}
+
+/** true = Konto ist in der Testphase (Free, nicht Betreiber) und hat die Lese-Grenze erreicht. */
+export async function probeLesenVoll(pool: pg.Pool, userId: string): Promise<boolean> {
+  const grenze = probeLesenGrenze();
+  if (!grenze) return false;
+  const r = (await pool.query(
+    `SELECT u.plan = 'free' AND NOT u.is_admin AND u.probe_bis > now() AS probe,
+            coalesce((SELECT sum(a.calls) FROM ai_usage a WHERE a.user_id = u.id AND a.kind = 'lesen'), 0)::int AS gelesen
+       FROM users u WHERE u.id = $1`, [userId])).rows[0];
+  return !!r?.probe && r.gelesen >= grenze;
 }
 
 /** true = dieses Konto hat sein Monatsbudget verbraucht (Berliner Monat). Betreiber nie. */

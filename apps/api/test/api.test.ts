@@ -14,7 +14,7 @@ import { ClaudeProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
-import { takeAi, usageToday, ausgaben, imSparmodus } from "../src/budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
 import { readPending } from "../src/lesen.js";
@@ -3126,6 +3126,22 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
       assert.match((await chat(b)).json().content, /Gesprächslimit/);
     } finally { delete process.env.KI_BUDGET_TAG_EUR; }
     assert.equal(await takeAi(serverPool, idb, "gespraech"), true);
+
+    // Testphase: höchstens PROBE_LESEN gelesene Dokumente, danach wartet der Rest. Mit Pearl oder als Betreiber gilt das nicht.
+    await pool.query("UPDATE users SET plan = 'free', probe_bis = now() + interval '5 days' WHERE id = $1", [idb]);
+    process.env.PROBE_LESEN = "1";
+    try {
+      await pool.query("INSERT INTO ai_usage (user_id, day, kind, calls) VALUES ($1, current_date - 1, 'lesen', 1) ON CONFLICT (user_id, day, kind) DO UPDATE SET calls = ai_usage.calls + 1", [idb]);
+      assert.equal(await probeLesenVoll(serverPool, idb), true);
+      assert.equal(await takeAi(serverPool, idb, "lesen"), false, "Testphase: Grenze erreicht");
+      assert.equal(await takeAi(serverPool, idb, "gespraech"), true, "Gespräch bleibt");
+      assert.deepEqual((await app4.inject({ method: "GET", url: "/api/me", headers: { cookie: b } })).json().probeLesen, { voll: true, grenze: 1 });
+      await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [idb]);
+      assert.equal(await probeLesenVoll(serverPool, idb), false, "Betreiber nie");
+      await pool.query("UPDATE users SET is_admin = false, plan = 'pearl' WHERE id = $1", [idb]);
+      assert.equal(await probeLesenVoll(serverPool, idb), false, "mit Pearl nicht");
+      assert.equal(await takeAi(serverPool, idb, "lesen"), true);
+    } finally { delete process.env.PROBE_LESEN; }
 
     // Monatsbudget je Konto: danach Sparmodus mit kleineren Tagesgrenzen, Betreiber nie
     process.env.KI_BUDGET_KONTO_MONAT_EUR = "0.000001";
