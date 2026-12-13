@@ -64,6 +64,8 @@ const app = await buildApp({
 
 const port = Number(process.env.API_PORT ?? 4100);
 await app.listen({ port, host: "0.0.0.0" });
+// Nach einem Neustart (Ausrollen) gleich weiterlesen, statt bis zum nächsten Takt zu warten: wer gerade im Kennenlernen ist, merkt so nichts davon
+setTimeout(() => { void app.leser.kick(); }, 5_000).unref();
 
 // Hintergrundarbeit über die Warteschlange in Postgres (warteschlange.ts): überlebt Neustarts, läuft nie doppelt,
 // Fehler werden mit Pause wiederholt und sind in der Tabelle sichtbar. Takte reihen je Zeitfenster genau einen Auftrag ein.
