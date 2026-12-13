@@ -73,3 +73,11 @@ Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kont
 - Grenzen: höchstens drei Runden mit je höchstens drei Aufrufen, danach `tool_choice: none`. Lehnt Bedrock Werkzeuge mit 400 ab, antwortet Pearl ohne. Drosselung (429) wird wie bisher vom SDK wiederholt.
 - Die Antwort an die App enthält `nachgesehen` (welche Werkzeuge) und `vorschlaege`; die App zeigt „Nachgesehen in …“ und „Wartet auf dein Ja“ unter der Antwort. Vorschläge landen außerdem im action_log (`vorschlag_von_pearl`).
 - Messen: `node dist/eval/cli.js` läuft die Ablage jetzt mit Werkzeugen (wie im Betrieb, `--ohne-werkzeuge` zum Vergleich) und danach das Werkzeug-Testset (`eval/werkzeuge.ts`): richtiges Werkzeug, gesuchte Angabe in der Antwort, nichts erfunden, kein Werkzeug bei Smalltalk.
+
+## Warteschlange für Hintergrundarbeit
+
+- Statt einzelner Zeitschleifen im Server gibt es eine Tabelle `warteschlange` (Migration 037). Jede Aufgabe hat eine Art, optional einen Nutzer, eine Nutzlast und einen eindeutigen Schlüssel, damit dieselbe Aufgabe nicht doppelt eingereiht wird.
+- `src/warteschlange.ts` holt fällige Aufgaben mit `FOR UPDATE SKIP LOCKED`, sperrt sie für eine Weile und markiert sie als erledigt. Fehler werden mit Text gespeichert und mit wachsender Pause (1, 2, 4 … höchstens 60 Minuten) erneut versucht, bis `max_versuche` erreicht ist. Stirbt ein Prozess mitten in einer Aufgabe, läuft die Sperre ab und die Aufgabe wird wieder aufgenommen.
+- Wiederkehrende Arbeit (Post abholen, Post lesen, Morgenrunde, Erinnerungen, Speicherplatz, Aufräumen) wird als Takt eingereiht: ein Schlüssel je Art und Zeitfenster, so laufen auch mehrere Server-Prozesse jede Runde nur einmal.
+- Die Tabelle hat RLS ohne Policy, nur der Server-Pool (BYPASSRLS) liest und schreibt sie. Erledigte Einträge werden nach 14 Tagen gelöscht.
+- Prüfen im Betrieb: `SELECT art, count(*), max(erledigt_am), count(fehler) FROM warteschlange GROUP BY art;`
