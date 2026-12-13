@@ -1204,10 +1204,8 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     // Nach einer freien Antwort hat sich das Gespräch weiterbewegt: keine alten Vorschläge zurück, nur ein klar benannter Weg zur offenen Sache
     zurueck = null;
     const o = aktuell;
-    const name = o?.gegenueber ? kurzName(o.gegenueber) : `„${o?.title}“`;
-    if (o && document.body.contains(host)) antworten([gezeigt.has(o.id)
-      ? { text: `Zurück zu ${name}`, sag: false, tun: () => zeige(o, `„${o.title}“ ist noch offen.`, true) }
-      : { text: `Weiter mit ${name}`, sag: false, tun: () => zeige(o, ueberleitung(o)) }]);
+    // Keine Rückführung zur Aufgabe: wer frei schreibt, bestimmt das Thema. Offenes bringt Pearl beim nächsten Öffnen von selbst.
+    aktuell = null; void o;
   } };
   // Einstieg: Pearls erste Worte (mit dem, was seit dem letzten Besuch kam), dann genau eine Sache
   const vorher = lageVorab === undefined ? letzterBesuch() : null;

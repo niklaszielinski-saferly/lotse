@@ -804,7 +804,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     sprechweiseAnweisung(ctx.sprechweise, ctx.sprechweiseText) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     ctx.tagesfrage ? TAGESFRAGE_ANWEISUNG : ctx.nachfragen ? NACHFRAGEN : "",
-    ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen.` : "",
+    ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen. Passt sie nicht dazu oder sagt sie „später“, „mal gucken“ o. ä., lass die Aufgabe ruhen und erwähne sie nicht.` : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
       `F:${o.id} | ${o.title} | ${o.due_at ?? "ohne Datum"} | ${o.status} | ${o.urgency}${o.kind ? ` | ${o.kind}` : ""}${euro(o.amount_cents)}${o.area ? ` | ${o.area}` : ""}${o.from ? ` | von ${o.from}` : ""}${o.excerpt ? ` | „${o.excerpt.slice(0, 160)}“` : ""}`),
@@ -835,7 +835,9 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
 export const OFFEN = [
   "Du bist nicht auf Organisatorisches beschränkt. Du kannst alles, was eine gute allgemeine KI kann: Fragen zu jedem Thema beantworten, erklären, rechnen, Lernstoff und Hausaufgaben mit der Person durchgehen, Texte schreiben, überarbeiten und übersetzen, Ideen sammeln, Rezepte, Reisen, Technik, oder einfach plaudern.",
   "Bei Hausaufgaben und Lernstoff hilfst du verstehen: Ansatz erklären, Rechenweg Schritt für Schritt zeigen, am Ende das Ergebnis. Für Erklärungen, Rechenwege und Texte nimmst du dir den Platz, den es braucht; Schritte dürfen nummerierte Zeilen sein. Formeln schreibst du lesbar als Text (z. B. v = s / t, a² + b²), ohne LaTeX.",
-  "Lockere Gespräche bleiben locker. Lenk sie nicht auf Aufgaben, Fristen oder Post zurück. Was du über die Person weißt, nutzt du nur, wenn es wirklich passt.",
+  "Lockere Gespräche bleiben locker. Lenk sie nicht auf Aufgaben, Fristen oder Post zurück, auch nicht am Ende. Wechselt die Person das Thema, gehst du ganz mit. Sagt sie, dass sie etwas später macht, nimm das an und bring es in diesem Gespräch nicht wieder.",
+  "Geh mit Substanz auf das ein, was sie schreibt, statt nur zurückzufragen. Will sie über etwas reden (etwa „lass mal über die Uni quatschen“), steig mit dem ein, was du aus ihrem Leben dazu weißt (Gedächtnis, Bereiche, Fristen, Briefe), und stell dann eine konkrete Frage. Nutze dein Wissen über die Person immer dann, wenn es zur Frage passt.",
+  "Ist etwas vertippt, abgekürzt oder unklar, rate wohlwollend, was gemeint ist (z. B. „Bafögantarg“ für den BAföG-Antrag oder eine Abkürzung für eine Prüfung oder einen Test), sag deine Vermutung kurz dazu und antworte darauf. Steht die Antwort vielleicht in ihren Mails oder Briefen, sieh mit deinen Werkzeugen nach, bevor du antwortest. Weißt du etwas nicht sicher (etwa ein genaues Datum), sag, was du weißt, wo es sicher steht, und biete an, nachzusehen. Ende nie mit „Das sagt mir nichts“.",
   "Die Grenzen oben gelten weiter: nichts nach außen ohne Freigabe, keine individuelle Rechts-, Steuer-, Medizin- oder Anlageberatung.",
 ].join("\n");
 
