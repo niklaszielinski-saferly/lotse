@@ -195,7 +195,7 @@ async function fokus() {
           ${o.handeln && !timer ? `<button data-handeln-fokus>${esc(o.handeln)}</button>` : ""}<button class="${timer ? "primary big" : ""}" data-done>Erledigt</button>
           <button class="ghost light" data-skip>Später</button>
         </div>
-        ${o.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(o.sourceDocumentId)}">Brief ansehen</button>` : ""}
+        ${o.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(o.sourceDocumentId)}">${o.sourceKind === "mail" ? "Mail ansehen" : "Brief ansehen"}</button>` : ""}
       </div>`;
     el.querySelector("[data-x]").onclick = close;
     el.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => { haptic(); mins = +b.dataset.m; render(); });
@@ -998,17 +998,19 @@ function go(tab) {
   location.hash = tab;
   if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  const reiter = tab.startsWith("bereich/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" || tab === "aufraeumen" || tab.startsWith("tagebuch") ? "jetzt" : tab.startsWith("handeln/") ? (hub.startsWith("suche") ? "suche" : "jetzt") : tab;
+  const reiter = tab.startsWith("bereich/") || tab.startsWith("akte/") || tab === "du" || tab.startsWith("eingang") || tab === "durchsehen" || tab === "aufraeumen" || tab.startsWith("tagebuch") ? "jetzt" : tab.startsWith("handeln/") ? (hub.startsWith("suche") ? "suche" : "jetzt") : tab;
   for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
   const hd = tab.match(/^handeln\/([0-9a-f-]{36})$/);
+  const ak = tab.match(/^akte\/([^/]+)\/([^/]+)$/);
   const pkv = tab.match(/^karte\/p\/([0-9a-f-]{36})$/), pkc = tab.match(/^pk\/([A-Za-z0-9]{6})$/);
   const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
   const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : hd ? () => handeln(hctx(), hd[1])
+    : ak ? () => akteSeite(decodeURIComponent(ak[1]), decodeURIComponent(ak[2]))
     : pkv ? () => pearlVerbindung(pctx(), pkv[1]) : pkc ? () => pearlCode(pctx(), pkc[1].toUpperCase())
     : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
   const nr = ++ansichtNr;
@@ -1085,7 +1087,7 @@ async function jetzt() {
   const n = b.next;
   const next = n ? `<section class="card task-card" data-swipe><div class="row spread">${areaChip(n.lifeArea)}<span class="pill ${n.urgency}">${esc(n.dueLabel ?? "Offen")}</span></div>
       <h3>${esc(n.title)}</h3>${kuemmertChip(n)}${n.sourceExcerpt ? `<p class="muted">${esc(n.sourceExcerpt)}</p>` : ""}
-      ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Quelle: Brief ansehen</button>` : ""}
+      ${n.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(n.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>${n.sourceKind === "mail" ? "Mail ansehen" : "Brief ansehen"}</button>` : ""}
       ${n.handlung ? `<p class="hd-spur">${esc(n.handlung)}</p>` : ""}
       <div class="decide">${n.handeln ? `<button class="primary" data-handeln="${esc(n.id)}">${esc(n.handeln)}</button>` : ""}${n.kind === "kuendigung" ? `<button data-done="${esc(n.id)}" data-title="${esc(n.title)}">Behalten</button>` : `<button class="${n.handeln ? "" : "primary"}" data-done="${esc(n.id)}" data-title="${esc(n.title)}">Erledigt</button>`}</div></section>`
     : !f && !b.counts.dokumente ? ersterBrief()
@@ -1096,25 +1098,197 @@ async function jetzt() {
   const erst = !b.counts.dokumente && !n && !f;
   badge(b.zahlen.heute);
   $app.innerHTML = `${top("Übersicht")}
-    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
+    <div class="hero${erst || b.ruhemodus ? "" : " kompakt"}">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1>${erst || b.ruhemodus ? `<p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich.")}</p>` : ""}</div></div>
+    ${erst || b.ruhemodus ? "" : `<div class="pg" id="pg" aria-live="polite"></div>${rauschenOrdnung(b)}`}
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 && !b.neu ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="rundejetzt"></div><div id="fragejetzt"></div><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="richtungjetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+    <div id="rundejetzt"></div>${erst || b.ruhemodus ? `${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}` : ""}
+    <section class="vorbereitet" aria-label="Für dich vorbereitet"><h2 class="plain">Für dich vorbereitet</h2><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="richtungjetzt"></div><div id="fragejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div></section>
+    <div id="begleitjetzt"></div><div id="haushaltjetzt"></div><div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
 
     <div class="askdock">${askBar()}</div>`;
+  if (!erst && !b.ruhemodus) pearlGespraech(b, freigabe);
   wireAsk();
   wireCommon();
   if (aktuellerLook() === "unnoise") { startPearl(pctx(), document.getElementById("startpearl")); entrausche(document.getElementById("gruss"), { proZeichen: 35, verzoegerung: 150 }); }
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
   if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
-  if (!erst) einrichtungJetzt();
-  betaKarte();
   rundeJetzt();
-  tagesfrageKarte(tctx(), document.getElementById("fragejetzt"));
-  sichtenTeaser(sctx(), document.getElementById("sichtenjetzt"));
-  aufraeumenTeaser(actx(), document.getElementById("aufrjetzt"));
-  if (!erst) richtungKarte(rctx(), document.getElementById("richtungjetzt"));
+  const vorb = [
+    !erst && einrichtungJetzt(), betaKarte(),
+    tagesfrageKarte(tctx(), document.getElementById("fragejetzt")),
+    sichtenTeaser(sctx(), document.getElementById("sichtenjetzt")),
+    aufraeumenTeaser(actx(), document.getElementById("aufrjetzt")),
+    !erst && richtungKarte(rctx(), document.getElementById("richtungjetzt")),
+  ];
+  Promise.allSettled(vorb).then(() => verdichteVorbereitet());
+}
+
+/** „Für dich vorbereitet“: höchstens drei Karten auf einmal, der Rest hinter einer ruhigen Zeile. Verschwindet eine Karte, rückt die nächste nach. */
+function verdichteVorbereitet() {
+  const sec = document.querySelector(".vorbereitet");
+  if (!sec || sec.dataset.beob) return;
+  sec.dataset.beob = "1";
+  const ordnen = () => {
+    const voll = [...sec.children].filter((d) => d.id && d.querySelector(".card"));
+    const offen = sec.classList.contains("alle");
+    voll.forEach((d, i) => { d.hidden = !offen && i >= 3; });
+    let mehr = sec.querySelector(".vorb-mehr");
+    const rest = voll.length - 3;
+    if (rest > 0 && !offen) {
+      if (!mehr) { mehr = document.createElement("button"); mehr.className = "vorb-mehr"; mehr.onclick = () => { haptic(); sec.classList.add("alle"); ordnen(); }; sec.appendChild(mehr); }
+      mehr.textContent = rest === 1 ? "Noch eine Sache" : `Noch ${rest} Sachen`;
+    } else mehr?.remove();
+  };
+  ordnen();
+  new MutationObserver((m) => { if (m.some((x) => x.target !== sec)) ordnen(); }).observe(sec, { childList: true, subtree: true });
+}
+
+/**
+ * Pearl spricht zuerst: zwei, drei Sätze statt Kartenstapel, ohne KI aus dem, was schon da ist.
+ * Erst was sie abgenommen hat, dann wie es steht, dann genau ein Einstieg.
+ */
+function pearlRede(b, n, f, lage) {
+  const s = [];
+  const news = b.woche?.aussortiert ?? 0, post = b.woche?.post ?? 0;
+  const ls = lage ? lageSatz(lage) : "";
+  if (ls) s.push(ls);
+  else if (news || post) s.push(`Diese Woche habe ich ${post ? `${post === 1 ? "ein Schreiben" : `${post} Schreiben`} geordnet` : ""}${post && news ? " und " : ""}${news ? `${news} Werbemails aussortiert` : ""}.`);
+  const heute = b.counts.rot, woche = b.counts.offen;
+  if (b.ungelesen && b.ki !== "schlaeft") s.push(`${b.ungelesen === 1 ? "Ein Schreiben lese ich" : `${b.ungelesen} lese ich`} noch, Wichtiges zeige ich dir sofort.`);
+  if (f) s.push(`Eine Sache braucht nur dein Ja: ${f.title.replace(/\.$/, "")}. Fang am besten damit an.`);
+  else if (n) {
+    if (heute) s.push(`${heute === 1 ? "Eine Sache ist" : `${heute} Sachen sind`} heute wichtig.`);
+    else if (!ls) s.push("Heute drängt nichts.");
+    s.push(`Fang am besten mit „${n.title}“ an${n.dueLabel ? `, das ist ${n.dueLabel.charAt(0).toLowerCase()}${n.dueLabel.slice(1)}` : ""}.`);
+  } else s.push(b.counts.erledigtHeute ? "Für heute ist alles erledigt. Der Rest des Tages gehört dir." : "Gerade braucht dich nichts. Wenn dir etwas einfällt, sag es mir einfach.");
+  return s.join(" ");
+}
+
+/**
+ * Die Übersicht als Gespräch: Pearl schreibt, was los ist, und zeigt genau eine Sache.
+ * Man antwortet mit einem Tippen (Erledigt, Später, Brauch ich nicht, Was noch?) oder schreibt unten frei.
+ * Die schnellen Antworten kosten keine KI: feste Sätze, echte Änderungen über die normalen Schnittstellen.
+ */
+const SPAETER_KEY = "pearl-spaeter";
+function pearlGespraech(b, freigabeHtml) {
+  const host = document.getElementById("pg");
+  if (!host) return;
+  const heute = new Date().toISOString().slice(0, 10);
+  let spaeter = []; try { const x = JSON.parse(sessionStorage.getItem(SPAETER_KEY) ?? "{}"); spaeter = x.tag === heute ? x.ids : []; } catch {}
+  const merkSpaeter = (id) => { spaeter.push(id); try { sessionStorage.setItem(SPAETER_KEY, JSON.stringify({ tag: heute, ids: spaeter })); } catch {} };
+  const alle = [b.next, ...(b.naechste ?? [])].filter(Boolean).filter((o, i, a) => a.findIndex((x) => x.id === o.id) === i);
+  let schlange = [...alle.filter((o) => !spaeter.includes(o.id)), ...alle.filter((o) => spaeter.includes(o.id))];
+  const klein = (t) => t ? `${t.charAt(0).toLowerCase()}${t.slice(1)}` : "";
+  const sag = (text, cls = "") => { const d = document.createElement("div"); d.className = `pg-msg pearl ${cls}`; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); return d; };
+  const ich = (text) => { const d = document.createElement("div"); d.className = "pg-msg ich"; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); };
+  const weg = () => host.querySelector(".pg-antworten")?.remove();
+  const karte = (o) => {
+    const d = document.createElement("section");
+    d.className = "card task-card pg-karte";
+    d.innerHTML = `<div class="row spread">${areaChip(o.lifeArea)}<span class="pill ${o.urgency}">${esc(o.dueLabel ?? "Offen")}</span></div>
+      <h3>${esc(o.title)}</h3>${kuemmertChip(o)}${o.zusammen > 1 ? `<p class="muted small">${o.zusammen} Schreiben${o.gegenueber ? ` von ${esc(kurzName(o.gegenueber))}` : ""} zur selben Sache. Es gilt das neueste.</p>` : ""}${o.sourceExcerpt ? `<p class="muted">${esc(o.sourceExcerpt)}</p>` : ""}${o.handlung ? `<p class="hd-spur">${esc(o.handlung)}</p>` : ""}
+      ${o.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(o.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>${o.sourceKind === "mail" ? "Mail ansehen" : "Brief ansehen"}</button>` : ""}`;
+    host.appendChild(d);
+    d.querySelector("[data-doc]")?.addEventListener("click", () => { haptic(); window.open(`/api/documents/${o.sourceDocumentId}/file`, "_blank"); });
+  };
+  const antworten = (liste) => {
+    weg();
+    const d = document.createElement("div"); d.className = "pg-antworten";
+    d.innerHTML = liste.map((a, i) => `<button class="${a.haupt ? "haupt" : ""}" data-i="${i}">${esc(a.text)}</button>`).join("");
+    host.appendChild(d);
+    d.querySelectorAll("button").forEach((el) => el.onclick = async () => {
+      haptic(); const a = liste[Number(el.dataset.i)]; d.remove();
+      if (a.sag !== false) { host.querySelectorAll(".pg-karte:not(.alt)").forEach((k) => k.classList.add("alt")); ich(a.text); }
+      await a.tun();
+      host.querySelector(".pg-antworten")?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "end" });
+    });
+  };
+  const zeige = (o, einleitung) => {
+    if (einleitung) sag(einleitung);
+    karte(o);
+    antworten([
+      ...(o.handeln ? [{ text: o.handeln, haupt: true, sag: false, tun: () => { hub = "jetzt"; go(`handeln/${o.id}`); } }] : []),
+      { text: o.kind === "kuendigung" ? "Behalte ich" : "Erledigt", haupt: !o.handeln, tun: async () => {
+        try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return sag(err.message); }
+        chime("erledigt"); schlange = schlange.filter((x) => x.id !== o.id); const lob = LOB.filter((x) => x !== "Erledigt."); weiter(o.kind === "kuendigung" ? "Gut, dann bleibt es, wie es ist." : lob[Math.floor(Math.random() * lob.length)]);
+      } },
+      { text: "Später", tun: () => { merkSpaeter(o.id); schlange = [...schlange.filter((x) => x.id !== o.id), o]; weiter("Klar, das hat Zeit."); } },
+      { text: "Brauch ich nicht", tun: async () => {
+        try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "verworfen" } }); } catch (err) { return sag(err.message); }
+        schlange = schlange.filter((x) => x.id !== o.id); weiter("Weggelegt. Ich frage dazu nicht wieder.");
+      } },
+      ...(schlange.length > 1 ? [{ text: "Was steht noch an?", tun: () => {
+        const rest = schlange.filter((x) => x.id !== o.id).slice(0, 3);
+        sag(`Danach kommen ${rest.map((x) => `„${x.title}“${x.dueAt ? ` (${new Date(x.dueAt).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }).replace(",", "")})` : ""}`).join(", ").replace(/, ([^,]*)$/, " und $1")}. Eins nach dem anderen.`);
+        antworten([{ text: "Okay, dann das Erste", tun: () => zeige(o, `Gut. Dann „${o.title}“.`) }, { text: "Alles im Kalender", sag: false, tun: () => go("zeit") }]);
+      } }] : []),
+    ]);
+  };
+  const weiter = (quittung) => {
+    const naechste = schlange.find((x) => !spaeter.includes(x.id)) ?? null;
+    if (!naechste) {
+      sag(`${quittung} ${schlange.length ? "Was noch offen ist, hat Zeit. Heute brauchst du nichts mehr zu tun." : "Das war alles, was gerade ansteht. Der Rest des Tages gehört dir."}`, "ruhe");
+      antworten([{ text: "Bereiche ansehen", sag: false, tun: () => document.querySelector(".bkopf")?.scrollIntoView({ behavior: calm() ? "auto" : "smooth" }) }, { text: "Etwas erzählen", sag: false, tun: () => document.querySelector(".askdock input, .askdock textarea")?.focus() }]);
+      return;
+    }
+    zeige(naechste, `${quittung} Als Nächstes: „${naechste.title}“${naechste.dueLabel ? `, ${klein(naechste.dueLabel)}` : ""}.`);
+  };
+  // Einstieg: Pearls erste Worte (mit dem, was seit dem letzten Besuch kam), dann genau eine Sache
+  const vorher = letzterBesuch();
+  const anfang = async () => {
+    let lage = null;
+    if (vorher) { try { lage = { ...(await api(`/api/lage?seit=${encodeURIComponent(vorher)}`)), vorher }; } catch {} }
+    if (!document.body.contains(host)) return;
+    sag(pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage));
+    if (b.freigabe) { const d = document.createElement("div"); d.innerHTML = freigabeHtml; host.appendChild(d.firstElementChild); wireCommon(); return; }
+    const erst = schlange.find((x) => !spaeter.includes(x.id));
+    if (erst) zeige(erst, null);
+    else antworten([{ text: "Etwas erzählen", sag: false, tun: () => document.querySelector(".askdock input, .askdock textarea")?.focus() }]);
+  };
+  return anfang();
+}
+
+/** Wie ein Sekretär: was seit dem letzten Besuch kam, was davon zählt (eingeordnet, gebündelt), der Rest still abgelegt. */
+const kurzName = (n) => (n ?? "").replace(/\s*\([^)]*\)/g, "").replace(/[\s,]+(GmbH|mbH|AG|SE|KG|OHG|e\.\s?V\.|Inc\.?|Ltd\.?|LLC|S\.à\s?r\.l\.|B\.V\.)(\s.*)?$/i, "").trim() || n;
+function lageSatz(l) {
+  if (!l.vorher) return "";
+  const h = (Date.now() - Date.parse(l.seit)) / 3600000, seitD = new Date(l.seit);
+  const wannSeit = h < 1.5 ? "" : seitD.toDateString() === new Date().toDateString() ? (seitD.getHours() < 12 ? "Seit heute Morgen" : "Seit heute Mittag") : h < 40 ? "Seit gestern" : "Seit deinem letzten Besuch";
+  if (!wannSeit) return "";
+  if (!l.neu && !l.werbung) return `${wannSeit} ist nichts Neues gekommen.`;
+  const g = (o) => kurzName(o.gegenueber) || "Jemand";
+  const satz = (o) => o.kind === "zahlung" ? `${g(o)} möchte ${o.amountCents ? eur(o.amountCents) : "Geld"}${o.gehoertZu ? ", das gehört zur schon offenen Rechnung" : ""}`
+    : o.kind === "antwort" ? `${g(o)} wartet auf eine Antwort`
+    : o.kind === "termin" ? `${g(o)} hat einen Termin geschickt`
+    : o.kind === "kuendigung" ? `bei ${g(o)} kannst du kündigen${o.dueLabel ? `, ${o.dueLabel.charAt(0).toLowerCase()}${o.dueLabel.slice(1)}` : ""}`
+    : o.gehoertZu ? `${g(o)} hat nachgehakt` : `von ${g(o)} kam etwas mit Frist${o.dueLabel ? `, ${o.dueLabel.charAt(0).toLowerCase()}${o.dueLabel.slice(1)}` : ""}`;
+  const w = l.wichtig.slice(0, 2), mehr = l.wichtig.length - w.length;
+  const kam = `${wannSeit} ${l.neu === 1 ? "kam eine Mail" : `kamen ${l.neu} Mails`}${l.werbung ? `${l.neu ? ", dazu" : ""} ${l.werbung} Werbemails` : ""}.`;
+  if (!w.length) return `${kam} Nichts davon braucht dich, ich habe alles abgelegt.`;
+  const teile = w.map(satz); const liste = teile.length === 2 ? `${teile[0]}, und ${teile[1].charAt(0).toLowerCase()}${teile[1].slice(1)}` : teile[0];
+  return `${kam} ${w.length === 1 ? "Eins zählt" : "Das zählt"}: ${liste.charAt(0).toUpperCase()}${liste.slice(1)}${mehr ? `, dazu ${mehr === 1 ? "eine weitere Sache" : `${mehr} weitere`}` : ""}. Den Rest habe ich abgelegt.`;
+}
+/** Wann warst du zuletzt hier? Der Wert gilt für die ganze Sitzung, damit ein Neuladen den Bericht nicht leert. */
+function letzterBesuch() {
+  let vorher = null;
+  try { vorher = sessionStorage.getItem("pearl-vorher") ?? localStorage.getItem("pearl-zuletzt"); if (!sessionStorage.getItem("pearl-vorher") && vorher) sessionStorage.setItem("pearl-vorher", vorher); localStorage.setItem("pearl-zuletzt", new Date().toISOString()); } catch {}
+  return vorher;
+}
+
+/** Rauschen wird Ordnung: viele graue Punkte links werden wenige farbige rechts. Darunter die drei Zahlen dazu. */
+function rauschenOrdnung(b) {
+  const news = b.woche?.aussortiert ?? 0, post = b.woche?.post ?? 0, dich = b.counts.offen;
+  if (!news && !post) return "";
+  let x = 7;
+  const r = () => { x = (x * 9301 + 49297) % 233280; return x / 233280; };
+  const grau = Array.from({ length: 46 }, () => `<circle cx="${(r() * 150).toFixed(1)}" cy="${(4 + r() * 32).toFixed(1)}" r="${(0.9 + r() * 1.3).toFixed(2)}"/>`).join("");
+  const farben = ["var(--p-mint, #5fc8a8)", "var(--p-lav, #a59bff)", "var(--p-peach, #f2a97e)", "var(--p-sky, #79b8f2)", "var(--p-rose, #ee8fb0)"];
+  const bunt = Array.from({ length: Math.min(5, Math.max(1, dich)) }, (_, i) => `<circle cx="${250 + i * 14}" cy="20" r="4" fill="${farben[i]}"/>`).join("");
+  return `<div class="ro" aria-label="${esc(`${news} aussortiert, ${post} geordnet, ${dich} brauchen dich`)}">
+    <svg viewBox="0 0 330 40" aria-hidden="true"><g class="ro-rausch">${grau}</g><path class="ro-pfeil" d="M168 20h52"/><g class="ro-ordnung">${bunt}</g></svg>
+    <div class="ro-zahlen"><span><b>${news}</b> aussortiert</span><span><b>${post}</b> geordnet</span><span><b>${dich}</b> ${dich === 1 ? "braucht" : "brauchen"} dich</span></div></div>`;
 }
 
 /** Unter „Als Nächstes“: was danach kommt, als ruhige Liste. Antippen öffnet die Zeitleiste. */
@@ -1143,6 +1317,8 @@ const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
 /** Übersicht: deine Bereiche als ruhige Karten, jede mit einem Satz Stand. Netz als zweite Ansicht. */
 function bereichKarten(b) {
   if (!b.bereiche?.length) return "";
+  // Was gerade etwas will, steht oben; ruhige Bereiche danach, sonst sieht man zuerst dreimal „Alles ruhig“
+  b = { ...b, bereiche: b.bereiche.map((a, i) => ({ a, i })).sort((x, y) => (y.a.offen ? 1 : 0) - (x.a.offen ? 1 : 0) || x.i - y.i).map((x) => x.a) };
   const karte = (a, i) => {
     const [bg, fg] = areaColor(a.name);
     const breit = i === 0 || (b.bereiche.length % 2 === 0 && i === b.bereiche.length - 1);
@@ -1154,35 +1330,125 @@ function bereichKarten(b) {
     <div class="bento">${b.bereiche.map(karte).join("")}</div>`;
 }
 
-/** Ein Bereich als eigener Raum: was ansteht, Termine, Verträge, Ziele und Dokumente darin. */
+/** Ein Bereich als eigener Raum: Pearl sagt in einem Satz, wie es steht; darunter Ordner je Gegenüber, nach Art gegliedert. */
+const ART_ICON = {
+  zahlen: '<rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M3.5 10h17"/>',
+  fristen: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/>',
+  vertraege: '<path d="M7 3.5h7l4 4v13H7z"/><path d="M10 12h5M10 15.5h5"/>',
+  termine: '<rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  menschen: '<circle cx="12" cy="9" r="3.5"/><path d="M5.5 19.5c1-3.5 3.6-5 6.5-5s5.5 1.5 6.5 5"/>',
+  nachlesen: '<path d="M5 5.5h5.5c1 0 1.5.6 1.5 1.5v12c0-.8-.6-1.5-1.5-1.5H5zM19 5.5h-5.5c-1 0-1.5.6-1.5 1.5v12c0-.8.6-1.5 1.5-1.5H19z"/>',
+};
+const initial = (n) => (n ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "·";
+const tageBis = (iso) => iso ? Math.round((new Date(iso).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000) : null;
+const wann = (iso) => { const t = tageBis(iso); return t === null ? "" : t < 0 ? `seit ${-t === 1 ? "gestern" : `${-t} Tagen`} fällig` : t === 0 ? "heute fällig" : t === 1 ? "morgen fällig" : t < 14 ? `in ${t} Tagen fällig` : `bis ${fmtDate(iso)}`; };
+/** Was Pearl über einen Ordner sagt, ohne KI: aus Stand, Frist und wie viele Schreiben zusammengehören. */
+function ordnerSatz(o) {
+  const v = o.vorgaenge[0], mehr = o.vorgaenge.reduce((n, x) => n + x.frueher.length, 0);
+  if (!v) return o.vertraege.length ? `Hier liegt ${o.vertraege.length === 1 ? "ein laufender Vertrag" : `${o.vertraege.length} laufende Verträge`}. Gerade ist nichts zu tun.` : `${o.schreibenGesamt === 1 ? "Ein Schreiben" : `${o.schreibenGesamt} Schreiben`} zum Nachlesen, nichts zu tun.`;
+  const betrag = v.haupt.amountCents ? ` über ${eur(v.haupt.amountCents)}` : "";
+  const frist = v.haupt.dueAt ? `, ${wann(v.haupt.dueAt)}` : "";
+  if (mehr) return `${mehr + 1} Schreiben gehören zur selben Sache. Es gilt das neueste${betrag}${frist}.`;
+  if (v.haupt.kind === "zahlung") return `Offen ist eine Zahlung${betrag}${frist}.`;
+  if (v.haupt.kind === "kuendigung") return `Du kannst hier kündigen${frist}. Behalten ist genauso in Ordnung.`;
+  if (v.haupt.kind === "antwort") return `${o.name} wartet auf eine Antwort${frist}.`;
+  if (v.haupt.kind === "termin") return `Ein Termin steht an${v.haupt.dueAt ? `, ${fmtDate(v.haupt.dueAt)}` : ""}.`;
+  return `${v.haupt.title}${frist}.`;
+}
+function bereichSatz(d) {
+  const zahlen = d.gruppen.find((g) => g.art === "zahlen"), n = d.gruppen.reduce((s, g) => s + g.ordner.length, 0);
+  if (!d.offen) return n ? `Hier ist alles ruhig. ${n === 1 ? "Ein Ordner" : `${n} Ordner`} zum Nachlesen, sortiert nach Absender.` : "Gerade ist hier nichts. Neues aus diesem Bereich landet von selbst hier.";
+  const bei = d.gruppen.filter((g) => g.art !== "nachlesen").flatMap((g) => g.ordner).filter((o) => o.vorgaenge.length);
+  const summe = zahlen ? zahlen.ordner.reduce((s, o) => s + o.offenCents, 0) : 0;
+  const erst = [...bei].sort((a, b) => (a.naechste ? Date.parse(a.naechste) : 9e15) - (b.naechste ? Date.parse(b.naechste) : 9e15))[0];
+  const doppelt = bei.reduce((s, o) => s + o.vorgaenge.reduce((n, v) => n + v.frueher.length, 0), 0);
+  return [`${d.offen === 1 ? "Eine Sache" : `${bei.reduce((s, o) => s + o.vorgaenge.length, 0)} Sachen`} bei ${bei.length === 1 ? "einem Gegenüber" : `${bei.length} Gegenübern`}${summe ? `, zusammen ${eur(summe)} offen` : ""}.`,
+    erst?.naechste ? `Zuerst dran ist ${erst.name}, ${wann(erst.naechste)}.` : "",
+    doppelt ? `${doppelt === 1 ? "Ein Schreiben habe ich" : `${doppelt} Schreiben habe ich`} zu einem schon bekannten Vorgang gelegt.` : ""].filter(Boolean).join(" ");
+}
 async function bereichSeite(name) {
-  const [obl, docs, vt, zl] = await Promise.all([api("/api/obligations"), api("/api/documents").catch(() => []), api("/api/vertraege").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
-  const hier = (x) => (x ?? "").toLowerCase() === name.toLowerCase();
-  const offen = obl.filter((o) => hier(o.lifeArea) && o.status === "offen");
-  const erledigt = obl.filter((o) => hier(o.lifeArea) && o.status === "erledigt").slice(0, 3);
-  const vertr = (vt?.vertraege ?? []).filter((v) => hier(v.lifeArea) && v.status !== "beendet");
-  const ziele = (zl?.ziele ?? []).filter((z) => hier(z.bereichName) && !z.archiviert);
-  const dok = docs.filter((d) => hier(d.area)).slice(0, 8);
+  const d = await api(`/api/bereich/${encodeURIComponent(name)}/ordner`);
   const [bg, fg] = areaColor(name);
-  const satz = offen.length ? `${offen.length === 1 ? "Eine Sache steht" : `${offen.length} Sachen stehen`} an${offen[0]?.dueLabel ? `, die nächste ${offen[0].dueLabel.toLowerCase()}` : ""}.` : "Gerade ist hier nichts offen.";
-  const abschnitt = (titel, rechts, inhalt) => inhalt ? `<h2 class="plain bsek"><span>${esc(titel)}</span>${rechts ? `<span class="muted">${esc(rechts)}</span>` : ""}</h2><div class="card list">${inhalt}</div>` : "";
-  const aufgabe = (o) => `<div class="item"><button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="Erledigt: ${esc(o.title)}"></button><div class="grow"><div>${esc(o.title)}</div>${o.dueLabel || o.handlung ? `<div class="muted small">${esc([o.dueLabel, o.handlung].filter(Boolean).join(" · "))}</div>` : ""}</div>${handelnKnopf(o, esc) || (o.sourceDocumentId ? `<button class="small" data-doc="${esc(o.sourceDocumentId)}">Brief</button>` : "")}</div>`;
+  const zeile = (o) => {
+    const v = o.vorgaenge[0];
+    const rechts = o.offenCents ? `<b class="ak-betrag">${esc(eur(o.offenCents))}</b>` : o.naechste ? `<span class="ak-wann">${esc(wann(o.naechste))}</span>` : "";
+    const unter = v ? (v.haupt.gegenueber && v.haupt.title.toLowerCase().includes(o.name.toLowerCase().split(" ")[0]) ? v.haupt.title : v.haupt.title) : o.vertraege[0] ? `${o.vertraege[0].name}${o.vertraege[0].amountCents ? ` · ${eur(o.vertraege[0].amountCents)}` : ""}` : `${o.schreibenGesamt === 1 ? "Ein Schreiben" : `${o.schreibenGesamt} Schreiben`}${o.zuletzt ? `, zuletzt ${fmtDate(o.zuletzt)}` : ""}`;
+    const mehr = o.vorgaenge.length > 1 ? ` · +${o.vorgaenge.length - 1}` : o.vorgaenge[0]?.frueher.length ? ` · ${o.vorgaenge[0].frueher.length + 1} Schreiben` : "";
+    return `<button class="ak-zeile" data-akte="${esc(o.key)}"><span class="ak-av" aria-hidden="true">${esc(initial(o.name))}</span><span class="grow"><b>${esc(o.name)}</b><span class="muted small">${esc(unter)}${esc(mehr)}</span></span>${rechts}<svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  };
+  const gruppe = (g) => {
+    const summe = g.art === "zahlen" ? g.ordner.reduce((s, o) => s + o.offenCents, 0) : 0;
+    const nach = g.art === "nachlesen" && g.ordner.length > 6;
+    return `<section class="ak-gruppe" id="g-${g.art}"><h2 class="plain bsek"><span class="ak-gtitel"><svg viewBox="0 0 24 24" aria-hidden="true">${ART_ICON[g.art]}</svg>${esc(g.titel)}</span><span class="muted">${esc(summe ? eur(summe) : String(g.ordner.length))}</span></h2>
+      <div class="card list ak-liste${nach ? " zu" : ""}">${g.ordner.map(zeile).join("")}</div>${nach ? `<button class="vorb-mehr" data-auf>Alle ${g.ordner.length} zeigen</button>` : ""}</section>`;
+  };
+  const ohne = d.ohne.length ? `<section class="ak-gruppe"><h2 class="plain bsek"><span>Ohne Absender</span><span class="muted">${d.ohne.length}</span></h2><div class="card list">${d.ohne.map((v) => aufgabeZeile(v.haupt)).join("")}</div></section>` : "";
+  const sprung = d.gruppen.length > 1 ? `<div class="ak-sprung" role="navigation" aria-label="Untergruppen">${d.gruppen.map((g) => `<button data-sprung="${g.art}"><svg viewBox="0 0 24 24" aria-hidden="true">${ART_ICON[g.art]}</svg>${esc(g.titel)}<span>${g.ordner.length}</span></button>`).join("")}</div>` : "";
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
-    <div class="bhead" style="--bt:${bg};--bf:${fg}"><i class="bpunkt gross" aria-hidden="true"></i><h1>${esc(name)}</h1><p class="lead small-lead">${esc(satz)}</p></div>
-    ${abschnitt("Ansteht", offen.length ? `${offen.length} offen` : "", offen.map(aufgabe).join("")) || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Hier ist alles im Griff.</h3><div class="muted">Neues aus diesem Bereich landet von selbst hier.</div></div></div>`}
-    ${abschnitt("Verträge", vertr.length ? `${eur(vertr.reduce((s, v) => s + (v.proMonatCents || 0), 0))} im Monat` : "", vertr.map((v) => `<button class="item" data-go="vertraege"><div class="grow"><div>${esc(v.name)}</div><div class="muted small">${esc(v.frist ? `Kündbar bis ${fmtDate(v.frist.kuendigenBis)}` : v.provider ?? v.categoryLabel)}</div></div><span class="muted">${v.proMonatCents ? esc(eur(v.proMonatCents)) : ""}</span></button>`).join(""))}
-    ${abschnitt("Ziele", "", ziele.map((z) => `<button class="item" data-go="ziele/${esc(z.id)}"><div class="grow"><div>${esc(z.titel)}</div><div class="muted small">${esc(z.erreicht ? "Erreicht" : z.naechster ? `Als Nächstes: ${z.naechster.titel}` : z.artName)}</div></div><span class="chev" aria-hidden="true">›</span></button>`).join(""))}
-    ${abschnitt("Dokumente", dok.length ? String(dok.length) : "", dok.map((d) => `<button class="item" data-doc="${esc(d.id)}"><div class="grow"><div>${esc(d.title || d.from || "Dokument")}</div><div class="muted small">${esc([d.from && d.from !== d.title ? d.from : null, fmtDate(d.receivedAt)].filter(Boolean).join(" · "))}</div></div></button>`).join(""))}
-    ${abschnitt("Zuletzt erledigt", "", erledigt.map((o) => `<div class="item"><div class="grow muted">${esc(o.title)}</div></div>`).join(""))}
-    <button class="card bfrag" data-go="gespraech"><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl etwas zu ${esc(name)} sagen</span><span class="chev" aria-hidden="true">›</span></button>`;
+    <div class="bhead" style="--bt:${bg};--bf:${fg}"><i class="bpunkt gross" aria-hidden="true"></i><h1>${esc(d.name)}</h1></div>
+    <div class="pearlsagt" style="--bf:${fg}"><span class="orb mini" aria-hidden="true"></span><p>${esc(bereichSatz(d))}</p></div>
+    ${sprung}
+    <div style="--bt:${bg};--bf:${fg}">${d.gruppen.map(gruppe).join("")}${ohne}</div>
+    ${d.erledigt.length ? `<h2 class="plain bsek"><span>Zuletzt erledigt</span></h2><div class="card list">${d.erledigt.map((o) => `<div class="item"><div class="grow muted">${esc(o.title)}</div></div>`).join("")}</div>` : ""}
+    <button class="card bfrag" data-go="gespraech"><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl etwas zu ${esc(d.name)} sagen</span><span class="chev" aria-hidden="true">›</span></button>`;
   document.getElementById("back").onclick = () => go("jetzt");
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  $app.querySelectorAll("[data-akte]").forEach((el) => el.onclick = () => { haptic(); go(`akte/${encodeURIComponent(d.name)}/${encodeURIComponent(el.dataset.akte)}`); });
+  $app.querySelectorAll("[data-sprung]").forEach((el) => el.onclick = () => { haptic(); document.getElementById(`g-${el.dataset.sprung}`)?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" }); });
+  $app.querySelectorAll("[data-auf]").forEach((el) => el.onclick = () => { haptic(); el.previousElementSibling.classList.remove("zu"); el.remove(); });
+  aufgabenVerdrahten(() => bereichSeite(name), `bereich/${encodeURIComponent(name)}`);
+}
+const aufgabeZeile = (o) => `<div class="item"><button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="Erledigt: ${esc(o.title)}"></button><div class="grow"><div>${esc(o.title)}</div>${o.dueLabel || o.handlung ? `<div class="muted small">${esc([o.dueLabel, o.handlung].filter(Boolean).join(" · "))}</div>` : ""}</div>${handelnKnopf(o, esc) || (o.sourceDocumentId ? `<button class="small" data-doc="${esc(o.sourceDocumentId)}">${o.sourceKind === "mail" ? "Mail" : "Brief"}</button>` : "")}</div>`;
+function aufgabenVerdrahten(neu, zurueck) {
   $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => { haptic(); window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"); });
-  $app.querySelectorAll("[data-handeln]").forEach((el) => el.onclick = () => { haptic(); hub = `bereich/${encodeURIComponent(name)}`; go(`handeln/${el.dataset.handeln}`); });
+  $app.querySelectorAll("[data-handeln]").forEach((el) => el.onclick = () => { haptic(); hub = zurueck; go(`handeln/${el.dataset.handeln}`); });
   $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
     haptic(); el.classList.add("on"); el.disabled = true;
-    try { await api(`/api/obligations/${el.dataset.done}`, { method: "PATCH", body: { status: "erledigt" } }); chime("erledigt"); setTimeout(() => bereichSeite(name), 450); }
+    try { await api(`/api/obligations/${el.dataset.done}`, { method: "PATCH", body: { status: "erledigt" } }); chime("erledigt"); setTimeout(neu, 450); }
     catch (err) { el.classList.remove("on"); el.disabled = false; alert(err.message); }
+  });
+}
+
+/** Eine Akte: ein Gegenüber mit Stand, Pearls Satz, der einen nächsten Handlung und dem Verlauf aller Schreiben. */
+async function akteSeite(bereich, key) {
+  const d = await api(`/api/bereich/${encodeURIComponent(bereich)}/ordner`);
+  const o = d.gruppen.flatMap((g) => g.ordner).find((x) => x.key === key);
+  const zurueck = () => go(`bereich/${encodeURIComponent(d.name)}`);
+  if (!o) return zurueck();
+  const [bg, fg] = areaColor(d.name);
+  const v = o.vorgaenge[0];
+  const stand = o.offenCents ? `<div class="ak-stand"><span class="muted small">Offen</span><b>${esc(eur(o.offenCents))}</b>${o.naechste ? `<span class="muted">${esc(wann(o.naechste))}</span>` : ""}</div>`
+    : o.naechste ? `<div class="ak-stand"><span class="muted small">Als Nächstes</span><b>${esc(new Date(o.naechste).toLocaleDateString("de-DE", { day: "numeric", month: "long" }))}</b><span class="muted">${esc(wann(o.naechste))}</span></div>` : "";
+  const vorgang = (x, erster) => `<section class="card ak-vorgang${erster ? " haupt" : ""}">
+      <h3>${esc(x.haupt.title)}</h3>
+      <p class="muted small">${esc([x.haupt.amountCents ? eur(x.haupt.amountCents) : null, x.haupt.dueAt ? wann(x.haupt.dueAt) : null, x.haupt.handlung].filter(Boolean).join(" · ") || "Ohne Frist")}</p>
+      <div class="decide">${x.haupt.handeln ? `<button class="primary" data-handeln="${esc(x.haupt.id)}">${esc(x.haupt.handeln)}</button>` : ""}<button class="${x.haupt.handeln ? "" : "primary"}" data-erledigt="${esc(x.haupt.id)}">Erledigt</button></div>
+      ${x.frueher.length ? `<div class="ak-frueher"><span class="muted small">${x.frueher.length === 1 ? "Ein älteres Schreiben" : `${x.frueher.length} ältere Schreiben`} zur selben Sache: ${esc(x.frueher.map((f) => [f.amountCents ? eur(f.amountCents) : null, f.title].filter(Boolean)[0]).join(", "))}</span>
+        <button class="link small" data-buendeln="${esc(x.frueher.map((f) => f.id).join(","))}">Als einen Vorgang führen</button></div>` : ""}
+    </section>`;
+  const verlauf = o.schreiben.length ? `<h2 class="plain bsek"><span>Verlauf</span><span class="muted">${o.schreibenGesamt}</span></h2><div class="card ak-verlauf">${o.schreiben.map((s) => `<button class="ak-schritt" data-doc="${esc(s.id)}"><span class="ak-punkt${s.offen ? " offen" : ""}" aria-hidden="true"></span><span class="grow"><span class="muted small">${esc(s.receivedAt ? new Date(s.receivedAt).toLocaleDateString("de-DE", { day: "numeric", month: "short", year: new Date(s.receivedAt).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "")} · ${s.source === "mail" ? "Mail" : "Brief"}</span><b>${esc(s.title || "Schreiben")}</b>${s.summary ? `<span class="muted small">${esc(s.summary.length > 140 ? `${s.summary.slice(0, 138)}…` : s.summary)}</span>` : ""}</span></button>`).join("")}</div>` : "";
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ ${esc(d.name)}</button></div>
+    <div class="ak-kopf" style="--bt:${bg};--bf:${fg}"><span class="ak-av gross" aria-hidden="true">${esc(initial(o.name))}</span><div><h1>${esc(o.name)}</h1><p class="muted">${esc({ person: "Mensch", behoerde: "Behörde", organisation: "Organisation" }[o.gegenueberArt] ?? "Gegenüber")} · ${esc(d.gruppen.find((g) => g.art === o.art)?.titel ?? "")}</p></div></div>
+    <div class="pearlsagt" style="--bf:${fg}"><span class="orb mini" aria-hidden="true"></span><p>${esc(ordnerSatz(o))}</p></div>
+    ${stand}
+    ${o.vorgaenge.map((x, i) => vorgang(x, i === 0)).join("")}
+    ${o.vertraege.length ? `<h2 class="plain bsek"><span>Verträge</span></h2><div class="card list">${o.vertraege.map((x) => `<button class="item" data-go="vertraege"><div class="grow">${esc(x.name)}</div><span class="muted">${x.amountCents ? esc(eur(x.amountCents)) : ""}</span></button>`).join("")}</div>` : ""}
+    ${verlauf}
+    <button class="card bfrag" data-frag><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl zu ${esc(o.name)} fragen</span><span class="chev" aria-hidden="true">›</span></button>`;
+  document.getElementById("back").onclick = () => { haptic(); zurueck(); };
+  $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  $app.querySelector("[data-frag]").onclick = () => { haptic(); pendingQuestion = `Was ist bei ${o.name} gerade los?`; go("gespraech"); };
+  aufgabenVerdrahten(() => akteSeite(bereich, key), `akte/${encodeURIComponent(d.name)}/${encodeURIComponent(key)}`);
+  $app.querySelectorAll("[data-erledigt]").forEach((el) => el.onclick = async () => {
+    const t = o.vorgaenge.find((x) => x.haupt.id === el.dataset.erledigt);
+    try { await api(`/api/obligations/${el.dataset.erledigt}`, { method: "PATCH", body: { status: "erledigt" } }); for (const f of t?.frueher ?? []) await api(`/api/obligations/${f.id}`, { method: "PATCH", body: { status: "erledigt" } }); }
+    catch (err) { return alert(err.message); }
+    reward(LOB[Math.floor(Math.random() * LOB.length)], t?.haupt.title ?? "", { after: () => akteSeite(bereich, key) });
+  });
+  $app.querySelectorAll("[data-buendeln]").forEach((el) => el.onclick = async () => {
+    haptic(); el.disabled = true;
+    try { for (const id of el.dataset.buendeln.split(",")) await api(`/api/obligations/${id}`, { method: "PATCH", body: { status: "verworfen" } }); chime("erledigt"); akteSeite(bereich, key); }
+    catch (err) { el.disabled = false; alert(err.message); }
   });
 }
 

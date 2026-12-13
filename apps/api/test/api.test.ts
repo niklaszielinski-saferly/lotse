@@ -2772,6 +2772,9 @@ test("Beta 1: persönliche Codes, Fragekarte, Gründerplatz, Wochenzahlen", asyn
   assert.equal((await inj("GET", "/api/beta/frage", normalC)).json().frage, null);
   // Nach einem gelesenen Brief: Daumen-Frage zu genau diesem Brief
   const doc = (await pool.query("INSERT INTO documents (user_id, source, title, summary) VALUES ($1, 'foto', 'Rundfunkbeitrag', 'Zahlung bis 15.') RETURNING id", [u.id])).rows[0].id;
+  // Ohne Aufgabe daraus keine Frage (Werbung und Belege sind keine Rückfrage wert)
+  assert.equal((await inj("GET", "/api/beta/frage", anna)).json().frage, null);
+  await pool.query("INSERT INTO obligations (user_id, kind, title, source_document_id) VALUES ($1, 'zahlung', 'Rundfunkbeitrag zahlen', $2)", [u.id, doc]);
   f = (await inj("GET", "/api/beta/frage", anna)).json();
   assert.equal(f.frage.id, "brief");
   assert.equal(f.frage.bezug, doc);

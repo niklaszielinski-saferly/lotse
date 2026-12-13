@@ -20,6 +20,9 @@ const abmeldenLink = (esc, url, cls = "sk-abmelden") => url && /^https:\/\//.tes
   ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abmelden</a>` : "";
 const initialen = (t) => (t ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "·";
 
+/** Wie lange das Durchsehen etwa dauert: rund drei Sekunden je Karte, ehrlich gerundet. */
+const dauer = (karten) => { const min = Math.round((karten * 3) / 60); return min < 1 ? "Dauert keine Minute." : min === 1 ? "Etwa eine Minute." : `Etwa ${min} Minuten.`; };
+
 /** Ruhige Karte auf der Übersicht und im Eingang: wie viele Mails noch nicht gesehen sind. */
 export async function sichtenTeaser(ctx, host) {
   if (!host) return;
@@ -30,7 +33,7 @@ export async function sichtenTeaser(ctx, host) {
   host.innerHTML = `<button class="card sichten-teaser" data-sichten>
       <span class="st-stapel" aria-hidden="true"><i></i><i></i><i></i></span>
       <span class="grow"><b>${s.offen === 1 ? "Eine neue Mail" : `${s.offen} neue Mails`}</b>
-        <span class="muted small">${s.stapel && s.stapel < s.offen ? `Newsletter habe ich je Absender gebündelt, das sind ${s.stapel} Karten. Ein Wisch gilt fürs ganze Bündel.` : aus && s.karten.length > 1 ? `Vorsortiert: ${aus} würde ich aussortieren. Einmal durchsehen, fertig.` : "Einmal durchsehen, ich habe schon vorsortiert."}</span></span>
+        <span class="muted small">${s.stapel && s.stapel < s.offen ? `Schon vorsortiert und je Absender gebündelt. ${dauer(s.stapel)}` : aus && s.karten.length > 1 ? `Vorsortiert: ${aus} würde ich aussortieren. ${dauer(s.karten.length)}` : "Einmal durchsehen, ich habe schon vorsortiert."}</span></span>
       <svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
   host.querySelector("[data-sichten]").onclick = () => durchsehen(ctx, { start: s });
 }

@@ -49,7 +49,7 @@ export async function aufraeumenTeaser(ctx, host) {
     const alt = Date.now() - Date.parse(l.createdAt) > 30 * 86400000;
     if (!offen && !alt) { host.innerHTML = ""; return; }
     host.innerHTML = offen
-      ? karte("Dein Aufräum-Plan", l.fortschritt?.length ? `${esc(l.fortschritt[0])} ${zahl(offen, "Ein Schritt ist", "Schritte sind")} noch offen.` : `${zahl(offen, "Ein Schritt ist", "Schritte sind")} noch offen, von ${l.schritte.length}.`)
+      ? karte("Dein Aufräum-Plan", l.fortschritt?.length ? `${esc(l.fortschritt[0])} ${zahl(offen, "Ein Schritt ist", "Schritte sind")} noch offen.` : offen === l.schritte.length ? `${zahl(offen, "Ein Schritt wartet", "Schritte warten")} auf dein Ja.` : `Noch ${offen} von ${l.schritte.length} Schritten offen.`)
       : karte("Wieder einmal aufräumen", "Seit dem letzten Mal ist einiges dazugekommen. Ich zeige dir auch, was besser geworden ist.");
   }
   host.querySelector("[data-aufraeumen]").onclick = () => { ctx.haptic(); ctx.go("aufraeumen"); };
