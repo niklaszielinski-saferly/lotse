@@ -947,6 +947,11 @@ nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var
 /* Free: was Pearl getan hätte, ruhig und ohne Druck */
 .card.haette { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; }
 .card.haette .grow { display: flex; flex-direction: column; gap: 2px; }
+.card.haette.pearlhinweis { cursor: pointer; flex-wrap: wrap; align-items: flex-start; }
+.card.haette.pearlhinweis > .grow { flex: 1 1 0; min-width: 0; }
+.card.haette.pearlhinweis > .chev { align-self: center; }
+.buchenknopf { margin-left: 50px; display: inline-flex; align-items: baseline; gap: 8px; padding: 8px 14px; white-space: nowrap; }
+.buchenknopf .muted { font-size: .78rem; }
 .orb.mini.schlaeft { filter: grayscale(.85) brightness(1.05); opacity: .75; animation: none; }
 .plancard .list { margin-top: 8px; }
 .plancard .item { align-items: flex-start; gap: 12px; flex-wrap: wrap; }

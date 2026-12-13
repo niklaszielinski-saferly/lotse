@@ -14,7 +14,7 @@ import { ClaudeProvider, type AiProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
-import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll } from "../src/budget.js";
+import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, kennenlernenStand, kennenlernenAktiv } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
 import { readPending, saveReading } from "../src/lesen.js";
@@ -1195,7 +1195,8 @@ test("Gespräch kennt Wissen, Kontakte und Beträge, Entwürfe und Kostenbremse"
     const other = await register("zora@test.de");
     assert.equal((await app.inject({ method: "POST", url: `/api/documents/${doc}/entwurf`, headers: { ...H, cookie: other }, payload: {} })).statusCode, 404);
 
-    // Kostenbremse: über dem Limit antwortet Lotse freundlich ohne KI
+    // Kostenbremse: über dem Limit antwortet Lotse freundlich ohne KI (Tagesgrenzen, daher hier mit Pearl statt im Kennenlernen)
+    await pool.query("UPDATE users SET plan = 'pearl' WHERE id = $1", [uid]);
     process.env.AI_LIMIT_GESPRAECH = "2";
     process.env.AI_LIMIT_ENTWURF = "2";
     const before = testAi.chats.length;
@@ -2296,37 +2297,43 @@ test("Kern: Nebenmodule stehen unter Bald, Vorschau nur für den Betreiber", asy
   await app.inject({ method: "PATCH", url: "/api/vorlieben", headers: { ...H, cookie: admin }, payload: { vorschau: false } });
 });
 
-test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Testphase 14 Tage", async () => {
+test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Kennenlernen statt Testphase", async () => {
   kiAn(true);
   try {
     const c = await register("free@test.de");
     let me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
     assert.equal(me.plan.id, "free");
     assert.equal(me.plan.probe, true);
-    assert.ok(me.plan.probeTage >= 13 && me.plan.probeTage <= 14);
+    assert.equal(me.plan.kennenlernen, true, "neue Konten lernen Pearl einmal kennen");
+    assert.ok(me.plan.probeTage >= 1 && me.plan.probeTage <= 3, "Kennenlernen höchstens 3 Tage, keine 14");
     assert.equal(me.ki, "claude");
     assert.deepEqual(me.plaene.map((p: { id: string; preis: number; jahrespreis: number }) => [p.id, p.preis, p.jahrespreis]), [["free", 0, null], ["pearl", 19, null]]);
+    assert.match(me.plaene[0].text, /ohne KI/);
+    assert.equal((await app.inject({ method: "GET", url: "/api/auth/start" })).json().kennenlernen, true);
 
-    // Testphase vorbei: Pearl schläft
+    // Kennenlernen vorbei: Pearl schläft, Free ist ganz ohne KI
     await pool.query("UPDATE users SET probe_bis = now() - interval '1 day' WHERE email = 'free@test.de'");
     me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
     assert.equal(me.ki, "schlaeft");
     assert.equal(me.plan.pearl, false);
+    assert.equal(me.plan.kennengelernt, true);
+    assert.ok(me.freigabe.frei.includes("postfach"), "Postfach bleibt in Free (abholen und ablegen, ohne Lesen)");
     const uid = (await pool.query("SELECT id FROM users WHERE email = 'free@test.de'")).rows[0].id;
     const vorher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
     const chat = (await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: { message: "Was steht an?" } })).json();
     assert.equal(chat.ki, "schlaeft");
-    assert.match(chat.content, /5 Briefe im Monat/);
-    assert.match(chat.content, /brauchst du Pearl/);
+    assert.match(chat.content, /mit Pearl/);
+    assert.match(chat.content, /Kennenlernen/);
+    assert.doesNotMatch(chat.content, /5 Briefe/);
     const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
     assert.equal(b.ki, "schlaeft");
-    assert.deepEqual(b.pearlHaette, { briefe: 0, frei: { genutzt: 0, limit: 5, rest: 5 } });
+    assert.deepEqual(b.pearlHaette, { briefe: 0, frei: null });
     const nachher = Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1", [uid])).rows[0].n);
     assert.equal(nachher, vorher, "Gespräch im Free-Tarif ohne KI-Aufruf");
     assert.equal(await takeAi(serverPool, uid, "gespraech"), false, "kein Gespräch im Free-Tarif");
     assert.equal(await takeAi(serverPool, uid, "entwurf"), false, "keine Entwürfe im Free-Tarif");
 
-    // Free: Pearl erklärt bis zu 5 Briefe im Monat
+    // Free liest keine Briefe mehr: neue Post wartet sicher abgelegt, Pearl zeigt, was sie getan hätte
     const hochladen = async (name: string) => {
       const form = new FormData();
       form.append("file", new Blob([Buffer.from("%PDF-1.4 " + name)], { type: "application/pdf" }), name + ".pdf");
@@ -2334,38 +2341,23 @@ test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Testphase 14 Tage
       assert.equal(up.statusCode, 201, up.body);
       return up.json().id as string;
     };
-    await hochladen("Brief Free");
+    const brief = await hochladen("Brief Free");
     const gelesen: string[] = [];
     const leser = new (class extends PlaceholderProvider {
       async read(doc: ReadInput): Promise<DocReading | null> { gelesen.push(doc.title ?? ""); return null; }
     })();
     (leser as unknown as { name: string }).name = "claude";
-    // Das Hochladen stößt nebenbei einen eigenen Leselauf an. Warten, bis er fertig ist, damit nichts dazwischenzählt.
-    const lesenSumme = async () => Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n);
-    const ruhig = async () => { let a = -1, b = await lesenSumme(); while (a !== b) { await new Promise((r) => setTimeout(r, 60)); a = b; b = await lesenSumme(); } };
-    await ruhig();
     await readPending(serverPool, leser, filesDir);
-    await ruhig();
-    assert.ok(gelesen.includes("Brief Free"), "Free-Briefe gehen an die KI, solange Kontingent frei ist");
-    // Jeder Leseaufruf zählt (auch der vom Hochladen angestoßene Lauf), damit die Kosten gedeckelt bleiben
-    const lesenCalls = await lesenSumme();
-    assert.ok(lesenCalls >= 1 && lesenCalls < 5);
-    assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette.frei, { genutzt: lesenCalls, limit: 5, rest: 5 - lesenCalls });
-
-    // Kontingent aufgebraucht: weitere Briefe warten, Pearl zeigt, was sie getan hätte
-    await pool.query("UPDATE ai_usage SET calls = 5 WHERE user_id = $1 AND kind = 'lesen'", [uid]);
-    await pool.query("UPDATE documents SET status = 'verarbeitet' WHERE user_id = $1", [uid]);
-    const sechster = await hochladen("Brief Sechs");
-    await ruhig();
-    gelesen.length = 0;
-    await readPending(serverPool, leser, filesDir);
-    assert.ok(!gelesen.includes("Brief Sechs"), "über 5 im Monat liest Pearl nicht");
-    assert.deepEqual((await pool.query("SELECT status, read_attempts FROM documents WHERE id = $1", [sechster])).rows[0], { status: "wartet_auf_ki", read_attempts: 0 });
+    assert.ok(!gelesen.includes("Brief Free"), "Free ohne KI liest nicht");
+    assert.deepEqual((await pool.query("SELECT status, read_attempts FROM documents WHERE id = $1", [brief])).rows[0], { status: "wartet_auf_ki", read_attempts: 0 });
     assert.equal(await takeAi(serverPool, uid, "lesen"), false);
-    assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette, { briefe: 1, frei: { genutzt: 5, limit: 5, rest: 0 } });
-    // Neuer Monat: wieder 5 frei
-    const naechsterMonat = new Date(Date.now() + 32 * 86400000);
-    assert.equal((await freieBriefe(serverPool, uid, naechsterMonat))!.rest, 5);
+    assert.equal(Number((await pool.query("SELECT coalesce(sum(calls),0) AS n FROM ai_usage WHERE user_id = $1 AND kind = 'lesen'", [uid])).rows[0].n), 0);
+    assert.deepEqual((await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json().pearlHaette, { briefe: 1, frei: null });
+    assert.equal((await app.inject({ method: "POST", url: `/api/documents/${brief}/entwurf`, headers: { ...H, cookie: c }, payload: {} })).statusCode, 402);
+    // Die erklärten Briefe in Free lassen sich über FREE_BRIEFE wieder einschalten
+    process.env.FREE_BRIEFE = "5";
+    try { assert.equal((await freieBriefe(serverPool, uid))!.rest, 5); } finally { delete process.env.FREE_BRIEFE; }
+    assert.equal(await freieBriefe(serverPool, uid), null);
     // Testbetrieb außerhalb der EU: Free liest gar nicht
     setNurBetreiber(true);
     try { assert.equal(await freieBriefe(serverPool, uid), null); } finally { setNurBetreiber(false); }
@@ -2618,7 +2610,7 @@ test("Stripe: buchen, Webhooks setzen den Tarif, Kündigen führt zu Free ohne D
     assert.equal(co.statusCode, 200, co.body);
     assert.deepEqual(co.json(), { url: "https://checkout.stripe.test/pearl", portal: false });
     assert.equal(z.checkouts[0].intervall, "monat", "ohne Angabe monatlich");
-    assert.ok(z.checkouts[0].trialEnd, "Restprobezeit wird mitgegeben");
+    assert.equal(z.checkouts[0].trialEnd, null, "Kennenlernen: wer bucht, zahlt ab sofort, keine Gratistage");
     const cus = (await pool.query("SELECT stripe_customer_id FROM users WHERE id = $1", [uid])).rows[0].stripe_customer_id;
     assert.equal(cus, `cus_${uid.slice(0, 8)}`);
     // Zweiter Versuch legt keinen zweiten Kunden an
@@ -3231,14 +3223,14 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
     assert.equal(await takeAi(serverPool, idb, "gespraech"), true);
 
     // Testphase: höchstens PROBE_LESEN gelesene Dokumente, danach wartet der Rest. Mit Pearl oder als Betreiber gilt das nicht.
-    await pool.query("UPDATE users SET plan = 'free', probe_bis = now() + interval '5 days' WHERE id = $1", [idb]);
+    await pool.query("UPDATE users SET plan = 'free', probe_bis = now() + interval '5 days', kennenlernen = false WHERE id = $1", [idb]);
     process.env.PROBE_LESEN = "1";
     try {
       await pool.query("INSERT INTO ai_usage (user_id, day, kind, calls) VALUES ($1, current_date - 1, 'lesen', 1) ON CONFLICT (user_id, day, kind) DO UPDATE SET calls = ai_usage.calls + 1", [idb]);
       assert.equal(await probeLesenVoll(serverPool, idb), true);
       assert.equal(await takeAi(serverPool, idb, "lesen"), false, "Testphase: Grenze erreicht");
       assert.equal(await takeAi(serverPool, idb, "gespraech"), true, "Gespräch bleibt");
-      assert.deepEqual((await app4.inject({ method: "GET", url: "/api/me", headers: { cookie: b } })).json().probeLesen, { voll: true, grenze: 1 });
+      assert.deepEqual((await app4.inject({ method: "GET", url: "/api/me", headers: { cookie: b } })).json().probeLesen, { voll: true, grenze: 1, kennenlernen: false });
       await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [idb]);
       assert.equal(await probeLesenVoll(serverPool, idb), false, "Betreiber nie");
       await pool.query("UPDATE users SET is_admin = false, plan = 'pearl' WHERE id = $1", [idb]);
@@ -3274,7 +3266,7 @@ test("KI-Kosten: Tokens landen bei der richtigen Person, Gesamtbudget stoppt, Be
     assert.equal(k.budget.tag.limit, 10);
     assert.ok(k.budget.monat.eur > 0 && k.budget.free.eur > 0);
     const na = k.nutzer.find((n: { email: string }) => n.email === "kosten-a@test.de");
-    assert.equal(na.tarif, "probe");
+    assert.equal(na.tarif, "kennenlernen");
     assert.equal(na.tokensEin, 14000);
     assert.equal(k.nutzer.find((n: { email: string }) => n.email === "kosten-b@test.de").tarif, "betreiber");
     assert.ok(k.arten.some((x: { art: string }) => x.art === "gespraech"));
@@ -3387,6 +3379,57 @@ test("Kennenlernen: Studium landet unter Ausbildung, nicht unter Arbeit", () => 
   for (const c of CARDS) for (const k of Object.keys(c.areaByAnswer ?? {})) assert.ok(c.options?.includes(k), `${c.id}: ${k}`);
 });
 
+test("Kennenlernen: feste Gesamtgrenzen je Art, Kostendeckel beendet es, danach Free ohne KI; Beta-Codes behalten volle Probe", async () => {
+  kiAn(true);
+  const c = await register("kennen@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'kennen@test.de'")).rows[0].id;
+  await pool.query("UPDATE users SET is_admin = false WHERE id = $1", [uid]);
+  const get = async (url: string) => (await app.inject({ method: "GET", url, headers: { cookie: c } })).json();
+  process.env.KENNENLERNEN_GESPRAECH = "1";
+  process.env.KENNENLERNEN_LESEN = "2";
+  try {
+    assert.equal((await kennenlernenStand(serverPool, uid)).aktiv, true);
+    assert.equal(await kennenlernenAktiv(serverPool, uid), true);
+    // Gespräche: eins frei, danach sagt Pearl ruhig, dass es mit Pearl weitergeht (kein „morgen wieder“)
+    assert.equal(await takeAi(serverPool, uid, "gespraech"), true);
+    assert.equal(await takeAi(serverPool, uid, "gespraech"), false, "Gesamtgrenze, nicht je Tag");
+    const chat = (await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: { message: "Was steht an?" } })).json();
+    assert.match(chat.content, /Gespräche aus dem Kennenlernen/);
+    assert.doesNotMatch(chat.content, /Mitternacht/);
+    // Lesen: zwei Dokumente, dann ist das Kontingent voll und der Wartebildschirm meldet es
+    assert.equal(await takeAi(serverPool, uid, "lesen"), true);
+    assert.equal((await get("/api/ankommen/stand")).kennenlernenVoll, false);
+    await pool.query("UPDATE ai_usage SET calls = 2 WHERE user_id = $1 AND kind = 'lesen'", [uid]);
+    assert.equal(await takeAi(serverPool, uid, "lesen"), false);
+    assert.equal((await get("/api/ankommen/stand")).kennenlernenVoll, true);
+    assert.deepEqual((await get("/api/me")).probeLesen, { voll: true, grenze: 2, kennenlernen: true });
+    // Andere Arten laufen weiter, solange ihre Grenze nicht erreicht ist
+    assert.equal(await takeAi(serverPool, uid, "aufraeumen"), true);
+  } finally { delete process.env.KENNENLERNEN_GESPRAECH; delete process.env.KENNENLERNEN_LESEN; }
+
+  // Kostendeckel: ist er erreicht, endet das Kennenlernen sofort, alles Gelernte bleibt
+  await pool.query("UPDATE ai_usage SET kosten_mikroeur = 1000000 WHERE user_id = $1 AND kind = 'aufraeumen'", [uid]);
+  assert.equal((await kennenlernenStand(serverPool, uid)).kostenVoll, true);
+  assert.equal(await takeAi(serverPool, uid, "entwurf"), false);
+  const me = await get("/api/me");
+  assert.equal(me.ki, "schlaeft");
+  assert.equal(me.plan.probe, false);
+  assert.equal(me.plan.kennengelernt, true);
+  assert.equal(await kennenlernenAktiv(serverPool, uid), false);
+  // Mit Pearl gilt kein Kennenlern-Deckel
+  await pool.query("UPDATE users SET plan = 'pearl' WHERE id = $1", [uid]);
+  assert.equal(await takeAi(serverPool, uid, "entwurf"), true);
+  assert.equal((await get("/api/me")).plan.kennengelernt, false);
+
+  // Bestehende Konten (Spalte vor der Umstellung) und Beta-Codes behalten ihre zeitliche Probe ohne Kennenlern-Grenzen
+  await pool.query("UPDATE users SET plan = 'free', kennenlernen = false, probe_bis = now() + interval '5 days' WHERE id = $1", [uid]);
+  process.env.KENNENLERNEN_GESPRAECH = "0";
+  try {
+    assert.equal((await kennenlernenStand(serverPool, uid)).aktiv, false);
+    assert.equal(await takeAi(serverPool, uid, "gespraech"), true);
+  } finally { delete process.env.KENNENLERNEN_GESPRAECH; kiAn(false); }
+});
+
 test("Tarif schaltet frei: Postfach, Bank und Geld-Radar mit Pearl, Testphase und Betreiber offen; Einrichtung passt sich an", async () => {
   const c = await register("tarif@test.de");
   const uid = (await pool.query("SELECT id FROM users WHERE email = 'tarif@test.de'")).rows[0].id;
@@ -3403,15 +3446,11 @@ test("Tarif schaltet frei: Postfach, Bank und Geld-Radar mit Pearl, Testphase un
   assert.deepEqual(e.neu, ["push", "kalender", "postfach", "bank"]);
   assert.equal(e.testphase, true);
 
-  // Free nach der Testphase: kein Postfach, keine Bank, kein Radar – der Server sperrt mit 402
+  // Free nach dem Kennenlernen: Postfach bleibt (abholen und ablegen ohne KI), keine Bank, kein Radar – der Server sperrt mit 402
   await setz("free");
   me = (await get("/api/me")).json();
-  assert.deepEqual(me.freigabe.frei, []);
-  assert.deepEqual(me.freigabe.gesperrt.map((g: { id: string; ab: string }) => `${g.id}:${g.ab}`), ["postfach:pearl", "bank:pearl", "radar:pearl", "postservice:pearl"]);
-  const mail = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "x@icloud.com", appPassword: "abcd-efgh-ijkl-mnop" } });
-  assert.equal(mail.statusCode, 402);
-  assert.equal(mail.json().ab, "pearl");
-  assert.match(mail.json().error, /gibt es mit Pearl/);
+  assert.deepEqual(me.freigabe.frei, ["postfach"]);
+  assert.deepEqual(me.freigabe.gesperrt.map((g: { id: string; ab: string }) => `${g.id}:${g.ab}`), ["bank:pearl", "radar:pearl", "postservice:pearl"]);
   for (const url of ["/api/radar", "/api/radar/check", "/api/bank/banken"]) {
     const r = await get(url);
     assert.equal(r.statusCode, 402, url);
@@ -3420,7 +3459,7 @@ test("Tarif schaltet frei: Postfach, Bank und Geld-Radar mit Pearl, Testphase un
   assert.equal((await app.inject({ method: "POST", url: "/api/bank/verbinden", headers: { ...H, cookie: c }, payload: { bank: "Sparkasse" } })).statusCode, 402);
   assert.equal((await get("/api/bank")).json().frei, false);
   e = (await get("/api/einrichtung")).json();
-  assert.deepEqual(e.schritte.map((s: { id: string }) => s.id), ["push", "kalender"]);
+  assert.deepEqual(e.schritte.map((s: { id: string }) => s.id), ["push", "kalender", "postfach"]);
 
   // Pearl: Postfach, Bank und Radar gehen
   await setz("pearl");
@@ -3440,15 +3479,15 @@ test("Tarif schaltet frei: Postfach, Bank und Geld-Radar mit Pearl, Testphase un
   me = (await get("/api/me")).json();
   assert.deepEqual(me.preferences.einrichtungGesehen, ["push", "kalender", "postfach"]);
 
-  // Zurück zu Free: der Postfach-Abruf im Hintergrund ruht, die Verbindung bleibt
+  // Zurück zu Free: das Postfach wird weiter abgeholt und abgelegt (ohne KI), die Verbindung bleibt
   await setz("free");
   const vorher = fakeMail.lastCreds;
   fakeMail.lastCreds = null;
   await syncAll(serverPool, fakeMail);
-  assert.notEqual(fakeMail.lastCreds?.username, "tarif@icloud.com");
+  assert.equal(fakeMail.lastCreds?.username, "tarif@icloud.com");
   fakeMail.lastCreds = vorher;
   assert.equal((await get("/api/mail-accounts")).json().length, 1);
-  assert.equal((await app.inject({ method: "POST", url: `/api/mail-accounts/${ok.json().id}/sync`, headers: { ...H, cookie: c } })).statusCode, 402);
+  assert.notEqual((await app.inject({ method: "POST", url: `/api/mail-accounts/${ok.json().id}/sync`, headers: { ...H, cookie: c } })).statusCode, 402);
 });
 
 test("Gedächtnis: Pearl merkt sich im Gespräch, mit Quelle und Verlauf; die Person sieht, ändert und löscht alles", async () => {

@@ -1,12 +1,18 @@
 /**
- * Free und Pearl. Im Free-Tarif erklärt Pearl bis zu 5 Briefe im Monat kurz und hält die Fristen daraus im Blick.
- * Gespräch, Entwürfe und unbegrenztes Lesen gibt es mit Pearl. Neue Konten bekommen einmalig 14 Tage Pearl zum Testen,
- * ohne Zahlungsdaten. Namen und Preise stehen nur hier (Preise vom 13.12.2026: 19 € im Monat, Studium 12 €, kein Jahresabo).
+ * Free und Pearl. Free ist kostenlos und ohne KI: ablegen, Fristen, Kalender, Listen, Vorhaben, Durchsehen.
+ * Pearl (mit KI) liest, erkennt, antwortet und schreibt Entwürfe. Neue Konten bekommen einmal ein Kennenlernen mit KI
+ * (Grenzen in budget.ts: KENNENLERNEN_*), ohne Zahlungsdaten. Die 14 Tage Testphase gibt es seit dem 13.12.2026 nicht mehr,
+ * bestehende Testphasen laufen unverändert aus. Namen und Preise stehen nur hier (19 € im Monat, Studium 12 €, kein Jahresabo).
  */
 import type pg from "pg";
 
 export type PlanId = "free" | "pearl";
-export const PROBE_TAGE = 14;
+/** Höchstens so lange läuft das Kennenlernen (Tage). Über .env: KENNENLERNEN_TAGE. Beta-Codes setzen ihre eigene Dauer. */
+export function kennenlernenTage(): number {
+  const roh = process.env.KENNENLERNEN_TAGE?.trim();
+  const v = roh ? Number(roh) : NaN;
+  return Number.isFinite(v) && v >= 0 ? v : 3;
+}
 
 /** Abrechnung. Zum Start gibt es nur den Monatspreis; "jahr" bleibt als Typ, falls das Jahresabo zurückkommt. */
 export type Intervall = "monat" | "jahr";
@@ -20,8 +26,8 @@ const PREISE: Record<PlanId, Record<Intervall, number>> = {
 };
 
 const PLAN_TEXTE: { id: PlanId; name: string; pearl: boolean; text: string }[] = [
-  { id: "free", name: "Free", pearl: false, text: "Dauerhaft ohne Abo: Briefe verstehen (5 im Monat, kurz erklärt), Fristen im Blick mit Erinnerung, Kalender-Abo, Listen, Dokumente und gemeinsame Vorhaben. Keine Werbung, kein Verkauf von Daten." },
-  { id: "pearl", name: "Pearl", pearl: true, text: "Pearl ist wach: liest deine Briefe und dein Postfach, findet Fristen, merkt sich, was dir wichtig ist, schreibt Entwürfe und denkt mit dir mit." },
+  { id: "free", name: "Free", pearl: false, text: "Kostenlos, ohne KI: Post und Mails sicher ablegen, durchsehen, Fristen und Termine mit Erinnerung, Kalender-Abo, Listen, Dokumente und gemeinsame Vorhaben. Was Pearl beim Kennenlernen erkannt hat, bleibt. Keine Werbung, kein Verkauf von Daten." },
+  { id: "pearl", name: "Pearl", pearl: true, text: "Mit KI: Pearl liest deine Post und dein Postfach, findet Fristen, beantwortet deine Fragen, schreibt Entwürfe, räumt mit dir auf und lernt dich immer besser kennen." },
 ];
 
 export const preis = (plan: PlanId, intervall: Intervall = "monat") => PREISE[plan][intervall];
@@ -66,10 +72,17 @@ let nurBetreiber = false;
 export function setNurBetreiber(an: boolean) { nurBetreiber = an; }
 export const pearlWachSql = () => (nurBetreiber ? "(is_admin)" : WACH_NORMAL);
 
-/** Free: so viele Briefe erklärt Pearl im Kalendermonat. */
-export const FREE_BRIEFE_MONAT = 5;
-/** SQL-Bedingung: darf im Free-Tarif Briefe lesen lassen (nie im Testbetrieb außerhalb der EU). */
-export const freiLesenSql = () => (nurBetreiber ? "false" : "(plan = 'free')");
+/**
+ * Free: so viele Briefe erklärt Pearl im Kalendermonat. Seit dem 13.12.2026 ist Free ohne KI, Standard 0.
+ * Über .env (FREE_BRIEFE) wieder einschaltbar, falls es zurückkommen soll.
+ */
+export function freeBriefeMonat(): number {
+  const roh = process.env.FREE_BRIEFE?.trim();
+  const v = roh ? Number(roh) : NaN;
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+}
+/** SQL-Bedingung: darf im Free-Tarif Briefe lesen lassen (nie im Testbetrieb außerhalb der EU, nie bei 0 freien Briefen). */
+export const freiLesenSql = () => (nurBetreiber || !freeBriefeMonat() ? "false" : "(plan = 'free')");
 
 /**
  * Wie viele Briefe Pearl diesen Monat im Free-Tarif schon erklärt hat. null = gilt nicht (Pearl wach, bezahlt oder Testbetrieb).
@@ -82,16 +95,21 @@ export async function freieBriefe(pool: pg.Pool, userId: string, now = new Date(
             (SELECT coalesce(sum(calls), 0)::int FROM ai_usage a WHERE a.user_id = u.id AND a.kind = 'lesen' AND a.day >= date_trunc('month', $2::date)) AS genutzt
        FROM users u WHERE u.id = $1`, [userId, tag])).rows[0];
   if (!r?.frei) return null;
-  const genutzt = Math.min(r.genutzt, FREE_BRIEFE_MONAT);
-  return { genutzt, limit: FREE_BRIEFE_MONAT, rest: FREE_BRIEFE_MONAT - genutzt };
+  const limit = freeBriefeMonat();
+  const genutzt = Math.min(r.genutzt, limit);
+  return { genutzt, limit, rest: limit - genutzt };
 }
 
 export interface AboStand { status: string; bis: string | null; kuendigt: boolean }
-export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; abo: AboStand | null; freierPlatz: { partner: string; seit: string } | null; studiVorgemerkt: boolean }
+/**
+ * probe: zeitlich begrenzte KI ohne Abo (altes 14-Tage-Modell, Beta-Codes oder Kennenlernen).
+ * kennenlernen: diese Probe ist das einmalige Kennenlernen (mit Gesamtgrenzen). kennengelernt: das Kennenlernen ist vorbei, Free ohne KI.
+ */
+export interface PlanStand { id: PlanId; name: string; pearl: boolean; probe: boolean; probeBis: string | null; probeTage: number | null; kennenlernen: boolean; kennengelernt: boolean; abo: AboStand | null; freierPlatz: { partner: string; seit: string } | null; studiVorgemerkt: boolean }
 
 export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStand> {
-  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, freier_platz_partner, freier_platz_seit, studi_vorgemerkt, abo_id, abo_status, abo_bis, abo_kuendigt, ${pearlWachSql()} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
-  if (!r) return { id: "free", name: "Free", pearl: false, probe: false, probeBis: null, probeTage: null, abo: null, freierPlatz: null, studiVorgemerkt: false };
+  const r = (await pool.query(`SELECT plan, is_admin, probe_bis, kennenlernen, freier_platz_partner, freier_platz_seit, studi_vorgemerkt, abo_id, abo_status, abo_bis, abo_kuendigt, ${pearlWachSql()} AS wach FROM users WHERE id = $1`, [userId])).rows[0];
+  if (!r) return { id: "free", name: "Free", pearl: false, probe: false, probeBis: null, probeTage: null, kennenlernen: false, kennengelernt: false, abo: null, freierPlatz: null, studiVorgemerkt: false };
   const p = PLAN_TEXTE.find((x) => x.id === r.plan) ?? PLAN_TEXTE[0];
   const probe = r.plan === "free" && !r.is_admin && r.wach;
   const bis: Date | null = r.probe_bis;
@@ -99,6 +117,8 @@ export async function planStand(pool: pg.Pool, userId: string): Promise<PlanStan
     id: p.id, name: p.name, pearl: !!r.wach, probe,
     probeBis: probe && bis ? bis.toISOString() : null,
     probeTage: probe && bis ? Math.max(1, Math.ceil((bis.getTime() - Date.now()) / 86400000)) : null,
+    kennenlernen: probe && !!r.kennenlernen,
+    kennengelernt: !r.wach && r.plan === "free" && !!r.kennenlernen && !!bis,
     freierPlatz: r.freier_platz_partner ? { partner: r.freier_platz_partner, seit: new Date(r.freier_platz_seit).toISOString() } : null,
     studiVorgemerkt: !!r.studi_vorgemerkt,
     abo: r.abo_id && r.abo_status !== "canceled" ? { status: r.abo_status, bis: r.abo_bis ? new Date(r.abo_bis).toISOString() : null, kuendigt: !!r.abo_kuendigt } : null,
@@ -111,12 +131,12 @@ export async function pearlWach(pool: pg.Pool, userId: string): Promise<boolean>
 
 /**
  * Was ein Tarif freischaltet: Funktion → Mindesttarif. Eine Stelle für Server und App.
- * In der Testphase und für Betreiber ist alles offen. Free behält dauerhaft: Briefe per Foto, Fristen,
- * Kalender-Abo, Mitteilungen, Listen, Dokumente, Haushalt, Vorhaben, Ziele und Begleiten.
+ * In der Testphase, im Kennenlernen und für Betreiber ist alles offen. Free behält dauerhaft: Postfach (abholen und ablegen,
+ * ohne Lesen), Briefe per Foto, Fristen, Kalender-Abo, Mitteilungen, Listen, Dokumente, Haushalt, Vorhaben, Ziele und Begleiten.
  */
 export type Funktion = "postfach" | "bank" | "radar" | "postservice";
 export const FREISCHALTUNG: Record<Funktion, { ab: PlanId; name: string }> = {
-  postfach: { ab: "pearl", name: "Postfach verbinden" },
+  postfach: { ab: "free", name: "Postfach verbinden" },
   bank: { ab: "pearl", name: "Bank verbinden" },
   radar: { ab: "pearl", name: "Geld-Radar und Kontoauszug" },
   postservice: { ab: "pearl", name: "Post-Service" },
