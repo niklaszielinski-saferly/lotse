@@ -2011,7 +2011,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         patch.look = b.look;
       }
       if (b.netz !== undefined) {
-        if (typeof b.netz !== "string" || !["fluss", "wolke", "auto", "2d", "3d"].includes(b.netz)) throw new HttpError(400, "Das Netz gibt es nur als Linien, Wolke, flach oder in 3D.");
+        if (typeof b.netz !== "string" || !["fluss", "wolke", "auto", "2d", "3d"].includes(b.netz)) throw new HttpError(400, "Das Netz gibt es nur als Linien, Cloud, flach oder in 3D.");
         patch.netz = b.netz;
       }
       if (b.sprache !== undefined) {
@@ -2677,7 +2677,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (vf) await chatMitglied(req.userId!, vf);
       const rows = await asUser(pool, req.userId!, async (c) =>
         (await c.query(
-          `SELECT m.id, m.role, m.content, m.sources, m.created_at, m.ablage_vorhaben, m.ablage_bereich, a.name AS bereich_name,
+          `SELECT m.id, m.role, m.content, m.sources, m.created_at, m.ablage_vorhaben, m.ablage_bereich, a.name AS bereich_name, m.episode_id,
                   (SELECT count(*)::int FROM obligations o WHERE o.source_chat_id = m.id) AS aufgaben
              FROM chat_messages m LEFT JOIN life_areas a ON a.id = m.ablage_bereich
             WHERE ($1::uuid IS NULL OR m.id IN (SELECT x.id FROM chat_messages x WHERE x.ablage_vorhaben = $1 UNION SELECT (SELECT max(y.id) FROM chat_messages y WHERE y.id < x.id AND y.role = 'user') FROM chat_messages x WHERE x.ablage_vorhaben = $1))
@@ -2688,7 +2688,25 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const titel = new Map<string, string>(vids.length ? (await als(pool, req.userId!).query(
         "SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $2 WHERE v.id = ANY($1::uuid[])", [vids, req.userId])).rows.map((r) => [r.id, r.titel]) : []);
       return rows.reverse().map((m) => ({ id: Number(m.id), role: m.role, content: m.content, sources: m.sources, createdAt: m.created_at,
-        ablage: chatAblage(m, titel) }));
+        ablage: chatAblage(m, titel), episode: m.episode_id ?? null }));
+    });
+
+    // ---------- Kapitel: abgeschlossene Abschnitte des einen Gesprächs, zum Zuklappen im Chat und Wiederfinden in der Cloud ----------
+    const KAPITEL_SQL = `SELECT e.id, e.thema, e.beginn, e.ende, count(m.id)::int AS anzahl,
+        (SELECT a.name FROM chat_messages x JOIN life_areas a ON a.id = x.ablage_bereich WHERE x.episode_id = e.id GROUP BY a.name ORDER BY count(*) DESC LIMIT 1) AS bereich,
+        (SELECT left(x.content, 80) FROM chat_messages x WHERE x.episode_id = e.id AND x.role = 'user' ORDER BY x.id LIMIT 1) AS erste
+      FROM episoden e JOIN chat_messages m ON m.episode_id = e.id`;
+    const kapitelZeile = (k: Record<string, unknown>) => ({ id: k.id, thema: (k.thema as string | null) ?? null, erste: k.erste ?? null, beginn: k.beginn, ende: k.ende, anzahl: k.anzahl, bereich: k.bereich ?? null });
+    priv.get("/api/kapitel", async (req) => asUser(pool, req.userId!, async (c) =>
+      (await c.query(`${KAPITEL_SQL} GROUP BY e.id HAVING count(m.id) >= 2 ORDER BY e.ende DESC LIMIT 60`)).rows.map(kapitelZeile)));
+    priv.get("/api/kapitel/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      return asUser(pool, req.userId!, async (c) => {
+        const k = (await c.query(`${KAPITEL_SQL} WHERE e.id = $1 GROUP BY e.id`, [id])).rows[0];
+        if (!k) throw new HttpError(404, "Dieses Kapitel gibt es nicht mehr.");
+        const msgs = (await c.query("SELECT id, role, content, sources, created_at FROM chat_messages WHERE episode_id = $1 ORDER BY id LIMIT 300", [id])).rows;
+        return { ...kapitelZeile(k), nachrichten: msgs.map((m) => ({ id: Number(m.id), role: m.role, content: m.content, sources: m.sources, createdAt: m.created_at })) };
+      });
     });
 
     /** Wohin eine Antwort einsortiert ist, so wie der Chip sie zeigt. */
@@ -2909,6 +2927,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (chatCtx.nachfragen && reply.provider === "claude" && /\?\s*$/.test(reply.text)) {
         await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ nachgefragtAm: heuteBerlin })]);
       }
+      // Kapitel: beginnt mit dieser Nachricht ein neues Thema, bekommt sie (und die Antwort) eine eigene Episode. Thema setzt Pearl gleich mit.
+      const kapitel = reply.provider === "claude" ? (reply as ChatReply).kapitel ?? null : null;
+      let geteilt = false;
+      if (kapitel) await asUser(pool, req.userId!, async (c) => {
+        const davor = Number((await c.query("SELECT count(*)::int AS n FROM chat_messages WHERE episode_id = $1 AND id < $2", [ctx.episode, ctx.frageId])).rows[0].n);
+        if (kapitel.neu && davor >= 2) {
+          const neu = (await c.query("INSERT INTO episoden (user_id, beginn, ende, thema) VALUES ($1, now(), now(), $2) RETURNING id", [req.userId, kapitel.thema])).rows[0].id as string;
+          await c.query("UPDATE chat_messages SET episode_id = $2 WHERE id = $1", [ctx.frageId, neu]);
+          ctx.episode = neu; geteilt = true;
+        } else await c.query("UPDATE episoden SET thema = coalesce(thema, $2) WHERE id = $1", [ctx.episode, kapitel.thema]);
+      });
       const saved = await asUser(pool, req.userId!, async (c) => {
         let vid: string | null = null, bid: string | null = null, name: string | null = null, neu = false;
         if (vorschlag?.art === "vorhaben" && chatVorhabenIds.has(vorschlag.id!)) { vid = vorschlag.id; name = vorschlag.name; }
@@ -2948,7 +2977,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage, gemerkt: saved.gemerkt,
         nachgesehen: [...new Set(benutzt.filter((w) => w.ok && w.name !== "termin_vorschlagen").map((w) => w.name))], vorschlaege,
-        ...(anhang ? { anhangAblegen: reply.provider === "claude" && (reply as ChatReply).anhangAblegen === true } : {}) };
+        ...(anhang ? { anhangAblegen: reply.provider === "claude" && (reply as ChatReply).anhangAblegen === true } : {}),
+        episode: ctx.episode, kapitel: kapitel ? { thema: kapitel.thema, neu: geteilt } : null, frageId: ctx.frageId };
     });
 
     // ---------- Gedächtnis: was Pearl über dich weiß ----------
