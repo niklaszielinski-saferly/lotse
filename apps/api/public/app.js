@@ -1326,7 +1326,9 @@ function lageSatz(l) {
   const w = l.wichtig.slice(0, 2), mehr = l.wichtig.length - w.length;
   const kam = `${wannSeit} ${l.neu === 1 ? "kam eine Mail" : `kamen ${l.neu} Mails`}${l.werbung ? `${l.neu ? ", dazu" : ""} ${l.werbung} Werbemails` : ""}.`;
   if (!w.length) return `${kam} Nichts davon braucht dich, ich habe alles abgelegt.`;
-  const teile = w.map(satz); const liste = teile.length === 2 ? `${teile[0]}, und ${teile[1]}` : teile[0];
+  // Zwei Antworten an verschiedene Menschen in einem Satz statt zweimal „wartet auf eine Antwort“
+  const teile = w.length === 2 && w.every((o) => o.kind === "antwort") ? [`${g(w[0])} und ${g(w[1])} warten auf eine Antwort`] : w.map(satz);
+  const liste = teile.length === 2 ? `${teile[0]}, und ${teile[1]}` : teile[0];
   return `${kam} ${w.length === 1 ? "Eins zählt" : "Das zählt"}: ${liste.charAt(0).toUpperCase()}${liste.slice(1)}${mehr ? `, dazu ${mehr === 1 ? "eine weitere Sache" : `${mehr} weitere`}` : ""}. Den Rest habe ich abgelegt.`;
 }
 /** Wann warst du zuletzt hier? Der Wert gilt für die ganze Sitzung, damit ein Neuladen den Bericht nicht leert. */
