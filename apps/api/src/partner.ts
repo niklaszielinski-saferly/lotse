@@ -14,19 +14,12 @@ export const PARTNER_RABATT = 10;
 export const PARTNER_PROVISION = 10;
 export const PARTNER_MONATE = 12;
 export const PROVISION_WARTETAGE = 30;
-/** Ohne Gründerpreis: ein Prozent-Coupon für alle Tarife */
-export const PARTNER_COUPON = `unnoise_partner_${PARTNER_RABATT}`;
-/** Mit Gründerpreis: der Gründer-Coupon in einer Variante, die die 10 % schon enthält (Stripe Checkout nimmt nur einen Rabatt) */
-export const PARTNER_SUFFIX = `_p${PARTNER_RABATT}`;
+/** Ein Prozent-Coupon auf Pearl, 12 Monate. Nicht kombinierbar mit dem Studienrabatt. */
+export const PARTNER_COUPON = `unnoise_pearl_partner_${PARTNER_RABATT}`;
 
 /** Groß, ohne Leerzeichen und Sonderzeichen: „lena_k“ → „LENAK“ */
 export const normCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const istPartnerCode = (c: string) => /^[A-Z0-9]{3,20}$/.test(normCode(c)) && !normCode(c).startsWith("BETA");
-
-/** Rabatt in Cent für den Gründer-Coupon mit Partnercode: Gründerrabatt plus 10 % vom Gründerpreis */
-export function gruenderPartnerRabattCent(preis: number, gruenderpreis: number): number {
-  return Math.round((preis - gruenderpreis) * 100 + gruenderpreis * 100 * (PARTNER_RABATT / 100));
-}
 
 /** Netto-Anteil einer Zahlung: bezahlter Betrag ohne Steuer (anteilig, falls Guthaben verrechnet wurde) */
 export function nettoCent(inv: { amount_paid?: number; total?: number; total_excluding_tax?: number | null }): number {

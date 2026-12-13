@@ -180,7 +180,7 @@ export async function syncAccount(pool: pg.Pool, userId: string, accountId: stri
 
 /** Synchronisiert alle Postfächer aller Nutzer. Läuft als Eigentümerrolle, schreibt aber pro Nutzer mit dessen Rechten. */
 export async function syncAll(pool: pg.Pool, fetcher: MailFetcher, log: (m: string) => void = () => {}): Promise<void> {
-  // Postfach gibt es ab Lite: Nach einem Wechsel zu Free ruht der Abruf, die Verbindung bleibt.
+  // Postfach gibt es mit Pearl: Nach einem Wechsel zu Free ruht der Abruf, die Verbindung bleibt.
   const accounts = (await pool.query(`SELECT m.id, m.user_id FROM mail_accounts m JOIN users u ON u.id = m.user_id WHERE ${abSql(FREISCHALTUNG.postfach.ab, "u")}`)).rows;
   for (const a of accounts) {
     try {

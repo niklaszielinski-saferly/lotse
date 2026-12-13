@@ -265,34 +265,33 @@ function pearlHaette(h) {
   const n = h?.briefe ?? 0, f = h?.frei;
   if (f && f.rest > 0) return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow">
     <b>${f.genutzt ? `Noch ${f.rest === 1 ? "ein Brief" : `${f.rest} Briefe`} frei in diesem Monat.` : `Ich erkläre dir ${f.limit} Briefe im Monat.`}</b>
-    <span class="muted small">Kurz und klar, mit Fristen und Erinnerung. Gespräche mit mir und alle Briefe gibt es ab Lite.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+    <span class="muted small">Kurz und klar, mit Fristen und Erinnerung. Gespräche mit mir und alle Briefe gibt es mit Pearl.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   return `<button class="card haette" data-go="plan"><span class="orb mini schlaeft" aria-hidden="true"></span><span class="grow">
     <b>${n ? `Pearl hätte ${n === 1 ? "deinen Brief" : `${n} Briefe`} schon gelesen.` : f ? `Deine ${f.limit} Briefe für diesen Monat sind erklärt.` : "Pearl ruht gerade."}</b>
-    <span class="muted small">${n ? (f ? "Ab Lite liest sie alles, was hier wartet. Sonst geht es nächsten Monat weiter." : "Ab Lite liest sie alles nach, was hier wartet.") : "Ab Lite liest sie all deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+    <span class="muted small">${n ? (f ? "Mit Pearl liest sie alles, was hier wartet. Sonst geht es nächsten Monat weiter." : "Mit Pearl liest sie alles nach, was hier wartet.") : "Mit Pearl liest sie all deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 /** Testphase: erst in den letzten Tagen leise erwähnen. */
 function probeNote() {
   const p = me?.plan;
   if (!p?.probe || p.probeTage > 3) return "";
-  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es ab Lite.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es mit Pearl.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 const euro = (n) => `${Number(n).toLocaleString("de-DE", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })} €`;
-/** Faire Plätze: halber Preis fürs Lernen (bald) und freie Plätze über Partnerorganisationen. */
+/** Faire Plätze: Rabatt fürs Lernen (bald) und freie Plätze über Partnerorganisationen. */
 function fairePlaetze() {
   const st = me?.studi, p = me?.plan;
   if (!st || !p) return "";
-  const namen = { lite: "Lite", standard: "Standard" };
   const liste = me?.plaene ?? [];
-  const preise = st.plaene.map((x) => `${namen[x.id] ?? x.id} <s>${euro(liste.find((y) => y.id === x.id)?.preis ?? Math.round(x.preis / (1 - st.prozent / 100)))}</s> <b>${euro(x.preis)}</b>`).join(", ");
+  const preise = st.plaene.map((x) => `<s>${euro(liste.find((y) => y.id === x.id)?.preis ?? Math.round(x.preis / (1 - st.prozent / 100)))}</s> <b>${euro(x.preis)}</b>`).join(", ");
   const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>−${st.prozent} % Rabatt fürs Studium und die Schule</b> <span class="deiner">bald</span>
-      <div class="muted small">Solange du lernst, gibt es ${st.prozent} % auf Lite und Standard: ${preise} im Monat. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
+      <div class="muted small">Solange du lernst, gibt es ${st.prozent} % auf Pearl: ${preise} im Monat. Nicht zusammen mit einem Creator-Code, es gilt der höhere Rabatt. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
       <div class="preis"><button class="small" id="studivormerken" data-an="${p.studiVorgemerkt ? "1" : ""}">${p.studiVorgemerkt ? "Nicht mehr vormerken" : "Vormerken"}</button></div></div>`;
   const frei = `<div class="item"><div class="grow"><b>Freie Plätze</b>
-      <div class="muted small">Auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Die Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
+      <div class="muted small">Auf je 10 zahlende Mitglieder geben wir einen Platz frei: Pearl ohne Kosten, wenn das Geld gerade knapp ist. Die Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
   const admin = me.isAdmin ? `<form id="freiform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><input name="partner" placeholder="Partnerorganisation" required minlength="2" maxlength="120"><button>Freien Platz vergeben</button><button type="button" class="ghost" id="freiweg">Beenden</button></form><p class="muted small" id="freimsg"></p>` : "";
   return `<div class="list">${studi}${frei}</div>${admin}`;
 }
-/** Tarif in „Mehr“: wo du stehst und was Pearl ab Lite kann. */
+/** Tarif in „Mehr“: wo du stehst und was Pearl kann. Ein Tarif, monatlich oder jährlich. */
 function planKarte() {
   const p = me?.plan, liste = me?.plaene ?? [];
   if (!p) return "";
@@ -301,10 +300,11 @@ function planKarte() {
   const aboText = !abo ? "" : abo.kuendigt ? `Gekündigt. ${esc(p.name)} läuft bis ${fmtDate(abo.bis)}, danach Free. Deine Daten bleiben.`
     : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
   const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
-  const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id ? `<button class="small" data-buchen="${esc(x.id)}">${esc(x.name)} buchen</button>` : "";
+  const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id
+    ? `<div class="row small"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Monatlich buchen</button><button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button></div>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
-      <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
+      <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat, oder ${euro(x.jahrespreis)} im Jahr</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
     ${creatorZeile()}
@@ -314,9 +314,9 @@ function planKarte() {
         <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
         <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
     <p id="kuendigok" class="small" hidden></p>
-    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
+    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Das Jahresabo schenkt dir zwei Monate, kündbar ist beides zum Ende der bezahlten Zeit. Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${fairePlaetze()}
-    ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
+    ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
 
 /** Creator-Code im Tarif: zeigen, eintragen, entfernen (nur vor der ersten Buchung) */
@@ -538,7 +538,7 @@ async function onboarding() {
     if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
 
-  // Freiheit wählen gibt es ab Lite (und in der Testphase); im Free-Tarif bleibt es ruhig bei Verstehen
+  // Freiheit wählen gibt es mit Pearl (und in der Testphase); im Free-Tarif bleibt es ruhig bei Verstehen
   const mitPearl = (me.freigabe?.rang ?? 0) >= 1;
   if (mitPearl) await chat.say("Wie viel darf ich für dich tun?");
   const ab = (t) => { const h = stufeHinweis(t); return h ? ` ${h}` : ""; };
@@ -733,15 +733,14 @@ async function wireEinwilligung() {
  * Freiheit und Tarif sind zwei Regler: die Stufe sagt, wie viel Pearl darf (Vertrauen, frei wählbar),
  * der Tarif, was sie kann. Wirkt eine Stufe im aktuellen Tarif noch nicht voll, sagen wir das ehrlich dazu.
  */
-const STUFE_AB = { versteht: null, organisiert: "lite", managt: "standard" };
-const TARIF_RANG = { free: 0, lite: 1, standard: 2, suite: 3 };
+const STUFE_AB = { versteht: null, organisiert: "pearl", managt: "pearl" };
+const TARIF_RANG = { free: 0, pearl: 1 };
 function stufeHinweis(tier, plan = me?.plan) {
   const ab = STUFE_AB[tier];
   if (!ab || plan?.probe) return null;
   const rang = TARIF_RANG[plan?.id] ?? 0;
   if (rang >= TARIF_RANG[ab]) return null;
-  if (rang === 0) return ab === "lite" ? "Gilt, sobald Pearl wach ist (ab Lite)." : "Gilt, sobald Pearl wach ist (ab Lite). Fertig vorbereitete Briefe gibt es ab Standard.";
-  return "Fertig vorbereitete Briefe gibt es ab Standard. Bis dahin organisiert Pearl für dich.";
+  return "Gilt, sobald Pearl wach ist.";
 }
 
 /** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Pearl sein darf. */
@@ -1430,7 +1429,7 @@ async function eingang(arg) {
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
     : unread && ki ? `Ich lese gerade ${unread === 1 ? "einen Brief" : `${unread} Briefe`}. Einen Moment.`
-    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. ${b.pearlHaette?.frei ? "Deine freien Briefe für diesen Monat sind erklärt. Ab Lite liest Pearl" : "Ab Lite liest Pearl"} ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && b.pearlHaette?.frei?.rest > 0 ? `${unread === 1 ? "Ein Brief wartet" : `${unread} Briefe warten`}, ich erkläre ${unread === 1 ? "ihn" : "sie"} dir gleich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
+    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. ${b.pearlHaette?.frei ? "Deine freien Briefe für diesen Monat sind erklärt. Mit Pearl liest sie" : "Mit Pearl liest sie"} ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && b.pearlHaette?.frei?.rest > 0 ? `${unread === 1 ? "Ein Brief wartet" : `${unread} Briefe warten`}, ich erkläre ${unread === 1 ? "ihn" : "sie"} dir gleich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
@@ -1817,7 +1816,7 @@ async function mehr() {
   wireCreator();
   $app.querySelectorAll("[data-buchen]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
-    try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen } }); haptic(); location.href = r.url; }
+    try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen, intervall: b.dataset.intervall || "monat" } }); haptic(); location.href = r.url; }
     catch (err) { b.disabled = false; document.getElementById("abomsg").textContent = err.message; }
   });
   const kBtn = document.getElementById("kuendigen");
@@ -1864,7 +1863,7 @@ async function mehr() {
   }
   document.getElementById("planform")?.addEventListener("submit", async (e) => {
     e.preventDefault(); const f = new FormData(e.target); const msg = document.getElementById("planmsg");
-    try { await api("/api/admin/plan", { method: "PATCH", body: { email: f.get("email"), plan: f.get("plan"), preisgruppe: f.get("preisgruppe") || undefined } }); haptic(); msg.textContent = "Gesetzt."; if (String(f.get("email")).toLowerCase() === me.email.toLowerCase()) mehr(); }
+    try { await api("/api/admin/plan", { method: "PATCH", body: { email: f.get("email"), plan: f.get("plan") } }); haptic(); msg.textContent = "Gesetzt."; if (String(f.get("email")).toLowerCase() === me.email.toLowerCase()) mehr(); }
     catch (err) { msg.textContent = err.message; }
   });
   document.getElementById("vorschau")?.addEventListener("change", async (e) => {
@@ -1945,7 +1944,7 @@ const SCHRITT = {
   bank: { titel: "Bank", kurz: "Bank", warum: "Ich finde Abos und Fixkosten und schaue nach doppelten Abbuchungen und Preiserhöhungen. Ich lese nur, überweisen kann ich nichts." },
 };
 /** Was der nächste Tarif dazubringt, als leiser Satz am Ende (Rang 0 = Free). */
-const MEHR_AB = ["Ab Lite liest Pearl auch dein Postfach mit und denkt mit dir mit.", "Ab Standard kommen Bank und Geld-Radar dazu.", "Ab Suite kommt der Post-Service dazu, sobald er da ist."];
+const MEHR_AB = ["Mit Pearl liest sie auch dein Postfach mit und denkt mit dir mit."];
 const listeUnd = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} und ${xs.at(-1)}`;
 
 /** Karte unter „Mehr“: wie weit die Einrichtung ist. */
@@ -2003,7 +2002,7 @@ async function einrichtung(i = null) {
   if (i >= schritte.length) {
     const rang = me?.freigabe?.rang ?? 0;
     const tarif = me?.isAdmin ? "" : e.testphase
-      ? "Gerade ist alles offen, weil du Pearl testest. Mitteilungen und Kalender bleiben danach in jedem Tarif, das Postfach gibt es ab Lite, die Bank ab Standard."
+      ? "Gerade ist alles offen, weil du Pearl testest. Mitteilungen und Kalender bleiben danach auch in Free, das Postfach gibt es mit Pearl."
       : MEHR_AB[rang] ?? "";
     $app.innerHTML = `${kopf}<div class="intro-orb">${orb()}</div>
       <h1>${e.offen.length ? "Fürs Erste fertig." : "Alles verbunden."}</h1>
@@ -2359,7 +2358,7 @@ async function vertraege() {
   if (pendingBank) {
     const st = pendingBank; pendingBank = null;
     if (st === "ok") { const l = bk.links.at(-1); reward("Bank verbunden.", "Ich schaue gleich nach Abos und Fixkosten.", { after: async () => { if (l) vorschlaegeZeigen(await api(`/api/bank/${l.id}/abgleich`, { method: "POST" }).catch((e) => { alert(e.message); return null; }), r.kategorien, "Bankabgleich"); } }); }
-    else alert(st === "tarif" ? "Bank verbinden gibt es ab Standard. Unter Mehr findest du die Tarife." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
+    else alert(st === "tarif" ? "Bank verbinden gibt es mit Pearl. Unter Mehr findest du den Tarif." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
   }
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
   if (pendingVertrag) { const id = pendingVertrag; pendingVertrag = null; const v = r.vertraege.find((x) => x.id === id); if (v) vertragForm(v, r.kategorien); }
@@ -3431,7 +3430,7 @@ async function wireBegleiten() {
 
 
 // ---------- Beta 1 ----------
-/** Jetzt: höchstens eine Frage, mit einem Tippen beantwortet. Ab Tag 21 der Hinweis auf den Gründerplatz. */
+/** Jetzt: höchstens eine Frage, mit einem Tippen beantwortet. */
 async function betaKarte() {
   const host = document.getElementById("betajetzt"); if (!host) return;
   let r; try { r = await api("/api/beta/frage"); } catch { return; }
@@ -3441,10 +3440,6 @@ async function betaKarte() {
       host.innerHTML = `<button class="card haette rmjetzt" data-go="rueckmeldung"><span class="grow"><b>Etwas aufgefallen?</b><span class="muted small">Ein Satz an Niklas reicht. Er liest jede Nachricht selbst.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
       host.querySelector("[data-go]").onclick = () => { haptic(); sessionStorage.setItem("rmzurueck", "jetzt"); go("rueckmeldung"); };
       return;
-    }
-    if (r.gruenderplatz) {
-      host.innerHTML = `<button class="card haette" data-go="gruenderplatz"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Dein Gründerplatz.</b><span class="muted small">12 Monate zum Gründerpreis. Reservieren kostet nichts.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
-      host.querySelector("[data-go]").onclick = () => { haptic(); go("gruenderplatz"); };
     }
     return;
   }
@@ -3488,19 +3483,19 @@ async function rueckmeldung() {
   };
 }
 
-/** Gründerplatz: Stufe reservieren, ohne Zahlung. */
+/** Pearl vormerken (früher Gründerplatz): ohne Zahlung, nur als Zeichen. */
 async function gruenderplatz() {
   const r = await api("/api/beta/reservierung");
   const zeile = (p) => `<label class="item gpstufe ${r.plan === p.id ? "on" : ""}"><input type="radio" name="plan" value="${esc(p.id)}" ${r.plan === p.id ? "checked" : ""}>
       <span class="grow"><b>${esc(p.name)}</b><span class="muted small">${esc(p.text)}</span></span>
-      <span class="gppreis"><b>${p.gruenderpreis} €</b><s class="muted small">${p.preis} €</s></span></label>`;
+      <span class="gppreis"><b>${euro(p.preis)}</b><span class="muted small">im Monat</span></span></label>`;
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Beta</span></div>
-    <h1>Dein ${scrib("Gründerplatz", "var(--p-mint)")}.</h1>
-    <p class="lead small-lead">Als Gründungsmitglied zahlst du 12 Monate den Gründerpreis. Reservieren kostet nichts und verpflichtet zu nichts. Bezahlt wird erst, wenn Pearl startet, und nur, wenn du dann zusagst.</p>
-    ${!r.darf ? `<div class="card note">Gründerplätze gibt es gerade nur in der Beta.</div>` : `
+    <h1>Pearl ${scrib("vormerken", "var(--p-mint)")}.</h1>
+    <p class="lead small-lead">Vormerken kostet nichts und verpflichtet zu nichts. Bezahlt wird erst, wenn Pearl startet, und nur, wenn du dann zusagst. Wer dabei ist, behält seinen Preis.</p>
+    ${!r.darf ? `<div class="card note">Vormerken gibt es gerade nur in der Beta.</div>` : `
     <form id="gpform"><div class="card list">${r.plaene.map(zeile).join("")}</div>
-      <div class="row"><button class="primary">${r.plan ? "Ändern" : "Platz reservieren"}</button>${r.plan ? `<button type="button" class="quiet" id="gpweg">Reservierung zurückziehen</button>` : ""}</div>
-      <p class="muted small">Preise pro Monat, inklusive Umsatzsteuer.${r.plan ? ` Reserviert: ${esc(r.plaene.find((p) => p.id === r.plan)?.name ?? r.plan)}.` : ""}</p></form>`}`;
+      <div class="row"><button class="primary">${r.plan ? "Ändern" : "Vormerken"}</button>${r.plan ? `<button type="button" class="quiet" id="gpweg">Nicht mehr vormerken</button>` : ""}</div>
+      <p class="muted small">Preise inklusive Umsatzsteuer.${r.plan ? ` Vorgemerkt: ${esc(r.plaene.find((p) => p.id === r.plan)?.name ?? r.plan)}.` : ""}</p></form>`}`;
   document.getElementById("back").onclick = () => go("jetzt");
   const form = document.getElementById("gpform"); if (!form) return;
   form.querySelectorAll("input[name=plan]").forEach((i) => i.onchange = () => form.querySelectorAll(".gpstufe").forEach((l) => l.classList.toggle("on", l.querySelector("input").checked)));
@@ -3508,7 +3503,7 @@ async function gruenderplatz() {
     e.preventDefault();
     const plan = form.querySelector("input[name=plan]:checked")?.value; if (!plan) return;
     try { await api("/api/beta/reservierung", { method: "PUT", body: { plan } }); } catch (err) { return alert(err.message); }
-    reward("Reserviert.", "Danke. Du hörst von uns, bevor irgendetwas kostet.", { after: () => go("jetzt") });
+    reward("Vorgemerkt.", "Danke. Du hörst von uns, bevor irgendetwas kostet.", { after: () => go("jetzt") });
   };
   const weg = document.getElementById("gpweg");
   if (weg) weg.onclick = async () => { await api("/api/beta/reservierung", { method: "DELETE" }); gruenderplatz(); };
@@ -3526,7 +3521,7 @@ async function betaAdmin(neu = null) {
     <div class="card"><h3>Diese Woche</h3><p class="muted">${alle.tester} Tester, ${alle.aktiv7} in den letzten 7 Tagen aktiv. Wer sich ohne Code registriert, zählt als Welle 0 (die ersten 50).</p>
       <div class="list">${zahl("Pearl an 4 von 7 Tagen", alle.pearlVierTage, "40 %")}${zahl("Brief in Woche 1", alle.briefWoche1, "70 %")}${zahl("5 Dokumente oder Verträge in Woche 1", alle.fuenfDokumenteWoche1, "70 %")}
         ${zahl("Brief richtig verstanden", alle.briefRichtig, "85 %")}${zahl("Aktiv nach 4 Wochen", alle.aktivNach4Wochen, "50 %")}${zahl("Sehr enttäuscht ohne Pearl", alle.sehrEnttaeuscht, "40 %")}
-        ${zahl(`Gründerplatz reserviert (Lite ${alle.reserviert.lite}, Standard ${alle.reserviert.standard}, Suite ${alle.reserviert.suite})`, alle.reserviert, "30 %")}</div>
+        ${zahl(`Pearl vorgemerkt (${alle.reserviert.pearl})`, alle.reserviert, "30 %")}</div>
       ${alle.genervt.length ? `<h3>Was genervt hat</h3><ul>${alle.genervt.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</div>
     ${neu ? `<div class="card note"><b>Neue Codes, nur jetzt sichtbar</b><ul>${neu.map((c) => `<li><code>${esc(c.code)}</code>${c.notiz ? ` · ${esc(c.notiz)}` : ""}</li>`).join("")}</ul></div>` : ""}
     <div class="card"><h3>Codes anlegen</h3><form id="bcform" style="display:grid;gap:10px">
@@ -3551,7 +3546,7 @@ async function kiKosten() {
   const eur = (v) => v.toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 4 : 2 });
   const tok = (n) => n >= 1e6 ? `${(n / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} Mio.` : n >= 1e3 ? `${Math.round(n / 1e3).toLocaleString("de-DE")} Tsd.` : String(n);
   const ART = { gespraech: "Gespräch", lesen: "Post lesen", entwurf: "Entwürfe", kennenlernen: "Kennenlernen" };
-  const TARIF = { betreiber: "Betreiber", probe: "Probezeit", free: "Free", lite: "Lite", standard: "Standard", suite: "Suite" };
+  const TARIF = { betreiber: "Betreiber", probe: "Probezeit", free: "Free", pearl: "Pearl" };
   const balken = (label, b) => { const p = b.limit ? Math.min(100, Math.round((b.eur / b.limit) * 100)) : 100;
     return `<div class="item"><div class="grow">${esc(label)}<div class="muted small">${eur(b.eur)} von ${eur(b.limit)}</div>
       <div style="height:6px;border-radius:3px;background:var(--line);margin-top:6px"><div style="height:6px;border-radius:3px;width:${p}%;background:${p >= 100 ? "var(--p-rose)" : p >= 80 ? "var(--p-lav)" : "var(--p-mint)"}"></div></div></div><b>${p} %</b></div>`; };
