@@ -90,6 +90,15 @@ test("Warteschlange: zwei Arbeiter nehmen nie denselben Auftrag; abgelaufene Spe
   assert.equal(await neu.nimm(jetzt()), null, "solange gesperrt, nimmt es keiner");
   const spaeter = new Date(Date.now() + 11 * 60_000);
   assert.equal((await neu.nimm(spaeter))?.id, id);
+
+  // Neustart beim Ausrollen: der neue Server löst die Sperre sofort, auch ein Takt-Auftrag mit nur einem Versuch läuft dann weiter
+  const takt = (await einreihen(server, "test_neustart", { maxVersuche: 1 }))!;
+  const alt = new Warteschlange(server, () => {}).bei("test_neustart", async () => {});
+  assert.equal((await alt.nimm(jetzt()))?.id, takt);
+  const nachStart = new Warteschlange(server).bei("test_neustart", async () => {});
+  assert.equal(await nachStart.nimm(jetzt()), null);
+  assert.ok((await nachStart.sperrenLoesen()) >= 1);
+  assert.equal((await nachStart.nimm(jetzt()))?.id, takt);
 });
 
 test("Warteschlange: Takte reihen je Zeitfenster genau einmal ein; die App-Rolle sieht die Schlange nicht", async () => {
