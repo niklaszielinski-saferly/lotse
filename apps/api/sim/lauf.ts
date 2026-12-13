@@ -337,7 +337,7 @@ for (let tag = 0; tag < TAGE; tag++) {
       }
     }
     // Schaufenster: eine Person vollständig mitschreiben (für „Lerne Pearl kennen“ auf der Website)
-    if (s.p.key === SCHAUFENSTER && (tag === 3 || tag === TAGE - 1)) {
+    if (s.p.key === SCHAUFENSTER && (tag === 1 || tag === 3 || tag === TAGE - 1)) {
       const sf: any = { tag, person: { name: s.p.name, alter: s.p.alter, beschreibung: s.p.beschreibung } };
       sf.kennenlernen = (await api(s, "GET", "/api/ankommen/stand")).json;
       sf.wolke = (await api(s, "GET", "/api/netz")).json;
