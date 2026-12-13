@@ -9,7 +9,9 @@ export type AiKind = "gespraech" | "kennenlernen" | "lesen" | "entwurf";
 const DEFAULTS: Record<AiKind, number> = { gespraech: 60, kennenlernen: 60, lesen: 80, entwurf: 20 };
 
 export function limitFor(kind: AiKind): number {
-  const v = Number(process.env[`AI_LIMIT_${kind.toUpperCase()}`]);
+  const roh = process.env[`AI_LIMIT_${kind.toUpperCase()}`]?.trim();
+  // Leer (z. B. aus Compose ohne Wert) heißt Standard, nicht 0
+  const v = roh ? Number(roh) : NaN;
   return Number.isFinite(v) && v >= 0 ? v : DEFAULTS[kind];
 }
 

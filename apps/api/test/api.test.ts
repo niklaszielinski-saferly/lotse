@@ -905,7 +905,7 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   )).rows[0].id;
 
   // Ohne KI-Schlüssel bleibt alles liegen
-  assert.deepEqual(await readPending(serverPool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0 });
+  assert.deepEqual(await readPending(serverPool, new PlaceholderProvider(), filesDir), { gelesen: 0, fehler: 0, imLimit: 0 });
 
   const seen: ReadInput[] = [];
   const leser = new (class extends PlaceholderProvider {
@@ -951,6 +951,16 @@ test("Post lesen: Brief, Foto und Mail werden verstanden", async () => {
   // Fremde Dokumente kann man nicht neu lesen lassen
   const other = await register("xena@test.de");
   assert.equal((await app.inject({ method: "POST", url: `/api/documents/${brief}/lesen`, headers: { ...H, cookie: other } })).statusCode, 404);
+  // Über dem Tageslimit wartet ein Dokument, ohne dass das als Fehler oder Versuch zählt
+  await pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', 'm-limit', 'Limit', 'Text', 'wartet_auf_ki')", [uid]);
+  process.env.AI_LIMIT_LESEN = "0";
+  try {
+    const r = await readPending(serverPool, leser, filesDir);
+    assert.equal(r.fehler, 0);
+    assert.ok(r.imLimit >= 1);
+  } finally { delete process.env.AI_LIMIT_LESEN; }
+  const lim = (await pool.query("SELECT status, read_attempts, read_error FROM documents WHERE user_id = $1 AND source_ref = 'm-limit'", [uid])).rows[0];
+  assert.deepEqual([lim.status, lim.read_attempts, lim.read_error], ["wartet_auf_ki", 0, null]);
 });
 
 test("Gelesenes wird geprüft, bevor es gespeichert wird", () => {

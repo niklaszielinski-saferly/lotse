@@ -44,6 +44,8 @@ services:
       KI_BUDGET_MONAT_EUR: ${KI_BUDGET_MONAT_EUR:-150}
       # Free und Probezeit zusammen, laut Finanzplan höchstens 5 % des Vormonatsumsatzes
       KI_BUDGET_FREE_MONAT_EUR: ${KI_BUDGET_FREE_MONAT_EUR:-25}
+      # Tageslimit gelesener Dokumente pro Person (Standard 80)
+      AI_LIMIT_LESEN: ${AI_LIMIT_LESEN:-80}
       # Kurs für die Umrechnung der Dollar-Preise
       KI_USD_EUR: ${KI_USD_EUR:-0.86}
       FEATURES: ${FEATURES:-}
