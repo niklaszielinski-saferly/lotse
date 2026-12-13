@@ -12,7 +12,8 @@ import { APP_ROLE, SERVER_ROLE } from "../src/db.js";
 import { PlaceholderProvider } from "../src/ai.js";
 import { aktivitaetText, rundenEinreihen, MAX_PUNKTE } from "../src/tagesrunde.js";
 import { NEUIGKEITEN, ungelesen } from "../src/neuigkeiten.js";
-import { nochRelevant, pruefGrund, ALT_TAGE } from "../src/lesen.js";
+import { nochRelevant, nurBelegteFristen, pruefGrund, ALT_TAGE } from "../src/lesen.js";
+import { fristBelegt } from "../src/frist.js";
 import type { FastifyInstance } from "fastify";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -185,6 +186,9 @@ test("Alte Post: nur Aufgaben mit Frist ab heute zählen, junge Post bleibt unve
   const alt = new Date(now.getTime() - (ALT_TAGE + 1) * 86_400_000);
   assert.equal(nochRelevant(tasks, jung, now).length, 4);
   assert.deepEqual(nochRelevant(tasks, alt, now).map((t) => t.title), ["heute", "später"]);
+  // Ein paar Tage alt: Abgelaufenes fällt weg, Aufgaben ohne Datum bleiben
+  const mittel = new Date(now.getTime() - 5 * 86_400_000);
+  assert.deepEqual(nochRelevant(tasks, mittel, now).map((t) => t.title), ["heute", "später", "ohne"]);
 
   // Grund fürs Durchsehen nur bei alter Post ohne offene Aufgabe, nie bei Werbung
   const ohneFrist = { urgency: "gelb" as const, tasks: [{ due: null }] } as Parameters<typeof pruefGrund>[0];
@@ -196,4 +200,28 @@ test("Alte Post: nur Aufgaben mit Frist ab heute zählen, junge Post bleibt unve
   assert.equal(pruefGrund(ohneFrist, [], false, false), null);
   assert.equal(pruefGrund(ohneFrist, [], true, true), null);
   assert.equal(pruefGrund(dringend, [{}], true, false), null);
+});
+
+test("Fristen nur, wenn sie im Schreiben stehen", () => {
+  const brief = new Date("2027-03-10T08:00:00Z");
+  // Datum in verschiedenen Schreibweisen
+  assert.ok(fristBelegt("2027-03-24", ["Bitte zahlen Sie bis zum 24.03.2027."], brief));
+  assert.ok(fristBelegt("2027-03-24", ["Bitte bis 24.3. zurückschicken."], brief));
+  assert.ok(fristBelegt("2027-03-24", ["Frist: 24. März 2027"], brief));
+  assert.ok(fristBelegt("2028-01-05", ["Bitte bis 5.1. melden."], new Date("2027-12-20T08:00:00Z")), "ohne Jahr: das nächste passende Jahr");
+  // Dauer ab dem Schreiben, Wochentag, Monatsende
+  assert.ok(fristBelegt("2027-03-24", ["Bitte reichen Sie die Unterlagen innerhalb von zwei Wochen ein."], brief));
+  assert.ok(fristBelegt("2027-04-07", ["Sonderkündigungsrecht bis 4 Wochen nach Zugang."], brief));
+  assert.ok(fristBelegt("2027-03-12", ["Abholung bis Freitag in der Packstation."], brief));
+  assert.ok(fristBelegt("2027-03-31", ["Bitte bis Monatsende unterschrieben zurück."], brief));
+  // Geschätzt: kein Datum, keine Dauer, falscher Wochentag, zu weit weg
+  assert.equal(fristBelegt("2027-03-24", ["Können Sie uns die Rechnung vom Oktober noch schicken?"], brief), false);
+  assert.equal(fristBelegt("2027-03-13", ["Hast du Freitag Zeit?"], brief), false);
+  assert.equal(fristBelegt("2027-03-24", ["Bitte zahlen Sie bis zum 20.03.2027."], brief), false);
+  assert.equal(fristBelegt("2027-05-24", ["Bitte innerhalb von 14 Tagen antworten."], brief), false);
+  // Ohne Text (Foto ohne erkannten Text) lässt sich nichts prüfen
+  assert.ok(fristBelegt("2027-03-24", [null, ""], brief));
+  // Geschätzte Fristen werden zu Aufgaben ohne Datum
+  const t = nurBelegteFristen([{ title: "a", due: "2027-03-24", excerpt: "bis zum 24.03.2027" }, { title: "b", due: "2027-03-17", excerpt: "" }], "Bitte schicken Sie uns die Unterlagen.", brief);
+  assert.deepEqual(t.map((x) => x.due), ["2027-03-24", null]);
 });

@@ -4043,7 +4043,7 @@ test("Ankommen: Startschwung, Wichtiges zuerst, Stand fürs Kennenlernen, eine M
     async read(doc: ReadInput): Promise<DocReading | null> {
       reihenfolge.push(doc.title ?? "");
       return { title: doc.title ?? "", summary: "Gelesen.", sender: null, area: null, urgency: "gruen", werbung: false,
-        tasks: doc.title?.includes("Mahnung") ? [{ kind: "zahlung", title: "Rechnung zahlen", due: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), amountCents: 5000, excerpt: "" }] : [] };
+        tasks: doc.title?.includes("Mahnung") ? [{ kind: "zahlung", title: "Rechnung zahlen", due: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), amountCents: 5000, excerpt: `Bitte zahlen Sie bis zum ${new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10)}.` }] : [] };
     }
   })();
   (leser as unknown as { name: string }).name = "claude";
@@ -4079,7 +4079,7 @@ test("0.3: Bereich als Ordner, Übersicht ohne überholte Schreiben, Lage seit d
       `INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', $2, $3, 'Text', 'wartet_auf_ki', now() - make_interval(days => $4)) RETURNING id`, [uid, ref, titel, tageAlt])).rows[0].id;
     await saveReading(serverPool, uid, doc, {
       title: titel, summary: `${titel} über ${betrag / 100} Euro.`, sender: { name, kind: "organisation" }, area: "Geld", urgency: "gelb", werbung: false, bezug: null, antwortAn: null,
-      tasks: [{ kind: "zahlung", title: `${titel} bezahlen`, due: new Date(Date.now() + (10 - tageAlt) * 86_400_000).toISOString().slice(0, 10), amountCents: betrag, excerpt: "" }],
+      tasks: [{ kind: "zahlung", title: `${titel} bezahlen`, due: new Date(Date.now() + (10 - tageAlt) * 86_400_000).toISOString().slice(0, 10), amountCents: betrag, excerpt: `Fällig am ${new Date(Date.now() + (10 - tageAlt) * 86_400_000).toISOString().slice(0, 10)}` }],
     });
   };
   await lies("o-1", 20, "Beispielbank", 6490, "Rechnung");
