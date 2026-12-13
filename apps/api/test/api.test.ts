@@ -366,6 +366,73 @@ test("iCloud-Postfach: verbinden, Mails einmalig abholen, Passwort nur verschlü
   assert.equal(del.statusCode, 200);
 });
 
+test("Mails durchsehen: Karten mit Vorschlag, Wischen lernt Absender ohne KI, alles umkehrbar", async () => {
+  const c = await register("wisch@test.de");
+  const laden = (uid: number, betreff: string) => ({ uid, messageId: `<w${uid}@x>`, from: "Laden <angebote@laden-beispiel.de>", subject: betreff, date: new Date(Date.now() - (20 - uid) * 60000), text: `Neu im Laden: ${betreff}` });
+  fakeMail.mails = [
+    laden(1, "Winterjacken"), laden(2, "Sale"), laden(3, "Neue Farben"),
+    { uid: 4, messageId: "<w4@x>", from: "Lena <lena@gmail.com>", subject: "Samstag?", date: new Date(), text: "Hast du Samstag Zeit?" },
+    { uid: 5, messageId: "<w5@x>", from: "Zeitung <news@zeitung-beispiel.de>", subject: "Der Morgen", date: new Date(), text: "Heute", headers: { "list-unsubscribe": "<https://zeitung-beispiel.de/ab>" } },
+  ];
+  const acc = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "wisch@icloud.com", appPassword: "abcd-efgh-ijkl-mnop" } });
+  assert.equal(acc.statusCode, 201, acc.body);
+  await app.inject({ method: "POST", url: `/api/mail-accounts/${acc.json().id}/sync`, headers: { ...H, cookie: c } });
+
+  const stapel = (await app.inject({ method: "GET", url: "/api/durchsehen", headers: { cookie: c } })).json();
+  assert.equal(stapel.offen, 5);
+  const karte = (betreff: string) => stapel.karten.find((k: { titel: string }) => k.titel === betreff);
+  assert.equal(karte("Der Morgen").vorschlag.wohin, "aussortiert");
+  assert.equal(karte("Samstag?").vorschlag.wohin, "behalten");
+  assert.equal(karte("Winterjacken").absender, "Laden");
+  assert.match(karte("Samstag?").anfang, /Samstag Zeit/);
+
+  const wisch = (id: string, wohin: string) => app.inject({ method: "POST", url: `/api/durchsehen/${id}`, headers: { ...H, cookie: c }, payload: { wohin } });
+  assert.equal((await wisch(karte("Winterjacken").id, "aussortiert")).json().gelernt.length, 0);
+  // Nach zwei Mails vom selben Absender schlägt Pearl schon Aussortieren vor
+  const zwischen = (await app.inject({ method: "GET", url: "/api/durchsehen", headers: { cookie: c } })).json();
+  assert.equal(zwischen.karten.find((k: { titel: string }) => k.titel === "Sale").vorschlag.wohin, "aussortiert");
+  await wisch(karte("Sale").id, "aussortiert");
+  const dritte = (await wisch(karte("Neue Farben").id, "aussortiert")).json();
+  assert.equal(dritte.offen, 2);
+  assert.equal(dritte.gelernt.length, 1);
+  assert.equal(dritte.gelernt[0].schluessel, "angebote@laden-beispiel.de");
+  assert.match(dritte.gelernt[0].text, /Laden sortiere ich gleich aus/);
+  // Aussortiert heißt verschoben, nicht gelöscht; Pearl liest es nicht erst
+  const aus = (await app.inject({ method: "GET", url: "/api/documents?kategorie=newsletter", headers: { cookie: c } })).json();
+  assert.ok(aus.some((d: { title: string }) => d.title === "Winterjacken"));
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM documents WHERE title = 'Winterjacken' AND status = 'wartet_auf_ki'")).rows[0].n, 0);
+
+  // Die Regel ist sichtbar und gilt für neue Mails, ohne KI
+  const regeln = (await app.inject({ method: "GET", url: "/api/absender-regeln", headers: { cookie: c } })).json();
+  assert.equal(regeln.find((r: { schluessel: string }) => r.schluessel === "angebote@laden-beispiel.de").quelle, "wischen");
+  fakeMail.mails.push(laden(6, "Letzte Chance"));
+  await syncAll(serverPool, fakeMail);
+  assert.equal((await pool.query("SELECT category FROM documents WHERE title = 'Letzte Chance'")).rows[0].category, "newsletter");
+
+  // Rückgängig: Karte zurück in den Stapel, Muster wieder vergessen
+  const zurueck = (await app.inject({ method: "POST", url: `/api/durchsehen/${karte("Neue Farben").id}/zurueck`, headers: { ...H, cookie: c } })).json();
+  assert.equal(zurueck.gelernt[0].art, "vergessen");
+  assert.equal((await pool.query("SELECT category, gesehen_am FROM documents WHERE title = 'Neue Farben'")).rows[0].category, "post");
+  assert.equal((await app.inject({ method: "GET", url: "/api/absender-regeln", headers: { cookie: c } })).json().length, 0);
+
+  // Behalten holt eine aussortierte Mail zurück, und eine spätere KI-Einschätzung sortiert sie nicht wieder aus
+  await wisch(karte("Der Morgen").id, "behalten");
+  const morgen = (await pool.query("SELECT category, wisch, wisch_vorschlag FROM documents WHERE title = 'Der Morgen'")).rows[0];
+  assert.equal(morgen.category, "post");
+  assert.equal(morgen.wisch, "behalten");
+
+  // Wer selbst eine Regel setzt, dem schreibt das Wischen nicht dazwischen; löschen geht
+  await wisch(karte("Neue Farben").id, "aussortiert");
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/absender-regeln?schluessel=${encodeURIComponent("angebote@laden-beispiel.de")}`, headers: { ...H, cookie: c } })).statusCode, 200);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM documents WHERE sender_address = 'angebote@laden-beispiel.de' AND wisch IS NOT NULL")).rows[0].n, 0);
+
+  // Andere sehen nichts davon
+  const other = await register("wisch2@test.de");
+  assert.equal((await app.inject({ method: "GET", url: "/api/durchsehen", headers: { cookie: other } })).json().offen, 0);
+  assert.equal((await app.inject({ method: "POST", url: `/api/durchsehen/${karte("Samstag?").id}`, headers: { ...H, cookie: other }, payload: { wohin: "aussortiert" } })).statusCode, 404);
+  await app.inject({ method: "DELETE", url: `/api/mail-accounts/${acc.json().id}`, headers: { ...H, cookie: c } });
+});
+
 test("Backup: nur für den Betreiber, verschlüsselt, vollständig wiederherstellbar", async () => {
   // Der zuerst registrierte Nutzer (kopf@test.de) betreibt die Instanz
   const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email: "kopf@test.de", password: "sehr-geheimes-pw" } });
