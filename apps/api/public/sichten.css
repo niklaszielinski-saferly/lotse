@@ -140,3 +140,11 @@ html.ruhig .sk, html.look-ruhig .sk, :root[data-look="still"] .sk, html.ruhig .s
 .sk-regel-knoepfe { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .sk-regel-knoepfe > * { text-align: center; }
 .absenderregeln .item a.button { text-decoration: none; }
+
+/* Bündel: mehrere Mails eines Verteilers auf einer Karte */
+.sk-buendel { display: flex; flex-direction: column; gap: 10px; }
+.sk-anzahl { font-size: 24px; font-weight: 600; letter-spacing: -.015em; }
+:root[data-look="unnoise"] .sk-anzahl { font-family: var(--serif); font-weight: 400; font-size: 30px; letter-spacing: -.02em; }
+.sk-buendel ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.sk-buendel li { font-size: 15px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 14px; position: relative; }
+.sk-buendel li::before { content: ""; position: absolute; left: 0; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--quiet) 50%, transparent); }

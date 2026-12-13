@@ -1874,13 +1874,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                 (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS offen
            FROM documents d LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
           WHERE d.gesehen_am IS NULL AND d.source = 'mail' AND ($1::text IS NULL OR d.sender_address = $1)
-          ORDER BY d.received_at DESC LIMIT 40`, [nurAdresse])).rows;
+          ORDER BY d.received_at DESC LIMIT 1500`, [nurAdresse])).rows;
       const adressen = [...new Set(rows.map((d) => d.sender_address).filter(Boolean))];
       const bisher = new Map<string, Bilanz>((adressen.length ? (await c.query(
         `SELECT sender_address, count(*) FILTER (WHERE wisch = 'behalten')::int AS behalten, count(*) FILTER (WHERE wisch = 'aussortiert')::int AS aussortiert
            FROM documents WHERE wisch IS NOT NULL AND sender_address = ANY($1) GROUP BY sender_address`, [adressen])).rows : [])
         .map((r) => [r.sender_address, { behalten: r.behalten, aussortiert: r.aussortiert, adressen: 1 }]));
-      return rows.map((d) => {
+      const einzeln = rows.map((d) => {
         const absender = d.sender_name ?? absenderName(d.original_name, d.sender_address);
         const gelesen = d.status === "verarbeitet" && d.summary && !/^Newsletter oder Werbung, /.test(d.summary);
         // Ohne Zusammenfassung zeigt die Karte den Anfang der Mail. Das kostet keine KI.
@@ -1891,21 +1891,51 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           liest: d.status === "wartet_auf_ki", abbestellen: d.unsubscribe_url, offen: d.offen,
           vorschlag: vorschlag({ category: d.category, offen: d.offen, urgency: d.urgency, absender, pruefenGrund: d.pruefen_grund },
             regelFuer(regeln, d.sender_address), d.sender_address ? bisher.get(d.sender_address) ?? null : null),
+          verteiler: d.category === "newsletter",
         };
       });
+      // Verteiler und alles, was Pearl aussortieren würde, kommt je Absender als eine Karte: ein Wisch gilt für alle.
+      // Persönliche Mails bleiben einzeln. So wird auch ein großer Import überschaubar.
+      const buendel = new Map<string, (typeof einzeln)[number] & { ids: string[]; anzahl: number; betreffe: string[] }>();
+      const karten: ((typeof einzeln)[number] & { ids: string[]; anzahl: number; betreffe: string[] })[] = [];
+      for (const k of einzeln) {
+        const gebuendelt = k.adresse && (k.verteiler || k.vorschlag.wohin === "aussortiert");
+        const da = gebuendelt ? buendel.get(k.adresse!) : undefined;
+        if (da) { da.ids.push(k.id); da.anzahl++; if (da.betreffe.length < 3) da.betreffe.push(k.titel); continue; }
+        const karte = { ...k, ids: [k.id], anzahl: 1, betreffe: [k.titel] };
+        if (gebuendelt) buendel.set(k.adresse!, karte);
+        karten.push(karte);
+      }
+      for (const k of karten) if (k.anzahl > 1) k.vorschlag = { ...k.vorschlag, grund: `${k.anzahl} Mails von ${k.absender}. ${k.vorschlag.grund}` };
+      return karten;
     };
     const zuSichten = async (c: pg.PoolClient) => (await c.query("SELECT count(*)::int AS n FROM documents WHERE gesehen_am IS NULL AND source = 'mail'")).rows[0].n as number;
 
-    priv.get("/api/durchsehen", async (req) => asUser(pool, req.userId!, async (c) => ({ offen: await zuSichten(c), karten: await ladeKarten(c) })));
+    priv.get("/api/durchsehen", async (req) => asUser(pool, req.userId!, async (c) => {
+      const karten = await ladeKarten(c);
+      return { offen: await zuSichten(c), stapel: karten.length, karten: karten.slice(0, 60) };
+    }));
+    /** ids aus dem Body (ein Bündel), sonst nur die eine Mail. */
+    const wischIds = (id: string, body: unknown): string[] => {
+      const roh = (body as { ids?: unknown })?.ids;
+      if (!Array.isArray(roh)) return [id];
+      if (roh.length > 1500) throw new HttpError(400, "Zu viele Mails auf einmal");
+      const ids = [...new Set(roh.map((x) => uuidParam(String(x))))];
+      return ids.includes(id) ? ids : [id, ...ids];
+    };
 
     priv.post("/api/durchsehen/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const wohin = (req.body as { wohin?: unknown })?.wohin;
       if (!istWohin(wohin)) throw new HttpError(400, "wohin muss behalten oder aussortiert sein");
       const vorgeschlagen = (req.body as { vorschlag?: unknown })?.vorschlag;
+      const ids = wischIds(id, req.body);
       return asUser(pool, req.userId!, async (c) => {
+        const adressen = new Set<string>();
+        for (const id of ids) {
         const d = (await c.query("SELECT id, category, status, summary, sender_address, wisch FROM documents WHERE id = $1 FOR UPDATE", [id])).rows[0];
         if (!d) throw new HttpError(404, "Nicht gefunden");
+        if (d.sender_address) adressen.add(d.sender_address);
         const vorher = d.wisch ? undefined : d.category === "newsletter" ? "newsletter" : "post";
         if (wohin === "aussortiert") {
           // Schon Gelesenes behält seine Zusammenfassung, damit Zurückholen nichts kostet. Ungelesenes liest Pearl gar nicht erst.
@@ -1925,7 +1955,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await c.query(
           `UPDATE documents SET gesehen_am = now(), wisch = $2, wisch_vorschlag = $3, wisch_vorher = COALESCE($4, wisch_vorher) WHERE id = $1`,
           [id, wohin, istWohin(vorgeschlagen) ? vorgeschlagen : null, vorher ?? null]);
-        const gelernt = await gelerntText(c, await lernen(c, req.userId!, d.sender_address));
+        }
+        const d = { sender_address: adressen.size === 1 ? [...adressen][0] : null };
+        const gelernt: Awaited<ReturnType<typeof gelerntText>> = [];
+        for (const a of adressen) gelernt.push(...await gelerntText(c, await lernen(c, req.userId!, a)));
         // Frische Vorschläge für die übrigen Karten desselben Absenders, damit Pearl sofort zeigt, was sie gelernt hat
         const vorschlaege = d.sender_address ? Object.fromEntries((await ladeKarten(c, d.sender_address)).map((k) => [k.id, k.vorschlag])) : {};
         return { ok: true, gelernt, offen: await zuSichten(c), vorschlaege };
@@ -1935,10 +1968,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Rückgängig: die Mail kommt zurück in den Stapel, so wie sie vorher war.
     priv.post("/api/durchsehen/:id/zurueck", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
+      const ids = wischIds(id, req.body);
       return asUser(pool, req.userId!, async (c) => {
+        const adressen = new Set<string>();
+        for (const id of ids) {
         const d = (await c.query("SELECT id, category, summary, sender_address, wisch, wisch_vorher FROM documents WHERE id = $1 FOR UPDATE", [id])).rows[0];
         if (!d) throw new HttpError(404, "Nicht gefunden");
-        if (!d.wisch) return { ok: true, gelernt: [] };
+        if (!d.wisch) continue;
+        if (d.sender_address) adressen.add(d.sender_address);
         if (d.wisch_vorher === "post" && d.category === "newsletter") {
           await c.query(
             `UPDATE documents SET category = 'post',
@@ -1950,7 +1987,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                summary = COALESCE(summary, 'Newsletter oder Werbung, automatisch aussortiert.') WHERE id = $1`, [id]);
         }
         await c.query("UPDATE documents SET gesehen_am = NULL, wisch = NULL, wisch_vorschlag = NULL, wisch_vorher = NULL WHERE id = $1", [id]);
-        const gelernt = await gelerntText(c, await lernen(c, req.userId!, d.sender_address));
+        }
+        const gelernt: Awaited<ReturnType<typeof gelerntText>> = [];
+        for (const a of adressen) gelernt.push(...await gelerntText(c, await lernen(c, req.userId!, a)));
         return { ok: true, gelernt };
       });
     });

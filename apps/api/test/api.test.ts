@@ -427,7 +427,11 @@ test("Mails durchsehen: Karten mit Vorschlag, Wischen lernt Absender ohne KI, al
   assert.equal((await wisch(karte("Winterjacken").id, "aussortiert")).json().gelernt.length, 0);
   // Nach zwei Mails vom selben Absender schlägt Pearl schon Aussortieren vor
   const zwischen = (await app.inject({ method: "GET", url: "/api/durchsehen", headers: { cookie: c } })).json();
-  assert.equal(zwischen.karten.find((k: { titel: string }) => k.titel === "Sale").vorschlag.wohin, "aussortiert");
+  // Die übrigen Mails dieses Absenders liegen jetzt gebündelt auf einer Karte
+  const buendel = zwischen.karten.find((k: { betreffe: string[] }) => k.betreffe.includes("Sale"));
+  assert.equal(buendel.vorschlag.wohin, "aussortiert");
+  assert.equal(buendel.anzahl, 2);
+  assert.equal(zwischen.stapel, 3);
   await wisch(karte("Sale").id, "aussortiert");
   const dritte = (await wisch(karte("Neue Farben").id, "aussortiert")).json();
   assert.equal(dritte.offen, 2);
@@ -462,6 +466,21 @@ test("Mails durchsehen: Karten mit Vorschlag, Wischen lernt Absender ohne KI, al
   await wisch(karte("Neue Farben").id, "aussortiert");
   assert.equal((await app.inject({ method: "DELETE", url: `/api/absender-regeln?schluessel=${encodeURIComponent("angebote@laden-beispiel.de")}`, headers: { ...H, cookie: c } })).statusCode, 200);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM documents WHERE sender_address = 'angebote@laden-beispiel.de' AND wisch IS NOT NULL")).rows[0].n, 0);
+
+  // Ein Wisch auf ein Bündel gilt für alle Mails darin und lässt sich als Ganzes zurücknehmen
+  fakeMail.mails.push(
+    { uid: 30, messageId: "<w30@x>", from: "Blog <post@blog-beispiel.de>", subject: "Folge 1", date: new Date(), text: "a", headers: { "list-id": "blog" } },
+    { uid: 31, messageId: "<w31@x>", from: "Blog <post@blog-beispiel.de>", subject: "Folge 2", date: new Date(), text: "b", headers: { "list-id": "blog" } },
+    { uid: 32, messageId: "<w32@x>", from: "Blog <post@blog-beispiel.de>", subject: "Folge 3", date: new Date(), text: "c", headers: { "list-id": "blog" } },
+  );
+  await syncAll(serverPool, fakeMail);
+  const blog = (await app.inject({ method: "GET", url: "/api/durchsehen", headers: { cookie: c } })).json().karten.find((k: { adresse: string }) => k.adresse === "post@blog-beispiel.de");
+  assert.equal(blog.anzahl, 3);
+  const bw = (await app.inject({ method: "POST", url: `/api/durchsehen/${blog.id}`, headers: { ...H, cookie: c }, payload: { wohin: "aussortiert", ids: blog.ids } })).json();
+  assert.equal(bw.gelernt[0].schluessel, "post@blog-beispiel.de");
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM documents WHERE sender_address = 'post@blog-beispiel.de' AND gesehen_am IS NOT NULL")).rows[0].n, 3);
+  await app.inject({ method: "POST", url: `/api/durchsehen/${blog.id}/zurueck`, headers: { ...H, cookie: c }, payload: { ids: blog.ids } });
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM documents WHERE sender_address = 'post@blog-beispiel.de' AND gesehen_am IS NULL")).rows[0].n, 3);
 
   // Andere sehen nichts davon
   const other = await register("wisch2@test.de");
