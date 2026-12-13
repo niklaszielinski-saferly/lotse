@@ -51,6 +51,7 @@ export async function tagebuchSchreiben(ctx) {
       <textarea id="tftext" class="tf-text" rows="9" maxlength="4000" dir="auto" placeholder="Was war, was kommt, was dich beschäftigt …">${esc(entwurf)}</textarea>
       <p class="muted small tf-hinweis">${s.mitKi
         ? "Pearl liest mit, merkt sich, was für später zählt, und schlägt Termine oder Aufgaben vor, wenn etwas ansteht. Höchstens eine kurze Rückfrage. Privates bleibt privat."
+        : s.ohneKi === "limit" ? "Für heute habe ich genug gesprochen. Ich schreibe es in dein Tagebuch, morgen bin ich wieder ganz da."
         : "Ich schreibe es in dein Tagebuch. Mit Pearl würde ich mir daraus auch merken, was zählt, und Termine oder Aufgaben vorschlagen."}</p>
       <div class="decide"><button class="primary" id="tfsenden" disabled>${s.mitKi ? "Pearl erzählen" : "Aufschreiben"}</button></div>
       <div class="tf-unten"><button class="quiet" data-tf-buch>Frühere Einträge</button>${s.dran ? `<button class="quiet" data-tf-nicht>Heute nicht</button>` : ""}</div>
@@ -81,7 +82,7 @@ export async function tagebuchSchreiben(ctx) {
     ctx.chime?.("erledigt");
     $app.querySelector(".tf-blatt").innerHTML = `<h1>Steht in deinem Tagebuch.</h1>
       <p class="lead">Danke. Du kannst es jederzeit nachlesen.</p>
-      ${ctx.pearlKarte ? ctx.pearlKarte("Mit Pearl würde ich mitdenken", "Ich würde mir daraus merken, was für später zählt, und vorschlagen, was ansteht.") : `<p class="muted small tf-hinweis">Mit Pearl würde ich mir daraus merken, was für später zählt, und vorschlagen, was ansteht.</p>`}
+      ${s.ohneKi === "limit" ? "" : ctx.pearlKarte ? ctx.pearlKarte("Mit Pearl würde ich mitdenken", "Ich würde mir daraus merken, was für später zählt, und vorschlagen, was ansteht.") : `<p class="muted small tf-hinweis">Mit Pearl würde ich mir daraus merken, was für später zählt, und vorschlagen, was ansteht.</p>`}
       <div class="decide"><button class="primary" data-go="jetzt">Zur Übersicht</button><button data-go="tagebuch">Tagebuch</button></div>`;
     $app.querySelectorAll(".tf-blatt [data-go]").forEach((b) => b.onclick = () => { haptic(); ctx.go(b.dataset.go); });
   };
