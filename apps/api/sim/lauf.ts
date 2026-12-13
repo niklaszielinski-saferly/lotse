@@ -4,6 +4,7 @@
  * Ein Tag vergeht, indem alle Zeitstempel in der Datenbank um 24 Stunden zurückrücken. Die KI ist eine Attrappe,
  * die zu jeder Mail die vorher festgelegte Wahrheit liefert: Gemessen werden Abläufe, Mengen, Grenzen und Anzeigen, nicht die Güte der KI.
  */
+import { fristBelegt } from "../src/frist.js";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import crypto from "node:crypto";
 import pg from "pg";
 import { createRequire } from "node:module";
@@ -93,7 +94,15 @@ class SimPostfach implements MailFetcher {
     const liste = this.konten.get(email) ?? []; this.konten.set(email, liste);
     const date = new Date(Date.now() - m.tageAlt * TAG_MS - Math.floor(Math.random() * 20) * 3600_000);
     const id = `<sim${++this.uid}@sim>`;
-    liste.push({ uid: this.uid, messageId: id, from: m.from, subject: m.subject, date, text: m.text, headers: m.news ? { "list-unsubscribe": "<https://example.org/abmelden>" } : {}, simTag: ankunftTag } as FetchedMail & { simTag: number });
+    // Wie echte Schreiben: Fristen, Zahlungen und Kündigungen nennen ihr Datum im Text, Antworten und Termine oft nicht.
+    // Was dann nicht im Text steht, schätzt die KI-Attrappe trotzdem (wie eine KI es tun könnte) und Pearl muss es verwerfen.
+    let text = m.text;
+    for (const t of m.wahr?.tasks ?? []) {
+      if (t.inTagen == null || !["frist", "zahlung", "kuendigung"].includes(t.kind)) continue;
+      const due = isoIn(ankunftTag - m.tageAlt - simTag + t.inTagen);
+      if (!fristBelegt(due, [text], date)) text += ` Bitte bis zum ${due.slice(8, 10)}.${due.slice(5, 7)}.${due.slice(0, 4)}.`;
+    }
+    liste.push({ uid: this.uid, messageId: id, from: m.from, subject: m.subject, date, text, headers: m.news ? { "list-unsubscribe": "<https://example.org/abmelden>" } : {}, simTag: ankunftTag } as FetchedMail & { simTag: number });
     if (m.wahr) wahrheiten.set(m.subject, { w: m.wahr, ankunft: ankunftTag - m.tageAlt });
     wichtig.set(id, !!m.wahr?.tasks?.length);
   }
@@ -304,6 +313,17 @@ for (let tag = 0; tag < TAGE; tag++) {
     const obl = (await api(s, "GET", "/api/obligations")).json;
     const offen = Array.isArray(obl) ? obl.filter((o: any) => o.status === "offen") : [];
     e.aufgaben = { offen: offen.length, ueberfaellig: offen.filter((o: any) => o.dueAt && new Date(o.dueAt) < new Date()).length, arten: offen.reduce((m: any, o: any) => ((m[o.kind] = (m[o.kind] ?? 0) + 1), m), {}) };
+    // Fristen: stehen sie im Schreiben, oder hat Pearl sie geschätzt? Und abgelaufene Fristen aus älterer Post
+    const fr = (await admin.query(
+      `SELECT to_char(o.due_at AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD') AS due, o.source_excerpt, d.text_content, d.received_at,
+              (o.due_at < date_trunc('day', o.created_at) AND d.received_at < o.created_at - interval '3 days') AS alt_abgelaufen, o.created_at > now() - interval '20 hours' AS neu
+         FROM obligations o JOIN users u ON u.id = o.user_id LEFT JOIN documents d ON d.id = o.source_document_id
+        WHERE u.email = $1 AND o.status = 'offen' AND o.source_document_id IS NOT NULL`, [s.p.email])).rows;
+    e.fristen = {
+      mitDatum: fr.filter((f: any) => f.due).length, ohneDatum: fr.filter((f: any) => !f.due).length,
+      geschaetzt: fr.filter((f: any) => f.neu && f.due && !fristBelegt(f.due, [f.text_content, f.source_excerpt], new Date(f.received_at ?? Date.now()))).length,
+      altAbgelaufen: fr.filter((f: any) => f.alt_abgelaufen).length,
+    };
     // Aufgaben, die nichts außer „Erledigt“ anbieten (keine Vorlage, keine Zahlung, kein Vertrag)
     let nurErledigt = 0;
     for (const o of offen) {
