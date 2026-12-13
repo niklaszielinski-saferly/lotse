@@ -1365,3 +1365,33 @@ body.vorlesen-an .chat .vorlesbtn { display: inline-grid; }
 :root .chat .msg.user.pg-mitanhang, :root[data-look="unnoise"] .chat .msg.user.pg-mitanhang { padding: 0; background: transparent; border: 0; box-shadow: none; }
 .chat .msg.user.pg-mitanhang .pg-bild { border: 1px solid var(--line); }
 main:has(.pg-wartet) { padding-bottom: 260px !important; }
+/* Kapitel: ein Gespräch, abgeschlossene Abschnitte klappen zu einer ruhigen Zeile zusammen */
+.chat .pg-kapitel { align-self: stretch; display: flex; align-items: center; gap: 12px; width: 100%; margin: 6px 0 0; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: color-mix(in srgb, var(--card) 55%, transparent); color: var(--ink); text-align: left; min-height: 0; box-shadow: none; transition: background-color .45s ease, border-color .45s ease; }
+.pg-kapitel .kp { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c); }
+.pg-kapitel .kt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.pg-kapitel b { font-size: 15px; font-weight: 600; letter-spacing: -.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-kapitel small { font-size: 12.5px; color: var(--quiet); }
+.pg-kapitel svg { width: 16px; height: 16px; fill: none; stroke: var(--quiet); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; transition: transform .45s cubic-bezier(.25,.1,.25,1); }
+.chat .pg-kapitel.offen { border-color: transparent; background: none; padding: 6px 4px; margin-top: 14px; }
+.pg-kapitel.offen svg { transform: rotate(90deg); }
+.chat .kap-inhalt { display: flex; flex-direction: column; gap: 4px; padding-left: 12px; border-left: 2px solid color-mix(in srgb, var(--c) 45%, transparent); margin: 0 0 10px 3px; animation: pg-ruhig .6s cubic-bezier(.25,.1,.25,1) both; }
+.chat .kap-inhalt[hidden] { display: none; }
+.chat .kap-inhalt .msg { animation: none; }
+.chat .pg-kapitel + .kap-inhalt[hidden] + .msg, .chat .kap-inhalt[hidden] + .pg-tag { margin-top: 14px; }
+/* Gespräche in der Cloud */
+.cloud-kap { margin: 26px 0 0; text-align: left; width: 100%; }
+.cloud-kap h2 { font-size: 13px; font-weight: 600; color: var(--quiet); letter-spacing: .04em; text-transform: uppercase; margin: 0 4px 8px; }
+.cloud-kap .liste { border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: color-mix(in srgb, var(--card) 60%, transparent); }
+.cloud-kap .z { display: flex; align-items: center; gap: 12px; padding: 12px 14px; width: 100%; border: 0; border-radius: 0; background: none; text-align: left; color: var(--ink); min-height: 0; box-shadow: none; }
+.cloud-kap .z + .z { border-top: 1px solid var(--line); }
+.cloud-kap .zt { flex: 1; min-width: 0; }
+.cloud-kap .z b { font-size: 15px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cloud-kap .z small { font-size: 12.5px; color: var(--quiet); }
+.cloud-kap .z i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.cloud-kap .z svg { width: 16px; height: 16px; fill: none; stroke: var(--quiet); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.cloud-kap .z.mehr b { color: var(--quiet); font-weight: 500; }
+.kapkopf { margin: 0 4px 12px; font-size: 14px; }
+.kapitelchat { padding-bottom: 20px; }
+/* Unter den Vorschlägen und der Eingabe ein weicher Schleier, damit der Verlauf nicht hart durchscheint */
+.composer2.pg-schreiben::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; top: -28px; z-index: -1; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--bg) 40%); }
+@media (prefers-reduced-motion: reduce) { .chat .kap-inhalt { animation: none; } .pg-kapitel svg { transition: none; } }

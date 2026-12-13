@@ -35,7 +35,7 @@ export const lookNetz = () => LOOKS[aktuellerLook()].netz;
 
 /** Wie das Netz aussieht. „wolke“ (Standard): räumlicher Schwarm feiner Punkte; „fluss“: Linien wie die Pearl-Karte, flach. Sonst Kugeln, flach oder räumlich. */
 const NETZKEY = "unnoise-netz";
-export const NETZ_WAHL = [["wolke", "Wolke"], ["fluss", "Linien"], ["2d", "Kugeln flach"], ["3d", "Kugeln 3D"]];
+export const NETZ_WAHL = [["wolke", "Cloud"], ["fluss", "Linien"], ["2d", "Kugeln flach"], ["3d", "Kugeln 3D"]];
 export const netzWahl = () => { try { const v = localStorage.getItem(NETZKEY); return ["fluss", "2d", "3d"].includes(v) ? v : "wolke"; } catch { return "wolke"; } };
 export const netzDim = () => netzWahl();
 export function setzeNetz(w) {
@@ -77,7 +77,7 @@ export function lookAuswahl(esc) {
   return `<div class="card lookcard" id="lookcard"><h3>Aussehen</h3><p class="muted small">${wahl.length > 1 ? "Such dir aus, wie Pearl für dich aussieht. " : ""}Hell und dunkel richten sich nach deinem Gerät.</p>
     <div class="lookkat"><div class="label">Netz <span class="muted">· Wie dein Netz aussieht</span></div>
       <div class="netzwahl" role="radiogroup" aria-label="Netz">${NETZ_WAHL.map(([id, name]) => `<label class="${id === netzWahl() ? "on" : ""}"><input type="radio" name="netzdim" value="${id}" ${id === netzWahl() ? "checked" : ""}>${name}</label>`).join("")}</div>
-      <p class="muted small netzwahltext">Wolke zeigt dein Netz als Schwarm aus feinen Punkten, Linien wie deine Pearl-Karte.</p></div>
+      <p class="muted small netzwahltext">Cloud zeigt dein Netz als Schwarm aus feinen Punkten, Linien wie deine Pearl-Karte.</p></div>
     ${wahl.length > 1 ? KATEGORIEN.map((k) => { const reihe = wahl.filter(([, L]) => L.kat === k.id); return reihe.length ? `<div class="lookkat"><div class="label">${esc(k.name)} <span class="muted">· ${esc(k.text)}</span></div><div class="lookreihe">${reihe.map(([id, L]) => kachel(id, L)).join("")}</div></div>` : ""; }).join("") : ""}
   </div>`;
 }
