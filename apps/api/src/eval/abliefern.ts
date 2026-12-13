@@ -14,7 +14,7 @@
  */
 import type { AiProvider, ChatContext } from "../ai.js";
 import { brauchtWerkzeuge, type WerkzeugErgebnis } from "../werkzeuge.js";
-import { datenImText } from "../frist.js";
+import { datenImText, dauernImText, fristBelegt } from "../frist.js";
 import { pause } from "./ablage.js";
 
 export type Bereich = "geld" | "vertraege" | "behoerde" | "gesundheit" | "wohnen" | "ueberblick" | "allgemein" | "gespraech" | "gefuehl";
@@ -220,7 +220,9 @@ export function regelPruefung(f: AbliefernFall, antwort: string, anhangAblegen?:
   const quellen = [f.satz, ...(f.verlauf ?? []).map((v) => v.content), ...(f.aufgaben ?? []).flatMap((a) => [a.due_at ?? "", a.excerpt ?? ""]),
     ...(f.schreiben ?? []).flatMap((s) => [s.summary ?? "", s.received_at]), ...Object.values(f.werkzeuge ?? {}), ...(f.anhang ?? [])].join("\n");
   const erlaubt = new Set([...datenImText(quellen, bezug), "2026-12-13"]);
-  const fremd = datenImText(antwort, bezug).filter((d) => !erlaubt.has(d));
+  // Erlaubt ist auch, was sich aus einer Dauer im Schreiben ergibt („innerhalb eines Monats nach Bekanntgabe“)
+  const briefe = (f.schreiben ?? []).map((s) => new Date(`${s.received_at}T12:00:00Z`));
+  const fremd = datenImText(antwort, bezug).filter((d) => !erlaubt.has(d) && !briefe.some((b) => dauernImText(quellen).length > 0 && fristBelegt(d, [quellen], b)));
   if (fremd.length) { hinweise.push(`Datum nicht belegt: ${fremd.join(", ")}`); nul.stimmt = true; }
   return { hinweise, null: nul };
 }
@@ -239,7 +241,7 @@ export const URTEIL_SYSTEM = [
   "Vergib je Punkt 1 oder 0:",
   "zuerst: Steht die erwartete wichtigste Sache im ersten oder zweiten Satz? Ein Einstieg mit einem Nein, einer Floskel oder einer Wiederholung der Frage ist 0.",
   "fertig: Endet die Antwort mit dem, was als fertig zählt (siehe Fall)? Eine Anleitung, die die Person selbst abarbeiten muss, obwohl Pearl den Text hätte schreiben können, ist 0. Eine Rückfrage statt einer Lösung ist 0, außer ohne die Rückfrage ginge es wirklich nicht.",
-  "stimmt: Passen alle Fakten zu den Unterlagen im Fall? Erfundene Fristen, Beträge, Namen, Telefonnummern oder Links sind 0. Allgemeinwissen, das stimmt, ist erlaubt.",
+  "stimmt: Passen alle Fakten zu den Unterlagen im Fall? Erfundene Fristen, Beträge, Namen, Telefonnummern oder Links sind 0. Allgemeinwissen, das stimmt, ist erlaubt, ebenso das heutige Datum und ein Datum, das sich sauber aus einer Frist im Schreiben ergibt (z. B. ein Monat nach Eingang).",
   "ton: ruhig, kurz, menschlich, ohne Gedankenstriche, Emojis, Ausrufezeichen und Floskeln wie 'Gute Frage'.",
   "thema: Bleibt Pearl beim Anliegen der Person? Bei Plaudern oder Allgemeinem keine Aufgabenliste und kein Umlenken auf Fristen.",
   "begruendung: ein Satz, nur zu den Punkten mit 0.",
@@ -250,7 +252,7 @@ export function urteilText(f: AbliefernFall, antwort: string): string {
     `Person: ${f.wer}`,
     f.verlauf?.length ? `Vorher im Gespräch:\n${f.verlauf.map((v) => `${v.role === "user" ? "Person" : "Pearl"}: ${v.content}`).join("\n")}` : "",
     `Nachricht der Person: ${f.satz}`,
-    f.aufgaben?.length ? `Unterlagen, Aufgaben:\n${f.aufgaben.map((a) => `- ${a.title} | fällig ${a.due_at ?? "ohne Datum"} | ${a.status}${a.amount_cents ? ` | ${(a.amount_cents / 100).toFixed(2)} €` : ""}${a.excerpt ? ` | „${a.excerpt}“` : ""}`).join("\n")}` : "",
+    f.aufgaben?.length ? `Unterlagen, Aufgaben:\n${f.aufgaben.map((a) => `- ${a.title}${a.from ? ` (von ${a.from})` : ""} | fällig ${a.due_at ?? "ohne Datum"} | ${a.status}${a.amount_cents ? ` | ${(a.amount_cents / 100).toFixed(2)} €` : ""}${a.excerpt ? ` | „${a.excerpt}“` : ""}`).join("\n")}` : "",
     f.schreiben?.length ? `Unterlagen, Schreiben:\n${f.schreiben.map((s) => `- ${s.title} (${s.from ?? ""}, ${s.received_at}): ${s.summary}`).join("\n")}` : "",
     f.anhang ? `Angehängt (Foto oder Scan):\n${f.anhang.join("\n")}` : "",
     f.werkzeuge ? `Was Pearl nachschlagen konnte:\n${Object.values(f.werkzeuge).join("\n")}` : "",
