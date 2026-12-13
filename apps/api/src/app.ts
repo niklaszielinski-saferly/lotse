@@ -2714,6 +2714,20 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           `SELECT d.id, d.title, d.summary, d.received_at, a.name AS area, s.name AS from_name, d.original_name FROM documents d
              LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
             WHERE d.category IS DISTINCT FROM 'newsletter' ORDER BY d.received_at DESC LIMIT 50`)).rows;
+        // Ältere Briefe, nach denen gefragt wird (etwa „Was hat die AOK geschrieben?“), auch wenn sie nicht mehr unter den neuesten 50 sind
+        const ws = begriffe(message).filter((w) => w.length >= 3).slice(0, 4);
+        if (ws.length) {
+          const bekannt = new Set(documents.map((d) => d.id));
+          const bedingung = ws.map((_, i) => `d.title ILIKE $${i + 1} OR d.summary ILIKE $${i + 1} OR s.name ILIKE $${i + 1}`).join(" OR ");
+          const passend = (await c.query(
+            `SELECT d.id, d.title, d.summary, d.received_at, a.name AS area, s.name AS from_name, d.original_name FROM documents d
+               LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
+              WHERE d.category IS DISTINCT FROM 'newsletter' AND (${bedingung})
+              ORDER BY d.received_at DESC LIMIT 30`, ws.map(muster))).rows;
+          const besten = passend.filter((d) => !bekannt.has(d.id))
+            .map((d) => ({ d, p: punkte({ titel: d.title, rest: [d.summary, d.from_name] }, ws) })).sort((x, y) => y.p - x.p).slice(0, 8).map((x) => x.d);
+          documents.push(...besten);
+        }
         const history = (await c.query("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 21")).rows.reverse().slice(0, -1);
         const known = (await c.query("SELECT topic, answer, private FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 60")).rows;
         const actors = (await c.query("SELECT ac.name, ac.kind, a.name AS area FROM actors ac LEFT JOIN life_areas a ON a.id = ac.life_area_id ORDER BY ac.created_at DESC LIMIT 60")).rows;

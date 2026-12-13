@@ -40,3 +40,12 @@ test("Absender ohne KI: Anzeigename, sonst Domain", async () => {
   assert.equal(absenderName(null, "info@stadtwerke-musterstadt.de"), "Stadtwerke-musterstadt");
   assert.equal(absenderName(null, null), null);
 });
+
+test("Dieselbe Aufgabe in anderen Worten, aber Monate und Zahlen trennen", async () => {
+  const { gleicheAufgabe } = await import("../src/lesen.js");
+  assert.ok(gleicheAufgabe("Belege zum Finanzamt einreichen", "Belege beim Finanzamt einreichen"));
+  assert.ok(gleicheAufgabe("Entscheiden: FitX kündigen oder behalten", "FitX-Mitgliedschaft überprüfen und ggf. kündigen"));
+  assert.ok(!gleicheAufgabe("Rechnung März zahlen", "Rechnung April zahlen"));
+  assert.ok(!gleicheAufgabe("Zahnarzttermin bestätigen", "Steuererklärung abgeben"));
+  assert.ok(!gleicheAufgabe("Miete zahlen", "Strom zahlen"));
+});
