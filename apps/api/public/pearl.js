@@ -83,13 +83,16 @@ const punkt = (k) => { const b = [...k.bereiche].sort((x, y) => y.n - x.n)[0]; r
 /** Was die Startseite schon geladen hat: so steht „Deine Pearl“ sofort da, wenn die Kugel hinüberfliegt. */
 let vorrat = null;
 
+/** Deine echte Wolke: dein Netz, wenn es schon etwas hat; sonst die Farben deiner Bereiche und Verbindungen. */
+const wolkeAus = (d, netz) => netz?.nodes?.some((n) => n.type === "bereich") ? netz : kugelQuellen(d, hue);
+
 /** Die Pearl auf der Startseite: dreht sich, Antippen taucht hinein in „Deine Pearl“. */
 export async function startPearl(c, knopf) {
   if (!knopf) return;
-  const d = await c.api("/api/karte").catch(() => ({ bereiche: [], verbindungen: [] }));
-  vorrat = { d, am: Date.now() };
+  const [d, netz] = await Promise.all([c.api("/api/karte").catch(() => ({ bereiche: [], verbindungen: [] })), c.api("/api/netz").catch(() => null)]);
+  vorrat = { d, netz, am: Date.now() };
   if (!knopf.isConnected) return;
-  const quellen = kugelQuellen(d, hue), kopt = { kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 };
+  const quellen = wolkeAus(d, netz), kopt = { kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85, hue };
   kugel(knopf.querySelector("canvas"), quellen, kopt);
   knopf.onclick = () => { c.haptic(); sessionStorage.setItem("pearl-eingetaucht", "1"); hinueber(knopf, quellen, () => c.go("karte"), "#pkkugel", kopt); };
 }
@@ -97,7 +100,7 @@ export async function startPearl(c, knopf) {
 /** Deine Pearl: Karte, Gestalten, Zeigen, Code eingeben, Verbindungen. */
 export async function pearlSeite(c) {
   const frisch = vorrat && Date.now() - vorrat.am < 60000 && sessionStorage.getItem("pearl-eingetaucht") === "1";
-  const d = frisch ? vorrat.d : await c.api("/api/karte");
+  const [d, netz] = frisch ? [vorrat.d, vorrat.netz] : await Promise.all([c.api("/api/karte"), c.api("/api/netz").catch(() => null)]);
   vorrat = null;
   c.$app.innerHTML = `${kopf(c, "mehr", "Einstellungen")}<div class="pkseite">
     <h1>Deine Pearl</h1>
@@ -118,8 +121,8 @@ export async function pearlSeite(c) {
     <p class="muted small pkfuss">Was Pearl als privat gemerkt hat, kommt nie auf die Karte. Verbinden heißt hier nur: gemeinsam etwas erledigen.</p></div>`;
   zurueckDrahten(c, "mehr");
   malen(c.$app);
-  // Die Kugel: deine Bereiche und die Farben deiner Verbindungen. Kommt man von der Startseite, landet die fliegende Kugel genau hier.
-  const quellen = kugelQuellen(d, hue), kopt = { kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 };
+  // Die Kugel: deine echte Wolke aus dem Netz. Kommt man von der Startseite, landet die fliegende Kugel genau hier.
+  const quellen = wolkeAus(d, netz), kopt = { kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85, hue };
   const kk = document.getElementById("pkkugel");
   const ankunft = sessionStorage.getItem("pearl-eingetaucht") === "1";
   sessionStorage.removeItem("pearl-eingetaucht");
