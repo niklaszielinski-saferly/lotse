@@ -696,7 +696,7 @@ async function einwilligungFrage(chat, thema) {
   chat.root.appendChild(box);
   const ok = box.querySelector("#ewok"), go_ = box.querySelector("#ewgo");
   ok.onchange = () => { go_.disabled = !ok.checked; };
-  box.querySelector("#ewnein").onclick = async () => { haptic(); box.remove(); await chat.say("Alles klar, dann lassen wir Gesundheit weg. Du kannst das jederzeit unter Mehr ändern."); };
+  box.querySelector("#ewnein").onclick = async () => { haptic(); box.remove(); await chat.say("Alles klar, dann lassen wir Gesundheit weg. Du kannst das jederzeit in den Einstellungen ändern."); };
   go_.onclick = async () => {
     go_.disabled = true;
     try { await api("/api/einwilligungen/gesundheit", { method: "POST", body: { einwilligen: true } }); haptic("leicht"); du(thema); }
@@ -1081,7 +1081,7 @@ function ueberblick(b, parts) {
     <div class="cols2">
       <div><div id="betajetzt"></div><div id="rundejetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
-        <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn in „Zeit“ ein, wenn du Ruhe brauchst."}</p></section>
+        <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn im Kalender ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
     </div>`;
   wireAsk();
@@ -2009,7 +2009,7 @@ async function einrichtung(i = null) {
       <h1>${e.offen.length ? "Fürs Erste fertig." : "Alles verbunden."}</h1>
       <div class="card list einrichtliste">${schritte.map((x) => `<button class="item" data-schritt="${schritte.indexOf(x)}"><span class="grow"><b>${esc(SCHRITT[x.id].titel)}</b></span>
         <span class="zpill ${x.erledigt ? "done" : "wait"}">${x.erledigt ? "Verbunden" : x.verfuegbar ? "Später" : "Kommt bald"}</span></button>`).join("")}</div>
-      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit unter Mehr bei „Einrichtung“.</p>` : ""}
+      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit in den Einstellungen bei „Einrichtung“.</p>` : ""}
       ${tarif ? `<p class="small einrichttarif">${esc(tarif)} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
       <div class="actions"><button class="primary" id="einrfertig">Los geht's</button></div>`;
     $app.querySelectorAll("[data-schritt]").forEach((b) => b.onclick = () => einrichtung(Number(b.dataset.schritt)));
