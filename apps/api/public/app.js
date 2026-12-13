@@ -1432,21 +1432,43 @@ async function zeit() {
 // ---------- Eingang ----------
 const ZUSTAND = { braucht_dich: ["Braucht dich", "you"], ungelesen: [null, "wait"], nicht_lesbar: ["Nicht lesbar", "wait"], erledigt: ["Erledigt", "done"], abgelegt: ["Abgelegt", "info"], aussortiert: ["Aussortiert", "info"] };
 let eingangFilter = "alle";
+/** Überblick oben im Eingang: was da ist, was gelesen ist, was dich braucht, was aussortiert ist. */
+function postfachStand(st, seit) {
+  if (!st || st.gesamt + st.aussortiert === 0) return "";
+  const zahl = (n) => n.toLocaleString("de-DE");
+  const teil = st.gesamt ? Math.round((st.gelesen / st.gesamt) * 100) : 100;
+  const kachel = (n, text, f) => `<button class="pf-zahl" type="button" ${f ? `data-f="${f}"` : "disabled"}><b>${zahl(n)}</b><span>${esc(text)}</span></button>`;
+  const um = st.abgeholtAm ? new Date(st.abgeholtAm) : null;
+  const zuletzt = um ? (um.toDateString() === new Date().toDateString() ? `heute um ${um.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : um.toLocaleDateString("de-DE", { day: "numeric", month: "long" })) : null;
+  const fuss = [seit ? `Mails ab dem ${seit}, ältere hole ich nicht` : null, zuletzt ? `zuletzt abgeholt ${zuletzt}` : null].filter(Boolean).join(", ");
+  return `<section class="card pf-stand" aria-label="Überblick">
+    <div class="pf-zahlen">${kachel(st.gesamt, "im Eingang", "alle")}${kachel(st.gelesen, "gelesen", "erledigt")}${kachel(st.braucht, st.braucht === 1 ? "braucht dich" : "brauchen dich", "wichtig")}${kachel(st.aussortiert, "aussortiert", "aus")}</div>
+    ${st.gesamt ? `<div class="pf-balken" role="progressbar" aria-valuenow="${teil}" aria-valuemin="0" aria-valuemax="100" aria-label="Gelesen"><i style="width:${teil}%"></i></div>` : ""}
+    ${fuss ? `<p class="muted small">${esc(fuss.charAt(0).toUpperCase() + fuss.slice(1))}.</p>` : ""}</section>`;
+}
 async function eingang(arg) {
   if (arg === true) eingangFilter = "aus";
   const f = eingangFilter;
-  const [docs, news, b] = await Promise.all([api("/api/documents"), api("/api/documents?kategorie=newsletter"), api("/api/briefing")]);
+  const [docs, news, b, st] = await Promise.all([api("/api/documents"), api("/api/documents?kategorie=newsletter"), api("/api/briefing"), api("/api/documents/stand").catch(() => null)]);
   const sender = (x) => (x ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || x;
   const ki = b.ki === "claude";
   // Free mit freien Briefen: Pearl liest, nur eben begrenzt
   const schlaeft = b.ki === "schlaeft" && !(b.pearlHaette?.frei?.rest > 0);
   const initials = (t) => (t ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "•";
+  // Liest Pearl heute noch? Tageslimit oder Testgrenze erreicht heißt: der Rest wartet, und das sagen wir auch
+  const pausiert = !!st && (st.probeVoll || st.heuteRest === 0);
+  const zahl = (n) => n.toLocaleString("de-DE");
+  const lesestand = !st || !st.wartet ? null
+    : st.probeVoll ? `${zahl(st.gelesen)} von ${zahl(st.gesamt)} gelesen. In der Testphase lese ich bis zu ${zahl(st.probeGrenze)}, die übrigen ${zahl(st.wartet)} lese ich, sobald du Pearl buchst.`
+    : st.heuteRest === 0 ? `${zahl(st.gelesen)} von ${zahl(st.gesamt)} gelesen. Für heute habe ich mein Pensum geschafft, die übrigen ${zahl(st.wartet)} lese ich ab morgen, bis zu ${zahl(st.tagesLimit)} am Tag.`
+    : st.wartet > st.heuteRest ? `${zahl(st.gelesen)} von ${zahl(st.gesamt)} gelesen. Heute lese ich noch ${zahl(st.heuteRest)}, den Rest ab morgen.`
+    : `Ich lese gerade ${st.wartet === 1 ? "eins" : zahl(st.wartet)}. Einen Moment.`;
   const card = (d) => {
     const [bg, fg] = d.category === "newsletter" ? ["var(--tile-soft)", "var(--quiet)"] : areaColor(d.area);
     const [label, cls] = ZUSTAND[d.zustand] ?? ZUSTAND.abgelegt;
-    const pill = label ?? (ki ? "Wird gelesen" : schlaeft ? "Abgelegt" : "Lese ich bald");
+    const pill = label ?? (ki ? (pausiert ? "Wartet" : "Wird gelesen") : schlaeft ? "Abgelegt" : "Lese ich bald");
     const from = sender(d.from) || d.title || "Dokument";
-    const kind = d.mimeType === "message/rfc822" ? "Mail" : d.mimeType === "application/pdf" ? "PDF" : "Brief";
+    const kind = d.source === "mail" || d.mimeType === "message/rfc822" ? "Mail" : d.mimeType === "application/pdf" ? "PDF" : "Brief";
     return `<article class="card post"><div class="row nowrap"><span class="initial" style="background:${bg};color:${fg}" aria-hidden="true">${esc(initials(from))}</span>
         <div class="grow"><div class="post-from">${esc(from)}</div><div class="muted small">${esc([kind, fmtDate(d.receivedAt), d.area].filter(Boolean).join(" · "))}</div></div>
         <span class="zpill ${cls}">${esc(pill)}</span></div>
@@ -1470,16 +1492,19 @@ async function eingang(arg) {
   const need = docs.filter((d) => d.zustand === "braucht_dich").length;
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
-    : unread && ki ? `Ich lese gerade ${unread === 1 ? "einen Brief" : `${unread} Briefe`}. Einen Moment.`
+    : unread && ki ? (lesestand ?? `Ich lese gerade ${unread === 1 ? "eins" : unread}. Einen Moment.`)
     : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. ${b.pearlHaette?.frei ? "Deine freien Briefe für diesen Monat sind erklärt. Mit Pearl liest sie" : "Mit Pearl liest sie"} ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && b.pearlHaette?.frei?.rest > 0 ? `${unread === 1 ? "Ein Brief wartet" : `${unread} Briefe warten`}, ich erkläre ${unread === 1 ? "ihn" : "sie"} dir gleich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
+  const seit = st?.mails && st.verbundenAm ? new Date(new Date(st.verbundenAm).getTime() - st.ersterAbrufTage * 86400000).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : null;
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
+    ${postfachStand(st, seit)}
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
       <span><b>Brief fotografieren</b><span class="muted small">Oder ein PDF hochladen</span></span></button>
     <div id="sichteneingang"></div>
     <div class="filters" role="tablist" aria-label="Filter">${tabs.map(([id, l]) => `<button role="tab" aria-selected="${id === f}" class="filter ${id === f ? "on" : ""}" data-f="${id}">${esc(l)}</button>`).join("")}</div>
     ${f === "aus" ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>` : ""}
     ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}
+    ${list.length >= (st?.angezeigt ?? 200) ? `<p class="muted small center">Hier stehen die neuesten ${list.length}. Ältere findest du über die Suche.</p>` : ""}
     ${docs.length && !need && !unread && f !== "aus" ? hinweis("eingang") : ""}`;
   document.getElementById("up").onclick = () => $file.click();
   sichtenTeaser({ ...sctx(), go: () => eingang() }, document.getElementById("sichteneingang"));
@@ -1499,7 +1524,7 @@ async function eingang(arg) {
   // Solange etwas gelesen wird, schau ich alle paar Sekunden nach, ob es fertig ist (höchstens 2 Minuten)
   clearTimeout(eingang.poll);
   eingang.polls = arg === "poll" ? (eingang.polls ?? 0) + 1 : 0;
-  if (ki && unread && eingang.polls < 20) {
+  if (ki && unread && !pausiert && eingang.polls < 20) {
     eingang.poll = setTimeout(() => { if (location.hash.slice(1) === "eingang") eingang("poll"); }, 6000);
   }
   wireCommon();
@@ -1775,6 +1800,38 @@ function baldKarte() {
     <div class="list">${liste.map((b) => `<div class="item"><div class="grow"><b>${esc(b.name)}</b><div class="muted small">${esc(b.text)}</div></div></div>`).join("")}</div>
     ${me.isAdmin ? `<label class="row small vorschaurow"><input type="checkbox" id="vorschau" ${me.preferences?.vorschau ? "checked" : ""}> Vorschau: fertige Bald-Funktionen für mich einschalten</label>` : ""}</div>`;
 }
+/** Was im Kalender-Abo steht, mit Herkunft. Einzelne Einträge lassen sich herausnehmen, die Aufgabe bleibt. */
+async function kalenderListe(host, daten = null, alle = false) {
+  if (!host) return;
+  const cal = daten ?? await api("/api/calendar").catch(() => null);
+  const liste = cal?.eintraege ?? [];
+  const drin = liste.filter((e) => e.imKalender).length;
+  const ART = { frist: "Frist", zahlung: "Zahlung", kuendigung: "Kündigung", termin: "Termin", antwort: "Antwort", sonstiges: "Aufgabe" };
+  const tag = (d) => new Date(d).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "short" });
+  const zeile = (e) => `<div class="item kal-eintrag ${e.imKalender ? "" : "raus"}"><div class="grow">
+        <div class="muted small">${[tag(e.dueAt), ART[e.kind] ?? "Aufgabe", e.amountCents ? euro(e.amountCents / 100) : null].filter(Boolean).map((t) => esc(t).replace(/ /g, "&nbsp;")).join(" · ")}</div>
+        <div class="kal-titel">${esc(e.title)}</div>
+        <div class="muted small">${e.imKalender ? "" : "Nicht im Kalender. "}${e.quelle ? `Aus einer ${esc(e.quelle)}${e.von ? ` von ${esc(e.von)}` : ""}` : "Von dir angelegt"}</div></div>
+      <button class="small ghost" data-kal="${esc(e.id)}" data-an="${e.imKalender ? "0" : "1"}">${e.imKalender ? "Rausnehmen" : "Wieder rein"}</button></div>`;
+  const zeigen = alle ? liste : liste.slice(0, 6);
+  host.innerHTML = !liste.length
+    ? `<p class="muted small">Gerade steht nichts Kommendes darin. Sobald Pearl eine Frist findet, erscheint sie hier und in deinem Kalender.</p>`
+    : `<div class="label kal-kopf">${drin === 1 ? "Ein Eintrag steht" : `${drin} Einträge stehen`} ab heute in deinem Kalender</div>
+      <div class="list">${zeigen.map(zeile).join("")}</div>
+      ${liste.length > zeigen.length ? `<button class="small ghost" id="kalalle">Alle ${liste.length} zeigen</button>` : ""}
+      <p class="muted small">Rausnehmen ändert nur den Kalender. Die Aufgabe bleibt in Pearl, bis du sie erledigst.</p>`;
+  host.querySelector("#kalalle")?.addEventListener("click", () => kalenderListe(host, cal, true));
+  host.querySelectorAll("[data-kal]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const an = b.dataset.an === "1";
+      await api(`/api/calendar/eintrag/${b.dataset.kal}`, { method: "PATCH", body: { imKalender: an } });
+      haptic();
+      const e = liste.find((x) => x.id === b.dataset.kal); if (e) e.imKalender = an;
+      kalenderListe(host, cal, alle);
+    } catch (err) { alert(err.message); b.disabled = false; }
+  });
+}
 async function mehr() {
   me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const accounts = await api("/api/mail-accounts");
@@ -1834,6 +1891,7 @@ async function mehr() {
       <div class="err" id="perr"></div></div>
     <div class="card"><h3>Kalender</h3>
       <p class="muted">${cal.active ? "Deine Fristen und Termine erscheinen in deinem Kalender und aktualisieren sich von selbst." : "Zeig deine Fristen und Termine in Apple oder Google Kalender, mit Erinnerung am Vortag. Erledigtes verschwindet von selbst."}</p>
+      ${cal.active ? `<div id="calliste"></div>` : ""}
       <div class="row">${cal.active ? `<button id="calnew">Neuer Link</button><button id="caloff">Beenden</button>` : `<button class="primary" id="calnew">Kalender verbinden</button>`}</div>
       <div id="calbox"></div></div>
     ${backup ? backupCard(backup) : ""}
@@ -1954,6 +2012,7 @@ async function mehr() {
       <p><code class="secret">${esc(r.url)}</code></p>`;
   };
   const co = document.getElementById("caloff");
+  if (cal.active) kalenderListe(document.getElementById("calliste"), cal);
   if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const ba = document.getElementById("betaadmin"); if (ba) ba.onclick = () => go("beta");
@@ -2102,7 +2161,8 @@ async function einrichtung(i = null) {
       const r = await api("/api/calendar/token", { method: "POST" });
       aktion.hidden = true;
       document.getElementById("einrbox").innerHTML = `<p><a class="button primary" href="${esc(r.webcal)}">In Apple Kalender abonnieren</a></p>
-        <p class="muted small">Für Google Kalender: „Andere Kalender“, „Per URL“ und diesen Link einfügen. Halte ihn geheim, wer ihn hat, sieht deine Fristen.</p><p><code class="secret">${esc(r.url)}</code></p>`;
+        <p class="muted small">Für Google Kalender: „Andere Kalender“, „Per URL“ und diesen Link einfügen. Halte ihn geheim, wer ihn hat, sieht deine Fristen.</p><p><code class="secret">${esc(r.url)}</code></p><div id="calliste"></div>`;
+      kalenderListe(document.getElementById("calliste"));
       const w = document.getElementById("einrweiter"); w.textContent = "Weiter"; w.className = "primary";
     } catch (e2) { aktion.disabled = false; err(e2.message); }
   };

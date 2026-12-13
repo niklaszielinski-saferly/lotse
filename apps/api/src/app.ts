@@ -577,7 +577,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const rows = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT id, kind, title, due_at, amount_cents FROM obligations
-          WHERE status = 'offen' AND due_at IS NOT NULL AND due_at > now() - interval '30 days'
+          WHERE status = 'offen' AND im_kalender AND due_at IS NOT NULL AND due_at > now() - interval '30 days'
           ORDER BY due_at LIMIT 500`,
       )).rows,
     );
@@ -1814,7 +1814,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const news = (req.query as Record<string, string>).kategorie === "newsletter";
       const rows = await asUser(pool, req.userId!, async (c) =>
         (await c.query(
-          `SELECT d.id, d.title, d.status, d.summary, d.urgency, d.mime_type, d.size_bytes, d.received_at, d.category, d.sender_address, d.unsubscribe_url, d.original_name, d.read_error,
+          `SELECT d.id, d.title, d.status, d.source, d.summary, d.urgency, d.mime_type, d.size_bytes, d.received_at, d.category, d.sender_address, d.unsubscribe_url, d.original_name, d.read_error,
                   a.name AS area, s.name AS sender_name,
                   (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS open_tasks,
                   (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'erledigt') AS done_tasks
@@ -1824,7 +1824,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         )).rows,
       );
       return rows.map((d) => ({
-        id: d.id, title: d.title, status: d.status, summary: d.summary, urgency: d.urgency,
+        id: d.id, title: d.title, status: d.status, source: d.source, summary: d.summary, urgency: d.urgency,
         mimeType: d.mime_type, sizeBytes: d.size_bytes === null ? null : Number(d.size_bytes), receivedAt: d.received_at,
         category: d.category, from: d.sender_name ?? d.original_name, senderAddress: d.sender_address, unsubscribeUrl: d.unsubscribe_url,
         area: d.area,
@@ -1833,6 +1833,30 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         zustand: d.category === "newsletter" ? "aussortiert" : d.open_tasks > 0 ? "braucht_dich" : d.done_tasks > 0 ? "erledigt"
           : d.status === "verarbeitet" ? "abgelegt" : d.status === "fehler" ? "nicht_lesbar" : "ungelesen",
       }));
+    });
+
+    // Ehrlicher Stand des Eingangs: wie viel da ist, wie viel gelesen ist und wann der Rest drankommt
+    priv.get("/api/documents/stand", async (req) => {
+      const uid = req.userId!;
+      const z = await asUser(pool, uid, async (c) => (await c.query(
+        `SELECT count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter')::int AS gesamt,
+                count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter' AND source = 'mail')::int AS mails,
+                count(*) FILTER (WHERE category = 'newsletter')::int AS aussortiert,
+                count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter' AND status = 'verarbeitet')::int AS gelesen,
+                count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter' AND status = 'fehler')::int AS fehler,
+                count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter' AND status NOT IN ('verarbeitet', 'fehler'))::int AS wartet,
+                count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter' AND EXISTS (SELECT 1 FROM obligations o WHERE o.source_document_id = documents.id AND o.status = 'offen'))::int AS braucht,
+                (SELECT count(*)::int FROM mail_accounts) AS postfaecher,
+                (SELECT max(last_sync_at) FROM mail_accounts) AS abgeholt_am,
+                (SELECT min(created_at) FROM mail_accounts) AS verbunden_am
+           FROM documents`)).rows[0]);
+      const [wach, heute, probeVoll] = await Promise.all([pearlWach(sys, uid), usageToday(sys, uid), probeLesenVoll(sys, uid)]);
+      const frei = wach ? null : await freieBriefe(sys, uid);
+      const heuteRest = wach ? Math.max(0, heute.lesen.limit - heute.lesen.used) : Math.max(0, frei?.rest ?? 0);
+      return {
+        ...z, verbunden_am: undefined, abgeholt_am: undefined, verbundenAm: z.verbunden_am, abgeholtAm: z.abgeholt_am, ersterAbrufTage: 30, angezeigt: 200,
+        wach, heuteRest, tagesLimit: heute.lesen.limit, probeVoll, probeGrenze: probeLesenGrenze(),
+      };
     });
 
     priv.get("/api/documents/newsletter-count", async (req) => {
@@ -4388,7 +4412,27 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.get("/api/calendar", async (req) => {
       const r = await als(pool, req.userId!).query("SELECT calendar_token_hash IS NOT NULL AS active FROM users WHERE id = $1", [req.userId]);
-      return { active: r.rows[0].active };
+      // Was im Abo steht: offene Fristen und Termine ab heute, mit Herkunft. Herausgenommene bleiben sichtbar, damit man sie zurückholen kann.
+      const eintraege = (await asUser(pool, req.userId!, async (c) => (await c.query(
+        `SELECT o.id, o.kind, o.title, o.due_at, o.amount_cents, o.im_kalender, d.id AS doc_id, d.source, coalesce(s.name, d.original_name) AS von
+           FROM obligations o LEFT JOIN documents d ON d.id = o.source_document_id LEFT JOIN actors s ON s.id = d.sender_id
+          WHERE o.status = 'offen' AND o.due_at IS NOT NULL AND o.due_at >= date_trunc('day', now())
+          ORDER BY o.due_at LIMIT 200`)).rows)).map((o) => ({
+        id: o.id, kind: o.kind, title: o.title, dueAt: o.due_at, amountCents: o.amount_cents === null ? null : Number(o.amount_cents),
+        imKalender: o.im_kalender, docId: o.doc_id, quelle: o.doc_id ? (o.source === "mail" ? "Mail" : "Brief") : null,
+        von: o.von ? String(o.von).replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") : null,
+      }));
+      return { active: r.rows[0].active, eintraege };
+    });
+
+    // Einen Eintrag aus dem Kalender-Abo nehmen oder zurückholen. Die Aufgabe selbst bleibt.
+    priv.patch("/api/calendar/eintrag/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const an = (req.body as { imKalender?: unknown } | null)?.imKalender;
+      if (typeof an !== "boolean") throw new HttpError(400, "imKalender muss true oder false sein");
+      const r = await asUser(pool, req.userId!, (c) => c.query("UPDATE obligations SET im_kalender = $2 WHERE id = $1 RETURNING id", [id, an]));
+      if (!r.rowCount) throw new HttpError(404, "Nicht gefunden");
+      return { ok: true, imKalender: an };
     });
 
     // Neuer geheimer Abo-Link. Der alte hört sofort auf zu funktionieren. Nur jetzt sichtbar.

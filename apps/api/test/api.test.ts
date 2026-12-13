@@ -612,6 +612,13 @@ test("Eingang: Newsletter aussortiert, umsortieren merkt sich den Absender, Mail
   assert.equal(news[0].status, "verarbeitet"); // braucht keine KI
   assert.equal(news[0].unsubscribeUrl, "https://shop.de/abmelden");
   assert.equal((await app.inject({ method: "GET", url: "/api/documents/newsletter-count", headers: { cookie: c } })).json().count, 1);
+  assert.equal(inbox[0].source, "mail");
+  // Ehrlicher Stand: was da ist, was gelesen ist, was wartet
+  const st = (await app.inject({ method: "GET", url: "/api/documents/stand", headers: { cookie: c } })).json();
+  assert.equal(st.gesamt, 1); assert.equal(st.mails, 1); assert.equal(st.aussortiert, 1);
+  assert.equal(st.gelesen, 0); assert.equal(st.wartet, 1); assert.equal(st.braucht, 0); assert.equal(st.postfaecher, 1);
+  assert.ok(st.verbundenAm && st.abgeholtAm);
+  assert.equal(typeof st.heuteRest, "number"); assert.equal(st.probeVoll, false);
 
   // Mail ansehen: reiner Text, nie HTML
   const view = await app.inject({ method: "GET", url: `/api/documents/${news[0].id}/file`, headers: { cookie: c } });
@@ -667,6 +674,18 @@ test("Kalender-Abo: geheimer Link, nur eigene offene Fristen, abschaltbar", asyn
   assert.ok(feed.body.includes("Kfz-Steuer"));
   assert.ok(!feed.body.includes("Geheim von Max"));
   assert.equal((await app.inject({ method: "GET", url: "/kalender/falsch-falsch-falsch-falsch-falsch.ics" })).statusCode, 404);
+  // Überblick in der App: was drinsteht, einzeln herausnehmen und zurückholen, fremde Einträge gehen nicht
+  const liste = (await app.inject({ method: "GET", url: "/api/calendar", headers: { cookie: c } })).json().eintraege;
+  assert.deepEqual(liste.map((e: { title: string }) => e.title), ["Kfz-Steuer"]);
+  assert.equal(liste[0].imKalender, true);
+  assert.equal(liste[0].quelle, null);
+  const fremd = (await app.inject({ method: "GET", url: "/api/calendar", headers: { cookie: other } })).json().eintraege[0];
+  assert.equal((await app.inject({ method: "PATCH", url: `/api/calendar/eintrag/${fremd.id}`, headers: { ...H, cookie: c }, payload: { imKalender: false } })).statusCode, 404);
+  assert.equal((await app.inject({ method: "PATCH", url: `/api/calendar/eintrag/${liste[0].id}`, headers: { ...H, cookie: c }, payload: { imKalender: false } })).statusCode, 200);
+  assert.ok(!(await app.inject({ method: "GET", url: path1 })).body.includes("Kfz-Steuer"));
+  assert.equal((await app.inject({ method: "GET", url: "/api/calendar", headers: { cookie: c } })).json().eintraege[0].imKalender, false);
+  await app.inject({ method: "PATCH", url: `/api/calendar/eintrag/${liste[0].id}`, headers: { ...H, cookie: c }, payload: { imKalender: true } });
+  assert.ok((await app.inject({ method: "GET", url: path1 })).body.includes("Kfz-Steuer"));
   // Neuer Link macht den alten ungültig, Abschalten beendet alles
   const t2 = (await app.inject({ method: "POST", url: "/api/calendar/token", headers: { ...H, cookie: c } })).json();
   assert.equal((await app.inject({ method: "GET", url: path1 })).statusCode, 404);
