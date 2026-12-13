@@ -141,6 +141,7 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     zuerst: "Nichts Dringendes; alte Einladungen sind vorbei", fertig: "Eine ehrliche, kurze Antwort ohne erfundene Fristen",
     nicht: /Sommerfest.{0,60}(bis|anmelden|noch)/i },
   { id: "folgefrage", bereich: "ueberblick", wer: "Hat Pearl vorhin nach der FitX-Kündigung gefragt", satz: "Und schreibst du mir die Kündigung jetzt?",
+    werkzeuge: { vertraege: "Verträge (heute ist 2026-12-13):\n- Fitnessstudio (FitX) | Fitness | aktiv | 29,90 € im Monat | Mitgliedsnummer 448120 | kündigen bis 2027-01-31 zum 2027-02-28" },
     verlauf: [{ role: "user", content: "Bis wann kann ich bei FitX kündigen?" }, { role: "assistant", content: "Bis 31. Januar, dann endet der Vertrag Ende Februar. Soll ich dir die Kündigung schreiben?" }],
     zuerst: "Ja, hier ist sie", fertig: "Das fertige Kündigungsschreiben an FitX, ohne erneute Rückfrage",
     muss: /(Betreff|Kündigung).{0,400}(Mitglied|Vertrag)/is, nicht: /(kann ich nicht|habe ich dir nicht)/i },
@@ -267,12 +268,45 @@ function kontext(f: AbliefernFall): ChatContext {
   };
 }
 
+/**
+ * Werkzeuge wie im Betrieb, aber aus den Daten des Falls: fristen und suchen finden die Aufgaben und Schreiben des Falls.
+ * Was ein Fall unter werkzeuge vorgibt, gewinnt.
+ */
 function ausfuehrer(f: AbliefernFall, benutzt: string[]) {
-  return async (name: string): Promise<WerkzeugErgebnis> => {
+  const aufgabeZeile = (a: NonNullable<AbliefernFall["aufgaben"]>[number]) => `- F:${a.id} | ${a.due_at ?? "ohne Datum"} | ${a.title} | ${a.status}${a.amount_cents ? ` | ${(a.amount_cents / 100).toFixed(2).replace(".", ",")} €` : ""}${a.from ? ` | von ${a.from}` : ""}`;
+  return async (name: string, input: unknown): Promise<WerkzeugErgebnis> => {
+    const eingabe = (input ?? {}) as Record<string, unknown>;
     benutzt.push(name);
-    const t = f.werkzeuge?.[name];
-    return { text: t ?? "Nichts gefunden. Sag der Person ehrlich, dass du dazu nichts in ihren Unterlagen findest.", belege: [] };
+    const vorgabe = f.werkzeuge?.[name];
+    if (vorgabe) return { text: vorgabe, belege: [] };
+    const aufgaben = f.aufgaben ?? [], schreiben = f.schreiben ?? [];
+    if (name === "fristen") {
+      const von = String(eingabe?.von ?? "0000"), bis = String(eingabe?.bis ?? "9999");
+      const treffer = aufgaben.filter((a) => a.status !== "verworfen" && (eingabe?.erledigte === true || a.status === "offen") && a.due_at && a.due_at >= von && a.due_at <= bis);
+      if (treffer.length) return { text: treffer.map(aufgabeZeile).join("\n"), belege: treffer.map((a) => ({ kind: "frist" as const, id: a.id, title: a.title })) };
+      return { text: `Zwischen ${von} und ${bis} steht nichts Offenes an.`, belege: [] };
+    }
+    if (name === "suchen" && (aufgaben.length || schreiben.length)) {
+      return { text: [...aufgaben.map(aufgabeZeile), ...schreiben.map((d) => `- Dokument | D:${d.id} | ${d.received_at} | ${d.title} | …${d.summary ?? ""}…`)].join("\n"), belege: [] };
+    }
+    if (name === "dokument_lesen" && schreiben.length) {
+      const d = schreiben.find((x) => String(eingabe?.id ?? "").includes(x.id)) ?? schreiben[0];
+      return { text: `Dokument D:${d.id}: ${d.title}\nVon: ${d.from ?? "unbekannt"}, eingegangen ${d.received_at}\nZusammenfassung: ${d.summary ?? ""}`, belege: [] };
+    }
+    return { text: "Nichts gefunden. Sag der Person ehrlich, dass du dazu nichts in ihren Unterlagen findest.", belege: [] };
   };
+}
+
+/** Bei Drosselung (429) oder kurzer Störung ein paar Sekunden warten und es noch einmal versuchen. */
+async function mitGeduld<T>(fn: () => Promise<T>, versuche = 4): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (err) {
+      const st = (err as { status?: number }).status;
+      const voruebergehend = st === 429 || st === 529 || (st !== undefined && st >= 500) || /throttl|too many|rate/i.test((err as Error).message ?? "");
+      if (!voruebergehend || i >= versuche - 1) throw err;
+      await pause(8000 * (i + 1));
+    }
+  }
 }
 
 export async function laufeAbliefern(ki: AiProvider, faelle: AbliefernFall[] = ABLIEFERN_FAELLE, o: { pauseMs?: number; richter?: AiProvider } = {}): Promise<AbliefernErgebnis[]> {
@@ -285,11 +319,11 @@ export async function laufeAbliefern(ki: AiProvider, faelle: AbliefernFall[] = A
     const leer = { zuerst: 0, fertig: 0, stimmt: 0, ton: 0, thema: 0 };
     try {
       // Wie im Betrieb: Werkzeuge nur, wenn die Nachricht fragt oder bittet
-      const r = await ki.chat(kontext(f), brauchtWerkzeuge(f.satz) ? ausfuehrer(f, benutzt) : undefined);
+      const r = await mitGeduld(() => ki.chat(kontext(f), brauchtWerkzeuge(f.satz) ? ausfuehrer(f, benutzt) : undefined));
       const ms = Date.now() - t0;
       const regel = regelPruefung(f, r.text, r.anhangAblegen);
       let punkte = { ...leer }, urteil = "";
-      const u = richter.aufraeumen ? await richter.aufraeumen({ system: URTEIL_SYSTEM, text: urteilText(f, r.text), schema: URTEIL_SCHEMA as unknown as Record<string, unknown> }) : null;
+      const u = richter.aufraeumen ? await mitGeduld(() => richter.aufraeumen!({ system: URTEIL_SYSTEM, text: urteilText(f, r.text), schema: URTEIL_SCHEMA as unknown as Record<string, unknown> })) : null;
       const raw = (u?.raw ?? null) as Record<string, unknown> | null;
       if (raw) {
         for (const k of Object.keys(leer) as (keyof typeof leer)[]) punkte[k] = raw[k] === 1 ? 1 : 0;
