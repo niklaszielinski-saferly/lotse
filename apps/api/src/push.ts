@@ -169,6 +169,50 @@ export async function notifyLetter(
   return (await sendToUser(pool, userId, msg, sender)) > 0;
 }
 
+/** Wie notifyLetter, schickt aber nichts: liefert die Mitteilung, damit mehrere Briefe einer Runde gebündelt werden. */
+export async function letterNotice(
+  pool: pg.Pool, userId: string,
+  doc: Parameters<typeof letterMessage>[0], tasks: Parameters<typeof letterMessage>[1], now = new Date(),
+): Promise<PushMessage | null> {
+  if (isQuietHour(now)) return null;
+  const u = (await pool.query(`SELECT ${RUHIG_SQL} AS ruhig FROM users u WHERE u.id = $1`, [userId])).rows[0];
+  return letterMessage(doc, tasks, now, { ruhig: !!u?.ruhig });
+}
+
+/** Höchstens so viele Mitteilungen zu neuer Post pro Tag (Berlin). Dringendes kommt immer. Über .env: POST_MITTEILUNGEN_TAG. */
+export function postMitteilungenProTag(): number {
+  const v = Number(process.env.POST_MITTEILUNGEN_TAG?.trim() || NaN);
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 2;
+}
+
+/** Mehrere Briefe einer Runde: eine Mitteilung. */
+export function letterBundle(msgs: PushMessage[]): PushMessage | null {
+  if (!msgs.length) return null;
+  if (msgs.length === 1) return msgs[0];
+  const dringend = msgs.some((m) => m.title === "Wichtiger Brief");
+  const teile = msgs.map((m) => m.body.split(/\.\s/)[0]);
+  return {
+    title: dringend ? "Wichtige Post" : "Neue Post braucht dich",
+    body: `${msgs.length} Briefe: ${teile.slice(0, 3).join("; ")}${msgs.length > 3 ? " und mehr" : ""}.`.slice(0, 220),
+    url: "/#eingang",
+    tag: "post-buendel",
+  };
+}
+
+/** Schickt die gesammelten Brief-Mitteilungen einer Runde als eine, im Tagesrahmen. */
+export async function sendLetters(pool: pg.Pool, sender: PushSender, userId: string, msgs: PushMessage[], now = new Date()): Promise<boolean> {
+  const msg = letterBundle(msgs);
+  if (!msg) return false;
+  const dringend = msgs.some((m) => m.title === "Wichtiger Brief");
+  const { day } = berlin(now);
+  const r = (await pool.query("SELECT preferences->'post_mitteilungen' AS pm FROM users WHERE id = $1", [userId])).rows[0];
+  const bisher = r?.pm?.tag === day ? Number(r.pm.n) || 0 : 0;
+  if (!dringend && bisher >= postMitteilungenProTag()) return false; // der Morgen nennt neue Post ohnehin
+  await pool.query("UPDATE users SET preferences = jsonb_set(coalesce(preferences, '{}'::jsonb), '{post_mitteilungen}', $2::jsonb) WHERE id = $1",
+    [userId, JSON.stringify({ tag: day, n: bisher + 1 })]);
+  return (await sendToUser(pool, userId, msg, sender)) > 0;
+}
+
 /** Text der Erinnerung am Vortag. */
 export function reminderMessage(titles: string[]): PushMessage | null {
   if (!titles.length) return null;

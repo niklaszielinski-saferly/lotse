@@ -21,6 +21,8 @@ export interface Person {
   fleiss: number;
   fragen: string[];
   schaufensterFragen?: string[];
+  /** Ab diesem Tag bucht die Person Pearl (mit KI). Ohne: bleibt nach dem Kennenlernen Free ohne KI. */
+  zahltAbTag?: number;
 }
 
 const NEWS = [
@@ -92,7 +94,7 @@ export function mailsFuer(p: Person, tagAlt: number, r: () => number, nr: { n: n
 
 export const PERSONEN: Person[] = [
   {
-    key: "jonas", name: "Jonas", email: "jonas@sim.de", alter: 32,
+    key: "jonas", zahltAbTag: 3, name: "Jonas", email: "jonas@sim.de", alter: 32,
     beschreibung: "Gründer, volles iCloud-Postfach (rund 26 Mails am Tag, viel Werbung), verbindet Postfach und Kalender am ersten Abend, schaut täglich rein.",
     ankommen: { chips: [0, 1, 3], text: "Ich gründe gerade eine Firma und verliere bei Rechnungen und Fristen den Überblick." },
     postfach: { proTag: 26, newsAnteil: 0.6, startTage: 30 }, kalender: true, briefe: [],
@@ -109,7 +111,7 @@ export const PERSONEN: Person[] = [
     fragen: ["Muss ich beim BAföG noch was machen?", "Wie kündige ich FitX?"],
   },
   {
-    key: "aylin", name: "Aylin", email: "aylin@sim.de", alter: 41,
+    key: "aylin", zahltAbTag: 3, name: "Aylin", email: "aylin@sim.de", alter: 41,
     beschreibung: "Mutter von zwei Kindern, rund 12 Mails am Tag, fotografiert Briefe von Krankenkasse und Hausverwaltung. Öffnet täglich, sehr gewissenhaft.",
     ankommen: { chips: [1, 2, 5], text: "Zwischen Kita, Arbeit und Papierkram brauche ich jemanden, der mitdenkt." },
     postfach: { proTag: 12, newsAnteil: 0.45, startTage: 30 }, kalender: true,
