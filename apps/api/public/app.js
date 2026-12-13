@@ -2560,7 +2560,7 @@ function suche(alsTab = false) {
     return out;
   };
   const zeile = (t, q) => {
-    const meta = t.typ === "dokument" ? [t.art, t.von && t.von !== t.titel ? t.von : null, fmtDate(t.datum), t.aussortiert ? "aussortiert" : t.bereich]
+    const meta = t.typ === "dokument" ? [t.art, t.von && t.von !== t.titel ? t.von : null, fmtDate(t.datum), t.aussortiert ? "aussortiert" : t.bereich, t.aehnlich ? "passt inhaltlich" : null]
       : t.typ === "vertrag" ? [t.von && t.von !== t.titel ? t.von : null, t.betragCents ? `${eur(t.betragCents)} ${BILLING[t.takt] ?? ""}`.trim() : null, t.status === "aktiv" ? null : t.status === "gekuendigt" ? "gekündigt" : "beendet"]
       : [t.datum ? `fällig ${fmtDate(t.datum)}` : null, t.status === "offen" ? null : t.status, t.betragCents ? eur(t.betragCents) : null, t.bereich];
     return `<button class="srow" data-typ="${t.typ}" data-id="${esc(t.id)}"${t.dokument ? ` data-dok="${esc(t.dokument)}"` : ""}>

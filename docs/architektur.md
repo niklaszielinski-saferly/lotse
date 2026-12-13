@@ -94,3 +94,10 @@ Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kont
 - `src/neuigkeiten.ts` hält die Einträge (neueste zuerst, feste id, kurzer ruhiger Text, optional ein Ziel in der App). Ein Eintrag kommt erst dazu, wenn die Sache live ist.
 - `/api/neuigkeiten` liefert die Liste und wie viele neu sind; beim Öffnen merkt sich die App die neueste id in `preferences.neuGesehen`. Wer noch nie geschaut hat, sieht höchstens drei als neu.
 - In den Einstellungen steht die Zeile „Neu bei Unnoise“ direkt unter dem Profil, für alle Tarife.
+
+## Suche nach Bedeutung
+
+- Jedes Dokument mit Inhalt bekommt einen Vektor (`documents.embedding`, 1024 Zahlen, Modell in `embedding_modell`, Migration 039). Erzeugt über Bedrock in Frankfurt, Standard `cohere.embed-multilingual-v3` (gut für Deutsch), umstellbar per `EMBED_MODELL` (z. B. `amazon.titan-embed-text-v2:0`), abschaltbar mit `EINBETTEN=aus`. Ohne AWS-Zugang bleibt es bei der Wortsuche.
+- Der Takt `einbetten` holt alle 10 Minuten bis zu 48 Dokumente ohne Vektor nach (keine Newsletter). Liest Pearl ein Dokument neu, wird der Vektor gelöscht und neu erzeugt.
+- Pearls Werkzeug `suchen` und die Suche in der App ergänzen die Wort-Treffer um inhaltlich passende Dokumente (Kosinus-Nähe ab 0,35), markiert als „passt inhaltlich“. Gesucht wird immer im Namen der Person (RLS), nur unter Vektoren desselben Modells.
+- Für ein paar hundert Dokumente je Person reicht die Suche ohne Index; ein HNSW-Index kommt, wenn es nötig wird.
