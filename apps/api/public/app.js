@@ -286,9 +286,9 @@ function fairePlaetze() {
   const st = me?.studi, p = me?.plan;
   if (!st || !p) return "";
   const liste = me?.plaene ?? [];
-  const preise = st.plaene.map((x) => `<s>${euro(liste.find((y) => y.id === x.id)?.preis ?? Math.round(x.preis / (1 - st.prozent / 100)))}</s> <b>${euro(x.preis)}</b>`).join(", ");
-  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>−${st.prozent} % Rabatt fürs Studium und die Schule</b> <span class="deiner">bald</span>
-      <div class="muted small">Solange du lernst, gibt es ${st.prozent} % auf Pearl: ${preise} im Monat. Nicht zusammen mit einem Creator-Code, es gilt der höhere Rabatt. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
+  const preise = st.plaene.map((x) => `<s>${euro(liste.find((y) => y.id === x.id)?.preis ?? x.preis)}</s> <b>${euro(x.preis)}</b>`).join(", ");
+  const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>Studienpreis fürs Studium und die Schule</b> <span class="deiner">bald</span>
+      <div class="muted small">Solange du lernst, kostet Pearl ${preise} im Monat. Nicht zusammen mit einem Creator-Code, es gilt der günstigere Preis. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
       <div class="preis"><button class="small" id="studivormerken" data-an="${p.studiVorgemerkt ? "1" : ""}">${p.studiVorgemerkt ? "Nicht mehr vormerken" : "Vormerken"}</button></div></div>`;
   const frei = `<div class="item"><div class="grow"><b>Freie Plätze</b>
       <div class="muted small">Auf je 10 zahlende Mitglieder geben wir einen Platz frei: Pearl ohne Kosten, wenn das Geld gerade knapp ist. Die Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
@@ -305,10 +305,10 @@ function planKarte() {
     : abo.status === "past_due" ? "Die letzte Abbuchung hat nicht geklappt. Bitte prüf deine Zahlungsart." : abo.status === "trialing" ? `Die erste Abbuchung kommt am ${fmtDate(abo.bis)}.` : abo.bis ? `Verlängert sich am ${fmtDate(abo.bis)}.` : "";
   const danke = new URLSearchParams(location.search).get("abo") === "danke" && !abo ? `<p class="small">Danke! Stripe meldet die Buchung gleich, dann ist dein Tarif hier sichtbar.</p>` : "";
   const buchen = (x) => bezahlen && x.preis && !abo && !p.freierPlatz && x.id !== p.id
-    ? `<div class="row small"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Monatlich buchen</button><button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button></div>` : "";
+    ? `<div class="row small"><button class="small" data-buchen="${esc(x.id)}" data-intervall="monat">Buchen</button>${x.jahrespreis ? `<button class="small ghost" data-buchen="${esc(x.id)}" data-intervall="jahr">Jährlich buchen</button>` : ""}</div>` : "";
   return `<div class="card plancard" id="plan"><h3>Dein Tarif</h3><p class="muted">${stand}</p>
     <div class="list">${liste.map((x) => `<div class="item ${x.id === p.id ? "aktiv" : ""}"><div class="grow"><b>${esc(x.name)}</b>${x.id === p.id ? ` <span class="deiner">deiner</span>` : ""}<div class="muted small">${esc(x.text)}</div></div>
-      <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat, oder ${euro(x.jahrespreis)} im Jahr</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
+      <div class="preis">${x.preis ? `<b>${euro(x.preis)}</b><span class="muted small">im Monat${x.jahrespreis ? `, oder ${euro(x.jahrespreis)} im Jahr` : ""}</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
     ${creatorZeile()}
@@ -318,7 +318,7 @@ function planKarte() {
         <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
         <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
     <p id="kuendigok" class="small" hidden></p>
-    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Das Jahresabo schenkt dir zwei Monate, kündbar ist beides zum Ende der bezahlten Zeit. Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
+    <p class="muted small">Alle Preise inklusive Mehrwertsteuer. Kündbar zum Ende jedes Monats. Wer in den Testtagen bucht, zahlt erst, wenn sie vorbei sind. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Pearl startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${fairePlaetze()}
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }

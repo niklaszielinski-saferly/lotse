@@ -2414,7 +2414,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Pearl startet.");
       const { plan, intervall = "monat" } = (req.body ?? {}) as { plan?: unknown; intervall?: unknown };
       if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
-      if (!isIntervall(intervall)) throw new HttpError(400, "Bitte monatlich oder jährlich wählen.");
+      if (!isIntervall(intervall)) throw new HttpError(400, "Pearl gibt es zurzeit nur monatlich.");
       if (faireAn() && (await sys.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
       const k = await stripeKunde(req.userId!);
       const base = appBase(req);

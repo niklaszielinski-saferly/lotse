@@ -1,6 +1,6 @@
 /**
  * Legt in Stripe an, was Pearl braucht, und lässt Vorhandenes in Ruhe (beliebig oft ausführbar):
- * 1 Produkt (Pearl), 2 Preise (12 € im Monat, 120 € im Jahr, inkl. MwSt.), den Creator-Coupon (10 %, 12 Monate),
+ * 1 Produkt (Pearl), 1 Preis (19 € im Monat, inkl. MwSt.), den Creator-Coupon (10 %, 12 Monate),
  * den Studien-Coupon (30 %, dauerhaft) und eine Kundenportal-Konfiguration (Wechsel Monat/Jahr, Kündigen, Rechnungen).
  * Den Studien-Coupon gibt die App noch nicht aus: erst, wenn ein Prüfdienst den Nachweis übernimmt.
  * Alte Produkte (Lite, Standard, Suite) und Gründer-Coupons werden nicht angefasst; archivieren geht im Stripe-Dashboard.
@@ -10,7 +10,7 @@
  * Mit einem Live-Schlüssel läuft es nur mit STRIPE_LIVE_OK=1.
  */
 import { StripeZahlung, BEZAHLPLAENE, produktId, preisKey, STUDI_COUPON, PORTAL_KENNUNG, type BezahlPlan } from "./stripe.js";
-import { INTERVALLE, plaene, preis, STUDI_PLAENE, STUDI_RABATT_PROZENT } from "./plan.js";
+import { INTERVALLE, plaene, preis, STUDI_PLAENE, STUDI_NACHLASS_CENT } from "./plan.js";
 import { PARTNER_COUPON, PARTNER_MONATE, PARTNER_RABATT } from "./partner.js";
 
 const key = process.env.STRIPE_SECRET_KEY?.trim();
@@ -42,7 +42,7 @@ for (const plan of BEZAHLPLAENE) {
 // Studienrabatt: prozentual, solange das Abo läuft
 try { await s.call("GET", `/v1/coupons/${STUDI_COUPON}`); console.log(`Coupon ${STUDI_COUPON} da`); }
 catch {
-  await s.call("POST", "/v1/coupons", { id: STUDI_COUPON, name: "Studium und Schule", percent_off: STUDI_RABATT_PROZENT, duration: "forever", applies_to: { products: STUDI_PLAENE.map((p) => produktId(p as BezahlPlan)) }, metadata: { app: "unnoise", rabatt: "studi" } });
+  await s.call("POST", "/v1/coupons", { id: STUDI_COUPON, name: "Studium und Schule", amount_off: STUDI_NACHLASS_CENT, currency: "eur", duration: "forever", applies_to: { products: STUDI_PLAENE.map((p) => produktId(p as BezahlPlan)) }, metadata: { app: "unnoise", rabatt: "studi" } });
   console.log(`Coupon ${STUDI_COUPON} angelegt`);
 }
 
