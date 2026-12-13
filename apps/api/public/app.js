@@ -1,12 +1,12 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
 import { Chat, haptic, chime, sound, calm } from "/flow.js";
 import { setzeLook, lookAuswahl, LOOKS, setzeNetz, netzWahl, aktuellerLook } from "/looks.js";
-import { pearlPunkte, entrausche } from "/partikel.js";
+import { entrausche } from "/partikel.js";
 import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
-import { pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
+import { startPearl, pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
   "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
@@ -967,7 +967,7 @@ async function jetzt() {
   badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
   $app.innerHTML = `${top("Übersicht")}
-    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<canvas class="pearlpunkte" aria-hidden="true"></canvas><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
+    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<button class="pearlpunkte startpearl" id="startpearl" aria-label="Deine Pearl öffnen"><canvas></canvas></button><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
     <div id="rundejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
@@ -975,7 +975,7 @@ async function jetzt() {
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
-  if (aktuellerLook() === "unnoise") { pearlPunkte($app.querySelector(".pearlpunkte")); entrausche(document.getElementById("gruss"), { proZeichen: 35, verzoegerung: 150 }); }
+  if (aktuellerLook() === "unnoise") { startPearl(pctx(), document.getElementById("startpearl")); entrausche(document.getElementById("gruss"), { proZeichen: 35, verzoegerung: 150 }); }
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
   if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));

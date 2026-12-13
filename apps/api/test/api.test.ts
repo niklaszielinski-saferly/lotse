@@ -3395,6 +3395,13 @@ test("Pearl-Karte: Code, Verbinden, Privates bleibt draußen, freie Zeiten, Vors
   for (const f of pn.farben) assert.deepEqual(Object.keys(f).sort(), ["grundart", "n", "name"]);
   assert.equal((await get(cara, "/api/netz")).json().nodes.filter((n: { type: string }) => n.type === "pearl").length, 0);
 
+  // Frei oder belegt ist zuerst aus: jede Seite schaltet es selbst ein
+  assert.equal((await get(ben, `/api/karte/p/${vid}`)).json().ichKalender, false);
+  assert.equal((await get(ben, `/api/karte/p/${vid}/frei`)).json().gesperrt, "ich");
+  await send(ben, "PATCH", `/api/karte/p/${vid}`, { kalender: true });
+  assert.equal((await get(ben, `/api/karte/p/${vid}/frei`)).json().gesperrt, "sie");
+  await send(anna, "PATCH", `/api/karte/p/${vid}`, { kalender: true });
+
   // Freie Zeiten: ein Termin bei Anna blockiert, Titel fließen nicht mit
   const f = await get(ben, `/api/karte/p/${vid}/frei`);
   assert.equal(f.statusCode, 200, f.body);
