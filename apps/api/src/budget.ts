@@ -38,7 +38,7 @@ function berlinDay(now: Date): string {
  * Zählen und Prüfen passieren in einer Anweisung, damit parallele Anfragen das Limit nicht überholen.
  */
 export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<boolean> {
-  const limit = (await imSparmodus(pool, userId, now)) ? Math.min(limitFor(kind), sparLimitFor(kind)) : limitFor(kind);
+  const limit = await tagesLimit(pool, userId, kind, now);
   if (limit === 0) return false;
   // Im Free-Tarif nur Briefe lesen, höchstens 5 im Monat. Sonst kein KI-Aufruf, auch wenn eine Stelle vergisst zu prüfen.
   if (!(await pearlWach(pool, userId))) {
@@ -95,6 +95,28 @@ async function imBudget(pool: pg.Pool, userId: string, now: Date): Promise<boole
   return !!u && (u.plan !== "free" || u.is_admin);
 }
 
+/**
+ * Startschwung: In den ersten START_STUNDEN (Standard 48) nach der Anmeldung liest Pearl bis zu START_LESEN Dokumente am Tag
+ * (Standard 300), damit sie ein Leben in Stunden kennenlernt statt in einer Woche. Die Gesamtgrenze der Testphase bleibt.
+ */
+export function startLesen(): { stunden: number; grenze: number } {
+  const zahl = (roh: string | undefined, std: number) => { const v = roh?.trim() ? Number(roh) : NaN; return Number.isFinite(v) && v >= 0 ? Math.floor(v) : std; };
+  return { stunden: zahl(process.env.START_STUNDEN, 48), grenze: zahl(process.env.START_LESEN, 300) };
+}
+async function imStartschwung(pool: pg.Pool, userId: string, now: Date): Promise<boolean> {
+  const { stunden } = startLesen();
+  if (!stunden) return false;
+  const r = (await pool.query("SELECT created_at FROM users WHERE id = $1", [userId])).rows[0];
+  return !!r && now.getTime() - new Date(r.created_at).getTime() < stunden * 3600_000;
+}
+/** Tagesgrenze für eine Art, mit Sparmodus und Startschwung. */
+export async function tagesLimit(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<number> {
+  const spar = await imSparmodus(pool, userId, now);
+  const basis = spar ? Math.min(limitFor(kind), sparLimitFor(kind)) : limitFor(kind);
+  if (kind === "lesen" && !spar && basis > 0 && (await imStartschwung(pool, userId, now))) return Math.max(basis, startLesen().grenze);
+  return basis;
+}
+
 /** Grenze für gelesene Dokumente in der Testphase. Über .env anpassbar (PROBE_LESEN, 0 = aus). */
 export function probeLesenGrenze(): number {
   const roh = process.env.PROBE_LESEN?.trim();
@@ -124,13 +146,14 @@ export async function imSparmodus(pool: pg.Pool, userId: string, now = new Date(
 }
 
 export async function usageToday(pool: pg.Pool, userId: string, now = new Date()): Promise<Record<AiKind, { used: number; limit: number }>> {
+  const lesenLimit = await tagesLimit(pool, userId, "lesen", now);
   const spar = await imSparmodus(pool, userId, now);
   const rows = await asUser(pool, userId, async (c) =>
     (await c.query("SELECT kind, calls FROM ai_usage WHERE day = $1::date", [berlinDay(now)])).rows,
   );
   const out = {} as Record<AiKind, { used: number; limit: number }>;
   for (const k of Object.keys(DEFAULTS) as AiKind[]) {
-    out[k] = { used: rows.find((r) => r.kind === k)?.calls ?? 0, limit: spar ? Math.min(limitFor(k), sparLimitFor(k)) : limitFor(k) };
+    out[k] = { used: rows.find((r) => r.kind === k)?.calls ?? 0, limit: k === "lesen" ? lesenLimit : spar ? Math.min(limitFor(k), sparLimitFor(k)) : limitFor(k) };
   }
   return out;
 }

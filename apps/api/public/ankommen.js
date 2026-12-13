@@ -29,7 +29,11 @@ const ICON = {
   ort: svg('<rect x="4.5" y="6.5" width="19" height="15" rx="4"/><path d="M4.5 15h5.5l1.5 2.5h5l1.5-2.5h5.5"/>'),
   ordnung: svg('<circle cx="14" cy="14" r="9.5"/><circle cx="11" cy="12" r="1.6"/><circle cx="17" cy="11" r="1.6"/><circle cx="15.5" cy="17" r="1.6"/>'),
   ja: svg('<rect x="6.5" y="12.5" width="15" height="10.5" rx="3"/><path d="M10 12.5V9.5a4 4 0 0 1 8 0v3"/>'),
+  post: svg('<rect x="4.5" y="7" width="19" height="14" rx="3.5"/><path d="M5.5 8.5l8.5 6.5 8.5-6.5"/>'),
+  kal: svg('<rect x="4.5" y="6.5" width="19" height="16" rx="3.5"/><path d="M4.5 11.5h19M10 4.5v4M18 4.5v4"/>'),
+  brief: svg('<path d="M8 4.5h8.5l4 4v15h-12.5z"/><path d="M16.5 4.5v4h4M11 14h6M11 18h4"/>'),
 };
+const HAKEN = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
 const PLUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>`;
 const SCHLOSS = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="11" width="12" height="9" rx="2.5"/><path d="M9 11V8.5a3 3 0 0 1 6 0V11"/></svg>`;
 const privat = (n) => bereichVon(n) === "Gesundheit";
@@ -177,16 +181,131 @@ export async function ankommen(c) {
           const netz = await c.api("/api/netz").catch(() => null);
           if (netz?.nodes?.some((n) => n.type === "bereich")) { const w = netz; quellen = () => w; pk.quellen(w); }
           try { if (wahl.anliegen) localStorage.setItem("pearl-erstes-anliegen", wahl.anliegen); else localStorage.removeItem("pearl-erstes-anliegen"); } catch {}
-          fertig();
+          verbinden();
         } catch (err) { haupt.disabled = false; haupt.textContent = "Nochmal versuchen"; s.querySelector(".ank-unten").insertAdjacentHTML("afterbegin", `<p class="ank-fein err">${esc(err.message)}</p>`); }
       };
     });
   };
 
+  // 6 · Verbinden: was Pearl sich ansehen darf. Ehrlich, was jede Verbindung bringt; alles lässt sich überspringen.
+  const verbunden = { postfach: false, kalender: false, briefe: 0 };
+  const verbinden = () => zeige(6, `
+      <div class="ank-text"><h1>Was darf ich mir ansehen?</h1>
+      <p class="ank-lead">Je mehr ich von Anfang an sehe, desto mehr kann ich dir abnehmen. Alles geht auch später und lässt sich jederzeit trennen.</p></div>
+      <div class="ank-verb">
+        <section class="ank-vk" id="vkpost">${ICON.post}<div class="grow"><b>Postfach</b><span>Ich lese deine iCloud-Mails der letzten 30 Tage, finde Rechnungen, Fristen und Verträge und sortiere Werbung aus. Ich markiere nichts als gelesen und verschicke nichts.</span>
+          <button class="ank-vk-knopf" data-vk="post">Verbinden</button>
+          <form class="ank-vk-form" id="vkpostform" hidden><input name="email" type="email" placeholder="deine@icloud.com" required autocomplete="email"><input name="appPassword" placeholder="App-Passwort" autocomplete="off" required>
+            <p class="ank-fein">Das App-Passwort erstellst du auf <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> unter „Anmeldung und Sicherheit“. Dein normales Passwort brauche ich nicht.</p>
+            <button class="ank-vk-knopf an">Postfach verbinden</button><p class="ank-fein err" id="vkposterr"></p></form></div></section>
+        <section class="ank-vk" id="vkkal">${ICON.kal}<div class="grow"><b>Kalender</b><span>Deine Fristen und Termine erscheinen in Apple oder Google Kalender, mit Erinnerung am Vortag.</span>
+          <button class="ank-vk-knopf" data-vk="kal">Verbinden</button><div id="vkkalbox"></div></div></section>
+        <section class="ank-vk" id="vkbrief">${ICON.brief}<div class="grow"><b>Ein Brief, der gerade wichtig ist</b><span>Fotografier ihn oder lade ein PDF hoch. Ich lese ihn sofort.</span>
+          <button class="ank-vk-knopf" data-vk="brief">Fotografieren</button><input type="file" id="vkdatei" accept="image/*,application/pdf" hidden></div></section>
+      </div>
+      <p class="ank-fein" id="vkfein">Mit deinem Postfach habe ich in wenigen Minuten ein erstes Bild. Ohne fange ich mit dem an, was du mir gibst.</p>
+      ${knoepfe("Später")}`, (s) => {
+    const haupt = s.querySelector("[data-weiter]");
+    const stand = () => {
+      const etwas = verbunden.postfach || verbunden.kalender || verbunden.briefe > 0;
+      haupt.textContent = etwas ? "Weiter" : "Später";
+    };
+    const fertigMarke = (id, text) => {
+      const k = s.querySelector(`#${id} .ank-vk-knopf[data-vk]`);
+      if (k) k.outerHTML = `<p class="ank-vk-ok">${HAKEN}<span>${esc(text)}</span></p>`;
+      s.querySelector(`#${id}`).classList.add("ok"); chime("tick"); haptic(); stand();
+    };
+    s.querySelector("[data-vk=post]").onclick = (e) => { e.target.hidden = true; const f = s.querySelector("#vkpostform"); f.hidden = false; f.email.focus(); };
+    s.querySelector("#vkpostform").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target, b = f.querySelector("button"), err = s.querySelector("#vkposterr");
+      b.disabled = true; b.textContent = "Ich verbinde …"; err.textContent = "";
+      try {
+        await c.api("/api/mail-accounts", { method: "POST", body: { email: f.email.value, appPassword: f.appPassword.value } });
+        verbunden.postfach = true; f.remove(); fertigMarke("vkpost", "Verbunden. Ich hole gerade deine Mails.");
+      } catch (x) { b.disabled = false; b.textContent = "Postfach verbinden"; err.textContent = x.message; }
+    };
+    s.querySelector("[data-vk=kal]").onclick = async (e) => {
+      const b = e.target; b.disabled = true;
+      try {
+        const r = await c.api("/api/calendar/token", { method: "POST" });
+        verbunden.kalender = true; fertigMarke("vkkal", "Verbunden.");
+        s.querySelector("#vkkalbox").innerHTML = `<a class="ank-vk-knopf" href="${esc(r.webcal)}">In Apple Kalender abonnieren</a>
+          <p class="ank-fein">Für Google Kalender: „Andere Kalender“, „Per URL“ und den Link aus den Einstellungen einfügen.</p>`;
+      } catch (x) { b.disabled = false; s.querySelector("#vkfein").textContent = x.message; }
+    };
+    const datei = s.querySelector("#vkdatei");
+    s.querySelector("[data-vk=brief]").onclick = () => datei.click();
+    datei.onchange = async () => {
+      const f = datei.files?.[0]; if (!f) return;
+      const b = s.querySelector("[data-vk=brief]"); if (b) { b.disabled = true; b.textContent = "Ich lade hoch …"; }
+      try {
+        const fd = new FormData(); fd.append("file", f, f.name || "Brief.jpg");
+        await c.api("/api/documents", { method: "POST", form: fd });
+        verbunden.briefe++;
+        if (verbunden.briefe === 1) fertigMarke("vkbrief", "Hochgeladen. Noch einer?");
+        s.querySelector("#vkbrief .ank-vk-ok").innerHTML = `${HAKEN}<span>${verbunden.briefe === 1 ? "Ein Brief" : `${verbunden.briefe} Briefe`} hochgeladen.</span> <button class="link" id="vknoch">Noch einer</button>`;
+        s.querySelector("#vknoch").onclick = () => datei.click();
+      } catch (x) { if (b) { b.disabled = false; b.textContent = "Fotografieren"; } s.querySelector("#vkfein").textContent = x.message; }
+      datei.value = "";
+    };
+    haupt.onclick = () => { haptic(); (verbunden.postfach || verbunden.briefe) ? lernen() : fertig(); };
+    stand();
+  });
+
+  // 7 · Kennenlernen: Pearl liest das Wichtige zuerst und zeigt ehrlich, wie weit sie ist. Man kann jederzeit schon in die App.
+  let ergebnis = null;
+  const lernen = () => zeige(7, `
+      <div class="ank-text mitte"><h1 id="lerntitel">Ich lerne dich gerade kennen</h1>
+      <p class="ank-lead" id="lernsatz">Ich hole deine Mails und lese das Wichtige zuerst.</p></div>
+      <div class="ank-lern" aria-live="polite">
+        <div class="ank-lern-balken"><i id="lernbalken"></i></div>
+        <div class="ank-lern-zahlen" id="lernzahlen"></div>
+        <div class="ank-lern-beispiele" id="lernbeispiele"></div>
+      </div>
+      ${knoepfe("Schon mal umsehen")}
+      <p class="ank-fein mitte" id="lernfein">Du kannst die App schon nutzen. Ich sage dir Bescheid, wenn ich fertig bin.</p>`, (s) => {
+    const haupt = s.querySelector("[data-weiter]");
+    let aus = false, runde = 0;
+    const zahl = (n) => Number(n).toLocaleString("de-DE");
+    const zeile = (n, text) => `<div><b>${zahl(n)}</b><span>${esc(text)}</span></div>`;
+    const tick = async () => {
+      if (aus || !document.body.contains(s)) return;
+      let st; try { st = await c.api("/api/ankommen/stand"); } catch { st = null; }
+      if (st) {
+        const abgeholt = st.post + st.aussortiert;
+        const teil = st.ziel ? Math.min(100, Math.round((st.gelesen / st.ziel) * 100)) : 0;
+        s.querySelector("#lernbalken").style.width = `${st.fertig ? 100 : Math.max(4, teil)}%`;
+        s.querySelector("#lernsatz").textContent = st.fertig ? "Fertig für den Anfang. Das habe ich gefunden."
+          : !abgeholt ? (st.postfaecher ? "Ich hole gerade deine Mails der letzten 30 Tage." : "Ich lese deinen Brief.")
+          : `Ich lese das Wichtige zuerst. ${zahl(st.gelesen)} von ${zahl(st.ziel)} sind fertig.`;
+        s.querySelector("#lernzahlen").innerHTML = [
+          abgeholt ? zeile(abgeholt, abgeholt === 1 ? "Mail und Brief da" : "Mails und Briefe da") : "",
+          st.aussortiert ? zeile(st.aussortiert, "Werbung aussortiert") : "",
+          zeile(st.gelesen, "gelesen"),
+          zeile(st.fristen, st.fristen === 1 ? "Frist gefunden" : "Fristen gefunden"),
+          st.absender ? zeile(st.absender, "Absender kennengelernt") : "",
+        ].join("");
+        s.querySelector("#lernbeispiele").innerHTML = st.beispiele?.length ? `<p class="ank-fein">Schon erkannt</p>${st.beispiele.map((t) => `<p class="ank-lern-bsp">${esc(t)}</p>`).join("")}` : "";
+        if (++runde % 4 === 1) c.api("/api/netz").then((w) => { if (w?.nodes?.length) { quellen = () => w; pk.quellen(w); } }).catch(() => {});
+        if (st.fertig) {
+          ergebnis = st; aus = true; chime("fertig"); haptic("stark");
+          s.querySelector("#lerntitel").textContent = "Ich kenne dich jetzt ein Stück";
+          haupt.textContent = "Weiter";
+          s.querySelector("#lernfein").textContent = st.wartet ? `Den Rest (${zahl(st.wartet)}) lese ich ${st.heuteRest ? "gleich" : "ab morgen"} in Ruhe weiter.` : "";
+          return;
+        }
+      }
+      setTimeout(tick, 2000);
+    };
+    haupt.onclick = () => { haptic(); aus = true; fertig(); };
+    tick();
+  });
+
   // 5 · Fertig: die Pearl mit deinen Farben, dann fliegt sie an ihren Platz
   const fertig = () => zeige(5, `
       <div class="ank-text mitte"><h1>Deine Pearl ist bereit.</h1>
-      <p class="ank-lead">${wahl.bereiche.length ? `${wahl.bereiche.length === 1 ? "Ein Bereich" : `${wahl.bereiche.length} Bereiche`} für den Anfang. Sie wächst mit allem, was du ihr gibst.` : "Noch ist sie leer. Sie füllt sich mit allem, was du ihr gibst."}</p>
+      <p class="ank-lead">${ergebnis ? `Ich habe ${Number(ergebnis.gelesen).toLocaleString("de-DE")} Mails und Briefe gelesen${ergebnis.fristen ? ` und ${ergebnis.fristen === 1 ? "eine Frist" : `${ergebnis.fristen} Fristen`} gefunden` : ""}. ` : ""}${wahl.bereiche.length ? `${wahl.bereiche.length === 1 ? "Ein Bereich" : `${wahl.bereiche.length} Bereiche`} für den Anfang. Sie wächst mit allem, was du ihr gibst.` : "Noch ist sie leer. Sie füllt sich mit allem, was du ihr gibst."}</p>
       ${wahl.bereiche.length ? `<div class="ank-namen">${wahl.bereiche.map((n) => `<span style="--h:${farbton(n)}"><i></i>${esc(n)}</span>`).join("")}</div>` : ""}</div>
       ${knoepfe("Los geht’s")}`, (s) => {
     haptic("stark"); chime("fertig");

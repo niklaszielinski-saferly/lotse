@@ -3910,3 +3910,48 @@ test("Handeln: Aufgabe mit Überweisungsdaten, Vorlage ohne KI, um Raten bitten 
   const zwei = (await app.inject({ method: "GET", url: `/api/obligations/${o.id}/handeln`, headers: { cookie: c } })).json();
   assert.equal(zwei.beratung, true);
 });
+
+test("Ankommen: Startschwung, Wichtiges zuerst, Stand fürs Kennenlernen, eine Meldung am Ende", async () => {
+  const c = await register("nele@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'nele@test.de'")).rows[0].id;
+  // Startschwung: in den ersten 48 Stunden bis zu 300 am Tag, danach das normale Tageslimit
+  assert.equal((await usageToday(serverPool, uid)).lesen.limit, 300);
+  await pool.query("UPDATE users SET created_at = now() - interval '3 days' WHERE id = $1", [uid]);
+  assert.equal((await usageToday(serverPool, uid)).lesen.limit, 80);
+  await pool.query("UPDATE users SET created_at = now() WHERE id = $1", [uid]);
+
+  // Postfach verbinden: der erste Abruf läuft sofort und wird gleich gelesen
+  fakeMail.uidValidity = 501;
+  fakeMail.mails = [
+    { uid: 1, messageId: "<nele-1@x>", from: "Shop <noreply@shop.de>", subject: "Ihre Bestellung wurde versandt", date: new Date(Date.now() - 2 * 864e5), text: "Paket kommt", headers: {} },
+    { uid: 2, messageId: "<nele-2@x>", from: "Stadtwerke <service@stadtwerke.de>", subject: "Mahnung: offene Rechnung", date: new Date(Date.now() - 5 * 864e5), text: "Bitte zahlen", headers: {} },
+    { uid: 3, messageId: "<nele-3@x>", from: "Tom <tom@gmx.de>", subject: "Re: Samstag", date: new Date(Date.now() - 864e5), text: "Passt Samstag?", headers: {} },
+  ];
+  const reihenfolge: string[] = [];
+  const leser = new (class extends PlaceholderProvider {
+    async read(doc: ReadInput): Promise<DocReading | null> {
+      reihenfolge.push(doc.title ?? "");
+      return { title: doc.title ?? "", summary: "Gelesen.", sender: null, area: null, urgency: "gruen", werbung: false,
+        tasks: doc.title?.includes("Mahnung") ? [{ kind: "zahlung", title: "Rechnung zahlen", due: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), amountCents: 5000, excerpt: "" }] : [] };
+    }
+  })();
+  (leser as unknown as { name: string }).name = "claude";
+  const acc = await app.inject({ method: "POST", url: "/api/mail-accounts", headers: { ...H, cookie: c }, payload: { email: "nele@icloud.com", appPassword: "abcd-efgh-ijkl-mnop" } });
+  assert.equal(acc.statusCode, 201);
+  for (let i = 0; i < 50 && (await pool.query("SELECT count(*)::int AS n FROM documents WHERE user_id = $1", [uid])).rows[0].n < 3; i++) await new Promise((r) => setTimeout(r, 20));
+  const vorher = fakePush.sent.length;
+  await pool.query("INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, 'https://web.push.apple.com/nele', $2, $3)", [uid, "B" + "x".repeat(40), "y".repeat(16)]).catch(() => {});
+  const st0 = (await app.inject({ method: "GET", url: "/api/ankommen/stand", headers: { cookie: c } })).json();
+  assert.equal(st0.post, 3); assert.equal(st0.wartet, 3); assert.equal(st0.fertig, false);
+  await readPending(serverPool, leser, filesDir, { perUser: 10, push: fakePush });
+  // Wichtiges zuerst: Mahnung und die Antwort eines Menschen vor dem Versand-Beleg
+  const meine = reihenfolge.filter((t) => ["Mahnung: offene Rechnung", "Re: Samstag", "Ihre Bestellung wurde versandt"].includes(t));
+  assert.equal(meine.length, 3);
+  assert.equal(meine[2], "Ihre Bestellung wurde versandt");
+  const st = (await app.inject({ method: "GET", url: "/api/ankommen/stand", headers: { cookie: c } })).json();
+  assert.equal(st.gelesen, 3); assert.equal(st.wartet, 0); assert.equal(st.fristen, 1); assert.equal(st.fertig, true);
+  // Eine Meldung am Ende statt einer je Brief, und nur einmal
+  const neu = fakePush.sent.slice(vorher).filter((x) => x.target.endpoint.endsWith("/nele"));
+  assert.deepEqual(neu.map((x) => x.message.title), ["Ich kenne dich jetzt ein Stück"]);
+  assert.ok((await pool.query("SELECT preferences->>'kennengelernt' AS k FROM users WHERE id = $1", [uid])).rows[0].k);
+});
