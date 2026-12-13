@@ -315,7 +315,7 @@ test("Werkzeug-Kreislauf: lehnt Bedrock Werkzeuge ab (400), antwortet Pearl ohne
 
 test("Werkzeuge nur bei Fragen und Bitten, nicht wenn die Person nur erzählt", async () => {
   const { brauchtWerkzeuge } = await import("../src/werkzeuge.js");
-  for (const s of ["Wie viel Kaution hatte ich bezahlt?", "Zeig mir meine Verträge", "Trag mir bitte ein, dass ich am 20. Januar anrufe.", "Okay. Such mal nach dem Brief vom Finanzamt"])
+  for (const s of ["Wie viel Kaution hatte ich bezahlt?", "Zeig mir meine Verträge", "Trag mir bitte ein, dass ich am 20. Januar anrufe.", "Okay. Such mal nach dem Brief vom Finanzamt", "Ich will aus dem Fitnessstudio raus.", "Meine alte Vermieterin hat die Kaution immer noch nicht zurückgezahlt.", "Schreib der Kita, dass wir kommen."])
     assert.equal(brauchtWerkzeuge(s), true, s);
   for (const s of ["Der neue Rentenbescheid ist gekommen.", "Am 14. ist Elternabend in der Kita.", "Danke dir!", "Mein Vermieter will die Kaution noch mal sehen.", "ok"])
     assert.equal(brauchtWerkzeuge(s), false, s);

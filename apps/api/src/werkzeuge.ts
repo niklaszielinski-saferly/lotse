@@ -79,10 +79,13 @@ export const WERKZEUGE: WerkzeugDefinition[] = [
  * gekommen") bekommt wie früher eine Antwort in einem Aufruf: schneller, billiger, weniger Drosselung bei Bedrock.
  */
 const FRAGEWORT = /^(wann|was|wie|wo|wer|welche[rsmn]?|wieviel|wie viel|hab|habe|hatte|ist|sind|gibt|kannst|könntest|kann|muss|soll|bis wann|weißt|zeig|such|schau|trag|erinner|leg|find|lies|nenn|sag mir|check|prüf)\b/i;
+/** Ein Anliegen, für das Pearl Unterlagen braucht, auch ohne Fragezeichen („Ich will aus dem Fitnessstudio raus.“). */
+const ANLIEGEN = /\b(ich (will|möchte|muss)|schreib\w*|kündig\w*|loswerden|raus aus|immer noch nicht|nicht zurück\w*|zurückgezahlt|überfällig)\b|\braus\.?$/i;
 export function brauchtWerkzeuge(nachricht: string): boolean {
   const t = nachricht.trim();
   if (t.length < 8) return false;
   if (t.includes("?")) return true;
+  if (ANLIEGEN.test(t)) return true;
   // Neue Sätze nur nach Punkt oder Ausrufezeichen und Großbuchstaben („Am 14. ist …" bleibt ein Satz)
   return t.split(/(?<=[.!])\s+(?=[A-ZÄÖÜ])/).some((satz) => FRAGEWORT.test(satz.trim()));
 }
