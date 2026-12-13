@@ -149,8 +149,24 @@ export function letterMessage(
   doc: { id: string; title: string; from: string | null; urgency: "gruen" | "gelb" | "rot" },
   tasks: { title: string; due: string | null }[],
   now = new Date(),
-  opts: { ruhig?: boolean } = {},
+  opts: { ruhig?: boolean; zugehoerig?: { title: string; due: string | null }[] } = {},
 ): PushMessage | null {
+  // Wie ein Sekretär: ein Schreiben zu einer Sache, die schon offen ist (Erinnerung, Mahnung), wird eingeordnet statt neu gemeldet.
+  // Nur wenn es drängt oder nach Mahnung klingt; eine bloße Kopie bleibt still.
+  const zu = opts.zugehoerig?.[0];
+  if (!tasks.length && zu) {
+    const due = zu.due ? new Date(`${zu.due}T12:00:00`) : null;
+    const mahnt = /mahnung|zahlungserinnerung|erinnerung|letzte|inkasso|frist/i.test(doc.title);
+    const dringend = doc.urgency === "rot" || urgencyFor(due, now) === "rot";
+    if (!mahnt && !dringend) return null;
+    if (opts.ruhig && !dringend) return null;
+    return {
+      title: dringend ? "Wichtiger Brief" : "Nachfrage zu offener Sache",
+      body: `${doc.from ?? "Der Absender"} hat nochmal geschrieben (${doc.title}). Das gehört zu „${zu.title}“${due ? `, ${dueLabel(due, now)!.replace(/^./, (c) => c.toLowerCase())}` : ""}.`.slice(0, 220),
+      url: "/#eingang",
+      tag: `brief-${doc.id}`,
+    };
+  }
   if (!tasks.length && doc.urgency !== "rot") return null;
   const first = [...tasks].sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"))[0];
   const due = first?.due ? new Date(`${first.due}T12:00:00`) : null;
@@ -181,10 +197,11 @@ export async function notifyLetter(
 export async function letterNotice(
   pool: pg.Pool, userId: string,
   doc: Parameters<typeof letterMessage>[0], tasks: Parameters<typeof letterMessage>[1], now = new Date(),
+  zugehoerig: { title: string; due: string | null }[] = [],
 ): Promise<PushMessage | null> {
   if (isQuietHour(now)) return null;
   const u = (await pool.query(`SELECT ${RUHIG_SQL} AS ruhig FROM users u WHERE u.id = $1`, [userId])).rows[0];
-  return letterMessage(doc, tasks, now, { ruhig: !!u?.ruhig });
+  return letterMessage(doc, tasks, now, { ruhig: !!u?.ruhig, zugehoerig });
 }
 
 /** Höchstens so viele Mitteilungen zu neuer Post pro Tag (Berlin). Dringendes kommt immer. Über .env: POST_MITTEILUNGEN_TAG. */
@@ -193,23 +210,28 @@ export function postMitteilungenProTag(): number {
   return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 2;
 }
 
-/** Mehrere Briefe einer Runde: eine Mitteilung. */
-export function letterBundle(msgs: PushMessage[]): PushMessage | null {
+/**
+ * Mehrere Briefe einer Runde: eine Mitteilung, eingeordnet wie von einem Sekretär.
+ * still: wie viele Briefe dieser Runde Pearl gelesen und ohne Meldung abgelegt hat.
+ */
+export function letterBundle(msgs: PushMessage[], still = 0): PushMessage | null {
   if (!msgs.length) return null;
-  if (msgs.length === 1) return msgs[0];
+  const rest = still > 0 ? ` Den Rest (${still}) habe ich abgelegt.` : "";
+  if (msgs.length === 1) return rest && msgs[0].body.length + rest.length <= 220 ? { ...msgs[0], body: msgs[0].body + rest } : msgs[0];
   const dringend = msgs.some((m) => m.title === "Wichtiger Brief");
   const teile = msgs.map((m) => m.body.split(/\.\s/)[0]);
+  const zahl = msgs.length === 2 ? "Zwei" : msgs.length === 3 ? "Drei" : String(msgs.length);
   return {
     title: dringend ? "Wichtige Post" : "Neue Post braucht dich",
-    body: `${msgs.length} Briefe: ${teile.slice(0, 3).join("; ")}${msgs.length > 3 ? " und mehr" : ""}.`.slice(0, 220),
+    body: `${zahl} Briefe brauchen dich: ${teile.slice(0, 3).join("; ")}${msgs.length > 3 ? " und mehr" : ""}.${rest}`.slice(0, 220),
     url: "/#eingang",
     tag: "post-buendel",
   };
 }
 
 /** Schickt die gesammelten Brief-Mitteilungen einer Runde als eine, im Tagesrahmen. */
-export async function sendLetters(pool: pg.Pool, sender: PushSender, userId: string, msgs: PushMessage[], now = new Date()): Promise<boolean> {
-  const msg = letterBundle(msgs);
+export async function sendLetters(pool: pg.Pool, sender: PushSender, userId: string, msgs: PushMessage[], now = new Date(), still = 0): Promise<boolean> {
+  const msg = letterBundle(msgs, still);
   if (!msg) return false;
   const dringend = msgs.some((m) => m.title === "Wichtiger Brief");
   const { day } = berlin(now);

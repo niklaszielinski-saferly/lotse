@@ -9,7 +9,18 @@ test("Post-Mitteilungen: mehrere Briefe einer Runde werden eine Mitteilung", () 
   assert.deepEqual(letterBundle([a]), a);
   const b = letterBundle([a, { title: "Wichtiger Brief", body: "Finanzamt: Belege fehlen. Belege schicken.", tag: "brief-2" }])!;
   assert.equal(b.title, "Wichtige Post");
-  assert.match(b.body, /^2 Briefe: HUK: Beitrag steigt; Finanzamt: Belege fehlen\.$/);
+  assert.match(b.body, /^Zwei Briefe brauchen dich: HUK: Beitrag steigt; Finanzamt: Belege fehlen\.$/);
+  const c = letterBundle([a, b], 9)!;
+  assert.match(c.body, /Den Rest \(9\) habe ich abgelegt\.$/);
+});
+
+test("Sekretär: Mahnung zu einer offenen Rechnung wird eingeordnet, eine bloße Kopie bleibt still", async () => {
+  const { letterMessage } = await import("../src/push.js");
+  const tag = new Date("2027-03-10T14:00:00Z");
+  const m = letterMessage({ id: "x", title: "Zahlungserinnerung", from: "Nordpay", urgency: "gelb" }, [], tag, { zugehoerig: [{ title: "Rechnung Nordpay zahlen", due: "2027-03-20" }] })!;
+  assert.equal(m.title, "Nachfrage zu offener Sache");
+  assert.match(m.body, /^Nordpay hat nochmal geschrieben \(Zahlungserinnerung\)\. Das gehört zu „Rechnung Nordpay zahlen“/);
+  assert.equal(letterMessage({ id: "y", title: "Ihre Rechnung als PDF", from: "Nordpay", urgency: "gruen" }, [], tag, { zugehoerig: [{ title: "Rechnung Nordpay zahlen", due: "2027-03-20" }] }), null);
 });
 
 test("Wert: Belege zählen weniger als ein Geld-Wort, echte Rechnungen bleiben wichtig", () => {
