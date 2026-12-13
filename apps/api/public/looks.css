@@ -1,0 +1,132 @@
+/* ---------- Looks: Vorlagen fürs Aussehen (Auswahl in looks.js) ----------
+   Jeder Look setzt nur Variablen und ein paar Flächen. Bereichsfarben behalten ihren Farbton (farben.js),
+   der Look regelt über --kraft nur, wie kräftig sie sind. Hell und dunkel folgen weiter dem Gerät. */
+
+/* ===== Reizarm: Still ===== */
+:root[data-look="still"] {
+  --bg: #F6F6F4; --card: #FFFFFF; --ink: #1E1F22; --quiet: #5E6168; --line: #E3E3E0; --grid: transparent;
+  --blue: #EEEFF1; --lav: #EFEEF1; --mint: #EDF0EE; --rose: #F1EEEF; --tile-soft: #F0F0EE;
+  --p-blue: #8C97A8; --p-lav: #9A95A8; --p-mint: #8AA39A; --p-rose: #AD979F;
+  --i-blue: #3F4A5C; --i-lav: #4C475C; --i-mint: #3B5249; --i-rose: #5E474F;
+  --shadow: none; --radius: 16px;
+}
+@media (prefers-color-scheme: dark) { :root[data-look="still"] {
+  --bg: #141414; --card: #1C1C1D; --ink: #E6E6E4; --quiet: #9B9B98; --line: #2A2A2A;
+  --blue: #1E2023; --lav: #201F23; --mint: #1D211F; --rose: #221E20; --tile-soft: #202021;
+  --i-blue: #B9C1CE; --i-lav: #C2BECE; --i-mint: #B5C6BF; --i-rose: #CDBDC3;
+} }
+:root[data-look="still"] .atmo { display: none; }
+:root[data-look="still"] .orb { filter: saturate(.25); box-shadow: none; }
+
+/* ===== Reizarm: Papier ===== */
+:root[data-look="papier"] {
+  --bg: #F4EFE6; --card: #FBF8F2; --ink: #2B2620; --quiet: #6B6357; --line: #E2DACB; --grid: transparent;
+  --blue: #E9EAE6; --lav: #ECE7E6; --mint: #E7EBE2; --rose: #F0E6E0; --tile-soft: #EEE8DD;
+  --p-blue: #7D8FA6; --p-lav: #9888A8; --p-mint: #7FA38E; --p-rose: #B88C86;
+  --i-blue: #3E5068; --i-lav: #574A6B; --i-mint: #3D5E4B; --i-rose: #7A4B44;
+  --ab-l: .94;
+  --shadow: 0 1px 0 rgba(80,60,30,.06); --radius: 14px;
+}
+@media (prefers-color-scheme: dark) { :root[data-look="papier"] {
+  --bg: #1B1915; --card: #24211C; --ink: #ECE5D8; --quiet: #A89F90; --line: #35302A;
+  --blue: #23241F; --lav: #26221F; --mint: #22251E; --rose: #2A221E; --tile-soft: #2A2620;
+  --i-blue: #BCC6D2; --i-lav: #CBBFD3; --i-mint: #BDD0C2; --i-rose: #DDBFB8;
+  --ab-l: .3; --shadow: none;
+} }
+:root[data-look="papier"] .atmo { display: none; }
+:root[data-look="papier"] body { background-image: repeating-linear-gradient(transparent 0 31px, color-mix(in srgb, var(--line) 55%, transparent) 31px 32px); background-attachment: local; }
+:root[data-look="papier"] .orb { filter: sepia(.35) saturate(.6); }
+
+/* ===== Klar: Kontrast ===== */
+:root[data-look="kontrast"] {
+  --bg: #FFFFFF; --card: #FFFFFF; --ink: #000000; --quiet: #33363D; --line: #8E929C; --grid: transparent;
+  --blue: #DCE6FB; --lav: #E6E0FB; --mint: #D3EFE4; --rose: #FADDE8; --tile-soft: #EDEEF2;
+  --p-blue: #2F62D8; --p-lav: #6A4BDB; --p-mint: #0F8A6A; --p-rose: #C93A72;
+  --i-blue: #163A8C; --i-lav: #3B2799; --i-mint: #0B5641; --i-rose: #85204A;
+  --ab-l: .93; --ai-l: .36;
+  --shadow: none; --radius: 14px;
+}
+@media (prefers-color-scheme: dark) { :root[data-look="kontrast"] {
+  --bg: #000000; --card: #0E0E10; --ink: #FFFFFF; --quiet: #D0D3DA; --line: #6B6F78;
+  --blue: #14213F; --lav: #1E1840; --mint: #0C2A22; --rose: #33142A; --tile-soft: #18191C;
+  --i-blue: #C4D6FF; --i-lav: #D9CEFF; --i-mint: #A6F0D6; --i-rose: #FFC7DC;
+  --ab-l: .25; --ai-l: .92;
+} }
+:root[data-look="kontrast"] .atmo { display: none; }
+:root[data-look="kontrast"] .card, :root[data-look="kontrast"] button, :root[data-look="kontrast"] input, :root[data-look="kontrast"] textarea { border-width: 1.5px; }
+:root[data-look="kontrast"] .muted { color: var(--quiet); }
+
+/* ===== Ausdrucksstark: Aurora ===== */
+:root[data-look="aurora"] {
+  --bg: #EEF0FB; --card: rgba(255,255,255,.62); --ink: #12131A; --quiet: #4E5263; --line: rgba(120,130,190,.22); --grid: transparent;
+  --blue: rgba(214,226,255,.75); --lav: rgba(228,218,255,.75); --mint: rgba(206,244,232,.75); --rose: rgba(255,218,233,.75); --tile-soft: rgba(255,255,255,.5);
+  --p-blue: #5B86F0; --p-lav: #8F6DF2; --p-mint: #22C1A0; --p-rose: #F0729F;
+  --i-blue: #234DB8; --i-lav: #4E2FC2; --i-mint: #0F7A62; --i-rose: #B02A63;
+  --shadow: 0 1px 1px rgba(255,255,255,.7) inset, 0 18px 40px -18px rgba(60,50,160,.35); --radius: 28px;
+}
+@media (prefers-color-scheme: dark) { :root[data-look="aurora"] {
+  --bg: #070812; --card: rgba(26,28,46,.55); --ink: #F3F4FA; --quiet: #AEB2C8; --line: rgba(160,170,255,.14);
+  --blue: rgba(40,60,130,.45); --lav: rgba(70,45,140,.45); --mint: rgba(20,90,80,.45); --rose: rgba(120,30,80,.45); --tile-soft: rgba(255,255,255,.06);
+  --i-blue: #B4C8FF; --i-lav: #D2C2FF; --i-mint: #92F0D2; --i-rose: #FFB6D2;
+  --shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 20px 50px -20px rgba(0,0,0,.8);
+} }
+:root[data-look="aurora"] .atmo { --a: 70%; }
+:root[data-look="aurora"] .atmo i { filter: saturate(1.3); }
+:root[data-look="aurora"] .atmo i:nth-child(2) { top: 18vh; }
+@media (prefers-color-scheme: dark) { :root[data-look="aurora"] .atmo { --a: 42%; } }
+:root[data-look="aurora"] .card, :root[data-look="aurora"] .netzinfo, :root[data-look="aurora"] .netzcenter, :root[data-look="aurora"] nav#tabs {
+  -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); }
+:root[data-look="aurora"] nav#tabs { background: color-mix(in srgb, var(--bg) 55%, transparent); }
+:root[data-look="aurora"] button.primary, :root[data-look="aurora"] a.button.primary { background: linear-gradient(120deg, var(--p-blue), var(--p-lav) 55%, var(--p-rose)); border-color: transparent; color: #fff; }
+:root[data-look="aurora"] .netzwrap { background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--p-lav) 22%, transparent) 0%, transparent 70%); border-bottom: 0; }
+
+/* ===== Ausdrucksstark: Magazin ===== */
+:root[data-look="magazin"] {
+  --bg: #F7F5F0; --card: #F7F5F0; --ink: #111111; --quiet: #57544E; --line: #CFCAC0; --grid: transparent;
+  --blue: #E6EBF5; --lav: #ECE7F5; --mint: #E2EFE8; --rose: #F6E4E8; --tile-soft: #EDEAE3;
+  --p-blue: #3E6FD8; --p-lav: #7A5BD6; --p-mint: #1F9A78; --p-rose: #D6577F;
+  --i-blue: #1F4AA8; --i-lav: #4A33A6; --i-mint: #116A51; --i-rose: #9C2F55;
+  --shadow: none; --radius: 4px;
+}
+@media (prefers-color-scheme: dark) { :root[data-look="magazin"] {
+  --bg: #0D0D0D; --card: #0D0D0D; --ink: #F2EFE8; --quiet: #A9A59C; --line: #34322E;
+  --blue: #161C2A; --lav: #1C1729; --mint: #12221C; --rose: #2A161D; --tile-soft: #1A1A19;
+  --i-blue: #B3C6F2; --i-lav: #CDBEF2; --i-mint: #9FDCC6; --i-rose: #F2B3C6;
+} }
+:root[data-look="magazin"] .atmo { display: none; }
+:root[data-look="magazin"] .card { border-width: 0; border-top: 1px solid var(--ink); border-radius: 0; padding-inline: 0; background: transparent; }
+:root[data-look="magazin"] h1 { font-size: 54px; line-height: .98; letter-spacing: -.03em; }
+:root[data-look="magazin"] .top { border-bottom: 2px solid var(--ink); }
+:root[data-look="magazin"] .top b { font-size: 38px; font-style: italic; }
+:root[data-look="magazin"] h2.plain { font-size: 28px; font-style: italic; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+:root[data-look="magazin"] .date { letter-spacing: .24em; color: var(--ink); }
+:root[data-look="magazin"] button.primary { border-radius: 0; }
+:root[data-look="magazin"] .netzwrap { background: none; border-bottom: 1px solid var(--ink); }
+
+/* ---------- Auswahl in den Einstellungen ---------- */
+.lookcard .lookkat { margin-top: 14px; }
+.lookcard .lookkat .label .muted { font-weight: 500; }
+.lookreihe { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.lookwahl { display: grid; gap: 4px; padding: 10px; border-radius: 16px; border: 1.5px solid var(--line); cursor: pointer; background: var(--card); }
+.lookwahl.on { border-color: var(--ink); }
+.lookwahl input { position: absolute; opacity: 0; pointer-events: none; }
+.lookwahl:has(input:focus-visible) { outline: 2px solid var(--p-blue); outline-offset: 2px; }
+.lookvor { display: block; height: 74px; border-radius: 10px; padding: 10px; background: var(--vb); border: 1px solid rgba(0,0,0,.06); margin-bottom: 4px; }
+@media (prefers-color-scheme: dark) { .lookvor { background: var(--db); border-color: rgba(255,255,255,.06); } }
+.lv-karte { display: grid; gap: 6px; height: 100%; padding: 8px; border-radius: 7px; background: var(--vk); align-content: start; }
+@media (prefers-color-scheme: dark) { .lv-karte { background: var(--dk); } }
+.lv-zeile { display: block; height: 5px; width: 80%; border-radius: 3px; background: var(--vs); opacity: .85; }
+.lv-zeile.kurz { width: 50%; opacity: .4; }
+@media (prefers-color-scheme: dark) { .lv-zeile { background: var(--ds); } }
+.lv-dots { display: flex; gap: 5px; margin-top: 2px; }
+.lv-dots i { width: 9px; height: 9px; border-radius: 50%; background: oklch(.72 calc(.13 * var(--kraft)) var(--h)); }
+.lookwahl b { font-size: 15px; }
+.lookwahl .small { font-size: 12.5px; line-height: 1.35; }
+.lookcard .lookkat .label .muted { font-size: inherit; }
+/* Netz: 2D oder 3D */
+.netzwahl { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--tile-soft); }
+.netzwahl label { position: relative; padding: 7px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--quiet); cursor: pointer; }
+.netzwahl label.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.netzwahl input { position: absolute; opacity: 0; pointer-events: none; }
+.netzwahl label:has(input:focus-visible) { outline: 2px solid var(--p-blue); outline-offset: 2px; }
+.netzwahltext { margin: 6px 0 0; }

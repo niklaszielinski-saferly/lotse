@@ -5,7 +5,8 @@ import { asUser } from "./db.js";
 import { decryptFile } from "./security.js";
 import type { AiProvider, DocReading, ReadInput } from "./ai.js";
 import { takeAi } from "./budget.js";
-import { pearlWachSql } from "./plan.js";
+import { mitKiKontext } from "./ki-kosten.js";
+import { freieBriefe, freiLesenSql, pearlWachSql } from "./plan.js";
 import { notifyLetter, type PushSender } from "./push.js";
 
 const MAX_ATTEMPTS = 3;
@@ -34,16 +35,24 @@ export async function readPending(
   const result: ReadResult = { gelesen: 0, fehler: 0 };
   if (ai.name === "platzhalter") return result;
   const log = opts.log ?? (() => {});
-  const users = (await pool.query(`SELECT id, display_name FROM users WHERE ${pearlWachSql()}`)).rows;
+  const users = (await pool.query(`SELECT id, display_name, ${pearlWachSql()} AS wach FROM users WHERE ${pearlWachSql()} OR ${freiLesenSql()}`)).rows;
   for (const u of users) {
+    // Free: nur so viele, wie diesen Monat noch frei sind
+    let max = opts.perUser ?? 10;
+    if (!u.wach) {
+      const f = await freieBriefe(pool, u.id, opts.now);
+      if (!f || f.rest <= 0) continue;
+      max = Math.min(max, f.rest);
+    }
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts
-           FROM documents d WHERE d.status = 'wartet_auf_ki' ORDER BY d.received_at DESC LIMIT $1`, [opts.perUser ?? 10],
+           FROM documents d WHERE d.status = 'wartet_auf_ki' ORDER BY d.received_at DESC LIMIT $1`, [max],
       )).rows,
     );
     for (const d of docs) {
-      const ok = await readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push);
+      // Eigener Zählkontext je Brief: Tokens landen bei genau dieser Person, auch im Hintergrund
+      const ok = await mitKiKontext(() => readOne(pool, ai, filesDir, u, d, opts.now ?? new Date(), log, opts.push));
       if (ok) result.gelesen++; else result.fehler++;
     }
   }
@@ -137,7 +146,7 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
     const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
     await c.query(
       `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
-              read_at = now(), read_error = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
+              read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
         WHERE id = $1`,
       [docId, r.title, r.summary, r.urgency, areaId, senderId, werbung],
     );

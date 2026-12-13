@@ -3,6 +3,7 @@
  * Für Tests und lokale Vorschau. Merkt sich jede Anfrage, damit Tests prüfen können, was rausginge.
  */
 import type { KiAnfrage, KiRohantwort, KiTransport } from "./ai.js";
+import { verbuche } from "./ki-kosten.js";
 
 export type MockAntwort = string | Partial<KiRohantwort> | ((a: KiAnfrage) => string | Partial<KiRohantwort>);
 
@@ -20,7 +21,11 @@ export class MockTransport implements KiTransport {
     const v = this.warteschlange.shift() ?? standard;
     const r = typeof v === "function" ? v(a) : v;
     const o = typeof r === "string" ? { text: r } : r;
-    return { text: o.text ?? "", stop: o.stop ?? "end_turn", model: o.model ?? this.modell };
+    // Wie Bedrock: jede Antwort meldet ihre Tokens
+    const usage = o.usage ?? { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    await verbuche(usage, this.modell);
+    // Wie Bedrock: content mit Blöcken, auch tool_use, wenn der Test es vorgibt
+    return { text: o.text ?? "", stop: o.stop ?? "end_turn", model: o.model ?? this.modell, usage, content: o.content ?? [{ type: "text", text: o.text ?? "" }] };
   }
 }
 
@@ -34,5 +39,11 @@ function standard(a: KiAnfrage): string {
   });
   if (s?.properties?.betreff) return JSON.stringify({ betreff: "Ihr Schreiben vom 3.12.2026", text: "Sehr geehrte Damen und Herren,\n\n[Text]\n\nMit freundlichen Grüßen", hinweis: "" });
   if (s?.properties?.next) return JSON.stringify({ reaction: "", extract: { area: "", actor_name: "", actor_kind: "", task_title: "", task_kind: "", task_due: "", label: "", private: false }, next: { done: false, text: "Wie wohnst du gerade?", type: "choice", topic: "Wohnen", options: ["Miete", "Eigentum", "WG"], placeholder: "" } });
+  if (s?.properties?.in_monaten) return JSON.stringify({
+    art: "sparen", titel: "Zwei Wochen Japan", zielwert: 3500, einheit: "", in_monaten: 10,
+    satz: "Flug, Unterkunft und Bahnpass kosten grob 3.500 Euro. In zehn Monaten sind das etwa 350 Euro im Monat.",
+    schritte: [{ titel: "Flugpreise für Oktober vergleichen", in_tagen: 2 }, { titel: "Dauerauftrag auf ein Tagesgeldkonto einrichten", in_tagen: 5 }, { titel: "Reiseführer ausleihen", in_tagen: -1 }],
+  });
+  if (s?.properties?.antwort) return JSON.stringify({ antwort: "Verstanden. Ich schaue es mir an.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] } });
   return "Verstanden. Ich schaue es mir an.\nBelege: keine";
 }

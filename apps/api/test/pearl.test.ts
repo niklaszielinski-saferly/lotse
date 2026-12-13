@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeProvider, createAiProvider, messagesBody, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
+import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { pruefeAntwort } from "../src/pearl.js";
 
@@ -37,7 +37,9 @@ test("Nur Bedrock in der EU: ohne Zugang, außerhalb der EU oder mit Anthropic-S
   assert.equal(createAiProvider({ AWS_BEARER_TOKEN_BEDROCK: "t", BEDROCK_MODEL: "global.anthropic.claude-sonnet-5-5" }, still).name, "platzhalter");
   assert.equal(euKonfig("eu-west-1", "eu.anthropic.claude-haiku-5-5"), true);
   // Der direkte Weg zu Anthropic steckt nur in ai.ts, hinter der Staging-Sperre (eigener Test unten)
-  for (const f of fs.readdirSync(path.join(here, "../src"))) {
+  // rekursiv, damit auch Unterordner (z. B. src/eval) geprüft werden
+  for (const f of fs.readdirSync(path.join(here, "../src"), { recursive: true }) as string[]) {
+    if (!f.endsWith(".ts")) continue;
     const src = fs.readFileSync(path.join(here, "../src", f), "utf8");
     if (f === "ai.ts") { assert.ok(/env\.NODE_ENV !== "staging"/.test(src)); continue; }
     assert.ok(!/from "@anthropic-ai\/sdk"/.test(src), `${f} importiert die direkte Anthropic-API`);
@@ -57,6 +59,12 @@ test("Bedrock-Anfrage: EU-Profil, fester Teil zwischengespeichert, Persönliches
   assert.ok(!("fallbacks" in body) && !("betas" in body));
   const strukturiert = messagesBody({ system: "x", maxTokens: 10, schema: { type: "object" }, messages: [] }, "m");
   assert.deepEqual(strukturiert.output_config, { effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
+  // Ältere Modelle wie Haiku 4.5 lehnen effort ab: dann nur das Schema
+  const haiku = "eu.anthropic.claude-haiku-4-5-20251001-v1:0";
+  assert.equal(kannEffort(haiku), false);
+  for (const m of ["eu.anthropic.claude-sonnet-5-5", "eu.anthropic.claude-haiku-5-5", "eu.anthropic.claude-opus-4-6", "m"]) assert.equal(kannEffort(m), true, m);
+  assert.deepEqual(messagesBody({ system: "x", maxTokens: 10, schema: { type: "object" }, messages: [] }, haiku).output_config, { format: { type: "json_schema", schema: { type: "object" } } });
+  assert.ok(!("output_config" in messagesBody({ system: "x", maxTokens: 10, messages: [] }, haiku)));
 });
 
 test("Pearls Wesen und Leitplanken stehen in jedem Prompt", () => {
@@ -155,4 +163,160 @@ test("Prototyp über die Anthropic-API: nur auf Staging, nur mit Schlüssel, son
   assert.ok(!createAiProvider({ NODE_ENV: "staging", AWS_BEARER_TOKEN_BEDROCK: "t" }, l).testbetrieb);
   // Der Schlüssel steht in keinem Log
   assert.ok(!log.join("\n").includes("sk-ant"));
+});
+
+test("Abbrüche werden mit Grund und Kategorie gemeldet, ohne Inhalte", () => {
+  const log: string[] = [];
+  const text = [{ type: "text", text: "Geheimer Inhalt Migräne" }];
+  const r = rohantwort({ content: text, stop_reason: "refusal", model: "m", usage: { output_tokens: 7 }, stop_details: { category: "general_harms" } }, "eu.anthropic.claude-sonnet-5-5", (m) => log.push(m));
+  assert.equal(r.abbruch, "refusal:general_harms");
+  assert.equal(r.stop, "refusal");
+  assert.equal(rohantwort({ content: text, stop_reason: "max_tokens", model: "m" }, "x", (m) => log.push(m)).abbruch, "max_tokens");
+  assert.equal(rohantwort({ content: text, stop_reason: "end_turn", model: "m" }, "x", (m) => log.push(m)).abbruch, null);
+  assert.equal(log.length, 2);
+  assert.ok(log[0].includes("general_harms") && log[0].includes("7"));
+  for (const l of log) assert.ok(!l.includes("Migräne"));
+});
+
+test("Pearl ist für alle Leben da und behandelt Themen neutral", () => {
+  const { system } = chatPrompt(ctx());
+  assert.ok(system.includes("egal welches Thema"));
+  assert.ok(system.includes("Du behandelst jedes Thema gleich sachlich"));
+  // Die Selbstbeschreibung stellt nicht mehr ein Thema (Post) an den Anfang
+  assert.ok(!system.includes("Gedächtnis für Post, Fristen, Verträge und Geld"));
+});
+
+test("Einsortieren, Briefe und Kennenlernen trennen Ausbildung von Arbeit", async () => {
+  const { askPrompt, BEREICHE_TRENNEN } = await import("../src/ai.js");
+  assert.match(BEREICHE_TRENNEN, /Uni/);
+  assert.match(BEREICHE_TRENNEN, /nicht zu Arbeit/);
+  assert.ok(chatPrompt(ctx()).system.includes(BEREICHE_TRENNEN));
+  assert.match(chatPrompt(ctx()).system, /Studium ist nicht Arbeit/);
+  // Reihenfolge: Vorhaben, vorhandener Bereich, neuer Bereich, erst dann keins
+  const sys = chatPrompt(ctx()).system;
+  const pos = ["1. Ein gemeinsames Vorhaben", "2. Ein vorhandener Bereich", "3. 'neu'", "4. 'keins'"].map((x) => sys.indexOf(x));
+  assert.ok(pos.every((x, i) => x > 0 && (i === 0 || x > pos[i - 1])), "Reihenfolge der Ablage-Regeln");
+  assert.match(sys, /3\. 'neu'.*Studium, Hochzeit/);
+  const doc: ReadInput = { today: "2026-12-12", displayName: null, title: null, from: null, receivedAt: "2026-12-12", file: null, text: "Prüfungsamt", areas: ["Arbeit"], actors: [] };
+  assert.ok(readPrompt(doc).system.includes(BEREICHE_TRENNEN));
+  const ask = askPrompt({ modus: "kennenlernen", displayName: null, anrede: "du", today: "2026-12-12", thema: null, schritt: 0, known: [], areas: [], actors: [], last: null });
+  assert.ok(ask.system.includes(BEREICHE_TRENNEN));
+});
+
+test("Ein Bereichssystem: Pearl sieht die Grundart eigener Bereiche und ordnet nicht zu vorsichtig", () => {
+  const c = { ...ctx(), ablageOrte: [
+    { code: "B1", art: "bereich" as const, id: "b1", name: "Sport", grundart: "gesundheit" as const },
+    { code: "B2", art: "bereich" as const, id: "b2", name: "Arbeit", grundart: "arbeit" as const },
+    { code: "B3", art: "bereich" as const, id: "b3", name: "Sonstiges", grundart: null },
+  ] };
+  const p = chatPrompt(c);
+  assert.match(p.facts, /B1 \| Bereich \| Sport \(Gesundheit\)/);
+  assert.match(p.facts, /B2 \| Bereich \| Arbeit$/m, "gleicher Name, keine doppelte Klammer");
+  assert.match(p.facts, /B3 \| Bereich \| Sonstiges$/m);
+  assert.match(p.system, /auch wenn sein Name im Gespräch nicht vorkommt/);
+  assert.doesNotMatch(p.system, /Lieber keins als falsch/);
+  assert.match(p.system, /ablage\.grundart/);
+});
+
+test("Merken: höchstens drei, nichts doppelt, ersetzt nur echte Kürzel", async () => {
+  const { leseMerken, MERKEN } = await import("../src/ai.js");
+  const g = [{ code: "G1", id: "11111111-1111-4111-8111-111111111111", text: "Wohnt in Leipzig", privat: false, seit: "2026-12-01" }];
+  const m = leseMerken([
+    { text: "Wohnt in Köln", privat: false, ersetzt: "g1" },
+    { text: "wohnt in leipzig", privat: false, ersetzt: "" },
+    { text: "Hat Migräne", privat: true, ersetzt: "G9" },
+    { text: "x", privat: false, ersetzt: "" },
+    { text: "Spielt Cello", privat: false, ersetzt: "" },
+    { text: "Zu viel", privat: false, ersetzt: "" },
+  ], g);
+  assert.deepEqual(m.map((x) => x.text), ["Wohnt in Köln", "Hat Migräne"]);
+  assert.equal(m[0].ersetzt, g[0].id);
+  assert.equal(m[1].ersetzt, null, "unbekanntes Kürzel ersetzt nichts");
+  assert.equal(m[1].privat, true);
+  assert.deepEqual(leseMerken("quatsch", g), []);
+  assert.ok(chatPrompt(ctx()).system.includes(MERKEN));
+  assert.match(chatPrompt(ctx({ gedaechtnis: g })).facts, /G1 \| 2026-12-01 \| Wohnt in Leipzig/);
+});
+
+test("Werkzeug-Kreislauf: Pearl ruft Werkzeuge, bekommt Ergebnisse und belegt, was sie gefunden hat", async () => {
+  const { WERKZEUG_REGELN } = await import("../src/werkzeuge.js");
+  const DOC = "11111111-2222-4333-8444-555555555555";
+  const t = new MockTransport();
+  const antwort = (belege: string[] = []) => JSON.stringify({ antwort: "Die Kaution beträgt 1.650 Euro.", belege, ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [] });
+  t.dann(
+    { stop: "tool_use", content: [{ type: "text", text: "" }, { type: "tool_use", id: "t1", name: "suchen", input: { stichworte: "Kaution" } }, { type: "tool_use", id: "t2", name: "vertraege", input: {} }] },
+    { text: antwort([`D:${DOC}`]) },
+  );
+  const aufrufe: string[] = [];
+  const p = new ClaudeProvider(t);
+  const r = await p.chat(ctx({ message: "Wie hoch war die Kaution?" }), async (name) => {
+    aufrufe.push(name);
+    if (name === "vertraege") throw new Error("DB weg");
+    return { text: `Dokument | D:${DOC} | Mietvertrag`, belege: [{ kind: "dokument", id: DOC, title: "Mietvertrag" }] };
+  });
+  assert.deepEqual(aufrufe, ["suchen", "vertraege"]);
+  assert.deepEqual(r.werkzeuge, [{ name: "suchen", ok: true }, { name: "vertraege", ok: false }]);
+  assert.deepEqual(r.sources, [{ kind: "dokument", id: DOC, title: "Mietvertrag" }], "gefundenes Dokument darf belegt werden");
+  // Zweite Anfrage: Pearls Aufrufe und die Ergebnisse stehen im Verlauf, der Fehler als is_error
+  const [a1, a2] = t.anfragen;
+  assert.equal(a1.toolChoice, "auto");
+  assert.ok(a1.system.includes(WERKZEUG_REGELN));
+  const letzte = a2.messages.at(-1)!.content as { type: string; tool_use_id: string; is_error?: boolean; content: string }[];
+  assert.deepEqual(letzte.map((x) => [x.type, x.tool_use_id, !!x.is_error]), [["tool_result", "t1", false], ["tool_result", "t2", true]]);
+  assert.equal((a2.messages.at(-2)!.content as { type: string }[])[1].type, "tool_use");
+  // Request-Body: Werkzeuge mit tool_choice, dazu weiter das JSON-Schema
+  const body = messagesBody(a1, "eu.anthropic.claude-haiku-4-5-20251001-v1:0") as Record<string, any>;
+  assert.deepEqual(body.tool_choice, { type: "auto" });
+  assert.ok(body.tools.some((x: { name: string }) => x.name === "dokument_lesen"));
+  assert.equal(body.output_config.format.type, "json_schema");
+  assert.equal(body.output_config.effort, undefined, "Haiku 4.5 kennt effort nicht");
+});
+
+test("Werkzeug-Kreislauf: höchstens drei Runden, dann muss Pearl antworten; ohne Werkzeuge alles wie bisher", async () => {
+  const t = new MockTransport();
+  const immerWerkzeug = { stop: "tool_use", content: [{ type: "tool_use", id: "x", name: "suchen", input: { stichworte: "a b" } }] };
+  t.dann(immerWerkzeug, immerWerkzeug, immerWerkzeug,
+    { text: JSON.stringify({ antwort: "Dazu finde ich nichts.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [] }) });
+  let n = 0;
+  const r = await new ClaudeProvider(t).chat(ctx(), async () => { n++; return { text: "Nichts gefunden.", belege: [] }; });
+  assert.equal(n, 3);
+  assert.equal(t.anfragen.length, 4);
+  assert.deepEqual(t.anfragen.map((a) => a.toolChoice), ["auto", "auto", "auto", "none"]);
+  assert.equal(r.text, "Dazu finde ich nichts.");
+
+  // Mehr als drei Aufrufe auf einmal: nur drei laufen, der Rest bekommt eine Absage
+  const t2 = new MockTransport();
+  t2.dann({ stop: "tool_use", content: [1, 2, 3, 4, 5].map((i) => ({ type: "tool_use", id: `u${i}`, name: "suchen", input: { stichworte: "x y" } })) }, { text: "{}" });
+  let m = 0;
+  await new ClaudeProvider(t2).chat(ctx(), async () => { m++; return { text: "ok", belege: [] }; });
+  assert.equal(m, 3);
+  assert.equal((t2.anfragen[1].messages.at(-1)!.content as { is_error?: boolean }[]).filter((x) => x.is_error).length, 2);
+
+  // Ohne Ausführer: keine Werkzeuge im Request, keine Werkzeug-Regeln im Prompt
+  const t3 = new MockTransport();
+  await new ClaudeProvider(t3).chat(ctx());
+  assert.equal(t3.anfragen[0].tools, undefined);
+  assert.doesNotMatch(t3.anfragen[0].system, /Werkzeuge: Du kannst selbst nachsehen/);
+});
+
+test("Werkzeug-Kreislauf: lehnt Bedrock Werkzeuge ab (400), antwortet Pearl ohne", async () => {
+  const t = new MockTransport();
+  t.dann(() => { throw Object.assign(new Error("tools: Extra inputs are not permitted"), { status: 400 }); },
+    { text: JSON.stringify({ antwort: "Hallo!", belege: [], ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [] }) });
+  const r = await new ClaudeProvider(t).chat(ctx(), async () => ({ text: "x", belege: [] }));
+  assert.equal(r.text, "Hallo!");
+  assert.equal(t.anfragen.length, 2);
+  assert.ok(t.anfragen[0].tools && !t.anfragen[1].tools);
+  // Andere Fehler (Drosselung, Netz) gehen weiter nach oben, wie bisher
+  const t2 = new MockTransport();
+  t2.dann(() => { throw Object.assign(new Error("Too many requests"), { status: 429 }); });
+  await assert.rejects(new ClaudeProvider(t2).chat(ctx(), async () => ({ text: "x", belege: [] })), /Too many/);
+});
+
+test("Werkzeuge nur bei Fragen und Bitten, nicht wenn die Person nur erzählt", async () => {
+  const { brauchtWerkzeuge } = await import("../src/werkzeuge.js");
+  for (const s of ["Wie viel Kaution hatte ich bezahlt?", "Zeig mir meine Verträge", "Trag mir bitte ein, dass ich am 20. Januar anrufe.", "Okay. Such mal nach dem Brief vom Finanzamt"])
+    assert.equal(brauchtWerkzeuge(s), true, s);
+  for (const s of ["Der neue Rentenbescheid ist gekommen.", "Am 14. ist Elternabend in der Kita.", "Danke dir!", "Mein Vermieter will die Kaution noch mal sehen.", "ok"])
+    assert.equal(brauchtWerkzeuge(s), false, s);
 });

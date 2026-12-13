@@ -1,3 +1,5 @@
+import { brauchtWerkzeuge, fuehreAus } from "./werkzeuge.js";
+import { type Grundart } from "./bereiche.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -6,14 +8,16 @@ import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import type pg from "pg";
-import { asUser } from "./db.js";
+import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
 import { Leser, loadFile } from "./lesen.js";
-import { takeAi, usageToday } from "./budget.js";
-import { isBezahlPlan, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { FREIER_PLATZ_PLAN, PROBE_TAGE, freiePlaetze, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, studiAngebot } from "./plan.js";
-import { INTRO_MAX, type AiProvider, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
+import { takeAi, usageToday, ausgaben } from "./budget.js";
+import { platz } from "./platz.js";
+import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
+import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
+import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
+import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
 import { buildIcs } from "./ics.js";
@@ -22,21 +26,33 @@ import { CATALOG, QUESTIONS, TIERS, resolveAreas, resolveAnswers } from "./onboa
 import { anteile as hhAnteile, ausgleich as hhAusgleich, proMonat as hhProMonat, naechsterTermin as hhNaechsterTermin, naechsteDran as hhNaechsteDran, TAKTE as HH_TAKTE, WIEDERHOLUNGEN as HH_WIEDERHOLUNGEN, type Takt as HhTakt, type Wiederholung as HhWiederholung } from "./haushalt.js";
 import { TYPEN as VORHABEN_TYPEN, isTyp as isVorhabenTyp, vorlage as vorhabenVorlage, hinweise as vorhabenHinweise, neuerLinkCode as vorhabenLinkCode, type Typ as VorhabenTyp } from "./vorhaben.js";
 import { ARTEN as TRESOR_ARTEN, isArt as isTresorArt, zustand, erinnerung, fehlt as tresorFehlt, type Art as TresorArt } from "./tresor.js";
-import { CARDS, nextCard, progress, normalizeAnswer, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
+import { CARDS, nextCard, progress, normalizeAnswer, areaFor, EINWILLIGUNG_THEMEN, EINWILLIGUNG_GESUNDHEIT, type Card } from "./kennenlernen.js";
 import { buildExport } from "./export.js";
-import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen } from "./beta.js";
+import { neuerBetaCode, betaCodeHash, istBetaCode, naechsteFrage, pruefeAntwort, FRAGE_IDS, wochenzahlen, betaTag, ERSTE_TESTER, ERSTE_WELLE } from "./beta.js";
 import { briefPdf } from "./pdf.js";
+import { SPRACHEN, sprache as findeSprache } from "./sprache.js";
+import { PARTNER_MONATE, PARTNER_PROVISION, PARTNER_RABATT, einblickHash, freieBetaPlaetze, istPartnerCode, neuerEinblick, normCode, partnerZahlen, partnerZuCode } from "./partner.js";
 import { begriffe, muster, ausschnitt, punkte } from "./suche.js";
-import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, type Fund } from "./radar.js";
+import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
+import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
+import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
+import { NEUIGKEITEN, ungelesen } from "./neuigkeiten.js";
+import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
+import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 export interface AppOptions {
+  /** App-Rolle (lotse_system, ohne RLS-Umgehung): nur für Abfragen im Namen einer Person (asUser/als). */
   pool: pg.Pool;
+  /** Server-Rolle (lotse_server, umgeht RLS): nur für Aufgaben über Personen hinweg. Fehlt sie, gilt pool. */
+  server?: pg.Pool;
   ai: AiProvider;
   filesDir: string;
   inviteCode?: string;
+  /** Offener Start: Registrierung ohne Code (mit Zustimmung zu AGB und Datenschutz). Codes wirken weiter. */
+  offen?: boolean;
   secureCookies?: boolean;
   publicDir?: string;
   logger?: boolean;
@@ -48,16 +64,35 @@ export interface AppOptions {
   features?: string[];
   /** Bezahlen (Stripe); null = Tarife setzt nur der Betreiber */
   zahlung?: Zahlung | null;
+  /** Mails an Nutzer (Resend); null = kein Versand */
+  versand?: Versand | null;
+  /** Suche nach Bedeutung (Bedrock in Frankfurt); null = nur Suche nach Wörtern */
+  einbetter?: Einbetter | null;
 }
+
+/** Fassung der AGB, der bei der Registrierung zugestimmt wird. Bei geänderten AGB per AGB_VERSION hochzählen. */
+export const AGB_VERSION = process.env.AGB_VERSION?.trim() && !process.env.AGB_VERSION.startsWith("${") ? process.env.AGB_VERSION.trim() : "2026-12-09";
 
 /** Gebaut, aber zum Start ausgeblendet: erscheinen in der App unter „Bald“. Daten bleiben erhalten. */
 export const BALD: { id: string; name: string; text: string; gebaut: boolean }[] = [
   { id: "postadresse", name: "Digitale Postadresse", text: "Deine Papierpost kommt gescannt bei Pearl an, ohne Umweg über den Briefkasten.", gebaut: false },
   { id: "radar", name: "Geld-Radar", text: "Abos aus dem Kontoauszug finden, doppelte Abbuchungen und Preiserhöhungen sehen, prüfen, was dir zustehen könnte.", gebaut: true },
-  { id: "begleiten", name: "Begleiten", text: "Jemandem, dem du vertraust, Einblick geben, oder deine Eltern beim Papierkram begleiten.", gebaut: true },
   { id: "haushalt", name: "Gemeinsamer Haushalt", text: "Fixkosten fair teilen und ein Putzplan, der reihum geht.", gebaut: true },
+  { id: "ziele", name: "Ziele und Wünsche", text: "Sparen, Sport, Karriere oder ein großer Wunsch: aufschreiben, dranbleiben, und Pearl schlägt einen Weg dorthin vor.", gebaut: true },
   { id: "tresor", name: "Dokumenten-Tresor", text: "Ausweis, Pass und Führerschein an einem Ort, mit Erinnerung vor dem Ablauf.", gebaut: true },
 ];
+/** Früher unter „Bald“, jetzt für alle da: Begleiten (Eltern, Betreuer, Vertraute) gehört zur Barrierefreiheit. */
+export const KERN = ["begleiten"];
+/** Schritte der Einrichtung (Verbindungen), in dieser Reihenfolge. Welche jemand sieht, bestimmt der Tarif. */
+export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
+
+/**
+ * Was „Pearl zurücksetzen“ löscht: alles, was Pearl gelernt, gelesen und geordnet hat.
+ * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
+ * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
+ */
+export const RESET_TABELLEN = ["erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+  "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
 const SESSION_DAYS = 30;
@@ -132,8 +167,15 @@ function mapObligation(o: Record<string, any>, now = new Date()) {
 
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { pool, ai } = opts;
+  // Alles, was nicht im Namen genau einer Person läuft (Anmeldung, Stripe, Betreiber, Beitreten per Code,
+  // Mitteilungen an andere), geht ausdrücklich über sys. pool allein nur über asUser/als.
+  const sys = opts.server ?? pool;
+  /** Tarif-Sperre auf dem Server: Fehlt die Funktion im Tarif, antwortet die Anfrage mit 402 und „ab Tarif“. */
+  async function brauche(userId: string, f: Funktion) {
+    if (!(await freigabeFuer(sys, userId)).frei.includes(f)) throw new TarifSperre(f);
+  }
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024, trustProxy: true });
-  app.decorate("leser", new Leser(pool, ai, opts.filesDir, (m) => app.log.info(m), opts.push));
+  app.decorate("leser", new Leser(sys, ai, opts.filesDir, (m) => app.log.info(m), opts.push));
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD, files: 1 } });
   if (opts.publicDir && fs.existsSync(opts.publicDir)) {
@@ -142,6 +184,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof TarifSperre) return reply.status(402).send({ error: err.message, tarif: true, funktion: err.funktion, ab: err.ab });
     if (err.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.message });
     app.log.error(err);
     return reply.status(500).send({ error: "Da ist etwas schiefgelaufen." });
@@ -150,7 +193,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // ---------- Sitzungen ----------
   async function startSession(reply: any, userId: string) {
     const token = newToken();
-    await pool.query("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)", [
+    await sys.query("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)", [
       sha256(token), userId, `${SESSION_DAYS} days`,
     ]);
     reply.setCookie(SESSION_COOKIE, token, {
@@ -161,13 +204,16 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   async function requireUser(req: FastifyRequest) {
     const token = req.cookies[SESSION_COOKIE];
     if (!token) throw new HttpError(401, "Bitte melde dich an.");
-    const r = await pool.query(
+    const r = await sys.query(
       "UPDATE sessions SET last_seen = now() WHERE id = $1 AND expires_at > now() RETURNING user_id",
       [sha256(token)],
     );
     if (r.rowCount === 0) throw new HttpError(401, "Bitte melde dich an.");
     req.userId = r.rows[0].user_id;
   }
+
+  // KI-Kosten: jede Anfrage bekommt einen eigenen Zählkontext, damit Tokens bei der richtigen Person landen
+  app.addHook("onRequest", kiKontextHook);
 
   // Schutz gegen Cross-Site-Anfragen: schreibende API-Aufrufe brauchen diesen Kopf, den nur unsere eigene Seite setzt
   app.addHook("onRequest", async (req) => {
@@ -186,14 +232,73 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       let ev;
       try { ev = opts.zahlung.ereignis(req.body as Buffer, req.headers["stripe-signature"] as string | undefined); }
       catch { return reply.status(400).send({ error: "Signatur ungültig." }); }
-      const r = await webhookAnwenden(pool, ev, (uid, typ, d) => logAction(uid, null, typ, d, "ok"), opts.zahlung);
+      const r = await webhookAnwenden(sys, ev, (uid, typ, d) => logAction(uid, null, typ, d, "ok"), opts.zahlung);
       app.log.info({ event: "stripe_webhook", typ: ev.type, verarbeitet: r.verarbeitet, grund: r.grund }, "Stripe-Ereignis");
       return { ok: true };
     });
   });
 
+  // ---------- Kündigen (§ 312k BGB) ----------
+  /**
+   * Kündigt das Abo eines Kontos zum nächstmöglichen Termin oder zum Wunschdatum (falls später) und
+   * bestätigt per Mail. Auch ohne Treffer geht eine Mail raus, damit niemand im Unklaren bleibt.
+   */
+  async function kuendigeAbo(wer: { userId: string } | { email: string }, wunsch: Date | null, name: string | null, quelle: "app" | "seite") {
+    const eingang = new Date();
+    const u = (await sys.query(
+      "SELECT id, email, display_name, plan, abo_id, abo_status, abo_kuendigt, abo_bis FROM users WHERE " + ("userId" in wer ? "id = $1" : "lower(email) = lower($1)"),
+      ["userId" in wer ? wer.userId : wer.email.trim()],
+    )).rows[0];
+    const aktiv = !!u?.abo_id && u.abo_status !== "canceled";
+    let bis: Date | null = u?.abo_bis ? new Date(u.abo_bis) : null;
+    if (aktiv && !u.abo_kuendigt) {
+      const zum = wunsch && bis && wunsch.getTime() > bis.getTime() ? wunsch : null;
+      try { bis = (await opts.zahlung!.kuendigen(u.abo_id, zum)).bis ?? bis; }
+      catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns an hello@unnoise.app."); }
+      await sys.query("UPDATE users SET abo_kuendigt = true, abo_bis = coalesce($2, abo_bis) WHERE id = $1", [u.id, bis]);
+      await logAction(u.id, null, "abo_gekuendigt", { plan: u.plan, bis: bis?.toISOString() ?? null, eingang: eingang.toISOString(), quelle }, "ok");
+      if (opts.push) sendToUser(sys, u.id, { title: "Unnoise", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
+    }
+    // In der App ohne Abo: Fehler anzeigen statt Mail
+    if (!aktiv && quelle === "app") return { gefunden: false, eingang, bis, email: u?.email ?? null, mail: false };
+    const an = u?.email ?? ("email" in wer ? wer.email.trim() : null);
+    let mail = false;
+    if (an && opts.versand) {
+      const plan = aktiv ? PLAENE.find((x) => x.id === u.plan)?.name ?? null : null;
+      try { await opts.versand.senden(kuendigungsBrief({ an, name: name ?? u?.display_name ?? null, eingang, plan, bis, gefunden: aktiv, agb: rechtsLinks().agb })); mail = true; }
+      catch (e) { app.log.error(e); }
+    } else if (an) app.log.warn({ event: "kuendigung_ohne_mail" }, "Kündigungsbestätigung nicht gesendet: Mailversand ist nicht eingerichtet");
+    return { gefunden: aktiv, eingang, bis, email: an, mail };
+  }
+
+  // Öffentliche Kündigungsseite: ohne Anmeldung, mit Name, E-Mail und Zeitpunkt.
+  // Antwort ist immer gleich, damit niemand herausfinden kann, wer ein Konto hat.
+  app.post("/api/kuendigen", async (req) => {
+    throttle(`kuendigen|${req.ip}`);
+    const name = str(req.body, "name", { max: 200 })!.trim();
+    const email = str(req.body, "email", { max: 200 })!.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Bitte gib eine gültige E-Mail-Adresse an.");
+    throttle(`kuendigen|${email.toLowerCase()}`);
+    const zeitpunkt = str(req.body, "zeitpunkt", { optional: true, max: 20 }) ?? "naechstmoeglich";
+    let wunsch: Date | null = null;
+    if (zeitpunkt === "datum") {
+      const d = str(req.body, "datum", { max: 10 })!;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(new Date(`${d}T00:00:00Z`).getTime())) throw new HttpError(400, "Das Datum sieht nicht richtig aus.");
+      wunsch = new Date(`${d}T12:00:00Z`); // mittags: in Berlin eindeutig dieser Tag
+    }
+    if (!opts.zahlung) throw new HttpError(503, "Kündigen ist gerade nicht möglich. Bitte schreib uns an hello@unnoise.app.");
+    const r = await kuendigeAbo({ email }, wunsch, name || null, "seite");
+    return { ok: true, eingang: r.eingang.toISOString() };
+  });
+
+  // Die Seite dazu liegt unter /kuendigen (app.unnoise.app/kuendigen)
+  app.get("/kuendigen", async (_req, reply) => {
+    if (!opts.publicDir || !fs.existsSync(path.join(opts.publicDir, "kuendigen.html"))) return reply.status(404).send("Nicht gefunden");
+    return reply.type("text/html; charset=utf-8").header("cache-control", "no-cache").send(fs.readFileSync(path.join(opts.publicDir, "kuendigen.html")));
+  });
+
   app.get("/health", async () => {
-    await pool.query("SELECT 1");
+    await sys.query("SELECT 1");
     return { ok: true, service: "lotse-api", env: process.env.NODE_ENV ?? "dev", ki: ai.name, ...(ai.testbetrieb ? { testbetrieb: true } : {}) };
   });
 
@@ -203,7 +308,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.get("/api/vorhaben/link/:code", async (req) => {
     throttle(`vlink|${req.ip}`);
     const code = (req.params as { code: string }).code;
-    const r = (await pool.query(
+    const r = (await sys.query(
       `SELECT v.titel, v.typ, v.start_am, v.ende_am, u.display_name, u.email FROM vorhaben_einladungen e JOIN vorhaben v ON v.id = e.vorhaben_id
          LEFT JOIN users u ON u.id = e.created_by WHERE e.code_hash = $1 AND e.revoked_at IS NULL AND e.expires_at > now() AND v.archiviert_at IS NULL`, [vorhabenCodeHash(code)])).rows[0];
     if (!r) throw new HttpError(404, "Dieser Link ist abgelaufen oder wurde zurückgezogen.");
@@ -211,29 +316,74 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { titel: r.titel, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null, von };
   });
 
+  // Creator-Code prüfen (ohne Anmeldung): nur Name, Rabatt und ob er in die Beta führt
+  app.get("/api/partner/code/:code", async (req) => {
+    throttle(`pcode|${req.ip}`);
+    const p = await partnerZuCode(sys, (req.params as { code: string }).code);
+    if (!p) throw new HttpError(404, "Diesen Creator-Code kennen wir nicht.");
+    return { code: p.code, name: p.name, rabatt: PARTNER_RABATT, monate: PARTNER_MONATE, beta: p.beta_plaetze > 0 && (await freieBetaPlaetze(sys, p.id)) > 0 };
+  });
+  // Einblick für den Creator: nur Summen, keine Namen, keine Adressen
+  app.get("/api/partner/einblick/:token", async (req) => {
+    throttle(`peinblick|${req.ip}`);
+    const p = (await sys.query("SELECT id, code, name, beta_plaetze FROM partner WHERE einblick_hash = $1", [einblickHash((req.params as { token: string }).token)])).rows[0];
+    if (!p) throw new HttpError(404, "Dieser Link gilt nicht.");
+    return { code: p.code, name: p.name, regeln: { rabatt: PARTNER_RABATT, provision: PARTNER_PROVISION, monate: PARTNER_MONATE }, betaPlaetze: p.beta_plaetze, ...(await partnerZahlen(sys, p.id)) };
+  });
+
   // ---------- Anmeldung ----------
+  // Was die Anmeldeseite vor dem Login wissen muss
+  app.get("/api/auth/start", async () => ({ offen: !!opts.offen, mail: !!opts.versand, recht: rechtsLinks(), probeTage: PROBE_TAGE }));
+
   app.post("/api/auth/register", async (req, reply) => {
-    const invite = str(req.body, "inviteCode")!;
+    const invite = str(req.body, "inviteCode", { optional: true, max: 200 })?.trim() ?? "";
+    const zugestimmt = (req.body as { zustimmung?: unknown } | null)?.zustimmung === true;
     // Gäste dürfen sich mit dem Link zu einem gemeinsamen Vorhaben registrieren
-    const instanzCode = !!opts.inviteCode && crypto.timingSafeEqual(Buffer.from(sha256(invite)), Buffer.from(sha256(opts.inviteCode)));
+    const instanzCode = !!opts.inviteCode && !!invite && crypto.timingSafeEqual(Buffer.from(sha256(invite)), Buffer.from(sha256(opts.inviteCode)));
     let vorhabenLink: { vorhaben_id: string } | undefined;
     // Beta: persönlicher Code, einmal einlösbar, mit Welle und eigener Pearl-Zeit
     let beta: { id: string; welle: number; pearl_tage: number } | undefined;
-    if (!instanzCode && istBetaCode(invite)) {
+    if (!instanzCode && invite && istBetaCode(invite)) {
       throttle(`register|${req.ip}`);
-      beta = (await pool.query("SELECT id, welle, pearl_tage FROM beta_codes WHERE code_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()", [betaCodeHash(invite)])).rows[0];
+      beta = (await sys.query("SELECT id, welle, pearl_tage FROM beta_codes WHERE code_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()", [betaCodeHash(invite)])).rows[0];
       if (!beta) throw new HttpError(403, "Dieser Beta-Code gilt nicht mehr. Schreib uns kurz, dann bekommst du einen neuen.");
     }
-    if (!instanzCode && !beta) {
+    // Creator-Code mit Beta-Plätzen: öffnet die Beta, solange Plätze frei sind
+    let partnerBeta: { id: string; beta_welle: number | null } | undefined;
+    // Offener Start: ein Creator-Code im Codefeld gilt als Creator-Code (Rabatt), nicht als Einladung
+    let partnerOffen: { id: string } | null = null;
+    if (!instanzCode && !beta && invite && istPartnerCode(invite)) {
       throttle(`register|${req.ip}`);
-      vorhabenLink = (await pool.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
-      if (!vorhabenLink) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
+      const p = await partnerZuCode(sys, invite);
+      if (p && opts.offen && !(p.beta_plaetze > 0 && (await freieBetaPlaetze(sys, p.id)) > 0)) {
+        partnerOffen = p;
+      } else if (p && p.beta_plaetze > 0) {
+        if ((await freieBetaPlaetze(sys, p.id)) <= 0) throw new HttpError(403, `Die Beta-Plätze über ${p.name} sind gerade alle vergeben. Trag dich gern auf unnoise.app ein, dann melden wir uns.`);
+        partnerBeta = p;
+      } else if (p) {
+        throw new HttpError(403, `Schön, dass du über ${p.name} kommst. Anmelden geht, sobald Unnoise startet. Dein Code gilt dann.`);
+      }
     }
+    // Zusätzlich angegebener Creator-Code (z. B. mit Beta-Code oder Instanz-Code)
+    const partnerCodeRaw = str(req.body, "partnerCode", { optional: true, max: 40 })?.trim();
+    let partnerExtra: { id: string } | null = partnerOffen;
+    if (partnerCodeRaw && !partnerBeta && !partnerOffen) {
+      partnerExtra = await partnerZuCode(sys, partnerCodeRaw);
+      if (!partnerExtra) throw new HttpError(400, "Diesen Creator-Code kennen wir nicht. Lass das Feld gern leer.");
+    }
+    if (!instanzCode && !beta && !partnerBeta && !partnerOffen) {
+      throttle(`register|${req.ip}`);
+      if (invite) vorhabenLink = (await sys.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(invite)])).rows[0];
+      if (!vorhabenLink && !opts.offen) throw new HttpError(403, opts.inviteCode ? "Der Einladungscode stimmt nicht." : "Registrierung ist geschlossen.");
+      if (!vorhabenLink && invite) throw new HttpError(400, "Diesen Code kennen wir nicht. Lass das Feld einfach leer, Anmelden geht auch ohne.");
+    }
+    // Jede Registrierung braucht das Häkchen zu AGB und Datenschutz (bei Beta-Codes zusätzlich die Beta-Bedingungen)
+    if (!zugestimmt) throw new HttpError(400, "Bitte akzeptier die AGB und bestätige, dass du die Datenschutzerklärung gelesen hast.");
     const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Die E-Mail-Adresse sieht nicht richtig aus.");
     const password = str(req.body, "password", { min: 10, max: 200 })!;
     const displayName = str(req.body, "displayName", { optional: true, max: 80 })?.trim() || null;
-    const client = await pool.connect();
+    const client = await sys.connect();
     try {
       await client.query("BEGIN");
       const u = await client.query(
@@ -246,8 +396,24 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (beta) {
         const used = await client.query("UPDATE beta_codes SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL RETURNING id", [beta.id, u.rows[0].id]);
         if (!used.rowCount) throw new HttpError(409, "Dieser Beta-Code wurde gerade schon benutzt.");
-        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), bedingungen_at = now(), probe_bis = now() + make_interval(days => $3) WHERE id = $1", [u.rows[0].id, beta.welle, beta.pearl_tage]);
       }
+      if (partnerBeta) {
+        // Plätze in der Transaktion noch einmal prüfen, damit zwei gleichzeitige Anmeldungen nicht über das Kontingent gehen
+        await client.query("SELECT id FROM partner WHERE id = $1 FOR UPDATE", [partnerBeta.id]);
+        if ((await freieBetaPlaetze(client, partnerBeta.id)) <= 0) throw new HttpError(403, "Die Beta-Plätze über diesen Code sind gerade alle vergeben.");
+        await client.query("UPDATE users SET beta_welle = $2, beta_seit = now(), probe_bis = now() + interval '30 days', partner_id = $3, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerBeta.beta_welle ?? 1, partnerBeta.id]);
+      } else if (partnerExtra) {
+        await client.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [u.rows[0].id, partnerExtra.id]);
+      }
+      // Offener Start: die ersten Menschen ohne Beta-Code laufen als Welle 0 mit (Fragekarte, Rückmeldung, Wochenzahlen)
+      if (opts.offen && !beta && !partnerBeta) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('erste_tester'))");
+        await client.query(
+          "UPDATE users SET beta_welle = $2, beta_seit = now() WHERE id = $1 AND NOT is_admin AND (SELECT count(*) FROM users WHERE beta_welle = $2) < $3",
+          [u.rows[0].id, ERSTE_WELLE, ERSTE_TESTER]);
+      }
+      await client.query("UPDATE users SET agb_at = now(), agb_version = $2 WHERE id = $1", [u.rows[0].id, AGB_VERSION]);
       if (vorhabenLink) await client.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [vorhabenLink.vorhaben_id, u.rows[0].id]);
       await client.query("COMMIT");
       await startSession(reply, u.rows[0].id);
@@ -265,7 +431,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const password = str(req.body, "password", { max: 200 })!;
     const code = str(req.body, "totp", { optional: true, max: 10 });
     throttle(`${email}|${req.ip}`);
-    const r = await pool.query(
+    const r = await sys.query(
       "SELECT u.id, c.password_hash, c.totp_secret, c.totp_enabled FROM users u JOIN credentials c ON c.user_id = u.id WHERE u.email = $1",
       [email],
     );
@@ -279,9 +445,45 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { ok: true };
   });
 
+  // ---------- Passwort vergessen ----------
+  // Antwortet immer gleich, damit niemand herausfinden kann, ob eine Adresse registriert ist.
+  app.post("/api/auth/passwort-vergessen", async (req) => {
+    const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+    throttle(`pwreset|${req.ip}`);
+    throttle(`pwreset|${email}`);
+    const u = (await sys.query("SELECT id, display_name FROM users WHERE email = $1", [email])).rows[0];
+    if (u && opts.versand) {
+      // Höchstens drei Links pro Stunde und Person
+      const n = Number((await sys.query("SELECT count(*) AS n FROM passwort_resets WHERE user_id = $1 AND created_at > now() - interval '1 hour'", [u.id])).rows[0].n);
+      if (n < 3) {
+        const token = newToken();
+        await sys.query("INSERT INTO passwort_resets (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')", [u.id, sha256(token)]);
+        const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
+        try { await opts.versand.senden(passwortBrief({ an: email, name: u.display_name, link: `${base}/#reset/${token}` })); }
+        catch (err) { app.log.error({ err, event: "pwreset_mail_fehler" }, "Mail zum Zurücksetzen konnte nicht gesendet werden"); }
+      }
+    }
+    return { ok: true, mail: !!opts.versand };
+  });
+
+  app.post("/api/auth/passwort-neu", async (req, reply) => {
+    const token = str(req.body, "token", { max: 200 })!;
+    const password = str(req.body, "password", { min: 10, max: 200 })!;
+    throttle(`pwneu|${req.ip}`);
+    const r = await sys.query("UPDATE passwort_resets SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id", [sha256(token)]);
+    const userId = r.rows[0]?.user_id as string | undefined;
+    if (!userId) throw new HttpError(400, "Dieser Link gilt nicht mehr. Fordere einfach einen neuen an.");
+    await sys.query("UPDATE credentials SET password_hash = $2 WHERE user_id = $1", [userId, hashPassword(password)]);
+    // Alle bisherigen Sitzungen beenden, offene Links verwerfen
+    await sys.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+    await sys.query("UPDATE passwort_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", [userId]);
+    await startSession(reply, userId);
+    return { ok: true };
+  });
+
   app.post("/api/auth/logout", async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
-    if (token) await pool.query("DELETE FROM sessions WHERE id = $1", [sha256(token)]);
+    if (token) await sys.query("DELETE FROM sessions WHERE id = $1", [sha256(token)]);
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
     return { ok: true };
   });
@@ -293,20 +495,20 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   /** Was Pearl für diese Person gerade kann: claude, platzhalter (kein Schlüssel) oder schlaeft (Free). */
   async function kiFuer(userId: string): Promise<string> {
     if (ai.name === "platzhalter") return ai.name;
-    return (await pearlWach(pool, userId)) ? ai.name : "schlaeft";
+    return (await pearlWach(sys, userId)) ? ai.name : "schlaeft";
   }
-  const SCHLAEFT = "Im kostenlosen Unnoise schweige ich. Ab Lite lese ich deine Briefe, finde Fristen, merke mir, was dir wichtig ist, und denke mit dir mit.";
+  const SCHLAEFT = "Im kostenlosen Unnoise erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Lite.";
 
   // ---------- Backup ----------
   async function requireAdmin(userId: string) {
-    const r = await pool.query("SELECT is_admin FROM users WHERE id = $1", [userId]);
+    const r = await sys.query("SELECT is_admin FROM users WHERE id = $1", [userId]);
     if (!r.rows[0]?.is_admin) throw new HttpError(403, "Das darf nur, wer Unnoise betreibt.");
   }
 
   // Abruf per Kurzbefehl (Bearer-Token) oder angemeldet im Browser. Erstellt das Backup frisch und verschlüsselt.
   const downloads: number[] = [];
   app.get("/api/backup/download", async (req, reply) => {
-    const cfg = (await pool.query("SELECT public_key, token_hash FROM backup_config WHERE id = 1")).rows[0];
+    const cfg = (await sys.query("SELECT public_key, token_hash FROM backup_config WHERE id = 1")).rows[0];
     if (!cfg) throw new HttpError(404, "Backup ist noch nicht eingerichtet.");
     const auth = req.headers.authorization;
     if (auth) {
@@ -321,8 +523,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     while (downloads.length && downloads[0] < now - 3600_000) downloads.shift();
     if (downloads.length >= 12) throw new HttpError(429, "Zu viele Backups in kurzer Zeit. Bitte später noch einmal.");
     downloads.push(now);
-    const blob = await createBackup(pool, opts.filesDir, fileKey().toString("hex"), cfg.public_key);
-    await pool.query("UPDATE backup_config SET last_download_at = now() WHERE id = 1");
+    const blob = await createBackup(sys, opts.filesDir, fileKey().toString("hex"), cfg.public_key);
+    await sys.query("UPDATE backup_config SET last_download_at = now() WHERE id = 1");
     const day = new Date().toISOString().slice(0, 10);
     return reply
       .header("content-type", "application/octet-stream")
@@ -336,7 +538,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.get("/kalender/:file", async (req, reply) => {
     const m = /^([A-Za-z0-9_-]{20,100})\.ics$/.exec((req.params as { file: string }).file);
     if (!m) throw new HttpError(404, "Nicht gefunden");
-    const u = (await pool.query("SELECT id FROM users WHERE calendar_token_hash = $1", [sha256(m[1])])).rows[0];
+    const u = (await sys.query("SELECT id FROM users WHERE calendar_token_hash = $1", [sha256(m[1])])).rows[0];
     if (!u) throw new HttpError(404, "Nicht gefunden");
     const rows = await asUser(pool, u.id, async (c) =>
       (await c.query(
@@ -347,7 +549,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     );
     const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
     // Gemeinsame Vorhaben: offene Schritte mit Datum, die bei mir oder bei niemandem liegen, plus der Zeitraum selbst
-    const vs = (await pool.query(
+    const vs = (await sys.query(
       `SELECT s.id, s.titel, s.faellig, v.titel AS vorhaben FROM vorhaben_schritte s JOIN vorhaben v ON v.id = s.vorhaben_id
          JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
         WHERE v.archiviert_at IS NULL AND s.erledigt_at IS NULL AND s.faellig IS NOT NULL AND s.faellig > now() - interval '30 days' AND (s.zustaendig IS NULL OR s.zustaendig = $1)
@@ -367,32 +569,36 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.addHook("onRequest", requireUser);
 
     priv.get("/api/me", async (req) => {
-      const r = await pool.query(
+      const r = await sys.query(
         "SELECT u.email, u.display_name, u.autonomy_tier, u.preferences, u.is_admin, c.totp_enabled FROM users u JOIN credentials c ON c.user_id = u.id WHERE u.id = $1",
         [req.userId],
       );
       const u = r.rows[0];
       // Kern immer; Bald-Module nur, wenn für die Instanz eingeschaltet oder als Vorschau für den Betreiber
       const vorschau = !!u.is_admin && u.preferences?.vorschau === true;
-      const plan = await planStand(pool, req.userId!);
-      const features = BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id);
-      return { email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
-        plan, plaene: plaene(plan.preisgruppe), studi: studiAngebot(plan.preisgruppe), bezahlen: !!opts.zahlung, features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+      const plan = await planStand(sys, req.userId!);
+      const features = [...KERN, ...BALD.filter((b) => b.gebaut && (vorschau || (opts.features ?? []).includes(b.id))).map((b) => b.id)];
+      const partner = await partnerStand(req.userId!);
+      // Ein Bereichssystem: eigene Namen mit ihrer Grundart, damit die App jeden Bereich gleich einfärbt
+      const bereichArten = Object.fromEntries((await als(pool, req.userId!).query("SELECT name, grundart FROM life_areas WHERE grundart IS NOT NULL")).rows.map((r) => [r.name, r.grundart]));
+      return { partner, bereichArten, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
+        plan, freigabe: await freigabeFuer(sys, req.userId!), verbindungen: { postfach: !!opts.mail, bank: !!opts.bank },
+        plaene: plaene(plan.preisgruppe), studi: studiAngebot(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
       const secret = newTotpSecret();
-      await pool.query("UPDATE credentials SET totp_secret = $2, totp_enabled = false, updated_at = now() WHERE user_id = $1", [req.userId, secret]);
-      const me = await pool.query("SELECT email FROM users WHERE id = $1", [req.userId]);
+      await sys.query("UPDATE credentials SET totp_secret = $2, totp_enabled = false, updated_at = now() WHERE user_id = $1", [req.userId, secret]);
+      const me = await als(pool, req.userId!).query("SELECT email FROM users WHERE id = $1", [req.userId]);
       const label = encodeURIComponent(`Unnoise:${me.rows[0].email}`);
       return { secret, otpauth: `otpauth://totp/${label}?secret=${secret}&issuer=Unnoise` };
     });
 
     priv.post("/api/auth/totp/enable", async (req) => {
       const code = str(req.body, "code", { max: 10 })!;
-      const r = await pool.query("SELECT totp_secret FROM credentials WHERE user_id = $1", [req.userId]);
+      const r = await sys.query("SELECT totp_secret FROM credentials WHERE user_id = $1", [req.userId]);
       if (!r.rows[0]?.totp_secret || !verifyTotp(r.rows[0].totp_secret, code)) throw new HttpError(400, "Der Code stimmt nicht.");
-      await pool.query("UPDATE credentials SET totp_enabled = true, updated_at = now() WHERE user_id = $1", [req.userId]);
+      await sys.query("UPDATE credentials SET totp_enabled = true, updated_at = now() WHERE user_id = $1", [req.userId]);
       return { ok: true };
     });
 
@@ -401,14 +607,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const password = str(req.body, "password", { max: 200 })!;
       const code = str(req.body, "totp", { optional: true, max: 10 });
       throttle(`konto|${req.userId}|${req.ip}`);
-      const c = (await pool.query("SELECT password_hash, totp_secret, totp_enabled FROM credentials WHERE user_id = $1", [req.userId])).rows[0];
+      const c = (await sys.query("SELECT password_hash, totp_secret, totp_enabled FROM credentials WHERE user_id = $1", [req.userId])).rows[0];
       if (!c || !verifyPassword(password, c.password_hash)) throw new HttpError(401, "Das Passwort stimmt nicht.");
       if (c.totp_enabled && (!code || !verifyTotp(c.totp_secret, code))) throw new HttpError(401, code ? "Der Code stimmt nicht." : "Bitte gib auch den Code aus deiner Authenticator-App ein.");
     }
 
     priv.post("/api/me/export", async (req, reply) => {
       await confirmIdentity(req);
-      const data = await buildExport(pool, opts.filesDir, req.userId!);
+      const data = await buildExport(sys, opts.filesDir, req.userId!);
       await logAction(req.userId!, null, "daten_exportiert", { bytes: data.length }, "ok");
       const day = new Date().toISOString().slice(0, 10);
       return reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="unnoise-export-${day}.zip"`).header("cache-control", "no-store").send(data);
@@ -419,7 +625,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await confirmIdentity(req);
       const userId = uuidParam(req.userId!);
       // Laufendes Abo sofort beenden, damit nach dem Löschen nichts mehr abgebucht wird
-      const abo = (await pool.query("SELECT abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
+      const abo = (await sys.query("SELECT abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
       if (abo?.abo_id && abo.abo_status !== "canceled") {
         if (!opts.zahlung) throw new HttpError(503, "Dein Abo läuft noch. Bitte schreib uns, dann beenden wir es und löschen dein Konto.");
         try { await opts.zahlung.beenden(abo.abo_id); }
@@ -431,12 +637,32 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         for (const l of links) await opts.bank.deleteSession(decryptFile(l.session_enc, userId).toString()).catch(() => {});
       }
       // Alles hängt per ON DELETE CASCADE am Nutzer: Daten, Sitzungen, Zugänge, Geräte
-      await pool.query("DELETE FROM users WHERE id = $1", [userId]);
-      await pool.query("DELETE FROM haushalte h WHERE NOT EXISTS (SELECT 1 FROM haushalt_mitglieder m WHERE m.haushalt_id = h.id)");
-      await pool.query("DELETE FROM vorhaben v WHERE NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)");
+      await sys.query("DELETE FROM users WHERE id = $1", [userId]);
+      await sys.query("DELETE FROM haushalte h WHERE NOT EXISTS (SELECT 1 FROM haushalt_mitglieder m WHERE m.haushalt_id = h.id)");
+      await sys.query("DELETE FROM vorhaben v WHERE NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)");
       fs.rmSync(path.join(opts.filesDir, userId), { recursive: true, force: true });
       reply.clearCookie(SESSION_COOKIE, { path: "/" });
       app.log.info({ event: "konto_geloescht" }, "Ein Konto wurde auf Wunsch gelöscht");
+      return { ok: true };
+    });
+
+    // Pearl zurücksetzen: einmal aufräumen. Konto, Anmeldung, Abo und Verbindungen bleiben, alles Gelernte und Gesammelte geht.
+    priv.post("/api/me/zuruecksetzen", async (req) => {
+      if (str(req.body, "bestaetigung", { max: 20 }) !== "ZURÜCKSETZEN") throw new HttpError(400, "Bitte tippe ZURÜCKSETZEN zur Bestätigung.");
+      await confirmIdentity(req);
+      const userId = uuidParam(req.userId!);
+      // Im Namen der Person: Postgres lässt nur ihre eigenen Zeilen löschen, alles in einer Transaktion
+      const dateien = await asUser(pool, userId, async (c) => {
+        const keys = (await c.query("SELECT storage_key FROM documents WHERE storage_key IS NOT NULL UNION ALL SELECT storage_key FROM tresor WHERE storage_key IS NOT NULL")).rows.map((r) => r.storage_key as string);
+        // ai_usage bleibt, sonst ließen sich Limits und Free-Briefe durch Zurücksetzen umgehen
+        for (const t of RESET_TABELLEN) await c.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
+        await c.query("UPDATE users SET preferences = preferences - 'onboarded' - 'lebenslagen' - 'antworten' - 'adresse' WHERE id = $1", [userId]);
+        return keys;
+      });
+      // Nur Dateien im Ordner dieser Person, egal was in storage_key steht
+      const dir = path.resolve(opts.filesDir, userId);
+      for (const k of dateien) { const f = path.resolve(opts.filesDir, k); if (f.startsWith(dir + path.sep)) fs.rmSync(f, { force: true }); }
+      await logAction(userId, null, "pearl_zurueckgesetzt", { dateien: dateien.length }, "ok");
       return { ok: true };
     });
 
@@ -630,12 +856,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const neuerCode = () => Array.from(crypto.randomBytes(8), (b) => CODE_ZEICHEN[b % CODE_ZEICHEN.length]).join("");
     const codeHash = (c: string) => sha256(`begleiten:${c.toUpperCase().replace(/[^A-Z0-9]/g, "")}`);
     const userName = async (id: string) => {
-      const u = (await pool.query("SELECT display_name, email FROM users WHERE id = $1", [id])).rows[0];
+      const u = (await sys.query("SELECT display_name, email FROM users WHERE id = $1", [id])).rows[0];
       return (u?.display_name || u?.email?.split("@")[0] || "Jemand") as string;
     };
     /** Aktive Verknüpfung, in der ich begleite. Sonst 404, damit nichts verraten wird. */
     const alsBegleiter = async (linkId: string, helperId: string) => {
-      const l = (await pool.query("SELECT * FROM care_links WHERE id = $1 AND helper_id = $2 AND status = 'aktiv'", [linkId, helperId])).rows[0];
+      const l = (await sys.query("SELECT * FROM care_links WHERE id = $1 AND helper_id = $2 AND status = 'aktiv'", [linkId, helperId])).rows[0];
       if (!l) throw new HttpError(404, "Nicht gefunden");
       return l as { id: string; owner_id: string; helper_id: string; scope: "wichtiges" | "alles" };
     };
@@ -645,10 +871,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const rolleIn = (req.body as Record<string, unknown> | null)?.rolle;
       const rolle = rolleIn === undefined ? "familie" : String(rolleIn);
       if (!ROLLEN.includes(rolle)) throw new HttpError(400, "Unbekannte Rolle");
-      const offen = Number((await pool.query("SELECT count(*) FROM care_invites WHERE owner_id = $1 AND used_at IS NULL AND expires_at > now()", [req.userId])).rows[0].count);
+      const offen = Number((await sys.query("SELECT count(*) FROM care_invites WHERE owner_id = $1 AND used_at IS NULL AND expires_at > now()", [req.userId])).rows[0].count);
       if (offen >= 5) throw new HttpError(429, "Du hast schon mehrere offene Einladungen. Warte, bis eine angenommen ist.");
       const code = neuerCode();
-      const r = (await pool.query("INSERT INTO care_invites (owner_id, code_hash, scope, rolle, expires_at) VALUES ($1, $2, $3, $4, now() + interval '48 hours') RETURNING expires_at", [req.userId, codeHash(code), scope, rolle])).rows[0];
+      const r = (await sys.query("INSERT INTO care_invites (owner_id, code_hash, scope, rolle, expires_at) VALUES ($1, $2, $3, $4, now() + interval '48 hours') RETURNING expires_at", [req.userId, codeHash(code), scope, rolle])).rows[0];
       await logAction(req.userId!, null, "begleitung_eingeladen", { scope, rolle }, "ok");
       return { code: `${code.slice(0, 4)}-${code.slice(4)}`, scope, rolle, expiresAt: r.expires_at };
     });
@@ -656,10 +882,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/begleitung/annehmen", async (req) => {
       throttle(`begleiten:${req.userId}`);
       const code = str(req.body, "code", { max: 20 })!;
-      const inv = (await pool.query("SELECT * FROM care_invites WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()", [codeHash(code)])).rows[0];
+      const inv = (await sys.query("SELECT * FROM care_invites WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()", [codeHash(code)])).rows[0];
       if (!inv) throw new HttpError(404, "Diesen Code kenne ich nicht, oder er ist abgelaufen. Lass dir einen neuen geben.");
       if (inv.owner_id === req.userId) throw new HttpError(400, "Das ist dein eigener Code. Gib ihn der Person, die dich begleiten soll.");
-      const c = await pool.connect();
+      const c = await sys.connect();
       try {
         await c.query("BEGIN");
         const used = await c.query("UPDATE care_invites SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id", [inv.id]);
@@ -669,7 +895,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await c.query("COMMIT");
         const [ich, wer] = await Promise.all([userName(req.userId!), userName(inv.owner_id)]);
         await logAction(inv.owner_id, null, "begleitung_begonnen", { title: ich, scope: inv.scope }, "ok");
-        if (opts.push) sendToUser(pool, inv.owner_id, { title: "Pearl", body: `${ich} begleitet dich jetzt. Du kannst das jederzeit beenden.`, url: "/#mehr", tag: "begleitung" }, opts.push).catch(() => {});
+        if (opts.push) sendToUser(sys, inv.owner_id, { title: "Pearl", body: `${ich} begleitet dich jetzt. Du kannst das jederzeit beenden.`, url: "/#mehr", tag: "begleitung" }, opts.push).catch(() => {});
         return { id: link.id, name: wer, scope: inv.scope, rolle: inv.rolle };
       } catch (err) {
         await c.query("ROLLBACK").catch(() => {});
@@ -678,7 +904,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/begleitung", async (req) => {
-      const rows = (await pool.query(
+      const rows = (await sys.query(
         `SELECT l.id, l.owner_id, l.helper_id, l.scope, l.rolle, l.created_at,
                 o.display_name AS owner_name, o.email AS owner_email, h.display_name AS helper_name, h.email AS helper_email
            FROM care_links l JOIN users o ON o.id = l.owner_id JOIN users h ON h.id = l.helper_id
@@ -705,7 +931,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (b.rolle !== undefined && !ROLLEN.includes(String(b.rolle))) throw new HttpError(400, "Unbekannte Rolle");
       if (b.scope === undefined && b.rolle === undefined) throw new HttpError(400, "Nichts zu ändern");
       // Nur wer begleitet wird, darf Umfang und Rolle ändern
-      const r = (await pool.query("UPDATE care_links SET scope = coalesce($3, scope), rolle = coalesce($4, rolle) WHERE id = $1 AND owner_id = $2 AND status = 'aktiv' RETURNING scope, rolle",
+      const r = (await sys.query("UPDATE care_links SET scope = coalesce($3, scope), rolle = coalesce($4, rolle) WHERE id = $1 AND owner_id = $2 AND status = 'aktiv' RETURNING scope, rolle",
         [id, req.userId, b.scope ?? null, b.rolle ?? null])).rows[0];
       if (!r) throw new HttpError(404, "Nicht gefunden");
       if (b.scope !== undefined) await logAction(req.userId!, null, "begleitung_umfang", { scope: r.scope }, "ok");
@@ -714,9 +940,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.delete("/api/begleitung/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
-      const r = (await pool.query("UPDATE care_links SET status = 'beendet', ended_at = now() WHERE id = $1 AND (owner_id = $2 OR helper_id = $2) AND status = 'aktiv' RETURNING owner_id, helper_id", [id, req.userId])).rows[0];
+      const r = (await sys.query("UPDATE care_links SET status = 'beendet', ended_at = now() WHERE id = $1 AND (owner_id = $2 OR helper_id = $2) AND status = 'aktiv' RETURNING owner_id, helper_id", [id, req.userId])).rows[0];
       if (!r) throw new HttpError(404, "Nicht gefunden");
-      await pool.query("DELETE FROM care_claims WHERE link_id = $1", [id]);
+      await sys.query("DELETE FROM care_claims WHERE link_id = $1", [id]);
       await logAction(r.owner_id, null, "begleitung_beendet", { durch: r.owner_id === req.userId ? "dich" : "begleitung" }, "ok");
       return { ok: true };
     });
@@ -779,18 +1005,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const o = await asUser(pool, l.owner_id, async (c) => (await c.query("SELECT id, title FROM obligations WHERE id = $1 AND status = 'offen'", [oid])).rows[0]);
       if (!o) throw new HttpError(404, "Nicht gefunden");
       const ich = await userName(req.userId!);
-      await pool.query(
+      await sys.query(
         `INSERT INTO care_claims (link_id, owner_id, helper_id, helper_name, obligation_id, note) VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (link_id, obligation_id) DO UPDATE SET note = EXCLUDED.note, created_at = now()`, [l.id, l.owner_id, req.userId, ich, oid, note]);
       await logAction(l.owner_id, null, "begleitung_kuemmert", { title: o.title, von: ich }, "ok");
-      if (opts.push) sendToUser(pool, l.owner_id, { title: "Pearl", body: `${ich} kümmert sich um „${o.title}“.${note ? ` ${note}` : ""}`, url: "/#jetzt", tag: `kuemmert-${oid}` }, opts.push).catch(() => {});
+      if (opts.push) sendToUser(sys, l.owner_id, { title: "Pearl", body: `${ich} kümmert sich um „${o.title}“.${note ? ` ${note}` : ""}`, url: "/#jetzt", tag: `kuemmert-${oid}` }, opts.push).catch(() => {});
       return { ok: true };
     });
 
     priv.delete("/api/begleitung/:id/kuemmern/:oid", async (req) => {
       const p = req.params as { id: string; oid: string };
       const l = await alsBegleiter(uuidParam(p.id), req.userId!);
-      await pool.query("DELETE FROM care_claims WHERE link_id = $1 AND obligation_id = $2", [l.id, uuidParam(p.oid)]);
+      await sys.query("DELETE FROM care_claims WHERE link_id = $1 AND obligation_id = $2", [l.id, uuidParam(p.oid)]);
       return { ok: true };
     });
 
@@ -809,11 +1035,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const mapFund = (r: Record<string, any>) => ({
       id: r.id, art: r.art, titel: r.titel, text: r.text, betragCents: r.betrag_cents === null ? null : Number(r.betrag_cents), proJahr: r.pro_jahr,
       frist: r.frist ? isoDay(r.frist) : null, anbieter: r.anbieter, vertragId: r.contract_id, status: r.status,
-      gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art),
+      gespartCents: r.gespart_cents === null ? null : Number(r.gespart_cents), brief: ["doppelt", "preiserhoehung", "bestandskunde"].includes(r.art) || !!r.detail?.brief,
       link: r.detail?.link ?? null, linkText: r.detail?.linkText ?? null, weil: r.detail?.weil ?? null,
     });
 
     priv.get("/api/radar", async (req) => {
+      await brauche(req.userId!, "radar");
       const today = heute();
       const rows = await asUser(pool, req.userId!, async (c) => {
         const vs = (await c.query(`${VERTRAG_SQL} WHERE k.status = 'aktiv'`)).rows.map(mapVertrag);
@@ -827,15 +1054,42 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       });
       const funde = rows.map(mapFund);
       const offen = funde.filter((f) => f.status === "offen");
+      const geholt = funde.filter((f) => f.status === "erledigt" && (f.gespartCents ?? f.betragCents ?? 0) > 0);
       return {
         funde,
         potenzialCents: offen.reduce((s, f) => s + (f.betragCents ?? 0), 0),
         gespartCents: funde.filter((f) => f.status === "erledigt").reduce((s, f) => s + (f.gespartCents ?? f.betragCents ?? 0), 0),
         offen: offen.length,
+        // Für die teilbare Bilanz: nur Anzahl und Arten, nie Anbieter oder Daten
+        geholt: { anzahl: geholt.length, arten: [...new Set(geholt.map((f) => f.art))] },
       };
     });
 
+    // Kurzer Check: ein paar Ja-Nein-Fragen zu Dingen, die weder Konto noch Kennenlernen zeigen
+    priv.get("/api/radar/check", async (req) => {
+      await brauche(req.userId!, "radar");
+      const antworten = await asUser(pool, req.userId!, async (c) =>
+        Object.fromEntries((await c.query("SELECT question_id, answer FROM profile_answers")).rows.map((r) => [r.question_id, r.answer])));
+      return { fragen: checkFragen(antworten).map((q) => ({ id: q.id, frage: q.frage, antwort: antworten[q.id] ?? null })) };
+    });
+    priv.post("/api/radar/check", async (req) => {
+      await brauche(req.userId!, "radar");
+      const b = ((req.body ?? {}) as { antworten?: Record<string, unknown> }).antworten ?? {};
+      const fragen = new Map(CHECK_FRAGEN.map((q) => [q.id, q]));
+      const eintraege = Object.entries(b).filter(([id]) => fragen.has(id));
+      if (!eintraege.length || eintraege.some(([, v]) => v !== "ja" && v !== "nein")) throw new HttpError(400, "Bitte mit ja oder nein antworten.");
+      await asUser(pool, req.userId!, async (c) => {
+        for (const [id, v] of eintraege) await c.query(
+          `INSERT INTO profile_answers (user_id, question_id, topic, question, answer) VALUES ($1, $2, 'Geld', $3, $4)
+           ON CONFLICT (user_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, question = EXCLUDED.question, created_at = now()`,
+          [req.userId, id, fragen.get(id)!.frage, v]);
+      });
+      await logAction(req.userId!, null, "geld_check", { fragen: eintraege.length, ja: eintraege.filter(([, v]) => v === "ja").length }, "ok");
+      return { ok: true };
+    });
+
     priv.patch("/api/radar/:id", async (req) => {
+      await brauche(req.userId!, "radar");
       const id = uuidParam((req.params as { id: string }).id);
       const b = (req.body ?? {}) as Record<string, unknown>;
       if (!["offen", "erledigt", "verworfen"].includes(String(b.status))) throw new HttpError(400, "Unbekannter Status");
@@ -850,6 +1104,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/radar/:id/brief", async (req) => {
+      await brauche(req.userId!, "radar");
       const id = uuidParam((req.params as { id: string }).id);
       const { f, v, me } = await asUser(pool, req.userId!, async (c) => {
         const f = (await c.query("SELECT * FROM geld_funde WHERE id = $1", [id])).rows[0];
@@ -889,8 +1144,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const an = str(req.body, "an", { optional: true, max: 300 });
       const v = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT name, provider FROM contracts WHERE id = $1", [id])).rows[0]);
       if (!v) throw new HttpError(404, "Nicht gefunden");
-      const me = (await pool.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
-      if (adresse !== undefined && adresse !== me.preferences?.adresse) await pool.query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ adresse })]);
+      const me = (await als(pool, req.userId!).query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
+      if (adresse !== undefined && adresse !== me.preferences?.adresse) await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ adresse })]);
       const meineAdresse = (adresse ?? me.preferences?.adresse ?? "") as string;
       const ort = meineAdresse.split(/\n|,/).map((x) => x.trim()).filter(Boolean).pop()?.replace(/^\d{5}\s*/, "") ?? "";
       const datum = new Date().toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" });
@@ -936,12 +1191,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.get("/api/bank", async (req) => {
       const rows = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT * FROM bank_links ORDER BY created_at")).rows);
-      return { verfuegbar: !!bank, links: rows.map(mapLink) };
+      return { verfuegbar: !!bank, frei: (await freigabeFuer(sys, req.userId!)).frei.includes("bank"), links: rows.map(mapLink) };
     });
 
     const AUSLAND_LAENDER = ["LT", "NL", "IE", "AT", "BE", "ES", "FR"];
     const DIGITALBANK = /\b(revolut|bunq|n26|wise|vivid|trade republic|openbank|klarna|c24|tomorrow)\b/i;
     priv.get("/api/bank/banken", async (req) => {
+      await brauche(req.userId!, "bank");
       const land = ((req.query as Record<string, string>).land ?? "DE").toUpperCase();
       if (!/^[A-Z]{2}$/.test(land)) throw new HttpError(400, "Unbekanntes Land.");
       try {
@@ -958,6 +1214,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/bank/verbinden", async (req) => {
+      await brauche(req.userId!, "bank");
       const p = needBank();
       const name = str(req.body, "bank", { max: 200 })!;
       const country = (str(req.body, "land", { optional: true, max: 2 }) ?? "DE").toUpperCase();
@@ -972,6 +1229,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/bank/callback", async (req, reply) => {
       const q = req.query as Record<string, string>;
       const back = (status: string) => reply.redirect(`/#vertraege?bank=${status}`);
+      if (!(await freigabeFuer(sys, req.userId!)).frei.includes("bank")) return back("tarif");
       const st = bank && q.state ? checkBankState(bankKey(), q.state, req.userId!) : null;
       if (!bank || !st) return back("abgelaufen");
       if (q.error || !q.code) return back("abgebrochen");
@@ -990,6 +1248,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/bank/:id/abgleich", async (req) => {
+      await brauche(req.userId!, "bank");
       const p = needBank();
       const id = uuidParam((req.params as { id: string }).id);
       const { link, bekannt } = await asUser(pool, req.userId!, async (c) => ({
@@ -1026,6 +1285,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // Kontoauszug: nur im Speicher auswerten, nichts davon wird gespeichert
     priv.post("/api/konto/import", async (req) => {
+      await brauche(req.userId!, "radar");
       const file = await req.file();
       if (!file) throw new HttpError(400, "Keine Datei erhalten.");
       const data = await file.toBuffer();
@@ -1042,9 +1302,35 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
+    // Neu bei Unnoise: was sich geändert hat. Gesehen wird beim Öffnen vermerkt.
+    priv.get("/api/neuigkeiten", async (req) => {
+      const p = (await als(pool, req.userId!).query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences ?? {};
+      return { eintraege: NEUIGKEITEN, ungelesen: ungelesen(p.neuGesehen) };
+    });
+    priv.post("/api/neuigkeiten/gesehen", async (req) => {
+      await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ neuGesehen: NEUIGKEITEN[0].id })]);
+      return { ungelesen: 0 };
+    });
+    // Aktivität: was Pearl, du und deine Begleitung getan haben, als lesbare Sätze, nach Tagen
+    priv.get("/api/aktivitaet", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT id, action_kind, detail, result, created_at FROM action_log WHERE created_at >= now() - interval '30 days' ORDER BY id DESC LIMIT 200")).rows,
+      );
+      return rows.map((a) => ({ id: Number(a.id), art: a.action_kind, ok: a.result === "ok" || a.result === "ausgefuehrt", at: a.created_at, ...aktivitaetText(a.action_kind, a.detail) }));
+    });
+    // Tägliche Runde: einmal am Tag zusammengestellt, Punkt für Punkt abarbeitbar
+    priv.get("/api/tagesrunde", async (req) => holeRunde(pool, req.userId!));
+    priv.post("/api/tagesrunde/punkt", async (req) => {
+      const b = (req.body ?? {}) as { id?: unknown; status?: unknown };
+      if (typeof b.id !== "string" || !["erledigt", "spaeter", "offen"].includes(b.status as string)) throw new HttpError(400, "Punkt oder Status fehlt.");
+      const r = await markiere(pool, req.userId!, b.id, b.status as "erledigt" | "spaeter" | "offen");
+      if (!r) throw new HttpError(404, "Diesen Punkt gibt es in der Runde von heute nicht.");
+      return r;
+    });
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
-      const me = await pool.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
+      const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;
+      const me = await als(pool, req.userId!).query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId]);
       const d = await asUser(pool, req.userId!, async (c) => ({
         open: (await c.query(
           `SELECT o.*, a.name AS life_area_name,
@@ -1076,7 +1362,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
             ORDER BY created_at DESC LIMIT 6`,
         )).rows,
         auto: (await c.query(
-          `SELECT title, created_at FROM obligations WHERE source_excerpt IS NOT NULL AND created_at >= now() - interval '24 hours' ORDER BY created_at DESC LIMIT 3`,
+          `SELECT title, created_at FROM obligations WHERE source_excerpt IS NOT NULL AND created_at >= now() - interval '24 hours'
+              AND id NOT IN (SELECT obligation_id FROM ziel_schritte WHERE obligation_id IS NOT NULL) ORDER BY created_at DESC LIMIT 3`,
         )).rows,
         areas: (await c.query(
           `SELECT a.name,
@@ -1129,7 +1416,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ruhemodus: me.rows[0].preferences?.ruhemodus === true,
         ki,
         // Free: zeigen, was Pearl getan hätte. Gezählt wird ohne KI, nur was wirklich wartet.
-        pearlHaette: ki === "schlaeft" ? { briefe: d.wartend } : null,
+        pearlHaette: ki === "schlaeft" ? { briefe: d.wartend, frei } : null,
       };
     });
 
@@ -1145,7 +1432,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.patch("/api/autonomie", async (req) => {
       const tier = (req.body as { tier?: unknown } | null)?.tier;
       if (typeof tier !== "string" || !(TIERS as readonly string[]).includes(tier)) throw new HttpError(400, "Unbekannte Stufe.");
-      await pool.query("UPDATE users SET autonomy_tier = $2 WHERE id = $1", [req.userId, tier]);
+      await als(pool, req.userId!).query("UPDATE users SET autonomy_tier = $2 WHERE id = $1", [req.userId, tier]);
       await logAction(req.userId!, null, "autonomie", { title: `Freiheit: ${tier}` }, "ok");
       return { tier };
     });
@@ -1190,22 +1477,42 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Kleine Vorlieben (z. B. Töne an/aus)
     priv.patch("/api/vorlieben", async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const patch: Record<string, boolean> = {};
-      for (const k of ["toene", "haptik"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      const patch: Record<string, boolean | string | string[]> = {};
+      for (const k of ["toene", "haptik", "grossText", "vorlesen", "ruhig", "hinweise"]) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      // Einrichtung: welche Schritte schon angeboten wurden und bis wann die Erinnerung ruht
+      if (Array.isArray(b.einrichtungGesehen)) patch.einrichtungGesehen = [...new Set(b.einrichtungGesehen.filter((x): x is string => typeof x === "string" && (EINRICHTUNG as readonly string[]).includes(x)))];
+      if (typeof b.einrichtungLeiseBis === "string") {
+        const d = new Date(b.einrichtungLeiseBis);
+        if (isNaN(d.getTime())) throw new HttpError(400, "Ungültiges Datum.");
+        patch.einrichtungLeiseBis = d.toISOString();
+      }
+      // Aussehen (Looks aus public/looks.js)
+      if (b.look !== undefined) {
+        if (typeof b.look !== "string" || !["still", "papier", "unnoise", "kontrast", "aurora", "magazin"].includes(b.look)) throw new HttpError(400, "Diesen Look gibt es nicht.");
+        patch.look = b.look;
+      }
+      if (b.netz !== undefined) {
+        if (typeof b.netz !== "string" || !["auto", "2d", "3d"].includes(b.netz)) throw new HttpError(400, "Das Netz gibt es nur in 2D oder 3D.");
+        patch.netz = b.netz;
+      }
+      if (b.sprache !== undefined) {
+        if (!findeSprache(b.sprache)) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
+        patch.sprache = b.sprache as string;
+      }
       if (typeof b.vorschau === "boolean") {
-        const admin = (await pool.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
+        const admin = (await sys.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
         if (!admin) throw new HttpError(403, "Die Vorschau gibt es nur für den Betreiber.");
         patch.vorschau = b.vorschau;
       }
       if (!Object.keys(patch).length) throw new HttpError(400, "Nichts zu ändern.");
-      await pool.query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify(patch)]);
+      await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify(patch)]);
       return patch;
     });
 
     priv.patch("/api/ruhe", async (req) => {
       const an = (req.body as { an?: unknown } | null)?.an;
       if (typeof an !== "boolean") throw new HttpError(400, "Feld an fehlt");
-      await pool.query("UPDATE users SET preferences = preferences || jsonb_build_object('ruhemodus', $2::boolean) WHERE id = $1", [req.userId, an]);
+      await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || jsonb_build_object('ruhemodus', $2::boolean) WHERE id = $1", [req.userId, an]);
       return { ruhemodus: an };
     });
 
@@ -1283,6 +1590,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           punkte: punkte({ titel: o.title, rest: [o.source_excerpt, o.area] }, ws) + (o.status === "offen" ? 2 : 0),
         })),
       ].sort((a, b) => b.punkte - a.punkte).slice(0, 50).map(({ punkte: _p, ...t }) => t);
+      // Nach Bedeutung: passende Dokumente, in denen das Wort selbst nicht steht. Kommen nach den genauen Treffern.
+      if (opts.einbetter && q.trim().length >= 3) {
+        const schon = new Set(r.docs.map((d) => d.id as string));
+        const aehnlich = await asUser(pool, req.userId!, (c) => aehnlicheDokumente(c, opts.einbetter!, q, 6)).catch((err) => { req.log.warn(`Suche nach Bedeutung: ${(err as Error).message}`); return []; });
+        for (const d of aehnlich) {
+          if (schon.has(d.id)) continue;
+          treffer.push({ typ: "dokument" as const, id: d.id, titel: d.title || d.original_name || "Dokument", von: null, bereich: null,
+            datum: new Date(d.received_at).toISOString().slice(0, 10), aussortiert: false,
+            art: d.mime_type === "message/rfc822" ? "Mail" : d.mime_type === "application/pdf" ? "PDF" : "Brief",
+            ausschnitt: d.summary ? d.summary.slice(0, 160) : null, aehnlich: true } as (typeof treffer)[number]);
+        }
+      }
       return { q, treffer };
     });
 
@@ -1358,8 +1677,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
            FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0]);
       if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
       if (ai.name === "platzhalter") throw new HttpError(503, "Antworten entwerfen kann ich, sobald mein KI-Schlüssel da ist.");
-      if (!(await pearlWach(pool, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl ab Lite.");
-      if (!(await takeAi(pool, req.userId!, "entwurf"))) throw new HttpError(429, "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
+      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Antworten entwerfen kann Pearl ab Lite.");
+      if (!(await takeAi(sys, req.userId!, "entwurf"))) throw new HttpError(429, "Für heute habe ich genug Entwürfe geschrieben. Morgen gern wieder.");
       const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
       let draft;
       try {
@@ -1378,6 +1697,70 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!draft) throw new HttpError(502, "Der Entwurf hat gerade nicht geklappt. Versuch es bitte gleich nochmal.");
       await logAction(req.userId!, null, "entwurf_geschrieben", { id, title: d.title }, "ok");
       return { ...draft, an: d.sender_address ?? null };
+    });
+
+    // ---------- Pearl in deiner Sprache ----------
+    priv.get("/api/sprachen", async () => SPRACHEN);
+
+    /** Was Pearl zu diesem Brief schon erklärt hat: die Erklärung in der Sprache und alle Rückfragen. */
+    priv.get("/api/documents/:id/erklaeren", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const s = findeSprache((req.query as { sprache?: string }).sprache) ?? findeSprache("einfach")!;
+      const rows = await asUser(pool, req.userId!, async (c) => (await c.query(
+        "SELECT frage, antwort FROM erklaerungen WHERE document_id = $1 AND sprache = $2 ORDER BY frage IS NOT NULL, id", [id, s.id])).rows);
+      const erst = rows.find((r) => r.frage === null);
+      return { sprache: s, text: erst?.antwort ?? null, fragen: rows.filter((r) => r.frage !== null).map((r) => ({ frage: r.frage, antwort: r.antwort })) };
+    });
+
+    // Erklären: einfache Sprache oder eine andere Sprache. Rückfragen per Text oder Sprache. Verbindlich bleibt das Original.
+    priv.post("/api/documents/:id/erklaeren", async (req) => {
+      const { id } = req.params as { id: string };
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "Dokument nicht gefunden.");
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const s = findeSprache(b.sprache ?? "einfach");
+      if (!s) throw new HttpError(400, "Diese Sprache kenne ich noch nicht.");
+      const frage = (str(req.body, "frage", { max: 500, optional: true }) ?? "").trim() || null;
+      const d = await asUser(pool, req.userId!, async (c) => {
+        const doc = (await c.query(
+          `SELECT d.title, d.summary, d.received_at, d.text_content, d.storage_key, d.mime_type, d.original_name, d.category, s.name AS from_name,
+                  u.display_name, u.preferences
+             FROM documents d LEFT JOIN actors s ON s.id = d.sender_id JOIN users u ON u.id = d.user_id WHERE d.id = $1`, [id])).rows[0];
+        if (!doc) return null;
+        const bisher = (await c.query("SELECT frage, antwort FROM erklaerungen WHERE document_id = $1 AND sprache = $2 ORDER BY frage IS NOT NULL, id", [id, s.id])).rows;
+        return { ...doc, bisher };
+      });
+      if (!d) throw new HttpError(404, "Dokument nicht gefunden.");
+      const erst = d.bisher.find((r: { frage: string | null }) => r.frage === null);
+      // Schon erklärt: sofort zurück, ohne zweiten KI-Aufruf
+      if (!frage && erst) return { sprache: s, text: erst.antwort, gespeichert: true };
+      if (ai.name === "platzhalter" || !ai.erklaere) throw new HttpError(503, "Erklären kann ich, sobald mein KI-Schlüssel da ist.");
+      if (!(await pearlWach(sys, req.userId!))) throw new HttpError(402, "Briefe erklären kann Pearl ab Lite.");
+      if (!(await takeAi(sys, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute habe ich genug erklärt. Morgen gern wieder.");
+      const file = d.storage_key ? loadFile(opts.filesDir, req.userId!, d.storage_key, d.mime_type) : null;
+      if (!file && !d.text_content) throw new HttpError(422, "Diesen Brief kann ich nicht öffnen. Fotografier ihn bitte nochmal.");
+      let text: string | null = null;
+      try {
+        text = await ai.erklaere({
+          today: new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin" }),
+          displayName: d.display_name,
+          sie: d.preferences?.anrede === "sie",
+          sprache: s,
+          doc: { title: d.title, summary: d.summary, from: d.from_name ?? d.original_name, receivedAt: new Date(d.received_at).toISOString().slice(0, 10), text: d.text_content },
+          file,
+          frage,
+          verlauf: d.bisher.filter((r: { frage: string | null }) => r.frage !== null).map((r: { frage: string; antwort: string }) => ({ frage: r.frage, antwort: r.antwort })),
+        });
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "Erklären fehlgeschlagen");
+      }
+      if (!text) throw new HttpError(502, "Das Erklären hat gerade nicht geklappt. Versuch es bitte gleich nochmal.");
+      await asUser(pool, req.userId!, (c) => c.query(
+        `INSERT INTO erklaerungen (user_id, document_id, sprache, frage, antwort) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (document_id, sprache) WHERE frage IS NULL DO UPDATE SET antwort = EXCLUDED.antwort, created_at = now()`,
+        [req.userId, id, s.id, frage, text]));
+      await logAction(req.userId!, null, frage ? "brief_nachgefragt" : "brief_erklaert", { id, title: d.title, sprache: s.id }, "ok");
+      return { sprache: s, text, gespeichert: false };
     });
 
     // Nochmal lesen: nach einem Fehler oder wenn die Erklärung nicht passt
@@ -1459,17 +1842,94 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // ---------- Gespräch ----------
     priv.get("/api/chat", async (req) => {
+      const q = req.query as { vorhaben?: string; bereich?: string };
+      const vf = q.vorhaben ? uuidParam(q.vorhaben) : null, bf = q.bereich ? uuidParam(q.bereich) : null;
+      if (vf) await chatMitglied(req.userId!, vf);
       const rows = await asUser(pool, req.userId!, async (c) =>
-        (await c.query("SELECT id, role, content, sources, created_at FROM chat_messages ORDER BY id DESC LIMIT 100")).rows,
+        (await c.query(
+          `SELECT m.id, m.role, m.content, m.sources, m.created_at, m.ablage_vorhaben, m.ablage_bereich, a.name AS bereich_name,
+                  (SELECT count(*)::int FROM obligations o WHERE o.source_chat_id = m.id) AS aufgaben
+             FROM chat_messages m LEFT JOIN life_areas a ON a.id = m.ablage_bereich
+            WHERE ($1::uuid IS NULL OR m.id IN (SELECT x.id FROM chat_messages x WHERE x.ablage_vorhaben = $1 UNION SELECT (SELECT max(y.id) FROM chat_messages y WHERE y.id < x.id AND y.role = 'user') FROM chat_messages x WHERE x.ablage_vorhaben = $1))
+              AND ($2::uuid IS NULL OR m.id IN (SELECT x.id FROM chat_messages x WHERE x.ablage_bereich = $2 UNION SELECT (SELECT max(y.id) FROM chat_messages y WHERE y.id < x.id AND y.role = 'user') FROM chat_messages x WHERE x.ablage_bereich = $2))
+            ORDER BY m.id DESC LIMIT 100`, [vf, bf])).rows,
       );
-      return rows.reverse().map((m) => ({ id: Number(m.id), role: m.role, content: m.content, sources: m.sources, createdAt: m.created_at }));
+      const vids = [...new Set(rows.map((m) => m.ablage_vorhaben).filter(Boolean))];
+      const titel = new Map<string, string>(vids.length ? (await als(pool, req.userId!).query(
+        "SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $2 WHERE v.id = ANY($1::uuid[])", [vids, req.userId])).rows.map((r) => [r.id, r.titel]) : []);
+      return rows.reverse().map((m) => ({ id: Number(m.id), role: m.role, content: m.content, sources: m.sources, createdAt: m.created_at,
+        ablage: chatAblage(m, titel) }));
+    });
+
+    /** Wohin eine Antwort einsortiert ist, so wie der Chip sie zeigt. */
+    function chatAblage(m: { ablage_vorhaben: string | null; ablage_bereich: string | null; bereich_name?: string | null; aufgaben?: number }, titel: Map<string, string>) {
+      if (m.ablage_vorhaben && titel.has(m.ablage_vorhaben)) return { art: "vorhaben", id: m.ablage_vorhaben, name: titel.get(m.ablage_vorhaben)!, aufgaben: m.aufgaben ?? 0 };
+      if (m.ablage_bereich && m.bereich_name) return { art: "bereich", id: m.ablage_bereich, name: m.bereich_name, aufgaben: m.aufgaben ?? 0 };
+      return null;
+    }
+    async function chatMitglied(userId: string, vid: string) {
+      const r = await als(pool, userId).query("SELECT 1 FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId]);
+      if (!r.rowCount) throw new HttpError(404, "Dieses Vorhaben gibt es für dich nicht.");
+    }
+    /** Alle Orte, an denen Gespräche liegen können: eigene Bereiche und Vorhaben, bei denen die Person mitmacht. */
+    async function ablageOrte(userId: string) {
+      const bereiche = await asUser(pool, userId, async (c) =>
+        (await c.query("SELECT id, name, grundart FROM life_areas WHERE state NOT IN ('ausgeblendet','abgeschlossen') ORDER BY name")).rows);
+      const vorhaben = (await als(pool, userId).query(
+        `SELECT v.id, v.titel FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
+          WHERE v.archiviert_at IS NULL ORDER BY v.start_am NULLS LAST, v.created_at LIMIT 12`, [userId])).rows;
+      return [
+        ...vorhaben.map((v, i) => ({ code: `V${i + 1}`, art: "vorhaben" as const, id: v.id as string, name: v.titel as string, grundart: null })),
+        ...bereiche.map((b, i) => ({ code: `B${i + 1}`, art: "bereich" as const, id: b.id as string, name: b.name as string, grundart: (b.grundart ?? null) as Grundart | null })),
+      ];
+    }
+
+    priv.get("/api/ablage-orte", async (req) => (await ablageOrte(req.userId!)).map(({ art, id, name, grundart }) => ({ art, id, name, grundart: grundart ?? null })));
+
+    // Gespräch umsortieren: die Antwort und die daraus notierten Aufgaben ziehen mit
+    priv.patch("/api/chat/:id/ablage", async (req) => {
+      const mid = Number((req.params as { id: string }).id);
+      if (!Number.isSafeInteger(mid) || mid <= 0) throw new HttpError(400, "Unbekannte Nachricht.");
+      const ziel = (req.body as { ziel?: unknown } | null)?.ziel ?? null;
+      let vid: string | null = null, bid: string | null = null;
+      if (ziel !== null) {
+        const m = typeof ziel === "string" ? ziel.match(/^(vorhaben|bereich):(.+)$/) : null;
+        if (!m) throw new HttpError(400, "Unbekannter Ablageort.");
+        if (m[1] === "vorhaben") { vid = uuidParam(m[2]); await chatMitglied(req.userId!, vid); } else bid = uuidParam(m[2]);
+      }
+      const r = await asUser(pool, req.userId!, async (c) => {
+        const alt = (await c.query("SELECT role, ablage_bereich, created_at FROM chat_messages WHERE id = $1", [mid])).rows[0];
+        if (!alt || alt.role !== "assistant") throw new HttpError(404, "Diese Nachricht gibt es nicht.");
+        if (bid && !(await c.query("SELECT 1 FROM life_areas WHERE id = $1", [bid])).rowCount) throw new HttpError(404, "Diesen Bereich gibt es nicht.");
+        await c.query("UPDATE chat_messages SET ablage_vorhaben = $2, ablage_bereich = $3 WHERE id = $1", [mid, vid, bid]);
+        const obl = (await c.query("UPDATE obligations SET life_area_id = $2 WHERE source_chat_id = $1 RETURNING id", [mid, bid])).rows.map((x) => x.id as string);
+        // Ein Bereich, den Pearl nur für dieses Gespräch angelegt hat und der jetzt leer ist, verschwindet wieder
+        if (alt.ablage_bereich && alt.ablage_bereich !== bid) {
+          await c.query(
+            `DELETE FROM life_areas a WHERE a.id = $1 AND a.created_by = 'jarvis' AND a.created_at >= $2::timestamptz - interval '1 minute'
+               AND NOT EXISTS (SELECT 1 FROM chat_messages x WHERE x.ablage_bereich = a.id)
+               AND NOT EXISTS (SELECT 1 FROM obligations x WHERE x.life_area_id = a.id)
+               AND NOT EXISTS (SELECT 1 FROM documents x WHERE x.life_area_id = a.id)
+               AND NOT EXISTS (SELECT 1 FROM actors x WHERE x.life_area_id = a.id)`, [alt.ablage_bereich, alt.created_at]);
+        }
+        const name = bid ? (await c.query("SELECT name FROM life_areas WHERE id = $1", [bid])).rows[0].name as string : null;
+        return { obl, name };
+      });
+      if (r.obl.length) {
+        await als(pool, req.userId!).query("DELETE FROM vorhaben_hinweise WHERE user_id = $1 AND obligation_id = ANY($2::uuid[])", [req.userId, r.obl]);
+        if (vid) for (const oid of r.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [vid, req.userId, oid]);
+      }
+      const vname = vid ? (await als(pool, req.userId!).query("SELECT titel FROM vorhaben WHERE id = $1", [vid])).rows[0]?.titel as string : null;
+      return { ablage: vid ? { art: "vorhaben", id: vid, name: vname, aufgaben: r.obl.length } : bid ? { art: "bereich", id: bid, name: r.name, aufgaben: r.obl.length } : null };
     });
 
     priv.post("/api/chat", async (req) => {
       const message = str(req.body, "message", { max: 4000 })!.trim();
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       const ctx = await asUser(pool, req.userId!, async (c) => {
-        await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2)", [req.userId, message]);
+        const frageId = Number((await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2) RETURNING id", [req.userId, message])).rows[0].id);
+        const gedaechtnis = (await c.query(
+          "SELECT id, text, privat, created_at FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 80")).rows;
         const obligations = (await c.query(
           `SELECT o.*, a.name AS area, s.name AS from_name FROM obligations o
              LEFT JOIN life_areas a ON a.id = o.life_area_id LEFT JOIN actors s ON s.id = o.counterparty
@@ -1483,15 +1943,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const actors = (await c.query("SELECT ac.name, ac.kind, a.name AS area FROM actors ac LEFT JOIN life_areas a ON a.id = ac.life_area_id ORDER BY ac.created_at DESC LIMIT 60")).rows;
         const areas = (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY name")).rows.map((r) => r.name as string);
         const me = (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
-        return { obligations, documents, history, known, actors, areas, me };
+        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, frageId };
       });
       const now = new Date();
       // Geteiltes Gedächtnis: nur Vorhaben, bei denen diese Person mitmacht, und nur was im Vorhaben selbst steht
-      const vh = (await pool.query(
+      const vh = (await als(pool, req.userId!).query(
         `SELECT v.id, v.titel, v.typ, v.start_am, v.ende_am, (SELECT count(*)::int FROM vorhaben_teilnehmer x WHERE x.vorhaben_id = v.id) AS leute
            FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id AND t.user_id = $1
           WHERE v.archiviert_at IS NULL ORDER BY v.start_am NULLS LAST LIMIT 5`, [req.userId])).rows;
-      const schritte = vh.length ? (await pool.query(
+      const schritte = vh.length ? (await als(pool, req.userId!).query(
         `SELECT vorhaben_id, titel, faellig, zustaendig FROM vorhaben_schritte WHERE vorhaben_id = ANY($1) AND erledigt_at IS NULL ORDER BY faellig NULLS LAST, sort LIMIT 60`,
         [vh.map((v) => v.id)])).rows : [];
       const tag = (d: Date | null) => (d ? isoDay(new Date(d)) : null);
@@ -1501,6 +1961,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         schritte: schritte.filter((x) => x.vorhaben_id === v.id).slice(0, 12).map((x) => ({
           titel: x.titel, faellig: tag(x.faellig), bei: (x.zustaendig === req.userId ? "dir" : x.zustaendig ? "jemand anderem" : "offen") as "dir" | "jemand anderem" | "offen" })),
       }));
+      const orte = await ablageOrte(req.userId!);
+      const chatVorhabenIds = new Set(orte.filter((o) => o.art === "vorhaben").map((o) => o.id));
+      // Einmal am Tag darf Pearl beiläufig nachfragen (Netz wächst im Gespräch statt über Fragekarten)
+      const heuteBerlin = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
       const chatCtx = {
         displayName: ctx.me.display_name,
         anrede: (ctx.me.preferences?.anrede === "sie" ? "sie" : "du") as "du" | "sie",
@@ -1515,38 +1979,177 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         actors: ctx.actors.map((a) => ({ name: a.name, kind: a.kind, area: a.area })),
         areas: ctx.areas,
         vorhaben: chatVorhaben,
+        ziele: await zieleFuerPearl(pool, req.userId!).catch(() => []),
+        gedaechtnis: ctx.gedaechtnis.map((g, i) => ({ code: `G${i + 1}`, id: g.id as string, text: g.text as string, privat: !!g.privat, seit: isoDay(new Date(g.created_at)) })),
+        ablageOrte: orte,
         history: ctx.history,
         message,
+        sprache: typeof ctx.me.preferences?.sprache === "string" ? ctx.me.preferences.sprache : null,
+        nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
       };
       let reply;
-      if (ai.name !== "platzhalter" && !(await pearlWach(pool, req.userId!))) {
+      if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
         reply = { text: SCHLAEFT, sources: [], provider: "schlaeft" };
-      } else if (ai.name !== "platzhalter" && !(await takeAi(pool, req.userId!, "gespraech"))) {
+      } else if (ai.name !== "platzhalter" && !(await takeAi(sys, req.userId!, "gespraech"))) {
         reply = { text: "Für heute habe ich mein Gesprächslimit erreicht, damit die Kosten im Rahmen bleiben. Morgen bin ich wieder voll da. Deine Fristen und Post siehst du natürlich weiterhin.", sources: [], provider: ai.name };
       } else {
         try {
-          reply = await ai.chat(chatCtx);
+          // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
+          const werkzeug = async (name: string, input: unknown) =>
+            asUser(pool, req.userId!, (c) => fuehreAus(c, req.userId!, name, input, heute(), opts.einbetter));
+          reply = await ai.chat(chatCtx, brauchtWerkzeuge(message) ? werkzeug : undefined);
         } catch (err) {
           app.log.warn({ err: (err as Error).message }, "Gespräch: KI nicht erreichbar");
           reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };
         }
       }
-      const saved = await asUser(pool, req.userId!, async (c) =>
-        (await c.query("INSERT INTO chat_messages (user_id, role, content, sources) VALUES ($1, 'assistant', $2, $3) RETURNING id, created_at", [req.userId, reply.text, JSON.stringify(reply.sources)])).rows[0],
-      );
-      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider };
+      // Einsortieren: Pearl hat das Thema in derselben Antwort erkannt. Nur mit echter KI, nie im Free-Tarif.
+      const vorschlag: AblageVorschlag | null = reply.provider === "claude" ? (reply as ChatReply).ablage ?? null : null;
+      const benutzt = reply.provider === "claude" ? (reply as ChatReply).werkzeuge ?? [] : [];
+      const vorschlaege = reply.provider === "claude" ? (reply as ChatReply).vorschlaege ?? [] : [];
+      if (benutzt.length) app.log.info({ werkzeuge: benutzt.map((w) => `${w.name}${w.ok ? "" : "!"}`) }, "Gespräch: Pearl hat nachgesehen");
+      for (const v of vorschlaege) await logAction(req.userId!, v.id, "vorschlag_von_pearl", { title: v.titel }, "offen");
+      const merken = reply.provider === "claude" ? (reply as ChatReply).merken ?? [] : [];
+      if (chatCtx.nachfragen && reply.provider === "claude" && /\?\s*$/.test(reply.text)) {
+        await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ nachgefragtAm: heuteBerlin })]);
+      }
+      const saved = await asUser(pool, req.userId!, async (c) => {
+        let vid: string | null = null, bid: string | null = null, name: string | null = null, neu = false;
+        if (vorschlag?.art === "vorhaben" && chatVorhabenIds.has(vorschlag.id!)) { vid = vorschlag.id; name = vorschlag.name; }
+        else if (vorschlag?.art === "bereich" && (await c.query("SELECT 1 FROM life_areas WHERE id = $1", [vorschlag.id])).rowCount) { bid = vorschlag.id; name = vorschlag.name; }
+        else if (vorschlag?.art === "neu") {
+          const da = (await c.query("SELECT id, name FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [vorschlag.name])).rows[0];
+          if (da) { bid = da.id; name = da.name; }
+          else { bid = (await c.query("INSERT INTO life_areas (user_id, name, grundart, created_by) VALUES ($1, $2, $3, 'jarvis') RETURNING id", [req.userId, vorschlag.name, vorschlag.grundart ?? null])).rows[0].id; name = vorschlag.name; neu = true; }
+        }
+        const row = (await c.query(
+          "INSERT INTO chat_messages (user_id, role, content, sources, ablage_vorhaben, ablage_bereich) VALUES ($1, 'assistant', $2, $3, $4, $5) RETURNING id, created_at",
+          [req.userId, reply.text, JSON.stringify(reply.sources), vid, bid])).rows[0];
+        const obl: string[] = [];
+        if (vid || bid) {
+          const schon = new Set((await c.query("SELECT lower(title) AS t FROM obligations WHERE status = 'offen'")).rows.map((x) => x.t as string));
+          for (const a of vorschlag!.aufgaben) {
+            if (schon.has(a.titel.toLowerCase())) continue;
+            schon.add(a.titel.toLowerCase());
+            obl.push((await c.query(
+              "INSERT INTO obligations (user_id, kind, title, due_at, life_area_id, source_chat_id, source_excerpt) VALUES ($1, 'sonstiges', $2, $3, $4, $5, $6) RETURNING id",
+              [req.userId, a.titel, a.faellig ? new Date(`${a.faellig}T09:00:00Z`) : null, bid, row.id, `Aus deinem Gespräch mit Pearl: „${message.slice(0, 140)}“`])).rows[0].id);
+          }
+        }
+        // Gedächtnis: neue Erinnerungen mit Quelle (diese Nachricht), Veraltetes bleibt als Verlauf stehen
+        const gemerkt: { id: string; text: string; privat: boolean; ersetzt: boolean }[] = [];
+        for (const m of merken) {
+          const id = (await c.query(
+            "INSERT INTO gedaechtnis (user_id, text, life_area_id, quelle, quelle_chat_id, privat) VALUES ($1, $2, $3, 'gespraech', $4, $5) RETURNING id",
+            [req.userId, m.text, bid, ctx.frageId, m.privat])).rows[0].id as string;
+          const ersetzt = m.ersetzt ? !!(await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1 AND ersetzt_am IS NULL", [m.ersetzt, id])).rowCount : false;
+          gemerkt.push({ id, text: m.text, privat: m.privat, ersetzt });
+        }
+        const grundart = bid ? ((await c.query("SELECT grundart FROM life_areas WHERE id = $1", [bid])).rows[0]?.grundart ?? null) as Grundart | null : null;
+        return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, grundart, aufgaben: obl.length } : null, obl, vid, gemerkt };
+      });
+      // Private Verknüpfung erst nach dem Commit. In geteilte Schritte schreibt Pearl nie.
+      if (saved.vid) for (const oid of saved.obl) await als(pool, req.userId!).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [saved.vid, req.userId, oid]);
+      return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage, gemerkt: saved.gemerkt,
+        nachgesehen: [...new Set(benutzt.filter((w) => w.ok && w.name !== "termin_vorschlagen").map((w) => w.name))], vorschlaege };
     });
 
-    priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(pool, req.userId!) }));
+    // ---------- Gedächtnis: was Pearl über dich weiß ----------
+    const gedaechtnisZeile = (g: Record<string, unknown>) => ({
+      id: g.id, text: g.text, privat: g.privat, quelle: g.quelle, bereich: g.bereich ?? null, seit: g.created_at,
+      ersetztAm: g.ersetzt_am ?? null, zitat: g.zitat ?? null,
+    });
+    priv.get("/api/gedaechtnis", async (req) => asUser(pool, req.userId!, async (c) => {
+      const rows = (await c.query(
+        `SELECT g.*, a.name AS bereich, left(m.content, 160) AS zitat FROM gedaechtnis g
+           LEFT JOIN life_areas a ON a.id = g.life_area_id LEFT JOIN chat_messages m ON m.id = g.quelle_chat_id
+          ORDER BY g.ersetzt_am IS NOT NULL, g.created_at DESC LIMIT 300`)).rows;
+      return { aktuell: rows.filter((r) => !r.ersetzt_am).map(gedaechtnisZeile), frueher: rows.filter((r) => r.ersetzt_am).slice(0, 50).map(gedaechtnisZeile) };
+    }));
+    priv.post("/api/gedaechtnis", async (req, reply) => {
+      const text = str(req.body, "text", { max: 300 })!.trim();
+      if (!text) throw new HttpError(400, "Bitte schreib, was Pearl wissen soll.");
+      const privat = (req.body as { privat?: unknown })?.privat === true;
+      const row = await asUser(pool, req.userId!, async (c) => (await c.query(
+        "INSERT INTO gedaechtnis (user_id, text, quelle, privat) VALUES ($1, $2, 'du', $3) RETURNING *", [req.userId, text, privat])).rows[0]);
+      reply.code(201);
+      return gedaechtnisZeile(row);
+    });
+    priv.patch("/api/gedaechtnis/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const body = (req.body ?? {}) as { text?: unknown; privat?: unknown };
+      const text = typeof body.text === "string" ? body.text.trim().slice(0, 300) : null;
+      if (text === "") throw new HttpError(400, "Leer geht nicht. Zum Entfernen bitte löschen.");
+      return asUser(pool, req.userId!, async (c) => {
+        const alt = (await c.query("SELECT * FROM gedaechtnis WHERE id = $1 AND ersetzt_am IS NULL", [id])).rows[0];
+        if (!alt) throw new HttpError(404, "Diese Erinnerung gibt es nicht (mehr).");
+        const privat = typeof body.privat === "boolean" ? body.privat : alt.privat;
+        if (text && text !== alt.text) {
+          // Korrektur durch die Person: neue Zeile, die alte bleibt als Verlauf
+          const neu = (await c.query(
+            "INSERT INTO gedaechtnis (user_id, text, life_area_id, quelle, privat) VALUES ($1, $2, $3, 'du', $4) RETURNING *", [req.userId, text, alt.life_area_id, privat])).rows[0];
+          await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1", [id, neu.id]);
+          return gedaechtnisZeile(neu);
+        }
+        return gedaechtnisZeile((await c.query("UPDATE gedaechtnis SET privat = $2 WHERE id = $1 RETURNING *", [id, privat])).rows[0]);
+      });
+    });
+    priv.delete("/api/gedaechtnis/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      // Löschen heißt wirklich weg, samt Verlauf dieser Erinnerung
+      const n = await asUser(pool, req.userId!, async (c) => (await c.query(
+        `WITH RECURSIVE kette AS (SELECT id FROM gedaechtnis WHERE id = $1 UNION SELECT g.id FROM gedaechtnis g JOIN kette k ON g.ersetzt_durch = k.id)
+         DELETE FROM gedaechtnis WHERE id IN (SELECT id FROM kette)`, [id])).rowCount);
+      if (!n) throw new HttpError(404, "Diese Erinnerung gibt es nicht (mehr).");
+      return { geloescht: n };
+    });
+
+    zieleRoutes(priv, { pool, server: sys, ai, log: logAction, warn: (m, err) => app.log.warn({ err: (err as Error | undefined)?.message }, m) });
+
+    priv.get("/api/ki-nutzung", async (req) => ({ ki: await kiFuer(req.userId!), heute: await usageToday(sys, req.userId!) }));
 
     // KI-Check für den Betreiber: einmal kurz anklopfen, ohne Nutzerdaten
     priv.post("/api/ki-check", async (req) => {
-      const admin = (await pool.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
+      const admin = (await sys.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
       if (!admin) throw new HttpError(403, "Nur für den Betreiber.");
-      if (ai.name !== "platzhalter" && !(await takeAi(pool, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute ist das Limit erreicht.");
+      if (ai.name !== "platzhalter" && !(await takeAi(sys, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute ist das Limit erreicht.");
       const started = Date.now();
       const r = await ai.ping();
       return { ...r, ki: ai.name, ms: Date.now() - started };
+    });
+
+    // KI-Kosten für den Betreiber: Budget, Verlauf und wer wie viel nutzt (diesen Monat)
+    priv.get("/api/admin/ki-kosten", async (req) => {
+      await requireAdmin(req.userId!);
+      const now = new Date();
+      const tag = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
+      const b = budgets(), a = await ausgaben(sys, now);
+      const summe = `count(DISTINCT a.user_id)::int AS personen, coalesce(sum(a.calls), 0)::int AS aufrufe, coalesce(sum(a.input_tokens + a.cache_read_tokens + a.cache_write_tokens), 0)::bigint AS ein,
+        coalesce(sum(a.output_tokens), 0)::bigint AS aus, coalesce(sum(a.kosten_mikroeur), 0)::bigint AS kosten`;
+      const zeile = (r: any) => ({ aufrufe: r.aufrufe, tokensEin: Number(r.ein), tokensAus: Number(r.aus), eur: eurAusMikro(r.kosten) });
+      const arten = (await sys.query(`SELECT a.kind, ${summe} FROM ai_usage a WHERE a.day >= date_trunc('month', $1::date) GROUP BY a.kind ORDER BY kosten DESC`, [tag])).rows;
+      const tage = (await sys.query(`SELECT a.day::text AS tag, ${summe} FROM ai_usage a WHERE a.day > $1::date - 30 GROUP BY a.day ORDER BY a.day`, [tag])).rows;
+      const nutzer = (await sys.query(
+        `SELECT u.email, u.plan, u.is_admin, (u.plan = 'free' AND NOT u.is_admin AND u.probe_bis > now()) AS probe, ${summe}
+           FROM ai_usage a JOIN users u ON u.id = a.user_id WHERE a.day >= date_trunc('month', $1::date)
+          GROUP BY u.id ORDER BY kosten DESC, aufrufe DESC LIMIT 100`, [tag])).rows;
+      return {
+        modell: ai.name === "claude" ? preisliste((ai as { transport?: { modell: string } }).transport?.modell ?? "").modell : null,
+        budget: {
+          tag: { eur: eurAusMikro(a.tag), limit: b.tag },
+          monat: { eur: eurAusMikro(a.monat), limit: b.monat },
+          free: { eur: eurAusMikro(a.free), limit: b.free },
+        },
+        arten: arten.map((r) => ({ art: r.kind, ...zeile(r) })),
+        tage: tage.map((r) => ({ tag: r.tag, ...zeile(r) })),
+        nutzer: nutzer.map((r) => ({ email: r.email, tarif: r.is_admin ? "betreiber" : r.probe ? "probe" : r.plan, ...zeile(r) })),
+      };
+    });
+
+    // Plattenplatz für den Betreiber
+    priv.get("/api/admin/platz", async (req) => {
+      await requireAdmin(req.userId!);
+      return await platz(opts.filesDir);
     });
 
     // Tarif setzen, solange es noch keine Bezahlung in der App gibt: nur der Betreiber
@@ -1556,7 +2159,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const { plan, preisgruppe } = (req.body ?? {}) as { plan?: unknown; preisgruppe?: unknown };
       if (!isPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
       if (preisgruppe !== undefined && !isPreisgruppe(preisgruppe)) throw new HttpError(400, "Unbekannte Preisgruppe.");
-      const r = await pool.query("UPDATE users SET plan = $2, preisgruppe = coalesce($3, preisgruppe) WHERE lower(email) = $1 RETURNING id", [email, plan, preisgruppe ?? null]);
+      const r = await sys.query("UPDATE users SET plan = $2, preisgruppe = coalesce($3, preisgruppe) WHERE lower(email) = $1 RETURNING id", [email, plan, preisgruppe ?? null]);
       if (!r.rowCount) throw new HttpError(404, "Kein Konto mit dieser Adresse.");
       await logAction(r.rows[0].id, null, "tarif_geaendert", { plan }, "ok");
       return { ok: true, plan };
@@ -1565,52 +2168,52 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // ---------- Faire Plätze ----------
     // Studienrabatt vormerken. Den Nachweis prüft später ein Dienst wie UNiDAYS, wir sammeln keine Ausweise.
     priv.post("/api/studi/vormerken", async (req) => {
-      await pool.query("UPDATE users SET studi_vorgemerkt = coalesce(studi_vorgemerkt, now()) WHERE id = $1", [req.userId]);
+      await sys.query("UPDATE users SET studi_vorgemerkt = coalesce(studi_vorgemerkt, now()) WHERE id = $1", [req.userId]);
       await logAction(req.userId!, null, "studi_vorgemerkt", {}, "ok");
       return { ok: true, vorgemerkt: true };
     });
     priv.delete("/api/studi/vormerken", async (req) => {
-      await pool.query("UPDATE users SET studi_vorgemerkt = NULL WHERE id = $1", [req.userId]);
+      await sys.query("UPDATE users SET studi_vorgemerkt = NULL WHERE id = $1", [req.userId]);
       return { ok: true, vorgemerkt: false };
     });
 
     // Freie Plätze: vergibt nur der Betreiber, auf Bestätigung einer Partnerorganisation. Gespeichert wird nur die Organisation.
     priv.get("/api/admin/freie-plaetze", async (req) => {
       await requireAdmin(req.userId!);
-      const liste = (await pool.query("SELECT email, freier_platz_partner AS partner, freier_platz_seit AS seit FROM users WHERE freier_platz_partner IS NOT NULL ORDER BY freier_platz_seit")).rows;
-      const studi = Number((await pool.query("SELECT count(*) AS n FROM users WHERE studi_vorgemerkt IS NOT NULL")).rows[0].n);
-      return { kontingent: await freiePlaetze(pool), liste, studiVorgemerkt: studi };
+      const liste = (await sys.query("SELECT email, freier_platz_partner AS partner, freier_platz_seit AS seit FROM users WHERE freier_platz_partner IS NOT NULL ORDER BY freier_platz_seit")).rows;
+      const studi = Number((await sys.query("SELECT count(*) AS n FROM users WHERE studi_vorgemerkt IS NOT NULL")).rows[0].n);
+      return { kontingent: await freiePlaetze(sys), liste, studiVorgemerkt: studi };
     });
     priv.put("/api/admin/freier-platz", async (req) => {
       await requireAdmin(req.userId!);
       const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
       const partner = str(req.body, "partner", { max: 120 })!.trim();
       if (partner.length < 2) throw new HttpError(400, "Bitte die Partnerorganisation angeben.");
-      const u = (await pool.query("SELECT id, freier_platz_partner, abo_id, abo_status FROM users WHERE lower(email) = $1", [email])).rows[0];
+      const u = (await sys.query("SELECT id, freier_platz_partner, abo_id, abo_status FROM users WHERE lower(email) = $1", [email])).rows[0];
       if (!u) throw new HttpError(404, "Kein Konto mit dieser Adresse.");
       if (u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status)) throw new HttpError(409, "Dieses Konto hat ein laufendes Abo. Bitte erst dort kündigen.");
-      if (!u.freier_platz_partner && (await freiePlaetze(pool)).frei < 1) throw new HttpError(409, "Gerade ist kein freier Platz übrig.");
-      await pool.query("UPDATE users SET plan = $2, freier_platz_partner = $3, freier_platz_seit = coalesce(freier_platz_seit, now()) WHERE id = $1", [u.id, FREIER_PLATZ_PLAN, partner]);
+      if (!u.freier_platz_partner && (await freiePlaetze(sys)).frei < 1) throw new HttpError(409, "Gerade ist kein freier Platz übrig.");
+      await sys.query("UPDATE users SET plan = $2, freier_platz_partner = $3, freier_platz_seit = coalesce(freier_platz_seit, now()) WHERE id = $1", [u.id, FREIER_PLATZ_PLAN, partner]);
       await logAction(u.id, null, "freier_platz_vergeben", { partner }, "ok");
-      return { ok: true, kontingent: await freiePlaetze(pool) };
+      return { ok: true, kontingent: await freiePlaetze(sys) };
     });
     priv.delete("/api/admin/freier-platz", async (req) => {
       await requireAdmin(req.userId!);
       const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
-      const r = await pool.query("UPDATE users SET plan = CASE WHEN abo_id IS NULL THEN 'free' ELSE plan END, freier_platz_partner = NULL, freier_platz_seit = NULL WHERE lower(email) = $1 AND freier_platz_partner IS NOT NULL RETURNING id", [email]);
+      const r = await sys.query("UPDATE users SET plan = CASE WHEN abo_id IS NULL THEN 'free' ELSE plan END, freier_platz_partner = NULL, freier_platz_seit = NULL WHERE lower(email) = $1 AND freier_platz_partner IS NOT NULL RETURNING id", [email]);
       if (!r.rowCount) throw new HttpError(404, "Kein freier Platz mit dieser Adresse.");
       await logAction(r.rows[0].id, null, "freier_platz_beendet", {}, "ok");
-      return { ok: true, kontingent: await freiePlaetze(pool) };
+      return { ok: true, kontingent: await freiePlaetze(sys) };
     });
 
     // ---------- Bezahlen ----------
     const appBase = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
     async function stripeKunde(userId: string): Promise<{ customerId: string; gruppe: "a" | "b"; probeBis: Date | null; aboAktiv: boolean }> {
-      const u = (await pool.query("SELECT email, display_name, preisgruppe, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
+      const u = (await sys.query("SELECT email, display_name, preisgruppe, probe_bis, stripe_customer_id, abo_id, abo_status FROM users WHERE id = $1", [userId])).rows[0];
       let customerId: string = u.stripe_customer_id;
       if (!customerId) {
         customerId = await opts.zahlung!.kunde({ userId, email: u.email, name: u.display_name });
-        await pool.query("UPDATE users SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1", [userId, customerId]);
+        await sys.query("UPDATE users SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1", [userId, customerId]);
       }
       return { customerId, gruppe: u.preisgruppe, probeBis: u.probe_bis, aboAktiv: !!u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status) };
     }
@@ -1620,13 +2223,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Unnoise startet.");
       const { plan } = (req.body ?? {}) as { plan?: unknown };
       if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
-      if ((await pool.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
+      if ((await sys.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
       const k = await stripeKunde(req.userId!);
       const base = appBase(req);
       if (k.aboAktiv) return { url: (await opts.zahlung.portal({ customerId: k.customerId, gruppe: k.gruppe, returnUrl: `${base}/#mehr` })).url, portal: true };
       const r = await opts.zahlung.checkout({
         userId: req.userId!, customerId: k.customerId, plan, gruppe: k.gruppe,
         gruender: process.env.GRUENDERPREIS !== "0",
+        partnerCode: (await partnerStand(req.userId!))?.code ?? null,
         trialEnd: k.probeBis,
         successUrl: `${base}/?abo=danke#mehr`, cancelUrl: `${base}/#mehr`,
       });
@@ -1637,9 +2241,104 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Kundenportal: Tarif wechseln, Zahlungsart, Rechnungen, kündigen
     priv.post("/api/abo/portal", async (req) => {
       if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
-      const u = (await pool.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
+      const u = (await sys.query("SELECT stripe_customer_id, preisgruppe FROM users WHERE id = $1", [req.userId])).rows[0];
       if (!u?.stripe_customer_id) throw new HttpError(404, "Du hast noch kein Abo.");
       return { url: (await opts.zahlung.portal({ customerId: u.stripe_customer_id, gruppe: u.preisgruppe, returnUrl: `${appBase(req)}/#mehr` })).url };
+    });
+
+    // ---------- Creator-Code ----------
+    // Wer über welchen Creator kam. Ändern geht nur, solange noch kein Abo gebucht wurde.
+    async function partnerStand(userId: string) {
+      const r = (await sys.query("SELECT p.code, p.name, u.abo_id FROM users u JOIN partner p ON p.id = u.partner_id WHERE u.id = $1", [userId])).rows[0];
+      return r ? { code: r.code as string, name: r.name as string, rabatt: PARTNER_RABATT, monate: PARTNER_MONATE, fest: !!r.abo_id } : null;
+    }
+    priv.put("/api/partner/code", async (req) => {
+      const code = str(req.body, "code", { max: 40 })!;
+      throttle(`partnercode|${req.userId}`);
+      const u = (await sys.query("SELECT abo_id FROM users WHERE id = $1", [req.userId])).rows[0];
+      if (u?.abo_id) throw new HttpError(409, "Einen Creator-Code kannst du nur vor der ersten Buchung eintragen.");
+      const p = await partnerZuCode(sys, code);
+      if (!p) throw new HttpError(404, "Diesen Creator-Code kennen wir nicht.");
+      await sys.query("UPDATE users SET partner_id = $2, partner_seit = now() WHERE id = $1", [req.userId, p.id]);
+      await logAction(req.userId!, null, "creator_code_eingetragen", { code: p.code }, "ok");
+      return { partner: await partnerStand(req.userId!) };
+    });
+    priv.delete("/api/partner/code", async (req) => {
+      const r = await sys.query("UPDATE users SET partner_id = NULL, partner_seit = NULL WHERE id = $1 AND abo_id IS NULL RETURNING id", [req.userId]);
+      if (!r.rowCount) throw new HttpError(409, "Nach der ersten Buchung bleibt der Creator-Code fest.");
+      return { partner: null };
+    });
+
+    // Betreiber: Partner anlegen, Zahlen sehen, auszahlen, pausieren
+    priv.post("/api/admin/partner", async (req) => {
+      await requireAdmin(req.userId!);
+      const code = normCode(str(req.body, "code", { max: 40 })!);
+      if (!istPartnerCode(code)) throw new HttpError(400, "Der Code braucht 3 bis 20 Buchstaben oder Ziffern und darf nicht mit BETA beginnen.");
+      const name = str(req.body, "name", { max: 80 })!.trim();
+      const kontakt = str(req.body, "kontakt", { optional: true, max: 200 })?.trim() || null;
+      const notiz = str(req.body, "notiz", { optional: true, max: 500 })?.trim() || null;
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const betaPlaetze = Number(b.betaPlaetze ?? 0), betaWelle = b.betaWelle === undefined || b.betaWelle === null || b.betaWelle === "" ? null : Number(b.betaWelle);
+      if (!Number.isInteger(betaPlaetze) || betaPlaetze < 0 || betaPlaetze > 1000) throw new HttpError(400, "Beta-Plätze zwischen 0 und 1000.");
+      if (betaWelle !== null && (!Number.isInteger(betaWelle) || betaWelle < 0 || betaWelle > 20)) throw new HttpError(400, "Welle muss zwischen 0 und 20 liegen.");
+      const token = neuerEinblick();
+      const r = await sys.query("INSERT INTO partner (code, name, kontakt, notiz, einblick_hash, beta_plaetze, beta_welle) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (code) DO NOTHING RETURNING id",
+        [code, name, kontakt, notiz, einblickHash(token), betaPlaetze, betaWelle]);
+      if (!r.rowCount) throw new HttpError(409, "Diesen Code gibt es schon.");
+      await logAction(req.userId!, null, "partner_angelegt", { code }, "ok");
+      // Den Einblick-Link gibt es nur in dieser Antwort
+      return { id: r.rows[0].id, code, einblick: `${appBase(req)}/#partner/${token}` };
+    });
+    priv.get("/api/admin/partner", async (req) => {
+      await requireAdmin(req.userId!);
+      const rows = (await sys.query("SELECT id, code, name, kontakt, notiz, beta_plaetze, beta_welle, vertrag_am, pausiert_at, created_at FROM partner ORDER BY created_at")).rows;
+      return { partner: await Promise.all(rows.map(async (p) => ({ id: p.id, code: p.code, name: p.name, kontakt: p.kontakt, notiz: p.notiz, betaPlaetze: p.beta_plaetze, betaWelle: p.beta_welle,
+        vertragAm: p.vertrag_am ? isoDay(p.vertrag_am) : null, pausiert: !!p.pausiert_at, ...(await partnerZahlen(sys, p.id)) }))) };
+    });
+    priv.patch("/api/admin/partner/:id", async (req) => {
+      await requireAdmin(req.userId!);
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (b.betaPlaetze !== undefined && (!Number.isInteger(b.betaPlaetze) || Number(b.betaPlaetze) < 0 || Number(b.betaPlaetze) > 1000)) throw new HttpError(400, "Beta-Plätze zwischen 0 und 1000.");
+      if (b.vertragAm !== undefined && b.vertragAm !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(b.vertragAm))) throw new HttpError(400, "Datum bitte als JJJJ-MM-TT.");
+      const r = await sys.query(
+        `UPDATE partner SET beta_plaetze = coalesce($2, beta_plaetze),
+           vertrag_am = CASE WHEN $3::boolean THEN $4::date ELSE vertrag_am END,
+           pausiert_at = CASE WHEN $5::boolean IS NULL THEN pausiert_at WHEN $5 THEN coalesce(pausiert_at, now()) ELSE NULL END
+         WHERE id = $1 RETURNING id`,
+        [id, b.betaPlaetze ?? null, b.vertragAm !== undefined, b.vertragAm ?? null, typeof b.pausiert === "boolean" ? b.pausiert : null]);
+      if (!r.rowCount) throw new HttpError(404, "Nicht gefunden");
+      return { ok: true };
+    });
+    // Alles Fällige als ausgezahlt markieren (Überweisung mit Gutschrift läuft außerhalb der App)
+    priv.post("/api/admin/partner/:id/auszahlung", async (req) => {
+      await requireAdmin(req.userId!);
+      const id = uuidParam((req.params as { id: string }).id);
+      const ref = str(req.body, "referenz", { max: 120 })!.trim();
+      const r = (await sys.query(
+        `UPDATE partner_provisionen SET ausgezahlt_at = now(), auszahlung_ref = $2
+          WHERE partner_id = $1 AND ausgezahlt_at IS NULL AND storniert_at IS NULL AND faellig_ab <= now()
+          RETURNING provision_cent`, [id, ref])).rows;
+      const summe = r.reduce((a, x) => a + Number(x.provision_cent), 0);
+      await logAction(req.userId!, null, "partner_ausgezahlt", { partner: id, cent: summe, referenz: ref }, "ok");
+      return { zahlungen: r.length, summeCent: summe };
+    });
+    // Rückerstattung: Provision einer Rechnung zurücknehmen, solange sie nicht ausgezahlt ist
+    priv.post("/api/admin/partner/storno", async (req) => {
+      await requireAdmin(req.userId!);
+      const inv = str(req.body, "rechnung", { max: 80 })!.trim();
+      const r = await sys.query("UPDATE partner_provisionen SET storniert_at = now() WHERE stripe_invoice = $1 AND storniert_at IS NULL AND ausgezahlt_at IS NULL RETURNING id", [inv]);
+      if (!r.rowCount) throw new HttpError(409, "Keine offene Provision zu dieser Rechnung.");
+      return { ok: true };
+    });
+
+    // Kündigungsbutton (§ 312k BGB): „Verträge hier kündigen“ → Bestätigungsseite → „Jetzt kündigen“.
+    // Gekündigt wird ordentlich zum Ende der bezahlten Zeit; danach Free, Daten bleiben.
+    priv.post("/api/abo/kuendigen", async (req) => {
+      if (!opts.zahlung) throw new HttpError(503, "Bezahlen ist nicht eingerichtet.");
+      const r = await kuendigeAbo({ userId: req.userId! }, null, null, "app");
+      if (!r.gefunden) throw new HttpError(404, "Du hast kein laufendes Abo.");
+      return { ok: true, eingang: r.eingang.toISOString(), bis: r.bis?.toISOString() ?? null, email: r.email, mail: r.mail };
     });
 
     // ---------- Beta 1 ----------
@@ -1647,8 +2346,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/beta/frage", async (req) => asUser(pool, req.userId!, async (c) => {
       const frage = await naechsteFrage(c, req.userId!);
       // Ab Tag 21 und ohne Reservierung: Hinweis auf den Gründerplatz
-      const g = (await c.query("SELECT beta_seit <= now() - interval '21 days' AS faellig, EXISTS (SELECT 1 FROM beta_reservierungen) AS hat FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
-      return { frage, gruenderplatz: !!g?.faellig && !g?.hat };
+      // Erste Tester (Welle 0) kommen im offenen Start und können direkt buchen, für sie gibt es keinen Gründerplatz
+      const g = (await c.query("SELECT beta_welle, beta_seit, beta_seit <= now() - interval '21 days' AS faellig, EXISTS (SELECT 1 FROM beta_reservierungen) AS hat FROM users WHERE id = $1 AND beta_welle IS NOT NULL", [req.userId])).rows[0];
+      // tester: ab Tag 1 bis Woche 5 ein leiser Weg für Rückmeldungen in Jetzt
+      return { frage, gruenderplatz: !!g?.faellig && !g?.hat && g.beta_welle !== ERSTE_WELLE, tester: !!g && betaTag(new Date(g.beta_seit)) >= 1 && betaTag(new Date(g.beta_seit)) <= 35 };
     }));
 
     priv.post("/api/beta/antwort", async (req) => {
@@ -1667,10 +2368,32 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ok: true };
     });
 
+    // Rückmeldung: ein freier Satz an den Betreiber, für alle. Der Betreiber bekommt eine Mitteilung.
+    priv.post("/api/rueckmeldung", async (req) => {
+      const text = str(req.body, "text", { max: 2000 })!.trim();
+      const ort = str(req.body, "ort", { optional: true, max: 40 })?.trim() || null;
+      if (!text) throw new HttpError(400, "Schreib einfach einen Satz.");
+      throttle(`rueckmeldung|${req.userId}`);
+      await asUser(pool, req.userId!, (c) => c.query("INSERT INTO rueckmeldungen (user_id, text, ort) VALUES ($1, $2, $3)", [req.userId, text, ort]));
+      if (opts.push) {
+        const u = (await sys.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
+        const wer = ((u?.display_name || u?.email?.split("@")[0] || "Jemand") as string).split(/\s+/)[0];
+        const admins = (await sys.query("SELECT id FROM users WHERE is_admin AND id <> $1", [req.userId])).rows;
+        for (const a of admins) sendToUser(sys, a.id, { title: "Neue Rückmeldung", body: `${wer}: ${text.length > 120 ? `${text.slice(0, 117)}…` : text}`, url: "/#beta", tag: "rueckmeldung" }, opts.push).catch(() => {});
+      }
+      return { ok: true };
+    });
+    priv.get("/api/admin/rueckmeldungen", async (req) => {
+      await requireAdmin(req.userId!);
+      const rows = (await sys.query(
+        `SELECT r.id, r.text, r.ort, r.created_at, u.display_name, u.email, u.beta_welle FROM rueckmeldungen r JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC LIMIT 100`)).rows;
+      return { rueckmeldungen: rows.map((r) => ({ id: r.id, text: r.text, ort: r.ort, at: r.created_at, name: r.display_name ?? null, email: r.email, welle: r.beta_welle })) };
+    });
+
     // Gründerplatz: Stufe reservieren, ohne Zahlung. Beta-Tester und Betreiber.
     const RESERVIERBAR = ["lite", "standard", "suite"] as const;
     async function reservierungStand(userId: string) {
-      const u = (await pool.query("SELECT beta_welle, is_admin, preisgruppe FROM users WHERE id = $1", [userId])).rows[0];
+      const u = (await sys.query("SELECT beta_welle, is_admin, preisgruppe FROM users WHERE id = $1", [userId])).rows[0];
       const r = await asUser(pool, userId, async (c) => (await c.query("SELECT plan, updated_at FROM beta_reservierungen")).rows[0]);
       return {
         darf: u?.beta_welle != null || !!u?.is_admin,
@@ -1708,7 +2431,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       for (let i = 0; i < anzahl; i++) {
         const code = neuerBetaCode();
         const notiz = notizen[i] || null;
-        const r = await pool.query("INSERT INTO beta_codes (code_hash, welle, notiz, pearl_tage, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5)) RETURNING id",
+        const r = await sys.query("INSERT INTO beta_codes (code_hash, welle, notiz, pearl_tage, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5)) RETURNING id",
           [betaCodeHash(code), welle, notiz, pearlTage, gueltigTage]);
         codes.push({ id: r.rows[0].id, code, notiz });
       }
@@ -1717,7 +2440,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
     priv.get("/api/admin/beta/codes", async (req) => {
       await requireAdmin(req.userId!);
-      const rows = (await pool.query(
+      const rows = (await sys.query(
         `SELECT b.id, b.welle, b.notiz, b.pearl_tage, b.expires_at, b.revoked_at, b.used_at, u.email FROM beta_codes b LEFT JOIN users u ON u.id = b.used_by ORDER BY b.welle, b.created_at`)).rows;
       return { codes: rows.map((r) => ({ id: r.id, welle: r.welle, notiz: r.notiz, pearlTage: r.pearl_tage, bis: r.expires_at, email: r.email ?? null,
         status: r.revoked_at ? "gesperrt" : r.used_at ? "eingeloest" : new Date(r.expires_at) < new Date() ? "abgelaufen" : "offen" })) };
@@ -1725,7 +2448,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/admin/beta/codes/:id", async (req) => {
       await requireAdmin(req.userId!);
       const id = uuidParam((req.params as { id: string }).id);
-      const r = await pool.query("UPDATE beta_codes SET revoked_at = now() WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING id", [id]);
+      const r = await sys.query("UPDATE beta_codes SET revoked_at = now() WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING id", [id]);
       if (!r.rowCount) throw new HttpError(409, "Der Code ist schon eingelöst oder gesperrt.");
       return { ok: true };
     });
@@ -1734,7 +2457,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const w = (req.query as { welle?: string }).welle;
       const welle = w === undefined || w === "" ? null : Number(w);
       if (welle !== null && (!Number.isInteger(welle) || welle < 0 || welle > 20)) throw new HttpError(400, "Unbekannte Welle.");
-      return wochenzahlen(pool, welle);
+      return wochenzahlen(sys, welle);
     });
 
     // ---------- Postfächer ----------
@@ -1746,6 +2469,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.post("/api/mail-accounts", async (req, reply) => {
+      await brauche(req.userId!, "postfach");
       if (!opts.mail) throw new HttpError(503, "Postfächer sind gerade nicht verfügbar.");
       const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
       if (!/^[^@\s]+@(icloud|me|mac)\.com$/.test(email)) throw new HttpError(400, "Bitte eine iCloud-Adresse (@icloud.com, @me.com oder @mac.com) angeben.");
@@ -1767,17 +2491,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       );
       await logAction(req.userId!, null, "postfach_verbunden", { title: `Postfach ${email} verbunden` }, "ok");
       const fetcher = opts.mail;
-      syncAccount(pool, req.userId!, row.id, fetcher).catch((err) => app.log.warn({ err: err.message }, "Erster Abruf fehlgeschlagen"));
+      syncAccount(sys, req.userId!, row.id, fetcher).catch((err) => app.log.warn({ err: err.message }, "Erster Abruf fehlgeschlagen"));
       return reply.status(201).send({ id: row.id, email: row.email });
     });
 
     priv.post("/api/mail-accounts/:id/sync", async (req) => {
+      await brauche(req.userId!, "postfach");
       if (!opts.mail) throw new HttpError(503, "Postfächer sind gerade nicht verfügbar.");
       const id = uuidParam((req.params as { id: string }).id);
       const exists = await asUser(pool, req.userId!, async (c) => (await c.query("SELECT 1 FROM mail_accounts WHERE id = $1", [id])).rowCount);
       if (!exists) throw new HttpError(404, "Nicht gefunden");
       try {
-        return { neu: await syncAccount(pool, req.userId!, id, opts.mail) };
+        return { neu: await syncAccount(sys, req.userId!, id, opts.mail) };
       } catch {
         throw new HttpError(502, "Das Postfach war gerade nicht erreichbar. Ich versuche es später noch einmal.");
       }
@@ -1795,11 +2520,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // ---------- Push-Mitteilungen ----------
     priv.get("/api/push", async (req) => {
-      const vapid = await getVapid(pool);
+      const vapid = await getVapid(sys);
       const r = await asUser(pool, req.userId!, async (c) => ({
         devices: (await c.query("SELECT count(*)::int AS n FROM push_subscriptions")).rows[0].n,
       }));
-      const u = (await pool.query("SELECT push_morning FROM users WHERE id = $1", [req.userId])).rows[0];
+      const u = (await als(pool, req.userId!).query("SELECT push_morning FROM users WHERE id = $1", [req.userId])).rows[0];
       return { publicKey: vapid.publicKey, devices: r.devices, morning: u.push_morning };
     });
 
@@ -1811,7 +2536,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!isAllowedEndpoint(endpoint) || endpoint.length > 1000) throw new HttpError(400, "Dieses Gerät kann keine Mitteilungen empfangen.");
       if (!/^[A-Za-z0-9_-]{20,200}$/.test(p256dh) || !/^[A-Za-z0-9_-]{10,100}$/.test(auth)) throw new HttpError(400, "Ungültige Geräte-Schlüssel.");
       // Ein Gerät gehört immer dem, der zuletzt darauf angemeldet ist
-      await pool.query(
+      await sys.query(
         `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, user_agent = EXCLUDED.user_agent`,
         [req.userId, endpoint, p256dh, auth, String(req.headers["user-agent"] ?? "").slice(0, 300)],
@@ -1829,13 +2554,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.patch("/api/push", async (req) => {
       const morning = (req.body as { morning?: unknown } | null)?.morning;
       if (typeof morning !== "boolean") throw new HttpError(400, "Feld morning fehlt");
-      await pool.query("UPDATE users SET push_morning = $2 WHERE id = $1", [req.userId, morning]);
+      await als(pool, req.userId!).query("UPDATE users SET push_morning = $2 WHERE id = $1", [req.userId, morning]);
       return { ok: true };
     });
 
     priv.post("/api/push/test", async (req) => {
       if (!opts.push) throw new HttpError(503, "Mitteilungen sind auf diesem Server nicht eingerichtet.");
-      const n = await sendToUser(pool, req.userId!, { title: "Pearl", body: "So sehen Mitteilungen von mir aus. Ich melde mich nur, wenn etwas wichtig ist.", url: "/#jetzt", tag: "test" }, opts.push);
+      const n = await sendToUser(sys, req.userId!, { title: "Pearl", body: "So sehen Mitteilungen von mir aus. Ich melde mich nur, wenn etwas wichtig ist.", url: "/#jetzt", tag: "test" }, opts.push);
       if (!n) throw new HttpError(502, "Das hat nicht geklappt. Schalte Mitteilungen bitte noch einmal aus und ein.");
       return { sent: n };
     });
@@ -1913,12 +2638,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     async function askAi(userId: string, modus: AskContext["modus"], thema: string | null, schritt: number, last: AskContext["last"]): Promise<AskTurn | null> {
       if (ai.name !== "claude") return null;
       // Über dem Tageslimit übernimmt der Fragebaum, das Gespräch geht trotzdem weiter
-      if (!(await takeAi(pool, userId, "kennenlernen"))) return null;
+      if (!(await takeAi(sys, userId, "kennenlernen"))) return null;
       const data = await asUser(pool, userId, async (c) => ({
         me: (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [userId])).rows[0],
         known: (await c.query("SELECT topic, question, answer FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 40")).rows,
         areas: (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at LIMIT 30")).rows.map((r) => r.name),
         actors: (await c.query("SELECT name FROM actors ORDER BY created_at DESC LIMIT 30")).rows.map((r) => r.name),
+        abgedeckt: Object.fromEntries((await c.query("SELECT topic, count(*)::int AS n FROM profile_answers WHERE answer IS NOT NULL GROUP BY topic")).rows.map((r) => [r.topic, r.n])),
+        gesperrt: await gesperrteThemen(c),
       }));
       try {
         return await ai.ask({
@@ -1926,7 +2653,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           displayName: data.me?.display_name ?? null,
           anrede: data.me?.preferences?.anrede === "sie" ? "sie" : "du",
           today: new Date().toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", weekday: "long", day: "numeric", month: "long", year: "numeric" }),
-          known: data.known, areas: data.areas, actors: data.actors,
+          known: data.known, areas: data.areas, actors: data.actors, abgedeckt: data.abgedeckt, gesperrt: data.gesperrt,
         });
       } catch (err) {
         app.log.warn({ err: (err as Error).message }, "KI-Frage fehlgeschlagen, Fragebaum übernimmt");
@@ -1935,15 +2662,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
 
     // ---------- Gemeinsamer Haushalt (WG, Paar) ----------
+    // Alles im Namen der Person (als): Postgres zeigt nur Haushalte, in denen sie Mitglied ist.
+    // Mit Server-Rechten (sys) laufen nur Gründen, Beitreten per Code, Auflösen leerer Haushalte und Mitteilungen.
     const haushaltCode = (c: string) => sha256(`haushalt:${c.toUpperCase().replace(/[^A-Z0-9]/g, "")}`);
     const vorname = (n: string) => n.split(/\s+/)[0] || n;
     /** Welcher Haushalt ist gemeint? Ausdrücklich per id (nur wenn Mitglied), sonst der erste. */
     async function hhVon(userId: string, wunsch?: unknown): Promise<string | null> {
       if (wunsch !== undefined && wunsch !== null && wunsch !== "") {
         const id = uuidParam(String(wunsch));
-        return (await pool.query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 AND haushalt_id = $2", [userId, id])).rows[0]?.haushalt_id ?? null;
+        return (await als(pool, userId).query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 AND haushalt_id = $2", [userId, id])).rows[0]?.haushalt_id ?? null;
       }
-      return (await pool.query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 ORDER BY joined_at LIMIT 1", [userId])).rows[0]?.haushalt_id ?? null;
+      return (await als(pool, userId).query("SELECT haushalt_id FROM haushalt_mitglieder WHERE user_id = $1 ORDER BY joined_at LIMIT 1", [userId])).rows[0]?.haushalt_id ?? null;
     }
     const hhWunsch = (req: FastifyRequest) => ((req.body ?? {}) as Record<string, unknown>).haushalt ?? (req.query as Record<string, unknown>).haushalt;
     async function hhPflicht(userId: string, wunsch?: unknown): Promise<string> {
@@ -1953,14 +2682,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
     /** Für Posten und Aufgaben: der Haushalt der Zeile, aber nur wenn ich drin bin. */
     async function hhDerZeile(userId: string, table: "haushalt_posten" | "haushalt_aufgaben", id: string): Promise<string> {
-      const r = (await pool.query(`SELECT t.haushalt_id FROM ${table} t JOIN haushalt_mitglieder m ON m.haushalt_id = t.haushalt_id AND m.user_id = $2 WHERE t.id = $1`, [id, userId])).rows[0];
+      const r = (await als(pool, userId).query(`SELECT t.haushalt_id FROM ${table} t JOIN haushalt_mitglieder m ON m.haushalt_id = t.haushalt_id AND m.user_id = $2 WHERE t.id = $1`, [id, userId])).rows[0];
       if (!r) throw new HttpError(404, "Nicht gefunden");
       return r.haushalt_id;
     }
-    async function hhMitglieder(hid: string) {
-      return (await pool.query(
-        "SELECT m.user_id AS id, u.display_name, u.email FROM haushalt_mitglieder m JOIN users u ON u.id = m.user_id WHERE m.haushalt_id = $1 ORDER BY m.joined_at, m.user_id", [hid],
-      )).rows.map((r) => ({ id: r.id as string, name: vorname((r.display_name || r.email.split("@")[0]) as string) }));
+    async function hhMitglieder(userId: string, hid: string) {
+      return (await als(pool, userId).query("SELECT id, display_name, email FROM lotse_haushalt_leute($1)", [hid])).rows.map((r) => ({ id: r.id as string, name: vorname((r.display_name || r.email.split("@")[0]) as string) }));
     }
     const hhAufgabe = (r: Record<string, any>) => ({
       id: r.id, titel: r.titel, faellig: r.faellig ? isoDay(new Date(r.faellig)) : null, wiederholung: r.wiederholung,
@@ -1968,13 +2695,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
     async function hhLage(userId: string, wunsch?: unknown) {
       const hid = await hhVon(userId, wunsch);
-      const alle = (await pool.query("SELECT h.id, h.name, h.art FROM haushalt_mitglieder m JOIN haushalte h ON h.id = m.haushalt_id WHERE m.user_id = $1 ORDER BY m.joined_at", [userId])).rows;
+      const db = als(pool, userId);
+      const alle = (await db.query("SELECT h.id, h.name, h.art FROM haushalt_mitglieder m JOIN haushalte h ON h.id = m.haushalt_id WHERE m.user_id = $1 ORDER BY m.joined_at", [userId])).rows;
       if (!hid) return { haushalt: null, alle };
       const [h, mitglieder, posten, aufgaben] = await Promise.all([
-        pool.query("SELECT id, name, art FROM haushalte WHERE id = $1", [hid]),
-        hhMitglieder(hid),
-        pool.query("SELECT * FROM haushalt_posten WHERE haushalt_id = $1 ORDER BY created_at", [hid]),
-        pool.query("SELECT * FROM haushalt_aufgaben WHERE haushalt_id = $1 AND (erledigt_at IS NULL OR erledigt_at > now() - interval '14 days') ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, created_at", [hid]),
+        db.query("SELECT id, name, art FROM haushalte WHERE id = $1", [hid]),
+        hhMitglieder(userId, hid),
+        db.query("SELECT * FROM haushalt_posten WHERE haushalt_id = $1 ORDER BY created_at", [hid]),
+        db.query("SELECT * FROM haushalt_aufgaben WHERE haushalt_id = $1 AND (erledigt_at IS NULL OR erledigt_at > now() - interval '14 days') ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, created_at", [hid]),
       ]);
       const ids = mitglieder.map((m) => m.id);
       const p = posten.rows.map((r) => ({
@@ -2002,8 +2730,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const artIn = ((req.body ?? {}) as Record<string, unknown>).art;
       const art = artIn === undefined ? "wg" : String(artIn);
       if (!["wg", "paar", "familie"].includes(art)) throw new HttpError(400, "Unbekannte Art von Haushalt");
-      if (Number((await pool.query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
-      const c = await pool.connect();
+      if (Number((await als(pool, req.userId!).query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
+      const c = await sys.connect();
       let hid: string;
       try {
         await c.query("BEGIN");
@@ -2019,17 +2747,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
       const name = str(req.body, "name", { max: 60 })!.trim();
       if (!name) throw new HttpError(400, "Wie soll der Haushalt heißen?");
-      await pool.query("UPDATE haushalte SET name = $2 WHERE id = $1", [hid, name]);
+      await als(pool, req.userId!).query("UPDATE haushalte SET name = $2 WHERE id = $1", [hid, name]);
       return hhLage(req.userId!, hid);
     });
 
     priv.post("/api/haushalt/einladung", async (req) => {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
-      const offen = Number((await pool.query("SELECT count(*) FROM haushalt_einladungen WHERE haushalt_id = $1 AND used_at IS NULL AND expires_at > now()", [hid])).rows[0].count);
+      const offen = Number((await als(pool, req.userId!).query("SELECT count(*) FROM haushalt_einladungen WHERE haushalt_id = $1 AND used_at IS NULL AND expires_at > now()", [hid])).rows[0].count);
       if (offen >= 5) throw new HttpError(429, "Es gibt schon mehrere offene Einladungen.");
-      if ((await hhMitglieder(hid)).length >= 8) throw new HttpError(400, "Ein Haushalt hat höchstens 8 Personen.");
+      if ((await hhMitglieder(req.userId!, hid)).length >= 8) throw new HttpError(400, "Ein Haushalt hat höchstens 8 Personen.");
       const code = neuerCode();
-      const r = (await pool.query("INSERT INTO haushalt_einladungen (haushalt_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '7 days') RETURNING expires_at", [hid, req.userId, haushaltCode(code)])).rows[0];
+      const r = (await als(pool, req.userId!).query("INSERT INTO haushalt_einladungen (haushalt_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '7 days') RETURNING expires_at", [hid, req.userId, haushaltCode(code)])).rows[0];
       await logAction(req.userId!, null, "haushalt_eingeladen", {}, "ok");
       return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt: r.expires_at };
     });
@@ -2037,8 +2765,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/haushalt/beitreten", async (req) => {
       throttle(`haushalt:${req.userId}`);
       const code = str(req.body, "code", { max: 20 })!;
-      if (Number((await pool.query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
-      const c = await pool.connect();
+      if (Number((await als(pool, req.userId!).query("SELECT count(*) FROM haushalt_mitglieder WHERE user_id = $1", [req.userId])).rows[0].count) >= 5) throw new HttpError(400, "Mehr als 5 Haushalte gehen nicht.");
+      const c = await sys.connect();
       let hid: string;
       try {
         await c.query("BEGIN");
@@ -2051,20 +2779,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await c.query("COMMIT");
       } catch (err) { await c.query("ROLLBACK").catch(() => {}); throw err; } finally { c.release(); }
       const ich = vorname(await userName(req.userId!));
-      for (const m of await hhMitglieder(hid)) {
+      for (const m of await hhMitglieder(req.userId!, hid)) {
         if (m.id === req.userId) continue;
         await logAction(m.id, null, "haushalt_beigetreten", { title: ich }, "ok");
-        if (opts.push) sendToUser(pool, m.id, { title: "Pearl", body: `${ich} ist jetzt in eurem Haushalt.`, url: "/#haushalt", tag: "haushalt" }, opts.push).catch(() => {});
+        if (opts.push) sendToUser(sys, m.id, { title: "Pearl", body: `${ich} ist jetzt in eurem Haushalt.`, url: "/#haushalt", tag: "haushalt" }, opts.push).catch(() => {});
       }
       return hhLage(req.userId!, hid!);
     });
 
     priv.post("/api/haushalt/verlassen", async (req) => {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
-      await pool.query("DELETE FROM haushalt_mitglieder WHERE haushalt_id = $1 AND user_id = $2", [hid, req.userId]);
-      // Offene Aufgaben dieser Person sind wieder frei; leerer Haushalt verschwindet ganz
-      await pool.query("UPDATE haushalt_aufgaben SET zustaendig = NULL WHERE haushalt_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [hid, req.userId]);
-      await pool.query("DELETE FROM haushalte h WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM haushalt_mitglieder m WHERE m.haushalt_id = h.id)", [hid]);
+      // Offene Aufgaben dieser Person sind wieder frei (solange sie noch Mitglied ist), dann austreten
+      await als(pool, req.userId!).query("UPDATE haushalt_aufgaben SET zustaendig = NULL WHERE haushalt_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [hid, req.userId]);
+      await als(pool, req.userId!).query("DELETE FROM haushalt_mitglieder WHERE haushalt_id = $1 AND user_id = $2", [hid, req.userId]);
+      // Leerer Haushalt verschwindet ganz (Server-Aufgabe: die Person sieht ihn jetzt nicht mehr)
+      await sys.query("DELETE FROM haushalte h WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM haushalt_mitglieder m WHERE m.haushalt_id = h.id)", [hid]);
       await logAction(req.userId!, null, "haushalt_verlassen", {}, "ok");
       return hhLage(req.userId!);
     });
@@ -2085,7 +2814,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/haushalt/posten", async (req, reply) => {
       const hid = await hhPflicht(req.userId!, hhWunsch(req));
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const ids = (await hhMitglieder(hid)).map((m) => m.id);
+      const ids = (await hhMitglieder(req.userId!, hid)).map((m) => m.id);
       let v: ReturnType<typeof hhPostenInput>, contractId: string | null = null;
       if (b.vertragId !== undefined) {
         // Eigenen Vertrag teilen: Name und Betrag werden übernommen, der Vertrag selbst bleibt privat
@@ -2099,7 +2828,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         if (v.bezahltVon === undefined) v.bezahltVon = req.userId!;
       }
       if (v.bezahltVon && !ids.includes(v.bezahltVon)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-      await pool.query(
+      await als(pool, req.userId!).query(
         "INSERT INTO haushalt_posten (haushalt_id, titel, anbieter, betrag_cents, takt, bezahlt_von, contract_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         [hid, v.titel, v.anbieter ?? null, v.betragCents, v.takt ?? "monat", v.bezahltVon, contractId, req.userId]);
       return reply.status(201).send(await hhLage(req.userId!, hid));
@@ -2108,11 +2837,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.patch("/api/haushalt/posten/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_posten", id);
-      const cur = (await pool.query("SELECT * FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
       if (!cur) throw new HttpError(404, "Nicht gefunden");
       const v = hhPostenInput((req.body ?? {}) as Record<string, unknown>, true);
-      if (v.bezahltVon && !(await hhMitglieder(hid)).some((m) => m.id === v.bezahltVon)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-      await pool.query("UPDATE haushalt_posten SET titel = $2, anbieter = $3, betrag_cents = $4, takt = $5, bezahlt_von = $6 WHERE id = $1",
+      if (v.bezahltVon && !(await hhMitglieder(req.userId!, hid)).some((m) => m.id === v.bezahltVon)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
+      await db.query("UPDATE haushalt_posten SET titel = $2, anbieter = $3, betrag_cents = $4, takt = $5, bezahlt_von = $6 WHERE id = $1",
         [id, v.titel ?? cur.titel, v.anbieter === undefined ? cur.anbieter : v.anbieter, v.betragCents ?? cur.betrag_cents, v.takt ?? cur.takt, v.bezahltVon === undefined ? cur.bezahlt_von : v.bezahltVon]);
       return hhLage(req.userId!, hid);
     });
@@ -2120,14 +2850,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/haushalt/posten/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_posten", id);
-      await pool.query("DELETE FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid]);
+      await als(pool, req.userId!).query("DELETE FROM haushalt_posten WHERE id = $1 AND haushalt_id = $2", [id, hid]);
       return hhLage(req.userId!, hid);
     });
 
     async function hhZuteilen(hid: string, von: string, an: string | null, titel: string) {
       if (!an || an === von || !opts.push) return;
       const wer = vorname(await userName(von));
-      sendToUser(pool, an, { title: "Pearl", body: `${wer}: „${titel}“ ist bei dir.`, url: "/#haushalt", tag: `haushalt-${hid}` }, opts.push).catch(() => {});
+      sendToUser(sys, an, { title: "Pearl", body: `${wer}: „${titel}“ ist bei dir.`, url: "/#haushalt", tag: `haushalt-${hid}` }, opts.push).catch(() => {});
     }
 
     priv.post("/api/haushalt/aufgaben", async (req, reply) => {
@@ -2139,10 +2869,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (faellig && !/^\d{4}-\d{2}-\d{2}$/.test(faellig)) throw new HttpError(400, "Das Datum passt nicht.");
       const w = b.wiederholung === undefined || b.wiederholung === null || b.wiederholung === "" ? null : String(b.wiederholung);
       if (w && !HH_WIEDERHOLUNGEN.includes(w as HhWiederholung)) throw new HttpError(400, "Die Wiederholung passt nicht.");
-      const ids = (await hhMitglieder(hid)).map((m) => m.id);
+      const ids = (await hhMitglieder(req.userId!, hid)).map((m) => m.id);
       const zustaendig = b.zustaendig === undefined ? (w ? req.userId! : null) : b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
       if (zustaendig && !ids.includes(zustaendig)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-      await pool.query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+      await als(pool, req.userId!).query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
         [hid, titel, faellig ?? (w ? heute() : null), w, zustaendig, req.userId]);
       await hhZuteilen(hid, req.userId!, zustaendig, titel);
       return reply.status(201).send(await hhLage(req.userId!, hid));
@@ -2152,27 +2882,28 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_aufgaben", id);
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const cur = (await pool.query("SELECT * FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid])).rows[0];
       if (!cur) throw new HttpError(404, "Nicht gefunden");
-      const ids = (await hhMitglieder(hid)).map((m) => m.id);
+      const ids = (await hhMitglieder(req.userId!, hid)).map((m) => m.id);
       if (b.zustaendig !== undefined) {
         const z = b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
         if (z && !ids.includes(z)) throw new HttpError(400, "Diese Person ist nicht im Haushalt.");
-        await pool.query("UPDATE haushalt_aufgaben SET zustaendig = $2 WHERE id = $1", [id, z]);
+        await db.query("UPDATE haushalt_aufgaben SET zustaendig = $2 WHERE id = $1", [id, z]);
         if (z !== cur.zustaendig) await hhZuteilen(hid, req.userId!, z, cur.titel);
       }
       if (b.erledigt === true && !cur.erledigt_at) {
-        await pool.query("UPDATE haushalt_aufgaben SET erledigt_at = now(), erledigt_von = $2 WHERE id = $1", [id, req.userId]);
+        await db.query("UPDATE haushalt_aufgaben SET erledigt_at = now(), erledigt_von = $2 WHERE id = $1", [id, req.userId]);
         if (cur.wiederholung) {
           // Reihum: die nächste Runde geht an die nächste Person
           const faellig = cur.faellig ? isoDay(new Date(cur.faellig)) : null;
           const dran = hhNaechsteDran(ids, cur.zustaendig ?? req.userId!);
-          await pool.query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+          await db.query("INSERT INTO haushalt_aufgaben (haushalt_id, titel, faellig, wiederholung, zustaendig, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
             [hid, cur.titel, hhNaechsterTermin(faellig, cur.wiederholung, heute()), cur.wiederholung, dran, cur.created_by]);
           await hhZuteilen(hid, req.userId!, dran, cur.titel);
         }
       } else if (b.erledigt === false && cur.erledigt_at) {
-        await pool.query("UPDATE haushalt_aufgaben SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [id]);
+        await db.query("UPDATE haushalt_aufgaben SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [id]);
       }
       return hhLage(req.userId!, hid);
     });
@@ -2180,18 +2911,20 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/haushalt/aufgaben/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const hid = await hhDerZeile(req.userId!, "haushalt_aufgaben", id);
-      await pool.query("DELETE FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid]);
+      await als(pool, req.userId!).query("DELETE FROM haushalt_aufgaben WHERE id = $1 AND haushalt_id = $2", [id, hid]);
       return hhLage(req.userId!, hid);
     });
 
     // ---------- Gemeinsame Vorhaben ----------
+    // Wie beim Haushalt: alles im Namen der Person (als), Postgres prüft die Teilnahme.
+    // Server-Rechte (sys) nur für Anlegen, Beitreten per Link, Auflösen leerer Vorhaben und Mitteilungen.
     async function vMitglied(userId: string, vid: string) {
-      const r = (await pool.query("SELECT t.rolle FROM vorhaben_teilnehmer t JOIN vorhaben v ON v.id = t.vorhaben_id WHERE t.vorhaben_id = $1 AND t.user_id = $2", [vid, userId])).rows[0];
+      const r = (await als(pool, userId).query("SELECT t.rolle FROM vorhaben_teilnehmer t JOIN vorhaben v ON v.id = t.vorhaben_id WHERE t.vorhaben_id = $1 AND t.user_id = $2", [vid, userId])).rows[0];
       if (!r) throw new HttpError(404, "Dieses Vorhaben gibt es für dich nicht.");
       return r.rolle as "anleger" | "mitglied";
     }
     async function vDerZeile(userId: string, table: "vorhaben_schritte" | "vorhaben_kosten", id: string): Promise<string> {
-      const r = (await pool.query(`SELECT x.vorhaben_id FROM ${table} x JOIN vorhaben_teilnehmer t ON t.vorhaben_id = x.vorhaben_id AND t.user_id = $2 WHERE x.id = $1`, [id, userId])).rows[0];
+      const r = (await als(pool, userId).query(`SELECT x.vorhaben_id FROM ${table} x JOIN vorhaben_teilnehmer t ON t.vorhaben_id = x.vorhaben_id AND t.user_id = $2 WHERE x.id = $1`, [id, userId])).rows[0];
       if (!r) throw new HttpError(404, "Nicht gefunden");
       return r.vorhaben_id;
     }
@@ -2204,7 +2937,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     };
     /** Pearls private Hinweise für eine Person: aus ihren eigenen Verträgen und dem Tresor, nur in ihren eigenen Aufgaben. */
     async function vHinweiseAnlegen(userId: string, vid: string) {
-      const v = (await pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
+      const v = (await als(pool, userId).query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
       if (!v) return 0;
       const start = v.start_am ? isoDay(new Date(v.start_am)) : null, ende = v.ende_am ? isoDay(new Date(v.ende_am)) : null;
       const neu = await asUser(pool, userId, async (c) => {
@@ -2222,29 +2955,33 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         return ids;
       });
       // Erst nach dem Commit verknüpfen: die Fristen gehören sonst noch nicht sichtbar zur Datenbank
-      for (const oid of neu) await pool.query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3)", [vid, userId, oid]);
+      for (const oid of neu) await als(pool, userId).query("INSERT INTO vorhaben_hinweise (vorhaben_id, user_id, obligation_id) VALUES ($1, $2, $3)", [vid, userId, oid]);
       return neu.length;
     }
     async function vLage(userId: string, vid: string) {
       await vMitglied(userId, vid);
+      const db = als(pool, userId);
       const [v, leute, schritte, kosten] = await Promise.all([
-        pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid]),
-        pool.query("SELECT t.user_id AS id, t.rolle, u.display_name, u.email FROM vorhaben_teilnehmer t JOIN users u ON u.id = t.user_id WHERE t.vorhaben_id = $1 ORDER BY t.joined_at, t.user_id", [vid]),
-        pool.query("SELECT * FROM vorhaben_schritte WHERE vorhaben_id = $1 ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, sort, created_at", [vid]),
-        pool.query("SELECT * FROM vorhaben_kosten WHERE vorhaben_id = $1 ORDER BY created_at", [vid]),
+        db.query("SELECT * FROM vorhaben WHERE id = $1", [vid]),
+        db.query("SELECT id, rolle, display_name, email FROM lotse_vorhaben_leute($1)", [vid]),
+        db.query("SELECT * FROM vorhaben_schritte WHERE vorhaben_id = $1 ORDER BY erledigt_at IS NOT NULL, faellig NULLS LAST, sort, created_at", [vid]),
+        db.query("SELECT * FROM vorhaben_kosten WHERE vorhaben_id = $1 ORDER BY created_at", [vid]),
       ]);
       const r = v.rows[0];
       const mitglieder = leute.rows.map((m) => ({ id: m.id as string, name: vorname((m.display_name || m.email.split("@")[0]) as string), rolle: m.rolle, ich: m.id === userId }));
       const k = kosten.rows.map((x) => ({ id: x.id, titel: x.titel, betragCents: Number(x.betrag_cents), bezahltVon: x.bezahlt_von }));
       const a = hhAnteile(mitglieder.map((m) => m.id), k.map((x) => ({ betragCents: x.betragCents, takt: "monat" as const, bezahltVon: x.bezahltVon })));
       // Meine privaten Hinweise zu diesem Vorhaben (nur ich sehe sie)
-      const hids = (await pool.query("SELECT obligation_id FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId])).rows.map((x) => x.obligation_id);
+      const hids = (await db.query("SELECT obligation_id FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2", [vid, userId])).rows.map((x) => x.obligation_id);
       const meine = hids.length ? await asUser(pool, userId, async (c) => (await c.query(
         "SELECT id, title, due_at, status, source_excerpt FROM obligations WHERE id = ANY($1::uuid[]) ORDER BY status = 'offen' DESC, due_at", [hids])).rows) : [];
+      // Wie viele meiner Gespräche mit Pearl hier einsortiert sind (nur ich sehe sie)
+      const gespraeche = await asUser(pool, userId, async (c) => Number((await c.query("SELECT count(*) FROM chat_messages WHERE ablage_vorhaben = $1", [vid])).rows[0].count));
       return {
         vorhaben: { id: r.id, typ: r.typ, typName: VORHABEN_TYPEN[r.typ as VorhabenTyp], titel: r.titel, ort: r.ort,
           start: r.start_am ? isoDay(new Date(r.start_am)) : null, ende: r.ende_am ? isoDay(new Date(r.ende_am)) : null, archiviert: !!r.archiviert_at },
         ich: userId,
+        gespraeche,
         mitglieder,
         schritte: schritte.rows.map((x) => ({ id: x.id, titel: x.titel, faellig: x.faellig ? isoDay(new Date(x.faellig)) : null, zustaendig: x.zustaendig, erledigt: !!x.erledigt_at, erledigtVon: x.erledigt_von })),
         kosten: k,
@@ -2256,7 +2993,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
 
     priv.get("/api/vorhaben", async (req) => {
-      const rows = (await pool.query(
+      const rows = (await als(pool, req.userId!).query(
         `SELECT v.*, t.rolle, (SELECT count(*)::int FROM vorhaben_teilnehmer x WHERE x.vorhaben_id = v.id) AS leute,
                 (SELECT count(*)::int FROM vorhaben_schritte s WHERE s.vorhaben_id = v.id AND s.erledigt_at IS NULL) AS offen,
                 (SELECT min(s.faellig) FROM vorhaben_schritte s WHERE s.vorhaben_id = v.id AND s.erledigt_at IS NULL AND (s.zustaendig IS NULL OR s.zustaendig = $1)) AS naechstes
@@ -2277,9 +3014,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const ort = str(b, "ort", { optional: true, max: 120 })?.trim() || null;
       const start = vDatum(b, "start") ?? null, ende = vDatum(b, "ende") ?? null;
       if (start && ende && ende < start) throw new HttpError(400, "Das Ende liegt vor dem Anfang.");
-      const aktiv = Number((await pool.query("SELECT count(*) FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id WHERE t.user_id = $1 AND v.archiviert_at IS NULL", [req.userId])).rows[0].count);
+      const aktiv = Number((await als(pool, req.userId!).query("SELECT count(*) FROM vorhaben v JOIN vorhaben_teilnehmer t ON t.vorhaben_id = v.id WHERE t.user_id = $1 AND v.archiviert_at IS NULL", [req.userId])).rows[0].count);
       if (aktiv >= 20) throw new HttpError(400, "Du hast schon viele offene Vorhaben. Schließ erst eins ab.");
-      const c = await pool.connect();
+      const c = await sys.connect();
       let vid: string;
       try {
         await c.query("BEGIN");
@@ -2301,23 +3038,25 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const cur = (await pool.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM vorhaben WHERE id = $1", [vid])).rows[0];
       const titel = b.titel === undefined ? cur.titel : (str(b, "titel", { max: 120 })!.trim() || cur.titel);
       const ort = b.ort === undefined ? cur.ort : (b.ort === null ? null : str(b, "ort", { optional: true, max: 120 })?.trim() || null);
       const s = vDatum(b, "start"), e = vDatum(b, "ende");
       const start = s === undefined ? cur.start_am : s, ende = e === undefined ? cur.ende_am : e;
       const arch = b.archiviert === true ? new Date() : b.archiviert === false ? null : cur.archiviert_at;
-      await pool.query("UPDATE vorhaben SET titel = $2, ort = $3, start_am = $4, ende_am = $5, archiviert_at = $6 WHERE id = $1", [vid, titel, ort, start, ende, arch]);
+      await db.query("UPDATE vorhaben SET titel = $2, ort = $3, start_am = $4, ende_am = $5, archiviert_at = $6 WHERE id = $1", [vid, titel, ort, start, ende, arch]);
       return vLage(req.userId!, vid);
     });
 
     priv.post("/api/vorhaben/:id/einladung", async (req) => {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
-      if (Number((await pool.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Ein Vorhaben hat höchstens 12 Leute.");
+      const db = als(pool, req.userId!);
+      if (Number((await db.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Ein Vorhaben hat höchstens 12 Leute.");
       const code = vorhabenLinkCode(crypto.randomBytes(16));
-      await pool.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
-      const r = (await pool.query("INSERT INTO vorhaben_einladungen (vorhaben_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '14 days') RETURNING expires_at", [vid, req.userId, vorhabenCodeHash(code)])).rows[0];
+      await db.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
+      const r = (await db.query("INSERT INTO vorhaben_einladungen (vorhaben_id, created_by, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '14 days') RETURNING expires_at", [vid, req.userId, vorhabenCodeHash(code)])).rows[0];
       const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
       await logAction(req.userId!, null, "vorhaben_eingeladen", {}, "ok");
       return { code, link: `${base}/#v/${code}`, expiresAt: r.expires_at };
@@ -2326,24 +3065,24 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/vorhaben/:id/einladung", async (req) => {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
-      await pool.query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
+      await als(pool, req.userId!).query("UPDATE vorhaben_einladungen SET revoked_at = now() WHERE vorhaben_id = $1 AND revoked_at IS NULL", [vid]);
       return { ok: true };
     });
 
     priv.post("/api/vorhaben/beitreten", async (req) => {
       throttle(`vorhaben:${req.userId}`);
       const code = str(req.body, "code", { max: 40 })!;
-      const inv = (await pool.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(code)])).rows[0];
+      const inv = (await sys.query("SELECT vorhaben_id FROM vorhaben_einladungen WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now()", [vorhabenCodeHash(code)])).rows[0];
       if (!inv) throw new HttpError(404, "Dieser Link ist abgelaufen oder wurde zurückgezogen. Lass dir einen neuen schicken.");
       const vid = inv.vorhaben_id as string;
-      if (Number((await pool.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Das Vorhaben ist voll.");
-      const neu = (await pool.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING user_id", [vid, req.userId])).rowCount;
+      if (Number((await sys.query("SELECT count(*) FROM vorhaben_teilnehmer WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 12) throw new HttpError(400, "Das Vorhaben ist voll.");
+      const neu = (await sys.query("INSERT INTO vorhaben_teilnehmer (vorhaben_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING user_id", [vid, req.userId])).rowCount;
       if (neu) {
         await vHinweiseAnlegen(req.userId!, vid);
         const ich = vorname(await userName(req.userId!));
-        const titel = (await pool.query("SELECT titel FROM vorhaben WHERE id = $1", [vid])).rows[0].titel;
-        for (const m of (await pool.query("SELECT user_id FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id <> $2", [vid, req.userId])).rows) {
-          if (opts.push) sendToUser(pool, m.user_id, { title: "Pearl", body: `${ich} ist jetzt bei „${titel}“ dabei.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
+        const titel = (await sys.query("SELECT titel FROM vorhaben WHERE id = $1", [vid])).rows[0].titel;
+        for (const m of (await sys.query("SELECT user_id FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id <> $2", [vid, req.userId])).rows) {
+          if (opts.push) sendToUser(sys, m.user_id, { title: "Pearl", body: `${ich} ist jetzt bei „${titel}“ dabei.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
         }
       }
       return vLage(req.userId!, vid);
@@ -2360,12 +3099,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/vorhaben/:id/verlassen", async (req) => {
       const vid = uuidParam((req.params as { id: string }).id);
       await vMitglied(req.userId!, vid);
-      await pool.query("DELETE FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, req.userId]);
-      await pool.query("UPDATE vorhaben_schritte SET zustaendig = NULL WHERE vorhaben_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [vid, req.userId]);
+      const db = als(pool, req.userId!);
+      // Erst aufräumen, solange ich noch dabei bin, dann austreten
+      await db.query("UPDATE vorhaben_schritte SET zustaendig = NULL WHERE vorhaben_id = $1 AND zustaendig = $2 AND erledigt_at IS NULL", [vid, req.userId]);
       // Meine privaten Hinweise dazu verwerfen, sofern noch offen
-      const ids = (await pool.query("DELETE FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2 RETURNING obligation_id", [vid, req.userId])).rows.map((r) => r.obligation_id);
+      const ids = (await db.query("DELETE FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2 RETURNING obligation_id", [vid, req.userId])).rows.map((r) => r.obligation_id);
+      await db.query("DELETE FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, req.userId]);
       if (ids.length) await asUser(pool, req.userId!, (c) => c.query("UPDATE obligations SET status = 'verworfen' WHERE id = ANY($1::uuid[]) AND status = 'offen'", [ids]));
-      await pool.query("DELETE FROM vorhaben v WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)", [vid]);
+      await sys.query("DELETE FROM vorhaben v WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)", [vid]);
       return { ok: true };
     });
 
@@ -2378,7 +3119,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const faellig = vDatum(b, "faellig") ?? null;
       const z = b.zustaendig === undefined || b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
       if (z) await vMitglied(z, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
-      await pool.query("INSERT INTO vorhaben_schritte (vorhaben_id, titel, faellig, zustaendig, sort, created_by) VALUES ($1, $2, $3, $4, 1000, $5)", [vid, titel, faellig, z, req.userId]);
+      await als(pool, req.userId!).query("INSERT INTO vorhaben_schritte (vorhaben_id, titel, faellig, zustaendig, sort, created_by) VALUES ($1, $2, $3, $4, 1000, $5)", [vid, titel, faellig, z, req.userId]);
       return reply.status(201).send(await vLage(req.userId!, vid));
     });
 
@@ -2386,28 +3127,29 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const sid = uuidParam((req.params as { sid: string }).sid);
       const vid = await vDerZeile(req.userId!, "vorhaben_schritte", sid);
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const cur = (await pool.query("SELECT * FROM vorhaben_schritte WHERE id = $1", [sid])).rows[0];
+      const db = als(pool, req.userId!);
+      const cur = (await db.query("SELECT * FROM vorhaben_schritte WHERE id = $1", [sid])).rows[0];
       if (b.zustaendig !== undefined) {
         const z = b.zustaendig === null ? null : uuidParam(String(b.zustaendig));
         if (z) await vMitglied(z, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
-        await pool.query("UPDATE vorhaben_schritte SET zustaendig = $2 WHERE id = $1", [sid, z]);
+        await db.query("UPDATE vorhaben_schritte SET zustaendig = $2 WHERE id = $1", [sid, z]);
         if (z && z !== req.userId && z !== cur.zustaendig && opts.push) {
           const wer = vorname(await userName(req.userId!));
-          sendToUser(pool, z, { title: "Pearl", body: `${wer}: „${cur.titel}“ ist bei dir.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
+          sendToUser(sys, z, { title: "Pearl", body: `${wer}: „${cur.titel}“ ist bei dir.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
         }
       }
       const f = vDatum(b, "faellig");
-      if (f !== undefined) await pool.query("UPDATE vorhaben_schritte SET faellig = $2 WHERE id = $1", [sid, f]);
-      if (b.titel !== undefined) { const t = str(b, "titel", { max: 160 })!.trim(); if (t) await pool.query("UPDATE vorhaben_schritte SET titel = $2 WHERE id = $1", [sid, t]); }
-      if (b.erledigt === true) await pool.query("UPDATE vorhaben_schritte SET erledigt_at = coalesce(erledigt_at, now()), erledigt_von = coalesce(erledigt_von, $2) WHERE id = $1", [sid, req.userId]);
-      if (b.erledigt === false) await pool.query("UPDATE vorhaben_schritte SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [sid]);
+      if (f !== undefined) await db.query("UPDATE vorhaben_schritte SET faellig = $2 WHERE id = $1", [sid, f]);
+      if (b.titel !== undefined) { const t = str(b, "titel", { max: 160 })!.trim(); if (t) await db.query("UPDATE vorhaben_schritte SET titel = $2 WHERE id = $1", [sid, t]); }
+      if (b.erledigt === true) await db.query("UPDATE vorhaben_schritte SET erledigt_at = coalesce(erledigt_at, now()), erledigt_von = coalesce(erledigt_von, $2) WHERE id = $1", [sid, req.userId]);
+      if (b.erledigt === false) await db.query("UPDATE vorhaben_schritte SET erledigt_at = NULL, erledigt_von = NULL WHERE id = $1", [sid]);
       return vLage(req.userId!, vid);
     });
 
     priv.delete("/api/vorhaben/schritte/:sid", async (req) => {
       const sid = uuidParam((req.params as { sid: string }).sid);
       const vid = await vDerZeile(req.userId!, "vorhaben_schritte", sid);
-      await pool.query("DELETE FROM vorhaben_schritte WHERE id = $1", [sid]);
+      await als(pool, req.userId!).query("DELETE FROM vorhaben_schritte WHERE id = $1", [sid]);
       return vLage(req.userId!, vid);
     });
 
@@ -2420,14 +3162,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!Number.isInteger(b.betragCents) || (b.betragCents as number) <= 0 || (b.betragCents as number) > 10_000_000) throw new HttpError(400, "Der Betrag passt nicht.");
       const von = b.bezahltVon === undefined || b.bezahltVon === null ? req.userId! : uuidParam(String(b.bezahltVon));
       await vMitglied(von, vid).catch(() => { throw new HttpError(400, "Diese Person ist nicht dabei."); });
-      await pool.query("INSERT INTO vorhaben_kosten (vorhaben_id, titel, betrag_cents, bezahlt_von) VALUES ($1, $2, $3, $4)", [vid, titel, b.betragCents, von]);
+      await als(pool, req.userId!).query("INSERT INTO vorhaben_kosten (vorhaben_id, titel, betrag_cents, bezahlt_von) VALUES ($1, $2, $3, $4)", [vid, titel, b.betragCents, von]);
       return reply.status(201).send(await vLage(req.userId!, vid));
     });
 
     priv.delete("/api/vorhaben/kosten/:kid", async (req) => {
       const kid = uuidParam((req.params as { kid: string }).kid);
       const vid = await vDerZeile(req.userId!, "vorhaben_kosten", kid);
-      await pool.query("DELETE FROM vorhaben_kosten WHERE id = $1", [kid]);
+      await als(pool, req.userId!).query("DELETE FROM vorhaben_kosten WHERE id = $1", [kid]);
       return vLage(req.userId!, vid);
     });
 
@@ -2564,15 +3306,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.get("/api/einwilligungen", async (req) => {
       return asUser(pool, req.userId!, async (c) => {
-        const r = (await c.query("SELECT erteilt_at, widerrufen_at FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
-        return { gesundheit: { aktiv: !!r && r.widerrufen_at === null, seit: r && r.widerrufen_at === null ? r.erteilt_at : null, text: EINWILLIGUNG_GESUNDHEIT.text, fassung: EINWILLIGUNG_GESUNDHEIT.fassung } };
+        const r = (await c.query("SELECT erteilt_at, widerrufen_at, fassung FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
+        return { gesundheit: { aktiv: !!r && r.widerrufen_at === null, seit: r && r.widerrufen_at === null ? r.erteilt_at : null, text: EINWILLIGUNG_GESUNDHEIT.text, fassung: EINWILLIGUNG_GESUNDHEIT.fassung,
+          aktuell: !!r && r.widerrufen_at === null && r.fassung === EINWILLIGUNG_GESUNDHEIT.fassung } };
       });
     });
 
     priv.post("/api/einwilligungen/gesundheit", async (req) => {
       if ((req.body as { einwilligen?: unknown } | undefined)?.einwilligen !== true) throw new HttpError(400, "Die Einwilligung muss ausdrücklich erteilt werden.");
       await asUser(pool, req.userId!, async (c) => {
-        if (await einwilligungAktiv(c, "gesundheit")) return;
+        // Schon erteilt, und zwar zum aktuellen Wortlaut? Dann nichts tun. Sonst gilt ab jetzt der neue Wortlaut.
+        const r = (await c.query("SELECT widerrufen_at, fassung FROM einwilligungen WHERE art = 'gesundheit' ORDER BY erteilt_at DESC LIMIT 1")).rows[0];
+        if (r && r.widerrufen_at === null && r.fassung === EINWILLIGUNG_GESUNDHEIT.fassung) return;
         await c.query("INSERT INTO einwilligungen (user_id, art, fassung, text) VALUES ($1, 'gesundheit', $2, $3)", [req.userId, EINWILLIGUNG_GESUNDHEIT.fassung, EINWILLIGUNG_GESUNDHEIT.text]);
       });
       await logAction(req.userId!, null, "einwilligung_erteilt", { art: "gesundheit", fassung: EINWILLIGUNG_GESUNDHEIT.fassung }, "ok");
@@ -2582,7 +3327,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.delete("/api/einwilligungen/gesundheit", async (req) => {
       const geloescht = await asUser(pool, req.userId!, async (c) => {
         await c.query("UPDATE einwilligungen SET widerrufen_at = now() WHERE art = 'gesundheit' AND widerrufen_at IS NULL");
-        // Mit dem Widerruf fallen die Gesundheitsantworten weg
+        // Mit dem Widerruf fallen die Gesundheitsantworten weg, und mit ihnen die Ziele zu Fitness, Ernährung und Gesundheit
+        await zieleKoerperLoeschen(c);
         return (await c.query("DELETE FROM profile_answers WHERE topic = ANY($1::text[])", [Object.keys(EINWILLIGUNG_THEMEN).filter((t) => EINWILLIGUNG_THEMEN[t] === "gesundheit")])).rowCount ?? 0;
       });
       await logAction(req.userId!, null, "einwilligung_widerrufen", { art: "gesundheit", antwortenGeloescht: geloescht }, "ok");
@@ -2644,7 +3390,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const isOpen = !answers.some((a) => a.question_id === id);
         const effect: { area?: string; actor?: string; task?: string } = {};
         let areaId: string | null = null;
-        const areaName = isKi ? ex?.area ?? null : card!.area ?? null;
+        const areaName = isKi ? ex?.area ?? null : areaFor(card!, answer);
         if (answer !== null && areaName) {
           const found = (await c.query("SELECT id FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [areaName])).rows[0];
           areaId = found?.id ?? null;
@@ -2652,6 +3398,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
             areaId = (await c.query("INSERT INTO life_areas (user_id, name, created_by) VALUES ($1, $2, $3) RETURNING id", [req.userId, areaName, isKi ? "jarvis" : "nutzer"])).rows[0].id;
             effect.area = areaName;
           }
+        }
+        // Neue Antwort auf eine alte Frage: die alte Antwort bleibt als Verlauf im Gedächtnis, statt zu verschwinden
+        const vorher = (await c.query("SELECT question, answer, private, life_area_id FROM profile_answers WHERE question_id = $1", [id])).rows[0];
+        if (vorher?.answer && answer !== null && vorher.answer !== answer) {
+          await c.query(
+            "INSERT INTO gedaechtnis (user_id, text, life_area_id, quelle, privat, ersetzt_am) VALUES ($1, $2, $3, 'kennenlernen', $4, now())",
+            [req.userId, `${vorher.question} ${vorher.answer}`.slice(0, 300), vorher.life_area_id, !!vorher.private]);
         }
         await c.query(
           `INSERT INTO profile_answers (user_id, question_id, topic, question, answer, life_area_id, source, label, private) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -2706,20 +3459,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/netz", async (req) => {
       return asUser(pool, req.userId!, async (c) => {
         const me = (await c.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
-        const areas = (await c.query("SELECT id, name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at")).rows;
+        const areas = (await c.query("SELECT id, name, grundart FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY created_at")).rows;
         const actors = (await c.query("SELECT id, name, kind, life_area_id FROM actors ORDER BY created_at LIMIT 150")).rows;
         const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
         const docs = (await c.query("SELECT id, title, life_area_id, sender_id, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 60")).rows;
         const facts = (await c.query(
           "SELECT question_id, topic, answer, life_area_id, source, label, private FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
         )).rows;
+        const gemerkt = (await c.query("SELECT id, text, privat, life_area_id FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
         const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
-        const nodes: { id: string; type: string; label: string; group?: string; urgency?: string }[] = [
+        const nodes: { id: string; type: string; label: string; group?: string; urgency?: string; grundart?: string | null }[] = [
           { id: "me", type: "ich", label: me.display_name || "Ich" },
         ];
         const links: { a: string; b: string }[] = [];
         const areaKey = (id: string | null) => (id && areas.some((a) => a.id === id) ? `a:${id}` : "me");
-        for (const a of areas) { nodes.push({ id: `a:${a.id}`, type: "bereich", label: a.name }); links.push({ a: "me", b: `a:${a.id}` }); }
+        for (const a of areas) { nodes.push({ id: `a:${a.id}`, type: "bereich", label: a.name, grundart: a.grundart ?? null }); links.push({ a: "me", b: `a:${a.id}` }); }
         for (const x of actors) { nodes.push({ id: `p:${x.id}`, type: x.kind === "person" ? "person" : "organisation", label: x.name }); links.push({ a: areaKey(x.life_area_id), b: `p:${x.id}` }); }
         const now = new Date();
         for (const o of obs) {
@@ -2745,20 +3499,52 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           nodes.push({ id: `f:${f.question_id}`, type: "wissen", label: label.slice(0, 40), group: card.topic });
           links.push({ a: areaKey(f.life_area_id), b: `f:${f.question_id}` });
         }
+        // Gedächtnis aus dem Gespräch: Privates nur als „Privat“, nie mit Inhalt
+        for (const g of gemerkt) {
+          nodes.push({ id: `g:${g.id}`, type: "wissen", label: g.privat ? "Privat" : String(g.text).slice(0, 40), group: "Gedächtnis" });
+          links.push({ a: areaKey(g.life_area_id), b: `g:${g.id}` });
+        }
         const ids = new Set(nodes.map((n) => n.id));
         return { nodes, links: links.filter((l) => ids.has(l.a) && ids.has(l.b)) };
       });
     });
 
+    // ---------- Einrichtung: was zu verbinden ist, zugeschnitten auf den Tarif ----------
+    priv.get("/api/einrichtung", async (req) => {
+      const fg = await freigabeFuer(sys, req.userId!);
+      const st = await asUser(pool, req.userId!, async (c) => ({
+        push: (await c.query("SELECT count(*)::int AS n FROM push_subscriptions")).rows[0].n > 0,
+        postfach: (await c.query("SELECT count(*)::int AS n FROM mail_accounts")).rows[0].n > 0,
+        bank: (await c.query("SELECT count(*)::int AS n FROM bank_links")).rows[0].n > 0,
+        u: (await c.query("SELECT calendar_token_hash IS NOT NULL AS kalender, preferences FROM users WHERE id = $1", [req.userId])).rows[0],
+      }));
+      const schritte = [
+        { id: "push", verfuegbar: true, erledigt: st.push },
+        { id: "kalender", verfuegbar: true, erledigt: !!st.u.kalender },
+        ...(fg.frei.includes("postfach") ? [{ id: "postfach", verfuegbar: !!opts.mail, erledigt: st.postfach }] : []),
+        ...(fg.frei.includes("bank") ? [{ id: "bank", verfuegbar: !!opts.bank, erledigt: st.bank }] : []),
+      ];
+      const prefs = st.u.preferences ?? {};
+      const gesehen: string[] = Array.isArray(prefs.einrichtungGesehen) ? prefs.einrichtungGesehen : [];
+      const offen = schritte.filter((x) => x.verfuegbar && !x.erledigt).map((x) => x.id);
+      return {
+        schritte, offen,
+        // Neu freigeschaltet (z. B. nach einem Tarifwechsel) und noch nie angeboten
+        neu: offen.filter((id) => !gesehen.includes(id)),
+        leiseBis: typeof prefs.einrichtungLeiseBis === "string" ? prefs.einrichtungLeiseBis : null,
+        gesperrt: fg.gesperrt, testphase: fg.offen,
+      };
+    });
+
     priv.get("/api/calendar", async (req) => {
-      const r = await pool.query("SELECT calendar_token_hash IS NOT NULL AS active FROM users WHERE id = $1", [req.userId]);
+      const r = await als(pool, req.userId!).query("SELECT calendar_token_hash IS NOT NULL AS active FROM users WHERE id = $1", [req.userId]);
       return { active: r.rows[0].active };
     });
 
     // Neuer geheimer Abo-Link. Der alte hört sofort auf zu funktionieren. Nur jetzt sichtbar.
     priv.post("/api/calendar/token", async (req) => {
       const token = newToken();
-      await pool.query("UPDATE users SET calendar_token_hash = $2 WHERE id = $1", [req.userId, sha256(token)]);
+      await als(pool, req.userId!).query("UPDATE users SET calendar_token_hash = $2 WHERE id = $1", [req.userId, sha256(token)]);
       const base = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
       const url = `${base}/kalender/${token}.ics`;
       await logAction(req.userId!, null, "kalender_link", { title: "Kalender-Abo-Link erstellt" }, "ok");
@@ -2766,14 +3552,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.delete("/api/calendar/token", async (req) => {
-      await pool.query("UPDATE users SET calendar_token_hash = NULL WHERE id = $1", [req.userId]);
+      await als(pool, req.userId!).query("UPDATE users SET calendar_token_hash = NULL WHERE id = $1", [req.userId]);
       await logAction(req.userId!, null, "kalender_link", { title: "Kalender-Abo beendet" }, "ok");
       return { ok: true };
     });
 
     priv.get("/api/backup", async (req) => {
       await requireAdmin(req.userId!);
-      const cfg = (await pool.query("SELECT created_at, last_download_at FROM backup_config WHERE id = 1")).rows[0];
+      const cfg = (await sys.query("SELECT created_at, last_download_at FROM backup_config WHERE id = 1")).rows[0];
       return { configured: !!cfg, createdAt: cfg?.created_at ?? null, lastDownloadAt: cfg?.last_download_at ?? null };
     });
 
@@ -2781,11 +3567,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.post("/api/backup/setup", async (req) => {
       await requireAdmin(req.userId!);
       const replace = (req.body as { replace?: unknown } | null)?.replace === true;
-      const exists = (await pool.query("SELECT 1 FROM backup_config WHERE id = 1")).rowCount;
+      const exists = (await sys.query("SELECT 1 FROM backup_config WHERE id = 1")).rowCount;
       if (exists && !replace) throw new HttpError(409, "Backup ist schon eingerichtet. Neu einrichten ersetzt den alten Code.");
       const { recoveryCode, publicKey } = newRecoveryKeys();
       const token = newToken();
-      await pool.query(
+      await sys.query(
         `INSERT INTO backup_config (id, public_key, token_hash, created_by) VALUES (1, $1, $2, $3)
          ON CONFLICT (id) DO UPDATE SET public_key = EXCLUDED.public_key, token_hash = EXCLUDED.token_hash,
            created_by = EXCLUDED.created_by, created_at = now(), last_download_at = NULL`,

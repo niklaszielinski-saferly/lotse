@@ -39,10 +39,19 @@ services:
       AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
       AWS_REGION: ${AWS_REGION:-eu-central-1}
       BEDROCK_MODEL: ${BEDROCK_MODEL:-eu.anthropic.claude-sonnet-5-5}
+      # KI-Gesamtbudget in Euro über alle Personen. Ist eins aufgebraucht, macht Pearl Pause.
+      KI_BUDGET_TAG_EUR: ${KI_BUDGET_TAG_EUR:-10}
+      KI_BUDGET_MONAT_EUR: ${KI_BUDGET_MONAT_EUR:-150}
+      # Free und Probezeit zusammen, laut Finanzplan höchstens 5 % des Vormonatsumsatzes
+      KI_BUDGET_FREE_MONAT_EUR: ${KI_BUDGET_FREE_MONAT_EUR:-25}
+      # Kurs für die Umrechnung der Dollar-Preise
+      KI_USD_EUR: ${KI_USD_EUR:-0.86}
       FEATURES: ${FEATURES:-}
       PREISTEST: ${PREISTEST:-}
       FILES_KEY: ${FILES_KEY:?setzen}
       INVITE_CODE: ${INVITE_CODE:-}
+      REGISTRIERUNG_OFFEN: ${REGISTRIERUNG_OFFEN:-}
+      AGB_VERSION: ${AGB_VERSION:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       ENABLEBANKING_APP_ID: ${ENABLEBANKING_APP_ID:-}
       ENABLEBANKING_KEY_B64: ${ENABLEBANKING_KEY_B64:-}
@@ -50,6 +59,10 @@ services:
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_TAX: ${STRIPE_TAX:-}
       GRUENDERPREIS: ${GRUENDERPREIS:-}
+      AGB_URL: ${AGB_URL:-}
+      WIDERRUF_URL: ${WIDERRUF_URL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - lotse_files:/data/files
     ports:

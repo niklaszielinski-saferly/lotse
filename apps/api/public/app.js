@@ -1,10 +1,25 @@
 // Pearl Web-App. Bewusst ohne Framework: klein, schnell, gut zu warten.
-import { Chat, haptic, chime, sound } from "/flow.js";
+import { Chat, haptic, chime, sound, calm } from "/flow.js";
+import { setzeLook, lookAuswahl, LOOKS, setzeNetz, netzWahl, aktuellerLook } from "/looks.js";
+import { pearlPunkte, entrausche } from "/partikel.js";
 import { Netz } from "/netz.js";
+import { bereichHue, setzeBereichArten } from "/farben.js";
+import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
+import { hinweisFuer, hinweisHtml } from "/hinweise.js";
+/** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
+const ANLIEGEN_BEISPIELE = [
+  "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
+  "z. B. Kita-Platz finden, Steuer machen, Urlaub buchen …",
+  "z. B. Kunden-Rechnungen im Blick, Halbmarathon, 5.000 € sparen …",
+  "z. B. Arzttermine, Garten im Frühjahr, Enkel-Geburtstage …",
+  "z. B. Prüfung im Mai, erste eigene Wohnung, Führerschein …",
+];
 const $app = document.getElementById("app");
 const $tabs = document.getElementById("tabs");
 const $file = document.getElementById("filepick");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/** Hinweis aus der Forschung für eine ruhige Stelle (höchstens einer am Tag, abschaltbar unter Einstellungen). */
+const hinweis = (ort) => hinweisHtml(hinweisFuer(ort, { aus: me?.preferences?.hinweise === false }), esc);
 
 async function api(path, { method = "GET", body, form } = {}) {
   const opts = { method, headers: { "x-lotse": "1" }, credentials: "same-origin" };
@@ -13,7 +28,7 @@ async function api(path, { method = "GET", body, form } = {}) {
   const r = await fetch(path, opts);
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : null;
   if (r.status === 401 && !path.startsWith("/api/auth/")) { showAuth(); throw new Error("abgemeldet"); }
-  if (!r.ok) { const e = new Error(data?.error ?? "Da ist etwas schiefgelaufen."); e.data = data; throw e; }
+  if (!r.ok) { const e = new Error(data?.error ?? "Da ist etwas schiefgelaufen."); e.data = data; e.status = r.status; throw e; }
   return data;
 }
 
@@ -21,17 +36,13 @@ const today = () => new Date().toLocaleDateString("de-DE", { weekday: "long", da
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : "";
 const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div class="row">${extra}<button class="icon sucheb" data-suche aria-label="Suchen"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
 
-// Jeder Lebensbereich hat seine ruhige Pastellfarbe aus der Marke (Hintergrund, Schrift als CSS-Variablen)
-const TONE = { blau: ["var(--blue)", "var(--i-blue)"], lila: ["var(--lav)", "var(--i-lav)"], mint: ["var(--mint)", "var(--i-mint)"], rose: ["var(--rose)", "var(--i-rose)"] };
-const AREA_COLORS = { finanzen: TONE.mint, geld: TONE.mint, steuern: TONE.mint, wohnen: TONE.rose, gesundheit: TONE.rose,
-  arbeit: TONE.lila, ausbildung: TONE.lila, mobilität: TONE.blau, familie: TONE.rose, pflege: TONE.lila, freizeit: TONE.mint, ziele: TONE.lila };
-const SPARE = [TONE.blau, TONE.lila, TONE.mint, TONE.rose];
+// Farblogik (farben.js): Du bist neutral, jeder Lebensbereich hat einen festen Farbton auf dem Farbkreis,
+// alle gleich hell und gleich kräftig. Fläche und Schrift kommen als CSS-Variablen, damit hell und dunkel von allein passen.
+const NEUTRAL = ["var(--tile-soft)", "var(--quiet)"];
+const tonVonHue = (h) => [`oklch(var(--ab-l) calc(var(--ab-c) * var(--kraft, 1)) ${h})`, `oklch(var(--ai-l) calc(var(--ai-c) * var(--kraft, 1)) ${h})`];
 function areaColor(name) {
-  if (!name) return ["var(--tile-soft)", "var(--quiet)"];
-  const k = name.toLowerCase();
-  if (AREA_COLORS[k]) return AREA_COLORS[k];
-  let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return SPARE[h % SPARE.length];
+  const h = bereichHue(name);
+  return h == null ? NEUTRAL : tonVonHue(h);
 }
 /** Pearl: Perlmutt-Kugel mit Umlaufbahn; der kleine Mond läuft hinter der Kugel durch. */
 const ORBIT = `<svg class="orbit" viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-16 50 50)"><path class="orbit-back" d="M-20 52a70 19 0 0 1 140 0"/><path class="orbit-front" d="M-20 52a70 19 0 0 0 140 0"/>
@@ -55,7 +66,7 @@ function dayRing(done, total) {
 }
 /** Zahlen zählen hoch, statt einfach da zu sein. */
 function countUp(root = $app) {
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = calm();
   root.querySelectorAll("[data-count]").forEach((el) => {
     const to = Number(el.dataset.count); if (still || !to) { el.textContent = String(to); return; }
     const t0 = performance.now(), dur = 700 + Math.min(to, 20) * 25;
@@ -65,7 +76,7 @@ function countUp(root = $app) {
 }
 /** Karten gleiten nacheinander herein. */
 function stagger(root = $app) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (calm()) return;
   [...root.children].forEach((el, k) => { el.style.setProperty("--i", String(Math.min(k, 10))); el.classList.add("enter"); });
 }
 /** Nach rechts wischen = erledigt. Nur auf Karten mit [data-swipe] und einem [data-done]-Knopf darin. */
@@ -159,7 +170,7 @@ async function fokus() {
       el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
         <p class="reward-title">${done ? `${done} ${done === 1 ? "Sache" : "Sachen"} geschafft.` : "Alles durchgesehen."}</p>
         <p class="reward-sub">${done ? "Gönn dir eine Pause. Der Rest wartet in Ruhe." : "Nichts davon musste jetzt sein. Auch gut."}</p>
-        <button class="primary big" data-x>Fertig</button></div>`;
+        <button class="primary big" data-x>Fertig</button>${done ? hinweis("fokus") : ""}</div>`;
       el.querySelector("[data-x]").onclick = close;
       return;
     }
@@ -206,7 +217,8 @@ async function fokus() {
 
 // ---------- Wochenrückblick zum Durchtippen ----------
 async function rueckblick() {
-  const r = await api("/api/rueckblick");
+  const [r, zl] = await Promise.all([api("/api/rueckblick"), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
+  const zr = zieleRueckblick(zl);
   const name = me?.displayName ? `, ${me.displayName}` : "";
   const slides = [
     { cls: "s1", big: "Deine Woche", text: `Schön, dass du da bist${name}. Lass uns kurz zurückschauen.` },
@@ -214,6 +226,7 @@ async function rueckblick() {
     { cls: "s3", big: String(r.fristenGehalten), text: r.fristenGehalten ? `${r.fristenGehalten === 1 ? "Frist" : "Fristen"} rechtzeitig gehalten. Alles rechtzeitig, ganz entspannt.` : "Keine Frist ist dir durchgerutscht." },
     { cls: "s4", big: String(r.aussortiert), text: `Newsletter und Werbung hab ich aussortiert.${r.post ? ` Dazu ${r.post} ${r.post === 1 ? "Brief" : "Briefe"} abgelegt.` : ""}` },
     ...(r.neuesWissen || r.neueKontakte ? [{ cls: "s5", big: String(r.neuesWissen + r.neueKontakte), text: `neue Punkte in deinem Netz. Ich kenne dich jetzt ein bisschen besser.` }] : []),
+    ...(zr ? [{ cls: "s5", ...zr }] : []),
     ...(r.topBereich ? [{ cls: "s6", big: r.topBereich, text: "war diese Woche dein fleißigster Bereich." }] : []),
     { cls: "s7", big: r.naechsteWoche.length ? "Die nächsten Tage" : "Freie Bahn", text: r.naechsteWoche.length ? "" : "Nichts Festes steht an. Ich passe trotzdem auf.", list: r.naechsteWoche },
   ];
@@ -246,18 +259,21 @@ async function rueckblick() {
 const kiNote = (ki, haette) => (me?.testbetrieb ? `<div class="card note testbetrieb"><b>Testbetrieb.</b> Pearl läuft gerade über die Anthropic-API, also außerhalb der EU. Das siehst nur du als Betreiber. Alle anderen Konten bekommen keine KI, bis Bedrock in Frankfurt läuft.</div>` : "") + (ki === "platzhalter"
   ? `<div class="card note">Die KI ist gerade nicht verbunden. Ich lege ab und erinnere dich, deine Post lese ich, sobald sie wieder da ist.</div>`
   : ki === "schlaeft" ? pearlHaette(haette) : probeNote());
-/** Free: Pearl schweigt, zeigt aber ruhig, was sie getan hätte. Ohne KI gezählt. */
+/** Free: Pearl erklärt 5 Briefe im Monat. Ist das Kontingent leer, zeigt sie ruhig, was sie getan hätte. */
 function pearlHaette(h) {
-  const n = h?.briefe ?? 0;
+  const n = h?.briefe ?? 0, f = h?.frei;
+  if (f && f.rest > 0) return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow">
+    <b>${f.genutzt ? `Noch ${f.rest === 1 ? "ein Brief" : `${f.rest} Briefe`} frei in diesem Monat.` : `Ich erkläre dir ${f.limit} Briefe im Monat.`}</b>
+    <span class="muted small">Kurz und klar, mit Fristen und Erinnerung. Gespräche mit mir und alle Briefe gibt es ab Lite.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
   return `<button class="card haette" data-go="plan"><span class="orb mini schlaeft" aria-hidden="true"></span><span class="grow">
-    <b>${n ? `Pearl hätte ${n === 1 ? "deinen Brief" : `${n} Briefe`} schon gelesen.` : "Pearl schläft gerade."}</b>
-    <span class="muted small">${n ? "Und dir gesagt, was drinsteht und bis wann. Ab Lite liest sie alles nach, was hier wartet." : "Ab Lite liest sie deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+    <b>${n ? `Pearl hätte ${n === 1 ? "deinen Brief" : `${n} Briefe`} schon gelesen.` : f ? `Deine ${f.limit} Briefe für diesen Monat sind erklärt.` : "Pearl ruht gerade."}</b>
+    <span class="muted small">${n ? (f ? "Ab Lite liest sie alles, was hier wartet. Sonst geht es nächsten Monat weiter." : "Ab Lite liest sie alles nach, was hier wartet.") : "Ab Lite liest sie all deine Post, findet Fristen und denkt mit dir mit."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 /** Testphase: erst in den letzten Tagen leise erwähnen. */
 function probeNote() {
   const p = me?.plan;
   if (!p?.probe || p.probeTage > 3) return "";
-  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da, nur Pearl schweigt, bis du Lite oder mehr hast.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  return `<button class="card haette" data-go="plan"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Noch ${p.probeTage === 1 ? "ein Tag" : `${p.probeTage} Tage`} Pearl zum Testen.</b><span class="muted small">Danach bleibt alles da. Pearl erklärt dir weiter 5 Briefe im Monat, Gespräche und alle Briefe gibt es ab Lite.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 const euro = (n) => `${Number(n).toLocaleString("de-DE", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })} €`;
 /** Faire Plätze: halber Preis fürs Lernen (bald) und freie Plätze über Partnerorganisationen. */
@@ -266,12 +282,12 @@ function fairePlaetze() {
   if (!st || !p) return "";
   const namen = { lite: "Lite", standard: "Standard" };
   const liste = me?.plaene ?? [];
-  const preise = st.plaene.map((x) => `${namen[x.id] ?? x.id} <s>${euro(liste.find((y) => y.id === x.id)?.preis ?? x.preis * 2)}</s> <b>${euro(x.preis)}</b>`).join(", ");
+  const preise = st.plaene.map((x) => `${namen[x.id] ?? x.id} <s>${euro(liste.find((y) => y.id === x.id)?.preis ?? Math.round(x.preis / (1 - st.prozent / 100)))}</s> <b>${euro(x.preis)}</b>`).join(", ");
   const studi = p.freierPlatz ? "" : `<div class="item"><div class="grow"><b>−${st.prozent} % Rabatt fürs Studium und die Schule</b> <span class="deiner">bald</span>
       <div class="muted small">Solange du lernst, gibt es ${st.prozent} % auf Lite und Standard: ${preise} im Monat. Den Nachweis prüft bald ein Dienst wie UNiDAYS, wir selbst sammeln keine Ausweise.${p.studiVorgemerkt ? " Du bist vorgemerkt, wir sagen dir Bescheid." : ""}</div></div>
       <div class="preis"><button class="small" id="studivormerken" data-an="${p.studiVorgemerkt ? "1" : ""}">${p.studiVorgemerkt ? "Nicht mehr vormerken" : "Vormerken"}</button></div></div>`;
   const frei = `<div class="item"><div class="grow"><b>Freie Plätze</b>
-      <div class="muted small">Auf je 20 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten. Für Menschen mit kleinem Einkommen, mit Behinderung oder in rechtlicher Betreuung. Die Plätze vergeben Organisationen wie Betreuungsvereine, die Lebenshilfe oder Sozialberatungen, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
+      <div class="muted small">Auf je 10 zahlende Mitglieder geben wir einen Platz frei: Lite mit Pearl, ohne Kosten, wenn das Geld gerade knapp ist. Die Plätze vergeben Partnerorganisationen wie Beratungsstellen und Vereine, sie bestätigen den Bedarf. Organisationen erreichen uns unter <a href="mailto:hello@unnoise.app?subject=Freie%20Pl%C3%A4tze%20f%C3%BCr%20unsere%20Organisation">hello@unnoise.app</a>.</div></div></div>`;
   const admin = me.isAdmin ? `<form id="freiform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><input name="partner" placeholder="Partnerorganisation" required minlength="2" maxlength="120"><button>Freien Platz vergeben</button><button type="button" class="ghost" id="freiweg">Beenden</button></form><p class="muted small" id="freimsg"></p>` : "";
   return `<div class="list">${studi}${frei}</div>${admin}`;
 }
@@ -290,53 +306,192 @@ function planKarte() {
       <div class="preis">${x.preis ? `${x.gruenderpreis ? `<s>${x.preis} €</s> <b>${x.gruenderpreis} €</b>` : `<b>${x.preis} €</b>`}<span class="muted small">im Monat</span>` : `<b>0 €</b>`}${buchen(x)}</div></div>`).join("")}</div>
     ${aboText ? `<p class="small">${aboText}</p>` : ""}${danke}
     ${abo ? `<button id="aboportal">Tarif wechseln, Zahlung und Rechnungen</button>` : ""}
-    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.</p><p class="err" id="abomsg"></p>
+    ${creatorZeile()}
+    ${abo && !abo.kuendigt ? `<button id="kuendigen" class="kuendigen">Verträge hier kündigen</button>
+      <div id="kuendigbox" class="kuendigbox" hidden><h4>Abo kündigen</h4>
+        <p class="small">Vertrag: Unnoise ${esc(p.name)}<br>Konto: ${esc(me.email)}<br>Art: ordentliche Kündigung zum Ende der bezahlten Zeit${abo.bis ? `, also zum ${fmtDate(abo.bis)}` : ""}.</p>
+        <p class="muted small">Danach bist du im Free-Tarif. Deine Daten bleiben vollständig da.</p>
+        <button id="kuendigengo" class="primary">Jetzt kündigen</button></div>` : ""}
+    <p id="kuendigok" class="small" hidden></p>
+    <p class="muted small">Durchgestrichen der reguläre Preis, fett der Gründerpreis für die ersten 12 Monate. Alle Preise inklusive Mehrwertsteuer, monatlich kündbar. ${bezahlen ? "Bezahlt wird sicher über Stripe." : "Buchen kannst du hier, sobald Unnoise startet."} Deine Daten bleiben in jedem Tarif vollständig da.${me.recht ? ` <a href="${esc(me.recht.agb)}" target="_blank" rel="noopener">AGB</a> · <a href="${esc(me.recht.widerruf)}" target="_blank" rel="noopener">Widerrufsbelehrung</a>` : ""}</p><p class="err" id="abomsg"></p>
     ${fairePlaetze()}
     ${me.isAdmin ? `<form id="planform" class="row small"><input name="email" type="email" placeholder="E-Mail eines Kontos" required><select name="plan">${liste.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><select name="preisgruppe" aria-label="Preisgruppe"><option value="">Preisgruppe lassen</option><option value="a">Preisgruppe A</option><option value="b">Preisgruppe B</option></select><button>Tarif setzen</button></form><p class="muted small" id="planmsg"></p>` : ""}</div>`;
 }
 
+/** Creator-Code im Tarif: zeigen, eintragen, entfernen (nur vor der ersten Buchung) */
+function creatorZeile() {
+  const c = me?.partner;
+  if (c) return `<p class="small creatorcode">Creator-Code <b>${esc(c.code)}</b> von ${esc(c.name)}: ${c.rabatt} % weniger in den ersten ${c.monate} Monaten.${c.fest ? "" : ` <button type="button" class="quiet small" id="ccweg">Entfernen</button>`}</p>`;
+  if (me?.plan?.abo) return "";
+  return `<form id="ccform" class="row small"><input name="code" placeholder="Creator-Code" autocomplete="off" maxlength="20"><button>Eintragen</button></form>`;
+}
+function wireCreator() {
+  const msg = () => document.getElementById("abomsg");
+  document.getElementById("ccform")?.addEventListener("submit", async (e) => {
+    e.preventDefault(); const code = e.target.code.value.trim(); if (!code) return;
+    try { me.partner = (await api("/api/partner/code", { method: "PUT", body: { code } })).partner; haptic(); mehr(); } catch (err) { msg().textContent = err.message; }
+  });
+  const weg = document.getElementById("ccweg");
+  if (weg) weg.onclick = async () => { try { await api("/api/partner/code", { method: "DELETE" }); me.partner = null; mehr(); } catch (err) { msg().textContent = err.message; } };
+}
+
+/** Für Creator: Zahlen ohne Namen, ohne Anmeldung, über den persönlichen Link */
+async function partnerEinblick(token) {
+  $tabs.hidden = true;
+  let d;
+  try { d = await (await fetch(`/api/partner/einblick/${token}`)).json(); } catch { d = null; }
+  if (!d || d.error) { $app.innerHTML = `<div class="auth"><div class="card">${esc(d?.error ?? "Dieser Link gilt nicht.")}</div></div>`; return; }
+  const eur = (c) => (c / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  const monat = (m) => new Date(`${m}-01T12:00:00`).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><div class="date">Unnoise · Creator</div><h1>Hallo ${esc(d.name)}.</h1></div></div>
+    <div class="card"><p class="muted">Dein Code <b>${esc(d.code)}</b> gibt ${d.regeln.rabatt} % in den ersten ${d.regeln.monate} Monaten. Du bekommst ${d.regeln.provision} % von dem, was diese Menschen in ihren ersten ${d.regeln.monate} Monaten netto zahlen. Ausgezahlt wird 30 Tage nach jeder Zahlung.</p>
+      <div class="list"><div class="item"><div class="grow">Über deinen Code angemeldet</div><b>${d.anmeldungen}</b></div>
+        ${d.betaPlaetze ? `<div class="item"><div class="grow">Davon in der Beta<div class="muted small">${d.betaPlaetze} Plätze</div></div><b>${d.beta}</b></div>` : ""}
+        <div class="item"><div class="grow">Zahlen schon</div><b>${d.zahlend}</b></div>
+        <div class="item"><div class="grow">Provision, wartet noch 30 Tage</div><b>${eur(d.provision.wartetCent)}</b></div>
+        <div class="item"><div class="grow">Provision, fällig</div><b>${eur(d.provision.faelligCent)}</b></div>
+        <div class="item"><div class="grow">Schon ausgezahlt</div><b>${eur(d.provision.ausgezahltCent)}</b></div></div></div>
+    ${d.monate.length ? `<div class="card"><h3>Nach Monat</h3><div class="list">${d.monate.map((m) => `<div class="item"><div class="grow">${esc(monat(m.monat))}<div class="muted small">${m.zahlungen} ${m.zahlungen === 1 ? "Zahlung" : "Zahlungen"}</div></div><b>${eur(m.provisionCent)}</b></div>`).join("")}</div></div>` : ""}
+    <p class="muted small">Du siehst nur Summen, keine Namen. So bleibt es für alle fair.</p></div>`;
+}
+
 // ---------- Anmeldung ----------
 let authVorhaben = null;
+let authStart = null;
 function showAuth(mode, msg = "") {
   $tabs.hidden = true;
+  // Einmal fragen: ist die Registrierung offen, gibt es Mailversand, wo liegen AGB und Datenschutz
+  if (!authStart) {
+    authStart = { offen: false, mail: false, recht: { agb: "https://unnoise.app/agb", datenschutz: "https://unnoise.app/datenschutz" } };
+    // Erst rendern, wenn klar ist, ob offen; ohne Antwort gilt der vorsichtige Standard
+    fetch("/api/auth/start").then((r) => r.ok ? r.json() : null).then((d) => { if (d) authStart = { ...authStart, ...d }; }).catch(() => {}).finally(() => showAuth(mode, msg));
+    return;
+  }
+  // Link aus der Mail „Passwort vergessen“
+  const rlink = location.hash.match(/^#reset\/([A-Za-z0-9_-]{20,})$/)?.[1] ?? null;
+  if (rlink) return showReset(rlink);
+  if (mode === "vergessen") return showVergessen(msg);
+  const offen = !!authStart.offen;
   // Einladung zu einem gemeinsamen Vorhaben: direkt kostenlos registrieren
   const vlink = location.hash.match(/^#v\/([A-Za-z0-9]{8,40})$/)?.[1] ?? null;
   // Beta-Einladung per Link: #beta/BETA-XXXX-XXXX füllt den Code vor
   const blink = location.hash.match(/^#beta\/(BETA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})$/)?.[1] ?? null;
-  mode = mode ?? (vlink || blink ? "register" : "login");
+  const ccode = gemerkterCode();
+  mode = mode ?? (vlink || blink || ccode || (offen && location.hash === "#start") ? "register" : "login");
   const reg = mode === "register";
+  if (reg && ccode && !vlink && authCreator?.code !== ccode) {
+    authCreator = { code: ccode, p: null };
+    fetch(`/api/partner/code/${encodeURIComponent(ccode)}`).then((r) => r.ok ? r.json() : null).then((p) => { authCreator.p = p; if (p && document.getElementById("f")) showAuth("register", document.getElementById("err")?.textContent ?? ""); }).catch(() => {});
+  }
+  const cp = reg && !vlink && authCreator?.code === ccode ? authCreator.p : null;
+  // Code mit freien Beta-Plätzen ersetzt den Einladungscode
+  const cbeta = !!cp?.beta && !blink;
   if (vlink && authVorhaben?.code !== vlink) {
     authVorhaben = { code: vlink, p: null };
     fetch(`/api/vorhaben/link/${vlink}`).then((r) => r.ok ? r.json() : null).then((p) => { authVorhaben.p = p; const el = document.getElementById("vhauth"); if (el && p) el.innerHTML = vhAuthText(p); }).catch(() => {});
   }
   $app.innerHTML = `<div class="auth">
-    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1></div></div>
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>${reg ? `${scrib("Willkommen")}.` : `Schön, dass du ${scrib("da", "var(--p-mint)")} bist.`}</h1>${reg || offen ? `<p class="lead authlead">${reg ? `Pearl hilft dir, den Überblick zu behalten: über das, was ansteht, und das, was du vorhast.${authStart.probeTage ? ` Die ersten ${authStart.probeTage} Tage ist alles frei, danach bleibt Free kostenlos.` : ""}` : "Was ansteht und was du vorhast, an einem ruhigen Ort."}</p>` : ""}</div></div>
     ${vlink ? `<div class="card vhauth" id="vhauth">${authVorhaben?.p ? vhAuthText(authVorhaben.p) : "Du wurdest zu einem gemeinsamen Vorhaben eingeladen."}</div>` : ""}
     <form id="f">
       ${reg ? `<input name="displayName" placeholder="Wie soll ich dich nennen?" autocomplete="given-name">` : ""}
       <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
       <input name="password" type="password" placeholder="Passwort${reg ? " (mind. 10 Zeichen)" : ""}" autocomplete="${reg ? "new-password" : "current-password"}" required>
       <input name="totp" inputmode="numeric" placeholder="Code aus der Authenticator-App" hidden autocomplete="one-time-code">
-      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}<input name="inviteCode" placeholder="Einladungscode" value="${esc(blink ?? "")}" required>` : ""}
+      ${reg ? vlink ? `<input name="inviteCode" type="hidden" value="${esc(vlink)}">` : cbeta ? `<div class="card note">Über ${esc(cp.name)} kommst du direkt in die Beta. Wenn Unnoise startet, sparst du ${cp.rabatt} % in den ersten ${cp.monate} Monaten.</div><input name="inviteCode" type="hidden" value="${esc(cp.code)}">${zustimmungHtml(blink || cbeta)}`
+        : `${blink ? `<div class="card note">Willkommen in der Beta. Dein Code ist schon eingetragen.</div>` : ""}${offen ? `<details class="codes" ${blink || ccode ? "open" : ""}><summary class="muted small">Ich habe einen Code</summary>` : ""}<input name="inviteCode" placeholder="${offen ? "Einladungs- oder Beta-Code (optional)" : "Einladungscode"}" value="${esc(blink ?? "")}" ${offen ? "" : "required"} autocomplete="off">
+        ${cp ? `<p class="muted small">Creator-Code ${esc(cp.code)} von ${esc(cp.name)}: ${cp.rabatt} % weniger in den ersten ${cp.monate} Monaten.</p>` : ""}<input name="partnerCode" placeholder="Creator-Code (optional)" value="${esc(ccode ?? "")}" autocomplete="off">${offen ? "</details>" : ""}${zustimmungHtml(blink || cbeta)}` : ""}
       <div class="err" id="err">${esc(msg)}</div>
       <button class="primary">${reg ? "Konto anlegen" : "Anmelden"}</button>
-      <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : "Ich habe eine Einladung"}</button>
+      <button type="button" id="switch">${reg ? "Ich habe schon ein Konto" : offen ? "Neu hier? Kostenlos starten" : "Ich habe eine Einladung"}</button>
+      ${reg ? "" : `<button type="button" class="link small" id="vergessen">Passwort vergessen?</button>`}
     </form></div>`;
   const f = document.getElementById("f");
   document.getElementById("switch").onclick = () => showAuth(reg ? "login" : "register");
+  document.getElementById("vergessen")?.addEventListener("click", () => showAuth("vergessen"));
+  // Beta-Code: zusätzlich die Beta-Bedingungen nennen
+  const code = f.querySelector("input[name=inviteCode]"), zu = f.querySelector(".zustimmung");
+  if (code && zu && code.type !== "hidden") code.oninput = () => { zu.outerHTML = zustimmungHtml(/^beta/i.test(code.value.trim())); };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(f));
     if (!body.totp) delete body.totp;
+    if (!body.partnerCode?.trim()) delete body.partnerCode;
+    body.zustimmung = body.zustimmung === "on";
     try {
       const res = await api(reg ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
       if (res?.vorhaben) history.replaceState(null, "", `#vorhaben/${res.vorhaben}`);
+      if (reg) vergissCode();
       start();
     } catch (err) {
       if (err.data?.needTotp) { f.totp.hidden = false; f.totp.focus(); }
       document.getElementById("err").textContent = err.message;
     }
   };
+}
+
+/** Pflicht-Häkchen bei jeder Registrierung: AGB und Datenschutz, bei Beta zusätzlich die Beta-Bedingungen */
+function zustimmungHtml(beta) {
+  const r = authStart?.recht ?? {};
+  const agb = `<a href="${esc(r.agb ?? "https://unnoise.app/agb")}" target="_blank" rel="noopener">AGB</a>`;
+  const ds = `<a href="${esc(r.datenschutz ?? "https://unnoise.app/datenschutz")}" target="_blank" rel="noopener">Datenschutzerklärung</a>`;
+  return `<label class="row small zustimmung"><input type="checkbox" name="zustimmung" required> <span>${beta ? `Ich akzeptiere die ${agb} und die <a href="https://unnoise.app/beta-bedingungen" target="_blank" rel="noopener">Beta-Bedingungen</a> und habe die ${ds} gelesen.` : `Ich akzeptiere die ${agb} und habe die ${ds} gelesen.`}</span></label>`;
+}
+
+function showVergessen(msg = "") {
+  $app.innerHTML = `<div class="auth">
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <form id="f">
+      <p class="muted">${authStart?.mail === false ? "Der Versand ist gerade noch nicht eingerichtet. Schreib uns kurz an hallo@unnoise.app, dann helfen wir dir." : "Gib deine E-Mail-Adresse ein. Wenn es dazu ein Konto gibt, schicken wir dir einen Link, mit dem du ein neues Passwort festlegst."}</p>
+      <input name="email" type="email" placeholder="E-Mail" autocomplete="email" required>
+      <div class="err" id="err">${esc(msg)}</div>
+      <button class="primary">Link schicken</button>
+      <button type="button" id="switch">Zurück zur Anmeldung</button>
+    </form></div>`;
+  const f = document.getElementById("f");
+  document.getElementById("switch").onclick = () => showAuth("login");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/auth/passwort-vergessen", { method: "POST", body: { email: f.email.value } });
+      f.innerHTML = `<div class="card note">Wenn es zu dieser Adresse ein Konto gibt, ist der Link unterwegs. Er gilt eine Stunde. Schau auch im Spam-Ordner nach.</div><button type="button" class="primary" id="switch">Zur Anmeldung</button>`;
+      document.getElementById("switch").onclick = () => showAuth("login");
+    } catch (err) { document.getElementById("err").textContent = err.message; }
+  };
+}
+
+function showReset(token) {
+  $app.innerHTML = `<div class="auth">
+    <div class="hero">${orb()}<div><div class="date">Unnoise</div><h1>Neues ${scrib("Passwort")}.</h1></div></div>
+    <form id="f">
+      <input name="password" type="password" placeholder="Neues Passwort (mind. 10 Zeichen)" autocomplete="new-password" minlength="10" required>
+      <div class="err" id="err"></div>
+      <button class="primary">Passwort speichern</button>
+    </form></div>`;
+  const f = document.getElementById("f");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/auth/passwort-neu", { method: "POST", body: { token, password: f.password.value } });
+      history.replaceState(null, "", location.pathname);
+      start();
+    } catch (err) {
+      document.getElementById("err").innerHTML = `${esc(err.message)} <button type="button" class="link" id="neu">Neuen Link anfordern</button>`;
+      document.getElementById("neu").onclick = () => { history.replaceState(null, "", location.pathname); showAuth("vergessen"); };
+    }
+  };
+}
+
+let authCreator = null;
+function gemerkterCode() { try { return localStorage.getItem("creatorCode"); } catch { return null; } }
+function vergissCode() { try { localStorage.removeItem("creatorCode"); } catch {} }
+/** Schon angemeldet und über einen Creator-Link gekommen: Code eintragen, solange noch nichts gebucht ist */
+async function creatorCodeUebernehmen() {
+  const c = gemerkterCode();
+  if (!c) return;
+  vergissCode();
+  if (me.partner?.fest || me.partner?.code === c) return;
+  try { const r = await api("/api/partner/code", { method: "PUT", body: { code: c } }); me.partner = r.partner; } catch {}
 }
 
 const vhAuthText = (p) => `<span class="label">${esc(p.typName)}</span><b>${esc(p.von)} lädt dich zu „${esc(p.titel)}“ ein.</b><span class="muted small">Leg dir kostenlos ein Konto an. Ihr teilt nur den Plan, alles andere bleibt privat.</span>`;
@@ -352,7 +507,7 @@ async function onboarding() {
 
   if (!again) {
     await chat.say("Hallo. Ich bin Pearl.");
-    await chat.say("Ich kümmere mich um Post, Fristen und Verträge, damit du den Kopf frei hast. Ohne dein Ja passiert nie etwas nach außen.");
+    await chat.say("Ich halte deinen Alltag zusammen: Post, Fristen, Verträge, Geld und das, was du erreichen willst. Ohne dein Ja passiert nie etwas nach außen.");
     const name = await chat.ask({ placeholder: "Dein Vorname", value: me.displayName ?? "", skip: "Später" });
     body.displayName = name ?? "";
     await chat.say(name ? `Schön, dass du da bist, ${name}.` : "Kein Problem.");
@@ -377,17 +532,21 @@ async function onboarding() {
       if (a !== null) body.antworten[q.id] = a;
     }
 
-    await chat.say("Was beschäftigt dich gerade? Ganz egal, wie groß oder klein.");
-    body.anliegen = (await chat.ask({ type: "longtext", placeholder: "Erzähl einfach …", skip: "Gerade nichts" })) ?? "";
+    await chat.say("Was beschäftigt dich gerade, oder was hast du vor? Ganz egal, wie groß oder klein.");
+    body.anliegen = (await chat.ask({ type: "longtext", placeholder: ANLIEGEN_BEISPIELE[Math.floor(Math.random() * ANLIEGEN_BEISPIELE.length)], skip: "Gerade nichts" })) ?? "";
     if (body.anliegen) await chat.say("Danke, dass du mir das erzählst. Darauf komme ich zurück.");
   }
 
-  await chat.say("Wie viel darf ich für dich tun?");
-  body.tier = await chat.ask({ type: "cards", options: [
+  // Freiheit wählen gibt es ab Lite (und in der Testphase); im Free-Tarif bleibt es ruhig bei Verstehen
+  const mitPearl = (me.freigabe?.rang ?? 0) >= 1;
+  if (mitPearl) await chat.say("Wie viel darf ich für dich tun?");
+  const ab = (t) => { const h = stufeHinweis(t); return h ? ` ${h}` : ""; };
+  if (mitPearl) body.tier = await chat.ask({ type: "cards", options: [
     { value: "versteht", label: "Verstehen", hint: "Ich lese mit, erkläre Post in einfachen Worten und erinnere an Fristen." },
-    { value: "organisiert", label: "Organisieren", hint: "Dazu lege ich ab, trage Termine ein und schlage Antworten vor." },
-    { value: "managt", label: "Erledigen", hint: "Dazu bereite ich Kündigungen, Widersprüche und Zahlungen fertig vor. Du gibst nur noch frei." },
+    { value: "organisiert", label: "Organisieren", hint: `Dazu lege ich ab, trage Termine ein und schlage Antworten vor.${ab("organisiert")}` },
+    { value: "managt", label: "Erledigen", hint: `Dazu bereite ich Kündigungen und Widersprüche fertig vor, du gibst nur noch frei. Geld bewegst immer du.${ab("managt")}` },
   ] });
+  if (mitPearl && stufeHinweis(body.tier)) await chat.say("Gute Wahl. Deine Stufe ist gespeichert und gilt voll, sobald dein Tarif das hergibt. Unter Mehr findest du die Tarife.");
   await chat.say("Und wie oft soll ich mich melden?");
   body.ruhe = await chat.ask({ type: "choice", options: [{ value: "wenig", label: "Nur wenn es zählt" }, { value: "normal", label: "Normal" }, { value: "viel", label: "Gern öfter" }] });
 
@@ -396,9 +555,17 @@ async function onboarding() {
   document.querySelector(".intro")?.classList.add("done");
   await chat.say(`Fertig. ${r.areas ? `Ich habe ${r.areas} Lebensbereich${r.areas === 1 ? "" : "e"} angelegt` : "Wir starten ganz leicht"}${r.tasks ? ` und ${r.tasks} Aufgabe${r.tasks === 1 ? "" : "n"} notiert` : ""}.`);
   await chat.say("Unter „Du“ wächst ab jetzt dein Netz. Jede Antwort, jeder Brief macht es dichter.");
-  me = await api("/api/me");
+  me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const wartet = location.hash.match(/^#(vorhaben\/[0-9a-f-]{36})$/)?.[1];
-  const go2 = await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
+  let go2;
+  if (!wartet && !again) {
+    const e = await api("/api/einrichtung").catch(() => null);
+    if (e?.offen.length) {
+      await chat.say(`Noch kurz verbinden: ${listeUnd(e.offen.map((id) => SCHRITT[id].kurz))}. Dann arbeite ich im Hintergrund für dich. Jeden Schritt kannst du auf später schieben.`);
+      go2 = await chat.ask({ type: "choice", options: [{ value: "einrichtung", label: "Jetzt verbinden" }, { value: "jetzt", label: "Später" }] });
+    }
+  }
+  go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "du", label: "Netz ansehen" }, { value: "jetzt", label: "Los geht's" }] });
   $tabs.hidden = false;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
@@ -419,7 +586,7 @@ async function kiGespraech(chat, modus, { thema = "", onTurn, onStart } = {}) {
   while (state.card && document.body.contains(chat.root)) {
     const card = state.card;
     await chat.say(card.text);
-    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: modus === "intro" ? "Lieber nicht" : "Überspringen" });
+    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: modus === "intro" ? "Lieber nicht" : "Überspringen", free: true, lang: langVon(meineSprache()) });
     const frage = card.id.startsWith("ki-") ? { text: card.text, type: card.type, topic: card.topic, options: card.options ?? [], sig: card.sig } : undefined;
     let r;
     chat.thinking(true);
@@ -446,23 +613,48 @@ async function kiGespraech(chat, modus, { thema = "", onTurn, onStart } = {}) {
 
 // ---------- Du: Netz und Kennenlernen ----------
 let netz = null;
-async function du(thema = "") {
+/** Welches Kennenlern-Thema passt zu einem Lebensbereich im Netz? */
+const BEREICH_THEMA = { wohnen: "Wohnen", arbeit: "Arbeit", "arbeit & steuern": "Arbeit", steuern: "Arbeit", ausbildung: "Arbeit", karriere: "Arbeit", rente: "Arbeit", lernen: "Ziele",
+  finanzen: "Geld", geld: "Geld", sparen: "Geld", familie: "Menschen", pflege: "Menschen", menschen: "Menschen", gesundheit: "Gesundheit", sport: "Gesundheit",
+  mobilität: "Unterwegs", dokumente: "Unterwegs", unterwegs: "Unterwegs", freizeit: "Freizeit", haustier: "Freizeit", ziele: "Ziele", alltag: "Alltag" };
+const themaZuBereich = (name) => BEREICH_THEMA[String(name).toLowerCase()] ?? null;
+/** Netz: nur das Netz. Ergänzt wird es im Gespräch mit Pearl. */
+async function du() {
   netz?.destroy();
-  $app.innerHTML = `${top("Du")}
+  $app.innerHTML = `<div class="top"><button class="back" id="netzback">‹ Übersicht</button><span class="needs">Netz</span></div>
     <div class="netzwrap"><canvas id="netz" aria-label="Netz deines Lebens"></canvas>
+      <div class="netzpfad" id="netzpfad" hidden></div>
       <div class="netzinfo" id="netzinfo" hidden></div>
       <button class="netzcenter" id="netzcenter" aria-label="Zentrieren">◎</button></div>
-    <div class="topics" id="topics"></div>
-    <div class="card kennen" id="kennen"></div>
-    <div id="dumore"></div>`;
-  duMore().catch(() => {});
+    <button class="card netzpearl" id="netzpearl"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Mit Pearl ergänzen</b><span class="muted small">Erzähl Pearl von dir, das Netz wächst mit.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  document.getElementById("netzback").onclick = () => { haptic(); go("jetzt"); };
+  // Ergänzen heißt: ins Gespräch, mit einem ersten Satz, den Pearl als Einladung zum Nachfragen versteht
+  const ergaenzen = (bereich) => { haptic(); pendingQuestion = bereich ? `Ich möchte dir mehr über ${bereich} erzählen. Frag mich etwas dazu.` : "Lern mich besser kennen. Frag mich etwas über mein Leben."; go("gespraech"); };
+  document.getElementById("netzpearl").onclick = () => ergaenzen(null);
   const info = document.getElementById("netzinfo");
+  const knoepfe = (label, istBereich) => istBereich ? `<button class="small" data-oeffnen="${esc(label)}">Öffnen</button><button class="small" data-ergaenzen="${esc(label)}">Ergänzen</button>` : "";
+  const verdrahten = (el) => {
+    el.querySelector("[data-oeffnen]")?.addEventListener("click", (e) => { haptic(); go(`bereich/${encodeURIComponent(e.currentTarget.dataset.oeffnen)}`); });
+    el.querySelector("[data-ergaenzen]")?.addEventListener("click", (e) => ergaenzen(e.currentTarget.dataset.ergaenzen));
+  };
   let netzSpiel = () => {};
   netz = new Netz(document.getElementById("netz"), {
     onGame: (e) => netzSpiel(e),
+    // Eingetaucht: oben steht, wo du bist, der Knopf führt zurück zu dir
+    onFokus: (f) => {
+      const c = document.getElementById("netzcenter"), pfad = document.getElementById("netzpfad");
+      c.textContent = f ? "←" : "◎"; c.setAttribute("aria-label", f ? "Zurück zu dir" : "Zentrieren");
+      pfad.hidden = !f;
+      if (!f) return;
+      pfad.innerHTML = `<button class="pfadzurueck" data-raus>Du</button><span aria-hidden="true">›</span><b><i class="pfadpunkt" style="background:${esc(f.farbe)}" aria-hidden="true"></i>${esc(f.label)}</b><span class="muted">${f.anzahl} ${f.anzahl === 1 ? "Punkt" : "Punkte"}</span>${knoepfe(f.label, true)}`;
+      pfad.querySelector("[data-raus]").onclick = () => { haptic(); netz.auftauchen(); };
+      verdrahten(pfad);
+    },
     onSelect: (n) => {
       info.hidden = !n;
-      if (n) info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>`;
+      if (!n) return;
+      info.innerHTML = `<b>${esc(n.label)}</b><span>${esc(n.typeLabel)}${n.links ? ` · ${n.links} Verbindung${n.links === 1 ? "" : "en"}` : ""}</span>${knoepfe(n.label, n.type === "bereich")}`;
+      verdrahten(info);
     },
   });
   document.getElementById("netzcenter").onclick = () => { haptic(); netz.recenter(); };
@@ -485,32 +677,7 @@ async function du(thema = "") {
     }
     if (e.type === "ende") { center.textContent = "◎"; center.setAttribute("aria-label", "Zentrieren"); info.hidden = true; }
   };
-  const refresh = async () => netz.set(await api("/api/netz"));
-  await refresh();
-
-  const chat = new Chat(document.getElementById("kennen"), { compact: true });
-  let progress = [];
-  let kiAn = !!me.ki && me.ki === "claude";
-  const renderTopics = () => {
-    document.getElementById("topics").innerHTML = [`<button class="topic ${thema ? "" : "on"}" data-t="">Zufall</button>`,
-      ...progress.map((p) => `<button class="topic ${thema === p.topic ? "on" : ""}" data-t="${esc(p.topic)}" ${p.open || kiAn || p.gesperrt ? "" : "disabled"}>${esc(p.topic)}${p.gesperrt ? `<span class="schloss" aria-label="braucht deine Einwilligung">🔒</span>` : ""}<i style="--p:${kiAn ? Math.min(1, p.done / 8) : p.done / Math.max(1, p.done + p.open)}"></i></button>`)].join("");
-    document.querySelectorAll("#topics [data-t]").forEach((b) => b.onclick = () => { haptic(); du(b.dataset.t); });
-  };
-  const onTurn = async (r, a) => {
-    progress = r.progress; kiAn = r.ki; renderTopics();
-    if (a !== null) { const grew = await refresh(); if (grew) haptic("leicht"); }
-  };
-  await chat.say(thema ? `Lass uns über ${thema} reden.` : "Ich würde dich gern besser kennenlernen. Antworte, worauf du Lust hast.");
-  // Erst die KI, sonst der Fragebaum: beides läuft über dieselbe Schleife
-  const ran = await kiGespraech(chat, "kennenlernen", { thema, onTurn, onStart: (st) => { progress = st.progress; renderTopics(); } });
-  if (!ran) {
-    const state = await api(`/api/kennenlernen${thema ? `?thema=${encodeURIComponent(thema)}` : ""}`);
-    progress = state.progress; renderTopics();
-    if (state.einwilligung === "gesundheit") { await einwilligungFrage(chat, thema); return; }
-    if (!state.card) { await chat.say(thema ? `Zu „${thema}“ habe ich gerade keine Fragen mehr.` : "Ich habe gerade keine Fragen mehr. Schau später wieder vorbei."); return; }
-    await treeLoop(chat, state, thema, onTurn);
-  }
-  if (document.body.contains(chat.root)) await chat.say("Das war's fürs Erste. Danke dir!");
+  await netz.set(await api("/api/netz"));
 }
 
 /** Gesundheitsfragen nur nach ausdrücklicher Einwilligung (Art. 9 DSGVO). */
@@ -541,12 +708,14 @@ async function wireEinwilligung() {
   el.innerHTML = `<h3>Gesundheitsdaten</h3>
     <p class="muted">${st.aktiv ? `Du hast am ${esc(seit)} eingewilligt, dass Pearl Angaben zu deiner Gesundheit speichert.` : "Pearl fragt nichts zu deiner Gesundheit, solange du nicht einwilligst."}</p>
     <details><summary>Wortlaut der Einwilligung</summary><p class="muted">${esc(st.text)}</p></details>
-    <div class="row small">${st.aktiv ? `<button class="danger" id="ewweg">Widerrufen und Antworten löschen</button>` : `<button id="ewja">Im Kennenlernen einwilligen</button>`}</div>
+    <div class="row small">${st.aktiv ? `<button class="danger" id="ewweg">Widerrufen und Antworten löschen</button>` : `<button id="ewja">Einwilligen</button>`}</div>
     <div class="err" id="ewerr"></div>`;
-  el.querySelector("#ewja")?.addEventListener("click", () => {
-    haptic(); location.hash = "du";
-    for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === "du");
-    du("Gesundheit").catch(() => {});
+  el.querySelector("#ewja")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    // Ausdrücklich: erst den Wortlaut zeigen, dann ein zweiter Tipp
+    if (b.dataset.sicher !== "1") { b.dataset.sicher = "1"; el.querySelector("details")?.setAttribute("open", ""); b.textContent = "Ja, ich willige ein"; return; }
+    try { await api("/api/einwilligungen/gesundheit", { method: "POST", body: { einwilligen: true } }); haptic("leicht"); wireEinwilligung(); }
+    catch (err) { document.getElementById("ewerr").textContent = err.message; }
   });
   el.querySelector("#ewweg")?.addEventListener("click", async (e) => {
     const b = e.currentTarget;
@@ -556,6 +725,21 @@ async function wireEinwilligung() {
   });
 }
 
+/**
+ * Freiheit und Tarif sind zwei Regler: die Stufe sagt, wie viel Pearl darf (Vertrauen, frei wählbar),
+ * der Tarif, was sie kann. Wirkt eine Stufe im aktuellen Tarif noch nicht voll, sagen wir das ehrlich dazu.
+ */
+const STUFE_AB = { versteht: null, organisiert: "lite", managt: "standard" };
+const TARIF_RANG = { free: 0, lite: 1, standard: 2, suite: 3 };
+function stufeHinweis(tier, plan = me?.plan) {
+  const ab = STUFE_AB[tier];
+  if (!ab || plan?.probe) return null;
+  const rang = TARIF_RANG[plan?.id] ?? 0;
+  if (rang >= TARIF_RANG[ab]) return null;
+  if (rang === 0) return ab === "lite" ? "Gilt, sobald Pearl wach ist (ab Lite)." : "Gilt, sobald Pearl wach ist (ab Lite). Fertig vorbereitete Briefe gibt es ab Standard.";
+  return "Fertig vorbereitete Briefe gibt es ab Standard. Bis dahin organisiert Pearl für dich.";
+}
+
 /** Unter dem Netz: deine Lebensbereiche in ihren Farben und wie frei Pearl sein darf. */
 const FREIHEIT = [
   ["Fristen und Ablage", { versteht: ["Erinnert dich", "info"], organisiert: ["Macht einfach", "done"], managt: ["Macht einfach", "done"] }],
@@ -563,9 +747,26 @@ const FREIHEIT = [
   ["Briefe und Kündigungen", { versteht: ["Erklärt nur", "info"], organisiert: ["Fragt vorher", "wait"], managt: ["Bereitet vor, du gibst frei", "wait"] }],
   ["Zahlungen", { versteht: ["Nur in der Bank-App", "you"], organisiert: ["Nur in der Bank-App", "you"], managt: ["Nur in der Bank-App", "you"] }],
 ];
+/** Einstellungen › Pearl: wie frei Pearl sein darf. */
+function freiheitKarte(host) {
+  if (!host) return;
+  const tier = me?.tier ?? "versteht";
+  host.innerHTML = `<div class="card list freiheit"><h3>Wie frei darf Pearl sein?</h3>${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
+      <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
+      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
+      <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
+  host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
+    haptic();
+    await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
+    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
+    freiheitKarte(host);
+  });
+  host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+}
+
 async function duMore() {
-  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
-  const [hh, vl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null)]);
+  const [b, vt, rd, tr] = await Promise.all([api("/api/briefing"), api("/api/vertraege").catch(() => null), an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null, an("tresor") ? api("/api/tresor").catch(() => null) : null]);
+  const [hh, vl, zl] = await Promise.all([an("haushalt") ? api("/api/haushalt").catch(() => null) : null, api("/api/vorhaben").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
   const host = document.getElementById("dumore");
   if (!host) return;
   const tier = me?.tier ?? "versteht";
@@ -573,22 +774,67 @@ async function duMore() {
   host.innerHTML = `<button class="card vteaser" data-go="vertraege"><span class="label">Verträge &amp; Fixkosten</span>
       <span class="vsum small"><b>${vt ? esc(String(Math.round(vt.summe.monatlichCents / 100))) : "–"}</b><span>€ im Monat</span></span>
       <span class="muted small">${vt?.summe.anzahl ? `${vt.summe.anzahl} ${vt.summe.anzahl === 1 ? "Vertrag" : "Verträge"}${vf ? ` · nächste Frist ${esc(fristText(vf))}` : ""}` : "Trag deine Verträge ein, ich behalte die Fristen im Blick."}</span><span class="chev" aria-hidden="true">›</span></button>
+    ${zl ? zieleTeaser(zctx(), zl) : ""}
     ${rd ? radarTeaser(rd) : ""}
     ${tr ? tresorTeaser(tr) : ""}
     ${hh ? haushaltTeaser(hh) : ""}
     ${vl ? vorhabenTeaser(vl) : ""}
+    <div id="gedaechtnis"></div>
     ${b.bereiche.length ? `<h2 class="plain">Deine Bereiche</h2><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? `Als Nächstes: ${a.naechstes}` : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span>${a.kontakte ? `<span class="small">${a.kontakte} ${a.kontakte === 1 ? "Kontakt" : "Kontakte"}</span>` : ""}</div>`; }).join("")}</div>` : ""}
     <h2 class="plain">Wie frei darf Pearl sein?</h2>
     <div class="card list freiheit">${FREIHEIT.map(([l, m]) => `<div class="item"><span>${esc(l)}</span><span class="zpill ${m[tier][1]}">${esc(m[tier][0])}</span></div>`).join("")}
       <div class="tiers" role="radiogroup" aria-label="Freiheit">${[["versteht", "Verstehen"], ["organisiert", "Organisieren"], ["managt", "Erledigen"]].map(([v, l]) => `<button role="radio" aria-checked="${v === tier}" class="filter ${v === tier ? "on" : ""}" data-tier="${v}">${l}</button>`).join("")}</div>
+      ${stufeHinweis(tier) ? `<p class="small stufehinweis">${esc(stufeHinweis(tier))} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
       <p class="muted small">Nach außen geht nie etwas ohne dein Ja. Geld bewegst immer du selbst.</p></div>`;
   host.querySelectorAll("[data-tier]").forEach((el) => el.onclick = async () => {
     haptic();
     await api("/api/autonomie", { method: "PATCH", body: { tier: el.dataset.tier } });
-    me = await api("/api/me");
+    me = await api("/api/me"); setzeBereichArten(me.bereichArten);
     duMore();
   });
   host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
+}
+
+const QUELLE = { gespraech: "aus dem Gespräch", kennenlernen: "aus dem Kennenlernen", du: "von dir" };
+/** „Was Pearl über dich weiß“: alles sehen, korrigieren, als privat markieren oder löschen. Früheres bleibt als Verlauf. */
+async function gedaechtnisKarte(host) {
+  if (!host) return;
+  const g = await api("/api/gedaechtnis");
+  const datum = (d) => new Date(d).toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" });
+  const zeile = (x) => `<div class="item gzeile" data-gid="${esc(x.id)}"><div class="grow"><span class="gtext">${esc(x.text)}</span>
+      <span class="muted small">${esc(QUELLE[x.quelle] ?? "")} · ${esc(datum(x.seit))}${x.bereich ? ` · ${esc(x.bereich)}` : ""}${x.privat ? " · privat" : ""}</span></div>
+      <button class="small" data-gaendern>ändern</button><button class="small" data-gweg aria-label="Löschen">×</button></div>`;
+  host.innerHTML = `<h2 class="plain">Was Pearl über dich weiß</h2>
+    <section class="card list gedaechtnis">
+      ${g.aktuell.length ? g.aktuell.map(zeile).join("") : `<p class="muted">Noch nichts. Pearl merkt sich mit der Zeit, was du im Gespräch über dich erzählst. Alles steht dann hier, und du kannst es jederzeit ändern oder löschen.</p>`}
+      <form class="row nowrap" id="gneu"><input name="text" maxlength="300" placeholder="Etwas, das Pearl wissen soll …"><button>Merken</button></form>
+      ${g.frueher.length ? `<details><summary class="muted small">Früher (${g.frueher.length})</summary>${g.frueher.map((x) => `<p class="muted small">${esc(x.text)} · bis ${esc(datum(x.ersetztAm))}</p>`).join("")}</details>` : ""}
+    </section>`;
+  host.querySelector("#gneu").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = e.target.text.value.trim();
+    if (!text) return;
+    haptic();
+    try { await api("/api/gedaechtnis", { method: "POST", body: { text } }); gedaechtnisKarte(host); } catch (err) { alert(err.message); }
+  };
+  host.querySelectorAll("[data-gweg]").forEach((b) => b.onclick = async () => {
+    const id = b.closest("[data-gid]").dataset.gid;
+    haptic();
+    try { await api(`/api/gedaechtnis/${id}`, { method: "DELETE" }); gedaechtnisKarte(host); } catch (err) { alert(err.message); }
+  });
+  host.querySelectorAll("[data-gaendern]").forEach((b) => b.onclick = () => {
+    const z = b.closest("[data-gid]"), x = g.aktuell.find((y) => y.id === z.dataset.gid);
+    z.innerHTML = `<form class="grow gform" style="display:grid;gap:6px"><input name="text" maxlength="300" value="${esc(x.text)}">
+      <label class="small"><input type="checkbox" name="privat" ${x.privat ? "checked" : ""}> privat (Pearl spricht es nur an, wenn du davon anfängst)</label>
+      <div class="row"><button class="primary small">Speichern</button><button type="button" class="small" data-abbruch>Abbrechen</button></div></form>`;
+    z.querySelector("[data-abbruch]").onclick = () => gedaechtnisKarte(host);
+    z.querySelector("form").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api(`/api/gedaechtnis/${x.id}`, { method: "PATCH", body: { text: e.target.text.value, privat: e.target.privat.checked } }); gedaechtnisKarte(host); }
+      catch (err) { alert(err.message); }
+    };
+  });
 }
 
 /** Fragebaum ohne KI (gleiches Verhalten wie bisher). */
@@ -597,7 +843,7 @@ async function treeLoop(chat, state, thema, onTurn) {
   while (state.card && document.body.contains(chat.root)) {
     const card = state.card;
     await chat.say(card.text);
-    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: "Überspringen" });
+    const a = await chat.ask({ type: card.type, options: card.options ?? [], placeholder: card.placeholder ?? "", skip: "Überspringen", free: true, lang: langVon(meineSprache()) });
     let r;
     try { r = await api(`/api/kennenlernen/${card.id}`, { method: "POST", body: a === null ? { skip: true, thema } : { answer: a, thema } }); }
     catch (err) { await chat.say(err.message); continue; }
@@ -618,26 +864,61 @@ async function treeLoop(chat, state, thema, onTurn) {
 let me = null;
 /** Kern ist immer an; Module aus der „Bald“-Liste nur, wenn eingeschaltet. */
 const an = (f) => !!me?.features?.includes(f);
-const views = { jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, vertraege, radar: geldRadar, tresor, haushalt, vorhaben, gruenderplatz, beta: betaAdmin };
+/** Tarif: schaltet der gebuchte Tarif (oder die Testphase) die Funktion frei? Ohne Angabe vom Server gilt: offen. */
+const frei = (f) => !me?.freigabe || me.freigabe.frei.includes(f);
+const sperre = (f) => me?.freigabe?.gesperrt?.find((g) => g.id === f);
+/** Gesperrte Funktion: ruhig sagen, ab welchem Tarif es sie gibt, mit Weg zu den Tarifen. */
+function sperrKarte(f, text) {
+  const g = sperre(f);
+  if (!g) return "";
+  return `<button class="card haette sperrkarte" data-go="plan"><span class="grow"><b>${esc(g.name)} gibt es ab ${esc(g.abName)}.</b><span class="muted small">${esc(text)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+/** Helfer für Ziele (ziele.js). */
+/** Wohin „Zurück“ aus Sammlungen führt: dorthin, wo man herkam (Übersicht, Bereich oder Suche). */
+let hub = "jetzt";
+const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
+const views = { aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
+  if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
-  for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
+  const reiter = tab.startsWith("bereich/") || tab === "du" || tab === "eingang" ? "jetzt" : tab;
+  for (const b of $tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === reiter);
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
-  const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt" }[tab];
-  const view = gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
+  const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
+  const gesperrt = { radar: "radar", tresor: "tresor", haushalt: "haushalt", ziele: "ziele" }[zh ? "ziele" : tab];
+  const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
+    : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
-    : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
-  view().then(() => stagger()).catch((e) => { if (e.message !== "abgemeldet") $app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
+    : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
+  const nr = ++ansichtNr;
+  view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
+    // Eine Ansicht, die man schon verlassen hat, darf die neue nicht überschreiben
+    if (nr !== ansichtNr || e.message === "abgemeldet") return;
+    console.error(e);
+    $app.innerHTML = `<div class="card fehlerkarte"><b>Das hat gerade nicht geklappt.</b><p class="muted">${esc(e.status ? e.message : "Lade die Ansicht einfach nochmal.")}</p><button class="primary" id="nochmal">Nochmal laden</button></div>`;
+    document.getElementById("nochmal").onclick = () => go(tab);
+  });
 }
+/** Zählt Ansichtswechsel, damit ein spätes Ergebnis einer alten Ansicht nichts mehr anrichtet. */
+let ansichtNr = 0;
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
-$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); suche(); } });
+$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); go("suche"); } });
 
 async function start() {
-  try { me = await api("/api/me"); } catch { return; }
+  // Creator-Einblick ohne Anmeldung
+  const pe = location.hash.match(/^#partner\/([A-Za-z0-9_-]{16,40})$/);
+  if (pe) return partnerEinblick(pe[1]);
+  // Creator-Link #code/LENA: merken, bis jemand ein Konto hat oder bucht
+  const cl = location.hash.match(/^#code\/([A-Za-z0-9]{3,20})$/);
+  if (cl) { try { localStorage.setItem("creatorCode", cl[1].toUpperCase()); } catch {} history.replaceState(null, "", location.pathname + location.search); }
+  try { me = await api("/api/me"); setzeBereichArten(me.bereichArten); } catch { return; }
+  await creatorCodeUebernehmen();
   sound.on = me.preferences?.toene !== false;
+  zugang();
+  ladeSprachen();
   if (!me.preferences?.onboarded) return onboarding();
   $tabs.hidden = false;
   // Schnellaktionen vom App-Symbol
@@ -688,30 +969,86 @@ async function jetzt() {
   const erst = !b.counts.dokumente && !n && !f;
   badge(b.zahlen.heute);
   if (matchMedia("(min-width: 900px)").matches) return ueberblick(b, { freigabe, next, done });
-  $app.innerHTML = `${top("Jetzt")}
-    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<div><div class="date">${esc(today())}</div><h1>${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Fang mit einem Brief an, den Rest mache ich." : b.headline)}</p></div></div>
+  $app.innerHTML = `${top("Übersicht")}
+    <div class="hero">${dayRing(b.counts.erledigtHeute, b.counts.erledigtHeute + b.zahlen.heute)}<canvas class="pearlpunkte" aria-hidden="true"></canvas><div><div class="date">${esc(today())}</div><h1 id="gruss">${gruss}${b.name ? `, ${esc(b.name)}` : ""}.</h1><p class="lead">${esc(b.ruhemodus ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : erst ? "Schön, dass du da bist. Erzähl mir, was gerade ansteht, den Rest ordne ich." : b.headline)}</p></div></div>
     ${erst ? "" : `<div class="tiles"><button class="tile t-heute" data-go="zeit"><b data-count="${b.zahlen.heute}">${b.zahlen.heute}</b><span>heute</span></button><button class="tile t-woche" data-go="zeit"><b data-count="${b.zahlen.woche}">${b.zahlen.woche}</b><span>diese Woche</span></button><button class="tile t-griff" data-go="zeit"><b data-count="${b.zahlen.imGriff}">${b.zahlen.imGriff}</b><span>im Griff</span></button></div>`}
     ${kiNote(b.ki, b.pearlHaette)}${new Date().getDay() === 0 ? `<button class="card sunday" data-rueck><span class="orb mini" aria-hidden="true"></span><span><b>Dein Wochenrückblick ist da</b><span class="muted">Eine Minute, nur Schönes.</span></span></button>` : ""}
-    <div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${next}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
-    <section class="card weekcard" data-rueck role="button" tabindex="0" aria-label="Wochenrückblick öffnen"><div class="row spread"><b>Deine Woche mit Pearl</b><span>Rückblick ›</span></div>
-      <div class="weekstats"><div><b data-count="${w.erledigt}">${w.erledigt}</b><span>erledigt</span></div><div><b data-count="${w.fristenGehalten}">${w.fristenGehalten}</b><span>Fristen gehalten</span></div><div><b data-count="${w.aussortiert}">${w.aussortiert}</b><span>aussortiert</span></div></div></section>
+    <div id="rundejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div><div id="begleitjetzt"></div><div id="haushaltjetzt"></div>${freigabe}${n ? `<h2 class="plain naechstlabel">Als Nächstes</h2>` : ""}${next}${danachListe(b, n)}<div id="zielejetzt"></div>${bereichKarten(b)}${b.counts.offen > 1 ? `<button class="focusbtn" data-fokus><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus: eins nach dem anderen</button>` : ""}${done}
+
     <div class="askdock">${askBar()}</div>`;
   wireAsk();
   wireCommon();
+  if (aktuellerLook() === "unnoise") { pearlPunkte($app.querySelector(".pearlpunkte")); entrausche(document.getElementById("gruss"), { proZeichen: 35, verzoegerung: 150 }); }
   if (an("begleiten")) begleitTeaser();
   if (an("haushalt")) haushaltJetzt();
+  if (an("ziele")) zieleJetzt(zctx(), document.getElementById("zielejetzt"));
+  einrichtungJetzt();
   betaKarte();
+  rundeJetzt();
+}
+
+/** Unter „Als Nächstes“: was danach kommt, als ruhige Liste. Antippen öffnet die Zeitleiste. */
+function danachListe(b, n) {
+  const rest = (b.naechste ?? []).filter((o) => !n || o.id !== n.id).slice(0, 3);
+  if (!rest.length) return "";
+  return `<h2 class="plain danachlabel">Danach</h2><div class="card list danach">${rest.map((o) => { const [, fg] = areaColor(o.lifeArea);
+    return `<button class="item danachzeile" data-go="zeit"><span class="dot" style="background:${fg}" aria-hidden="true"></span><span class="grow">${esc(o.title)}</span><span class="when">${esc(o.dueAt ? new Date(o.dueAt).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }).replace(",", "") : "")}</span><svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`; }).join("")}</div>`;
 }
 
 /** Erster Start: noch kein Brief da. Ein klarer Weg statt leerer Zahlen. */
 function ersterBrief() {
-  return `<section class="card erstbrief"><span class="label">So fängst du an</span><h3>Fotografier deinen ersten Brief.</h3>
-    <ol class="erstweg"><li><b>Brief rein</b><span>Foto, PDF oder Mail</span></li><li><b>Verstanden</b><span>Was er will, in einfachen Worten</span></li><li><b>Erledigt</b><span>Frist im Blick, Entwurf fertig</span></li></ol>
-    <button class="primary" data-erstbrief>Brief fotografieren</button></section>`;
+  return `<section class="card erstbrief"><span class="label">So fängst du an</span><h3>Gib Pearl, was dich gerade beschäftigt.</h3>
+    <ol class="erstweg"><li><b>Reingeben</b><span>Ein Satz, eine Notiz, ein Foto oder ein Brief</span></li><li><b>Eingeordnet</b><span>Pearl legt es in den passenden Bereich</span></li><li><b>Im Blick</b><span>Fristen und nächste Schritte, ohne dass du dran denkst</span></li></ol>
+    <div class="decide"><button class="primary" data-go="gespraech">Mit Pearl sprechen</button><button data-erstbrief>Etwas fotografieren</button></div></section>`;
 }
 
 const LOB = ["Stark.", "Erledigt.", "Eins weniger.", "Geschafft."];
 /** Breite Ansicht (iPad, Laptop): Überblick in Spalten, abends als Feierabend-Rückblick. */
+/** Übersicht: deine Bereiche als ruhige Karten, jede mit einem Satz Stand. Netz als zweite Ansicht. */
+function bereichKarten(b) {
+  if (!b.bereiche?.length) return "";
+  const karte = (a, i) => {
+    const [bg, fg] = areaColor(a.name);
+    const breit = i === 0 || (b.bereiche.length % 2 === 0 && i === b.bereiche.length - 1);
+    return `<button class="bk ${breit ? "breit" : ""}" data-go="bereich/${encodeURIComponent(a.name)}" style="--bt:${bg};--bf:${fg}">
+      ${a.offen ? `<span class="bzahl">${a.offen}</span>` : ""}<i class="bpunkt" aria-hidden="true"></i>
+      <span><b>${esc(a.name)}</b><span class="muted small">${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig")}</span></span></button>`;
+  };
+  return `<div class="bkopf"><h2 class="plain">Bereiche</h2><div class="seg" role="tablist"><button class="on" role="tab" aria-selected="true">Karten</button><button role="tab" aria-selected="false" data-go="du">Netz</button></div></div>
+    <div class="bento">${b.bereiche.map(karte).join("")}</div>`;
+}
+
+/** Ein Bereich als eigener Raum: was ansteht, Termine, Verträge, Ziele und Dokumente darin. */
+async function bereichSeite(name) {
+  const [obl, docs, vt, zl] = await Promise.all([api("/api/obligations"), api("/api/documents").catch(() => []), api("/api/vertraege").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null]);
+  const hier = (x) => (x ?? "").toLowerCase() === name.toLowerCase();
+  const offen = obl.filter((o) => hier(o.lifeArea) && o.status === "offen");
+  const erledigt = obl.filter((o) => hier(o.lifeArea) && o.status === "erledigt").slice(0, 3);
+  const vertr = (vt?.vertraege ?? []).filter((v) => hier(v.lifeArea) && v.status !== "beendet");
+  const ziele = (zl?.ziele ?? []).filter((z) => hier(z.bereichName) && !z.archiviert);
+  const dok = docs.filter((d) => hier(d.area)).slice(0, 8);
+  const [bg, fg] = areaColor(name);
+  const satz = offen.length ? `${offen.length === 1 ? "Eine Sache steht" : `${offen.length} Sachen stehen`} an${offen[0]?.dueLabel ? `, die nächste ${offen[0].dueLabel.toLowerCase()}` : ""}.` : "Gerade ist hier nichts offen.";
+  const abschnitt = (titel, rechts, inhalt) => inhalt ? `<h2 class="plain bsek"><span>${esc(titel)}</span>${rechts ? `<span class="muted">${esc(rechts)}</span>` : ""}</h2><div class="card list">${inhalt}</div>` : "";
+  const aufgabe = (o) => `<div class="item"><button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="Erledigt: ${esc(o.title)}"></button><div class="grow"><div>${esc(o.title)}</div>${o.dueLabel ? `<div class="muted small">${esc(o.dueLabel)}</div>` : ""}</div>${o.sourceDocumentId ? `<button class="small" data-doc="${esc(o.sourceDocumentId)}">Brief</button>` : ""}</div>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
+    <div class="bhead" style="--bt:${bg};--bf:${fg}"><i class="bpunkt gross" aria-hidden="true"></i><h1>${esc(name)}</h1><p class="lead small-lead">${esc(satz)}</p></div>
+    ${abschnitt("Ansteht", offen.length ? `${offen.length} offen` : "", offen.map(aufgabe).join("")) || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Hier ist alles im Griff.</h3><div class="muted">Neues aus diesem Bereich landet von selbst hier.</div></div></div>`}
+    ${abschnitt("Verträge", vertr.length ? `${eur(vertr.reduce((s, v) => s + (v.proMonatCents || 0), 0))} im Monat` : "", vertr.map((v) => `<button class="item" data-go="vertraege"><div class="grow"><div>${esc(v.name)}</div><div class="muted small">${esc(v.frist ? `Kündbar bis ${fmtDate(v.frist.kuendigenBis)}` : v.provider ?? v.categoryLabel)}</div></div><span class="muted">${v.proMonatCents ? esc(eur(v.proMonatCents)) : ""}</span></button>`).join(""))}
+    ${abschnitt("Ziele", "", ziele.map((z) => `<button class="item" data-go="ziele/${esc(z.id)}"><div class="grow"><div>${esc(z.titel)}</div><div class="muted small">${esc(z.erreicht ? "Erreicht" : z.naechster ? `Als Nächstes: ${z.naechster.titel}` : z.artName)}</div></div><span class="chev" aria-hidden="true">›</span></button>`).join(""))}
+    ${abschnitt("Dokumente", dok.length ? String(dok.length) : "", dok.map((d) => `<button class="item" data-doc="${esc(d.id)}"><div class="grow"><div>${esc(d.title || d.from || "Dokument")}</div><div class="muted small">${esc([d.from && d.from !== d.title ? d.from : null, fmtDate(d.receivedAt)].filter(Boolean).join(" · "))}</div></div></button>`).join(""))}
+    ${abschnitt("Zuletzt erledigt", "", erledigt.map((o) => `<div class="item"><div class="grow muted">${esc(o.title)}</div></div>`).join(""))}
+    <button class="card bfrag" data-go="gespraech"><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl etwas zu ${esc(name)} sagen</span><span class="chev" aria-hidden="true">›</span></button>`;
+  document.getElementById("back").onclick = () => go("jetzt");
+  $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  $app.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => { haptic(); window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"); });
+  $app.querySelectorAll("[data-done]").forEach((el) => el.onclick = async () => {
+    haptic(); el.classList.add("on"); el.disabled = true;
+    try { await api(`/api/obligations/${el.dataset.done}`, { method: "PATCH", body: { status: "erledigt" } }); chime("erledigt"); setTimeout(() => bereichSeite(name), 450); }
+    catch (err) { el.classList.remove("on"); el.disabled = false; alert(err.message); }
+  });
+}
+
 function ueberblick(b, parts) {
   const hour = new Date().getHours();
   const abend = hour >= 18;
@@ -728,7 +1065,7 @@ function ueberblick(b, parts) {
       <div class="card"><span class="muted">Nächste harte Frist</span><b>${nf ? esc(new Date(nf.dueAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" })) : "Keine"}</b><span class="muted small">${nf ? esc(nf.title) : "Nichts drückt."}</span></div>
     </div>
     <div class="cols2">
-      <div><div id="betajetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
+      <div><div id="betajetzt"></div><div id="rundejetzt"></div>${parts.freigabe}${parts.next}<section class="card"><h3>Die nächsten Tage</h3>${tage ? `<div class="list days">${tage}</div>` : `<p class="muted">Nichts mit Datum. Ruhige Zeit.</p>`}</section>${parts.done}</div>
       <div><div class="areas">${b.bereiche.map((a) => { const [bg, fg] = areaColor(a.name); return `<div class="area" style="background:${bg};color:${fg}"><b>${esc(a.name)}</b><span>${esc(a.naechstes ? a.naechstes : a.offen ? `${a.offen} offen` : "Alles ruhig.")}</span></div>`; }).join("")}</div>
         <section class="card calmcard side"><b>Ruhemodus ${b.ruhemodus ? "ist an" : "ist aus"}</b><p>${b.ruhemodus ? "Nur echte Notfälle kommen durch." : "Schalte ihn in „Zeit“ ein, wenn du Ruhe brauchst."}</p></section>
         <div class="askdock">${askBar()}</div></div>
@@ -736,6 +1073,7 @@ function ueberblick(b, parts) {
   wireAsk();
   wireCommon();
   betaKarte();
+  rundeJetzt();
 }
 
 function wireCommon() {
@@ -763,13 +1101,76 @@ function wireCommon() {
 
 // ---------- Gespräch ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", "Erklär mir einen Brief", "Was habe ich vergessen?"];
+const BRIEF_ERKLAEREN = "Erklär mir einen Brief";
+const VORSCHLAEGE = ["Was steht diese Woche an?", "Was ist heute wichtig?", BRIEF_ERKLAEREN, "Hilf mir, etwas zu planen", "Lern mich besser kennen"];
 
 function renderMsg(m) {
   const chips = (m.sources ?? []).map((s) => s.kind === "dokument"
     ? `<button class="srcchip" data-doc="${esc(s.id)}">Brief: ${esc(s.title)}</button>`
     : `<button class="srcchip" data-go="zeit">Frist: ${esc(s.title)}</button>`).join("");
-  return `<div class="msg ${m.role}">${esc(m.content)}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>`;
+  const abl = (m.role === "assistant" && m.id ? ablageZeile(m) : "") + (m.role === "assistant" && m.gemerkt?.length ? gemerktZeilen(m.gemerkt) : "")
+    + (m.role === "assistant" ? werkzeugZeilen(m) : "");
+  const lesen = m.role === "assistant" && "speechSynthesis" in window ? `<button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button>` : "";
+  return `<div class="msg ${m.role}"><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
+}
+
+/** Leise Zeilen unter Pearls Antwort: wo sie nachgesehen hat, und Vorschläge, die auf ein Ja warten. */
+const NACHGESEHEN = { suchen: "deinen Unterlagen", dokument_lesen: "einem Dokument", vertraege: "deinen Verträgen", fristen: "deinen Fristen" };
+function werkzeugZeilen(m) {
+  const wo = (m.nachgesehen ?? []).map((n) => NACHGESEHEN[n]).filter(Boolean);
+  const satz = wo.length ? `<div class="ablage nachgesehen"><span>Nachgesehen in ${esc(wo.length > 1 ? `${wo.slice(0, -1).join(", ")} und ${wo.at(-1)}` : wo[0])}</span></div>` : "";
+  return satz + (m.vorschlaege ?? []).map((v) => `<div class="ablage vorschlag"><span>Wartet auf dein Ja: <b>${esc(v.titel)}</b></span><button class="ablage-ae" type="button" data-vorschlag="${esc(v.id)}">ansehen</button></div>`).join("");
+}
+/** Leise Zeilen unter Pearls Antwort: was sie sich gemerkt hat, mit „vergessen“ direkt daneben. */
+function gemerktZeilen(liste) {
+  return liste.map((g) => `<div class="ablage gemerkt" data-gemerkt="${esc(g.id)}"><span>${g.ersetzt ? "Aktualisiert" : "Gemerkt"}${g.privat ? " (privat)" : ""}: <b>${esc(g.text)}</b></span><button class="ablage-ae" type="button" data-vergessen="${esc(g.id)}" aria-label="${esc(`Vergessen: ${g.text}`)}">vergessen</button></div>`).join("");
+}
+
+/** Leise Zeile unter Pearls Antwort: wo das Gespräch liegt, und dass man es ändern kann. */
+function ablageZeile(m) {
+  const a = m.ablage;
+  if (a?.grundart) setzeBereichArten({ [a.name]: a.grundart });
+  const auf = a?.aufgaben ? ` · ${a.aufgaben} ${a.aufgaben === 1 ? "Aufgabe" : "Aufgaben"} notiert` : "";
+  const text = a ? `${a.neu ? "Neu angelegt: " : "In "}<b>${esc(a.name)}</b>${a.neu ? "" : " abgelegt"}${auf}` : "";
+  return `<div class="ablage${a ? "" : " leer"}" data-ablage="${esc(m.id)}"><span>${text}</span><button class="ablage-ae" type="button" aria-label="${a ? `Ablage ändern, liegt in ${esc(a.name)}` : "Gespräch einsortieren"}">${a ? "ändern" : "einsortieren"}</button></div>`;
+}
+
+/** Auswahl, wohin eine Antwort gehört. Ein Tipp verschiebt Antwort und notierte Aufgaben. */
+async function ablageWaehlen(zeile) {
+  const id = zeile.dataset.ablage;
+  if (zeile.nextElementSibling?.classList.contains("ablage-wahl")) { zeile.nextElementSibling.remove(); return; }
+  let orte;
+  try { orte = await api("/api/ablage-orte"); } catch (e) { zeile.insertAdjacentHTML("afterend", `<div class="ablage-wahl err">${esc(e.message)}</div>`); return; }
+  const btn = (ziel, label, sub) => `<button type="button" data-ziel="${esc(ziel)}">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
+  zeile.insertAdjacentHTML("afterend", `<div class="ablage-wahl" role="group" aria-label="Wohin gehört das?">
+    ${orte.filter((o) => o.art === "vorhaben").map((o) => btn(`vorhaben:${o.id}`, o.name, "gemeinsam")).join("")}
+    ${orte.filter((o) => o.art === "bereich").map((o) => btn(`bereich:${o.id}`, o.name)).join("")}
+    ${btn("", "Nirgends")}</div>`);
+  zeile.nextElementSibling.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  zeile.nextElementSibling.querySelectorAll("[data-ziel]").forEach((b) => b.onclick = async () => {
+    try {
+      const r = await api(`/api/chat/${encodeURIComponent(id)}/ablage`, { method: "PATCH", body: { ziel: b.dataset.ziel || null } });
+      haptic();
+      zeile.nextElementSibling.remove();
+      zeile.outerHTML = ablageZeile({ id, ablage: r.ablage });
+    } catch (e) { b.closest(".ablage-wahl").insertAdjacentHTML("beforeend", `<p class="err small">${esc(e.message)}</p>`); }
+  });
+}
+function wireAblage(root) {
+  if (root.dataset.ablageWired) return;
+  root.dataset.ablageWired = "1";
+  root.addEventListener("click", async (e) => {
+    const vs = e.target.closest("[data-vorschlag]");
+    if (vs) { freigabe(vs.dataset.vorschlag); return; }
+    const v = e.target.closest("[data-vergessen]");
+    if (v) {
+      haptic(); v.disabled = true;
+      try { await api(`/api/gedaechtnis/${v.dataset.vergessen}`, { method: "DELETE" }); v.closest(".gemerkt").innerHTML = "<span>Vergessen.</span>"; }
+      catch (err) { v.disabled = false; alert(err.message); }
+      return;
+    }
+    const b = e.target.closest(".ablage-ae"); if (b) ablageWaehlen(b.closest(".ablage"));
+  });
 }
 
 async function gespraech() {
@@ -780,7 +1181,7 @@ async function gespraech() {
     <div class="chat" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<p class="muted center">Frag mich etwas, oder tipp auf einen Vorschlag.</p>`}</div>
     <div class="composer2">
       <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
-      <form class="row nowrap" id="send"><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
+      <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
         ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
     </div>`;
   const chat = document.getElementById("chat");
@@ -800,6 +1201,7 @@ async function gespraech() {
   down();
   schweben();
   wireCommon();
+  wireAblage(chat);
   const send = async (text, { speak = false } = {}) => {
     if (!chat.querySelector(".msg")) chat.innerHTML = "";
     chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
@@ -807,7 +1209,11 @@ async function gespraech() {
     haptic();
     down();
     let r;
-    try { r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r); }
+    try {
+      r = await api("/api/chat", { method: "POST", body: { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r);
+      if (aktuellerLook() === "unnoise") entrausche([...chat.querySelectorAll(".msg.assistant .mtext")].pop());
+      if (me?.preferences?.vorlesen && !speak) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
+    }
     catch (e) { document.getElementById("wait").textContent = e.message; }
     wireCommon();
     down();
@@ -815,7 +1221,8 @@ async function gespraech() {
   };
   form.onsubmit = (e) => { e.preventDefault(); const t = form.m.value.trim(); if (t) { form.m.value = ""; send(t); } };
   form.m.addEventListener("keydown", (e) => { if (e.key === "Enter" && SpeechRec) { e.preventDefault(); form.requestSubmit(); } });
-  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => send(b.dataset.sugg));
+  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => (b.dataset.sugg === BRIEF_ERKLAEREN ? fotografierenUndFragen() : send(b.dataset.sugg)));
+  document.getElementById("briefcam").onclick = () => fotografierenUndFragen();
   const mic = document.getElementById("mic");
   if (mic) mic.onclick = () => (form.m.value.trim() ? form.requestSubmit() : sprachmodus(send));
   if (pendingQuestion) { const q = pendingQuestion; pendingQuestion = null; send(q); }
@@ -845,7 +1252,7 @@ function sprachmodus(send) {
   const listen = () => {
     again.hidden = true; reply.textContent = ""; said.textContent = "Ich höre zu …"; el.classList.add("listening");
     rec = new SpeechRec();
-    rec.lang = "de-DE"; rec.interimResults = true; rec.continuous = false;
+    rec.lang = langVon(meineSprache()); rec.interimResults = true; rec.continuous = false;
     let text = "";
     rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); said.textContent = `„${text}“`; };
     rec.onerror = (e) => { el.classList.remove("listening"); said.textContent = e.error === "not-allowed" ? "Ich darf das Mikrofon nicht nutzen. Du kannst es in den Einstellungen erlauben." : "Ich habe dich nicht verstanden."; again.hidden = false; };
@@ -854,14 +1261,13 @@ function sprachmodus(send) {
       if (closed) return;
       if (!text.trim()) { said.textContent = "Ich habe nichts gehört."; again.hidden = false; return; }
       el.classList.add("thinking");
-      const r = await send(text.trim());
+      const r = await send(text.trim(), { speak: true });
       el.classList.remove("thinking");
       if (closed) return;
       reply.textContent = r?.content ?? "";
       again.hidden = false;
       if (r?.content && "speechSynthesis" in window) {
-        const u = new SpeechSynthesisUtterance(r.content); u.lang = "de-DE"; u.rate = 1;
-        speechSynthesis.cancel(); speechSynthesis.speak(u);
+        vorlesen(r.content, langVon(meineSprache()));
       }
     };
     try { rec.start(); } catch { said.textContent = "Das Mikrofon ist gerade nicht verfügbar."; again.hidden = false; }
@@ -891,51 +1297,66 @@ async function freigabe(id) {
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button><span class="needs">Braucht dein Ja</span></div>
     <h1>${esc(p.title)}</h1>
     ${warum.length ? `<section class="card"><div class="label">Warum ich das vorschlage</div>${warum.map((w) => `<p class="bullet">${esc(w)}</p>`).join("")}</section>` : ""}
-    <section class="card"><div class="row spread"><div class="label">Was rausgeht</div>${pl.kanal ? `<span class="muted">${esc(pl.kanal)}</span>` : ""}</div>
+    ${p.actionKind === "termin_eintragen" ? `<section class="card"><div class="label">Was eingetragen wird</div><p><b>${esc(pl.title ?? p.title)}</b>${pl.dueAt ? ` am ${esc(fmtDate(pl.dueAt))}` : ""}</p><p class="muted small">Erst mit deinem Ja landet es in Jetzt und im Kalender. Nach außen geht nichts.</p></section>`
+    : `<section class="card"><div class="row spread"><div class="label">Was rausgeht</div>${pl.kanal ? `<span class="muted">${esc(pl.kanal)}</span>` : ""}</div>
       ${pl.an ?? pl.to ? `<p class="muted">An: ${esc(pl.an ?? pl.to)}</p>` : ""}
       ${text ? `<div class="letter">${esc(text)}</div>` : `<p class="muted">Sobald die KI verbunden ist, schreibe ich hier den fertigen Text hin, den du nur noch freigibst.</p>`}
-      ${pl.quelle ? `<p class="muted small">Quelle: ${esc(pl.quelle)}</p>` : ""}</section>
-    <div class="decide sticky"><button class="primary" id="ja">Ja, abschicken</button><button class="quiet" id="nein">Nein</button></div>`;
+      ${pl.quelle ? `<p class="muted small">Quelle: ${esc(pl.quelle)}</p>` : ""}</section>`}
+    <div class="decide sticky"><button class="primary" id="ja">${p.actionKind === "termin_eintragen" ? "Ja, eintragen" : "Ja, abschicken"}</button><button class="quiet" id="nein">Nein</button></div>`;
   document.getElementById("back").onclick = () => go("jetzt");
   document.getElementById("ja").onclick = () => decide(id, "ja");
   document.getElementById("nein").onclick = () => decide(id, "nein");
 }
 
 // ---------- Zeit ----------
+/** Kalender: Woche oder Monat oben, darunter der gewählte Tag. */
+let kalAnsicht = "woche", kalTag = 0;
 async function zeit() {
   const [items, props, b] = await Promise.all([api("/api/obligations?status=offen"), api("/api/proposals"), api("/api/briefing")]);
   const ruhig = b.ruhemodus;
   const start = new Date(); start.setHours(0, 0, 0, 0);
   const dayMs = 86400000;
   const dayOf = (iso) => Math.floor((new Date(iso) - start) / dayMs);
+  const punkte = (i) => items.filter((o) => o.dueAt && dayOf(o.dueAt) === i).slice(0, 3).map((o) => `<i style="background:${areaColor(o.lifeArea)[1]}"></i>`).join("");
   const strip = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(+start + i * dayMs);
-    const due = items.filter((o) => o.dueAt && dayOf(o.dueAt) === i);
-    const color = due.length ? areaColor(due[0].lifeArea)[1] : "transparent";
-    return `<div class="day ${i === 0 ? "today" : ""}"><span>${esc(d.toLocaleDateString("de-DE", { weekday: "short" }).replace(".", ""))}</span><b>${d.getDate()}</b><i style="background:${color}"></i></div>`;
+    return `<button class="day ${i === 0 ? "today" : ""} ${i === kalTag ? "sel" : ""}" data-tag="${i}"><span>${esc(d.toLocaleDateString("de-DE", { weekday: "short" }).replace(".", ""))}</span><b>${d.getDate()}</b><span class="kpunkte">${punkte(i)}</span></button>`;
   }).join("");
+  const erster = new Date(start.getFullYear(), start.getMonth(), 1), tageImMonat = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  const versatz = (erster.getDay() + 6) % 7;
+  const monat = `<div class="monat">${["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((w) => `<span class="wt">${w}</span>`).join("")}${"<span></span>".repeat(versatz)}${Array.from({ length: tageImMonat }, (_, k) => {
+    const i = k + 1 - start.getDate();
+    return `<button class="mtag ${i === 0 ? "today" : ""} ${i === kalTag ? "sel" : ""}" data-tag="${i}"><b>${k + 1}</b><span class="kpunkte">${punkte(i)}</span></button>`;
+  }).join("")}</div>`;
+  const gewaehlt = new Date(+start + kalTag * dayMs);
+  const amTag = items.filter((o) => o.dueAt && dayOf(o.dueAt) === kalTag);
+  const tagTitel = kalTag === 0 ? "Heute" : kalTag === 1 ? "Morgen" : gewaehlt.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
   const groups = [
     ["Heute", (o) => o.dueAt && dayOf(o.dueAt) <= 0],
     ["Diese Woche", (o) => o.dueAt && dayOf(o.dueAt) > 0 && dayOf(o.dueAt) < 7],
     ["Später", (o) => o.dueAt && dayOf(o.dueAt) >= 7],
-    ["Ohne Datum", (o) => !o.dueAt],
+    ["Irgendwann", (o) => !o.dueAt],
   ];
   const short = (o) => { if (!o.dueAt) return "–"; const d = new Date(o.dueAt); return dayOf(o.dueAt) < 7 ? `${d.getDate()}.` : `${d.getDate()}.${d.getMonth() + 1}.`; };
   const row = (o) => { const [bg, fg] = areaColor(o.lifeArea); return `<div class="tl-item" data-swipe><div class="tl-date" style="background:${bg};color:${fg}">${esc(short(o))}</div>
-      <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted">${esc([o.lifeArea, o.dueLabel].filter(Boolean).join(" · "))}</div>${kuemmertChip(o)}</div>
+      <div class="grow"><div class="tl-title">${esc(o.title)}</div><div class="muted"><i class="adot" style="background:${fg}"></i>${esc([o.lifeArea, o.dueLabel].filter(Boolean).join(" · "))}</div>${kuemmertChip(o)}</div>
       <button class="tick" data-done="${esc(o.id)}" data-title="${esc(o.title)}" aria-label="${esc(o.title)} erledigt"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`; };
   const body = groups.map(([label, fn]) => { const list = items.filter(fn); return list.length ? `<h2 class="plain">${label}</h2><div class="card tl">${list.map(row).join("")}</div>` : ""; }).join("");
   const next = items.find((o) => o.dueAt && o.urgency === "rot") ?? items.find((o) => o.dueAt);
   badge(b.zahlen.heute);
-  $app.innerHTML = `${top("Zeit", `${items.length > 1 ? `<button class="calm" data-fokus aria-label="Fokusmodus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus</button>` : ""}<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
-    <div class="strip">${strip}</div>
+  $app.innerHTML = `${top("Kalender", `${items.length > 1 ? `<button class="calm" data-fokus aria-label="Fokusmodus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Fokus</button>` : ""}<button class="calm ${ruhig ? "on" : ""}" id="calm" aria-pressed="${ruhig}"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Ruhemodus</button>`)}
+    <div class="seg kalseg" role="tablist"><button role="tab" data-ansicht="woche" class="${kalAnsicht === "woche" ? "on" : ""}" aria-selected="${kalAnsicht === "woche"}">Woche</button><button role="tab" data-ansicht="monat" class="${kalAnsicht === "monat" ? "on" : ""}" aria-selected="${kalAnsicht === "monat"}">Monat</button></div>
+    ${kalAnsicht === "monat" ? monat : `<div class="strip">${strip}</div>`}
+    ${kalTag !== 0 ? `<h2 class="plain">${esc(tagTitel)}</h2>${amTag.length ? `<div class="card tl">${amTag.map(row).join("")}</div>` : `<p class="muted kalleer">Nichts geplant.</p>`}` : ""}
+    <form class="card eintragen" id="add"><label class="sr" for="addtitle">Neuer Eintrag</label><input id="addtitle" name="title" placeholder="Etwas eintragen …" autocomplete="off" required><input name="dueAt" type="date" aria-label="Bis wann (optional)"><button class="primary" aria-label="Eintragen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></form>
     ${ruhig ? `<section class="card calmcard"><b>Ruhemodus ist an.</b><p>Ich halte alles fest und melde mich nur, wenn es wirklich zählt. Nichts läuft dir weg${next ? `: Das Nächste ist ${esc(next.title)}, ${esc((next.dueLabel ?? "").toLowerCase())}.` : "."}</p><button id="calmshow" class="ghost">Trotzdem alles zeigen</button></section>` : ""}
     <div id="zeitlist" ${ruhig ? "hidden" : ""}>
     ${props.length ? `<h2 class="plain">Braucht dein Ja</h2>${props.map((p) => `<div class="card freigabe-card"><h3>${esc(p.title)}</h3><p class="muted">${esc(p.reason ?? "")}</p><div class="decide"><button class="primary" data-fja="${esc(p.id)}">Ja</button><button data-fopen="${esc(p.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(p.id)}">Nein</button></div></div>`).join("")}` : ""}
-    ${body || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>`}
-    <h2 class="plain">Selbst eintragen</h2><form class="card" id="add"><div style="display:grid;gap:10px"><input name="title" placeholder="Was ist zu tun?" required><label class="feldlabel">Bis wann? (optional)<input name="dueAt" type="date"></label><button class="primary">Eintragen</button></div></form>
+    ${body || `<div class="card ok"><div class="check">${PENCHECK}</div><div><h3>Nichts offen.</h3><div class="muted">Schön. Der Kopf ist frei.</div></div></div>${hinweis("leer")}`}
     </div>`;
   wireCommon();
+  $app.querySelectorAll("[data-ansicht]").forEach((el) => el.onclick = () => { haptic(); kalAnsicht = el.dataset.ansicht; zeit(); });
+  $app.querySelectorAll("[data-tag]").forEach((el) => el.onclick = () => { haptic(); kalTag = Number(el.dataset.tag); zeit(); });
   document.getElementById("calm").onclick = async () => {
     haptic();
     await api("/api/ruhe", { method: "PATCH", body: { an: !ruhig } });
@@ -961,7 +1382,8 @@ async function eingang(arg) {
   const [docs, news, b] = await Promise.all([api("/api/documents"), api("/api/documents?kategorie=newsletter"), api("/api/briefing")]);
   const sender = (x) => (x ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "") || x;
   const ki = b.ki === "claude";
-  const schlaeft = b.ki === "schlaeft";
+  // Free mit freien Briefen: Pearl liest, nur eben begrenzt
+  const schlaeft = b.ki === "schlaeft" && !(b.pearlHaette?.frei?.rest > 0);
   const initials = (t) => (t ?? "?").replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "•";
   const card = (d) => {
     const [bg, fg] = d.category === "newsletter" ? ["var(--tile-soft)", "var(--quiet)"] : areaColor(d.area);
@@ -975,6 +1397,7 @@ async function eingang(arg) {
       <p class="post-sum">${d.summary && !d.readError ? circleAmounts(esc(d.summary)) : esc(d.readError ?? (d.title && d.title !== from ? d.title : "Noch keine Zusammenfassung."))}</p>
       ${(d.zustand === "abgelegt" || d.zustand === "erledigt") && d.area ? `<div class="filed">${FILED_ARROW}<span>abgelegt unter <b style="color:${fg}">${esc(d.area)}</b></span></div>` : ""}
       <div class="row small"><button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>
+        ${ki && d.category !== "newsletter" ? `<button class="srcchip erklaerchip" data-erklaer="${esc(d.id)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.6 5.3 3.6 8.5s-1 6.1-3.6 8.5c-2.6-2.4-3.6-5.3-3.6-8.5s1-6.1 3.6-8.5z"/></svg>Erklären</button>` : ""}
         ${ki && d.category !== "newsletter" && d.zustand !== "nicht_lesbar" && d.zustand !== "ungelesen" ? `<button class="srcchip" data-entwurf="${esc(d.id)}">Antwort entwerfen</button>` : ""}
         ${ki && d.category !== "newsletter" && (d.zustand === "nicht_lesbar" || d.summary) ? `<button class="srcchip" data-relese="${esc(d.id)}">${d.zustand === "nicht_lesbar" ? "Nochmal versuchen" : "Neu lesen"}</button>` : ""}
         ${d.category === "newsletter"
@@ -992,14 +1415,15 @@ async function eingang(arg) {
   const unread = docs.filter((d) => d.zustand === "ungelesen").length;
   const sub = !docs.length ? "Noch keine Post. Fotografier einfach den nächsten Brief."
     : unread && ki ? `Ich lese gerade ${unread === 1 ? "einen Brief" : `${unread} Briefe`}. Einen Moment.`
-    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. Ab Lite liest Pearl ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
+    : need ? `${need === 1 ? "Eins braucht" : `${need} brauchen`} dich.` : unread && schlaeft ? `${unread === 1 ? "Ein Brief liegt" : `${unread} Briefe liegen`} sicher abgelegt. ${b.pearlHaette?.frei ? "Deine freien Briefe für diesen Monat sind erklärt. Ab Lite liest Pearl" : "Ab Lite liest Pearl"} ${unread === 1 ? "ihn" : "sie"} für dich.` : unread && b.pearlHaette?.frei?.rest > 0 ? `${unread === 1 ? "Ein Brief wartet" : `${unread} Briefe warten`}, ich erkläre ${unread === 1 ? "ihn" : "sie"} dir gleich.` : unread && !ki ? `${unread} ${unread === 1 ? "Brief wartet" : "Briefe warten"} aufs Lesen, sobald die KI verbunden ist, mach ich das.` : "Alles gelesen. Nichts braucht dich.";
   const tabs = [["alle", "Alles"], ["wichtig", "Wichtig"], ["erledigt", "Erledigt"], ["aus", `Aussortiert${news.length ? ` ${news.length}` : ""}`]];
   $app.innerHTML = `${top("Eingang")}<p class="lead small-lead">${esc(sub)}</p>
     <button class="snap" id="up"><span class="snap-i" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
       <span><b>Brief fotografieren</b><span class="muted small">Oder ein PDF hochladen</span></span></button>
     <div class="filters" role="tablist" aria-label="Filter">${tabs.map(([id, l]) => `<button role="tab" aria-selected="${id === f}" class="filter ${id === f ? "on" : ""}" data-f="${id}">${esc(l)}</button>`).join("")}</div>
     ${f === "aus" ? `<p class="muted">Hab ich aussortiert, damit dein Eingang ruhig bleibt. Was doch wichtig ist, holst du mit einem Tipp zurück, und ich merke mir den Absender.</p>` : ""}
-    ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}`;
+    ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">${f === "aus" ? "Gerade nichts aussortiert." : f === "wichtig" ? "Nichts Wichtiges offen. Schön." : "Hier ist noch nichts."}</p></div>`}
+    ${docs.length && !need && !unread && f !== "aus" ? hinweis("eingang") : ""}`;
   document.getElementById("up").onclick = () => $file.click();
   $app.querySelectorAll("[data-f]").forEach((el) => el.onclick = () => { haptic(); eingangFilter = el.dataset.f; eingang(); });
   $app.querySelectorAll("[data-cat]").forEach((el) => el.onclick = async () => {
@@ -1008,6 +1432,7 @@ async function eingang(arg) {
     catch (err) { alert(err.message); el.disabled = false; }
   });
   $app.querySelectorAll("[data-entwurf]").forEach((el) => el.onclick = () => { haptic(); entwurf(docs.find((d) => d.id === el.dataset.entwurf)); });
+  $app.querySelectorAll("[data-erklaer]").forEach((el) => el.onclick = () => { haptic(); clearTimeout(eingang.poll); const x = docs.find((d) => d.id === el.dataset.erklaer); erklaeren({ id: x.id, title: x.title, from: x.from }); });
   $app.querySelectorAll("[data-relese]").forEach((el) => el.onclick = async () => {
     el.disabled = true;
     try { await api(`/api/documents/${el.dataset.relese}/lesen`, { method: "POST" }); haptic(); eingang(); }
@@ -1065,17 +1490,224 @@ async function entwurf(d) {
   ask();
 }
 
+// ---------- Pearl in deiner Sprache: Briefe erklären, nachfragen, vorlesen ----------
+let sprachen = [];
+const ladeSprachen = async () => (sprachen.length ? sprachen : (sprachen = await api("/api/sprachen").catch(() => [])));
+/** Die Sprache, in der Pearl mit dir spricht. Für Briefe heißt Deutsch: einfach erklärt. */
+const meineSprache = () => me?.preferences?.sprache ?? "de";
+const langVon = (id) => sprachen.find((s) => s.id === id)?.lang ?? "de-DE";
+const LAUTSPRECHER = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>`;
+const MIKRO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>`;
+
+/** Großer Text und weniger Bewegung gelten sofort und überall. */
+function zugang() {
+  const p = me?.preferences ?? {};
+  if (typeof p.look === "string" && LOOKS[p.look] && p.look !== document.documentElement.dataset.look) setzeLook(p.look);
+  if (typeof p.netz === "string" && p.netz !== netzWahl()) setzeNetz(p.netz);
+  document.documentElement.classList.toggle("gross", p.grossText === true);
+  document.documentElement.classList.toggle("ruhig", p.ruhig === true);
+}
+
+/** Liest einen Text vor, in der passenden Stimme. Nochmal tippen hält an. */
+function vorlesen(text, lang = langVon(meineSprache()), btn = null) {
+  if (!("speechSynthesis" in window) || !text) return false;
+  if (btn?.classList.contains("spricht")) { speechSynthesis.cancel(); return true; }
+  speechSynthesis.cancel();
+  document.querySelectorAll(".spricht").forEach((b) => b.classList.remove("spricht"));
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  const kurz = lang.split("-")[0];
+  const stimme = speechSynthesis.getVoices().find((v) => v.lang === lang) ?? speechSynthesis.getVoices().find((v) => v.lang.split(/[-_]/)[0] === kurz);
+  if (stimme) u.voice = stimme;
+  u.rate = me?.preferences?.sprache === "einfach" ? 0.9 : 1;
+  if (btn) { btn.classList.add("spricht"); u.onend = u.onerror = () => btn.classList.remove("spricht"); }
+  speechSynthesis.speak(u);
+  return true;
+}
+/** Gibt es auf diesem Gerät eine Stimme für die Sprache? (Manche Geräte laden Stimmen erst später.) */
+const hatStimme = (lang) => !("speechSynthesis" in window) ? false : !speechSynthesis.getVoices().length || speechSynthesis.getVoices().some((v) => v.lang.split(/[-_]/)[0] === lang.split("-")[0]);
+
+/** Hört einmal zu, in der gewählten Sprache. */
+function zuhoeren(lang, { onText, onEnde, onFehler }) {
+  if (!SpeechRec) return null;
+  const rec = new SpeechRec();
+  rec.lang = lang; rec.interimResults = true; rec.continuous = false;
+  let text = "";
+  rec.onresult = (e) => { text = [...e.results].map((r) => r[0].transcript).join(" "); onText?.(text); };
+  rec.onerror = (e) => onFehler?.(e.error === "not-allowed" ? "Ich darf das Mikrofon nicht nutzen. Du kannst es in den Einstellungen erlauben." : "Ich habe dich nicht verstanden.");
+  rec.onend = () => onEnde?.(text.trim());
+  try { rec.start(); } catch { onFehler?.("Das Mikrofon ist gerade nicht verfügbar."); return null; }
+  return rec;
+}
+
+const absaetze = (t) => t.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+
+/**
+ * Brief erklären: einfache Sprache oder eine andere Sprache, mit Vorlesen und Rückfragen per Text oder Stimme.
+ * d = { id, title?, from? }. zurueck = wohin „Zurück“ führt.
+ */
+async function erklaeren(d, { zurueck = "eingang", sprache } = {}) {
+  await ladeSprachen();
+  let s = sprache ?? (meineSprache() === "de" ? "einfach" : meineSprache());
+  const wahl = sprachen.filter((x) => x.id !== "de");
+  const von = (d.from ?? "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "");
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Erklärt</span></div>
+    <h1>Was will dieser Brief?</h1>
+    <p class="lead small-lead">${esc([von, d.title && d.title !== von ? d.title : ""].filter(Boolean).join(" · ") || "Ich erkläre ihn dir in Ruhe, in deiner Sprache.")}</p>
+    <div class="filters sprachwahl" role="radiogroup" aria-label="Sprache">${wahl.map((x) => `<button role="radio" aria-checked="${x.id === s}" class="filter ${x.id === s ? "on" : ""}" data-sp="${esc(x.id)}" lang="${esc(x.lang)}">${esc(x.name)}</button>`).join("")}</div>
+    <section class="card erklaert" id="erk" aria-live="polite"></section>
+    <div id="qa" class="qa"></div>
+    <form class="row nowrap nachfrage" id="nf"><label class="sr" for="nfq">Nachfragen</label><input id="nfq" name="q" maxlength="500" autocomplete="off">
+      ${SpeechRec ? `<button type="button" class="mic" id="nfmic" aria-label="Frage sprechen">${MIKRO}</button>` : ""}<button class="primary" id="nfgo">Fragen</button></form>
+    <p class="muted small center">Eine Hilfe zum Verstehen. Verbindlich ist immer der Brief auf Deutsch.</p>`;
+  document.getElementById("back").onclick = () => { speechSynthesis?.cancel(); go(zurueck); };
+  const erk = document.getElementById("erk"), qa = document.getElementById("qa"), form = document.getElementById("nf");
+  const attrs = () => { const x = sprachen.find((y) => y.id === s); return `lang="${esc(x?.lang ?? "de")}" dir="${x?.rtl ? "rtl" : "ltr"}"`; };
+  const PLATZHALTER = { einfach: "Frag nach, z. B. Was bedeutet das für mich?", tr: "Bir soru sor …", ar: "اطرح سؤالاً …", uk: "Запитай …", ru: "Задай вопрос …", pl: "Zapytaj …", en: "Ask a question …", ro: "Pune o întrebare …", fa: "سؤال بپرس …" };
+  const qaItem = (f) => `<div class="qaitem"><div class="msg user" ${attrs()}>${esc(f.frage)}</div><div class="msg assistant" ${attrs()}><span class="mtext">${esc(f.antwort)}</span><button class="vorlesbtn" data-vorlesen aria-label="Vorlesen">${LAUTSPRECHER}</button></div></div>`;
+  const zeigen = (text) => {
+    const lang = langVon(s);
+    erk.innerHTML = `<div class="erktext" ${attrs()}>${absaetze(text)}</div>
+      <div class="row small erkaktion">${"speechSynthesis" in window ? `<button class="srcchip primarychip" id="lesen">${LAUTSPRECHER}Vorlesen</button>` : ""}
+        <button class="srcchip" data-doc="${esc(d.id)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Original ansehen</button></div>
+      ${"speechSynthesis" in window && !hatStimme(lang) ? `<p class="muted small">Für diese Sprache hat dein Gerät vielleicht keine Stimme. Du kannst sie in den Einstellungen des Geräts unter Bedienungshilfen laden.</p>` : ""}`;
+    const l = document.getElementById("lesen");
+    if (l) l.onclick = () => { haptic(); vorlesen(text, lang, l); };
+    wireCommon();
+    if (me?.preferences?.vorlesen) vorlesen(text, lang, l);
+  };
+  const laden = async () => {
+    speechSynthesis?.cancel();
+    form.q.placeholder = PLATZHALTER[s] ?? "…";
+    form.q.setAttribute("dir", sprachen.find((y) => y.id === s)?.rtl ? "rtl" : "auto");
+    erk.innerHTML = `<p class="muted">Ich lese den Brief und erkläre ihn dir …</p><div class="msg assistant typing"><span class="dots"><i></i><i></i><i></i></span></div>`;
+    qa.innerHTML = "";
+    try {
+      const g = await api(`/api/documents/${d.id}/erklaeren?sprache=${encodeURIComponent(s)}`);
+      qa.innerHTML = g.fragen.map(qaItem).join("");
+      const text = g.text ?? (await api(`/api/documents/${d.id}/erklaeren`, { method: "POST", body: { sprache: s } })).text;
+      chime("fertig");
+      zeigen(text);
+    } catch (err) {
+      erk.innerHTML = `<p>${esc(err.message)}</p><button class="srcchip" data-doc="${esc(d.id)}">Original ansehen</button>`;
+      wireCommon();
+    }
+  };
+  $app.querySelectorAll("[data-sp]").forEach((b) => b.onclick = () => {
+    if (b.dataset.sp === s) return;
+    haptic(); s = b.dataset.sp;
+    $app.querySelectorAll("[data-sp]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
+    // Beim nächsten Mal gleich in dieser Sprache
+    if (s !== "einfach" || meineSprache() !== "de") { me.preferences = { ...me.preferences, sprache: s }; api("/api/vorlieben", { method: "PATCH", body: { sprache: s } }).catch(() => {}); }
+    laden();
+  });
+  const fragen = async (frage) => {
+    const btn = document.getElementById("nfgo");
+    btn.disabled = true;
+    qa.insertAdjacentHTML("beforeend", `<div class="qaitem"><div class="msg user" ${attrs()}>${esc(frage)}</div><div class="msg assistant typing" id="qawait"><span class="dots"><i></i><i></i><i></i></span></div></div>`);
+    try {
+      const r = await api(`/api/documents/${d.id}/erklaeren`, { method: "POST", body: { sprache: s, frage } });
+      document.getElementById("qawait").closest(".qaitem").outerHTML = qaItem({ frage, antwort: r.text });
+      if (me?.preferences?.vorlesen) vorlesen(r.text, langVon(s), qa.lastElementChild.querySelector("[data-vorlesen]"));
+    } catch (err) { document.getElementById("qawait").textContent = err.message; document.getElementById("qawait").removeAttribute("id"); }
+    btn.disabled = false;
+    form.scrollIntoView({ block: "end", behavior: "smooth" });
+  };
+  form.onsubmit = (e) => { e.preventDefault(); const q = form.q.value.trim(); if (q) { form.q.value = ""; haptic(); fragen(q); } };
+  const mic = document.getElementById("nfmic");
+  if (mic) mic.onclick = () => {
+    haptic("stark"); speechSynthesis?.cancel();
+    mic.classList.add("hoert"); form.q.placeholder = "Ich höre zu …";
+    zuhoeren(langVon(s), {
+      onText: (t) => { form.q.value = t; },
+      onEnde: (t) => { mic.classList.remove("hoert"); form.q.placeholder = PLATZHALTER[s] ?? "…"; if (t) { form.q.value = ""; fragen(t); } },
+      onFehler: (m) => { mic.classList.remove("hoert"); form.q.placeholder = m; },
+    });
+  };
+  await laden();
+}
+
+/** Brief abfotografieren und gleich erklärt bekommen. */
+let pendingErklaeren = null;
+function fotografierenUndFragen(zurueck = "gespraech") { pendingErklaeren = zurueck; haptic(); $file.click(); }
+$file.addEventListener("cancel", () => { pendingErklaeren = null; });
+
+// Vorlesen-Knopf an Pearls Antworten, überall
+$app.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-vorlesen]");
+  if (!b) return;
+  const m = b.closest(".msg");
+  vorlesen(m?.querySelector(".mtext")?.textContent ?? "", m?.lang || langVon(meineSprache()), b);
+});
+
+/** Große Fotos vor dem Hochladen verkleinern: längste Seite 2400 px, JPEG 85 %. Das reicht für die Texterkennung und spart Platz. */
+async function verkleinern(f) {
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 1_500_000 || typeof createImageBitmap !== "function") return f;
+  try {
+    const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+    const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch { return f; }
+}
+
 $file.onchange = async () => {
-  const f = $file.files?.[0];
-  if (!f) return;
+  const f0 = $file.files?.[0];
+  const erkl = pendingErklaeren; pendingErklaeren = null;
+  if (!f0) return;
+  const f = await verkleinern(f0);
   const form = new FormData();
   form.append("file", f, f.name);
-  try { await api("/api/documents", { method: "POST", form }); go("eingang"); }
+  try { const r = await api("/api/documents", { method: "POST", form }); if (erkl) erklaeren({ id: r.id }, { zurueck: erkl }); else go("eingang"); }
   catch (e) { alert(e.message); }
   $file.value = "";
 };
 
 // ---------- Mehr ----------
+/** Sprache und Lesen: ganz oben in den Einstellungen, weil es für manche alles entscheidet. */
+function zugangKarte() {
+  const p = me?.preferences ?? {};
+  const box = (id, an, titel, text) => `<label class="zrow"><input type="checkbox" id="${id}" ${an ? "checked" : ""}><span><b>${titel}</b><span class="muted small">${text}</span></span></label>`;
+  return `<div class="card zugangcard" id="zugang"><h3>Sprache und Lesen</h3>
+    <label class="zrow zsprache"><span><b>Pearl spricht mit dir auf</b><span class="muted small">Gespräch, Vorlesen und Briefe erklären</span></span>
+      <select id="zsprache" aria-label="Sprache">${sprachen.map((x) => `<option value="${esc(x.id)}" lang="${esc(x.lang)}" ${x.id === (p.sprache ?? "de") ? "selected" : ""}>${esc(x.name)}${x.id !== "de" && x.id !== "einfach" ? ` (${esc(x.deutsch)})` : ""}</option>`).join("")}</select></label>
+    ${box("zgross", p.grossText, "Großer Text", "Alles etwas größer und leichter zu lesen.")}
+    ${"speechSynthesis" in window ? box("zvorlesen", p.vorlesen, "Antworten vorlesen", "Pearl liest ihre Antworten und Erklärungen von selbst vor.") : ""}
+    ${box("zruhig", p.ruhig, "Weniger Bewegung", "Keine Animationen, der Hintergrund steht still.")}
+    ${box("zhinweise", p.hinweise !== false, "Gut zu wissen", "Ab und zu ein kleiner Satz aus der Forschung, der gut tut. Höchstens einer am Tag.")}
+    <p class="muted small">Im Eingang erklärt dir Pearl jeden Brief mit „Erklären“, auf Wunsch in deiner Sprache. Verbindlich ist immer das deutsche Original.</p>
+    ${an("begleiten") ? `<button class="srcchip" id="zbegleiten">${HERZ}Jemand soll dir helfen? Begleiten einrichten</button>` : ""}</div>`;
+}
+function wireZugang() {
+  const setze = async (patch) => {
+    me.preferences = { ...me.preferences, ...patch };
+    zugang(); haptic();
+    try { await api("/api/vorlieben", { method: "PATCH", body: patch }); } catch (err) { alert(err.message); }
+  };
+  const sel = document.getElementById("zsprache");
+  if (sel) sel.onchange = () => setze({ sprache: sel.value });
+  document.getElementById("zgross")?.addEventListener("change", (e) => setze({ grossText: e.target.checked }));
+  document.getElementById("zvorlesen")?.addEventListener("change", (e) => { setze({ vorlesen: e.target.checked }); if (e.target.checked && ["de", "einfach"].includes(sel?.value ?? "de")) vorlesen("Ab jetzt lese ich dir vor.", "de-DE"); });
+  document.getElementById("zruhig")?.addEventListener("change", (e) => setze({ ruhig: e.target.checked }));
+  document.getElementById("zhinweise")?.addEventListener("change", (e) => setze({ hinweise: e.target.checked }));
+  // Aussehen: sofort umschalten, dann fürs Konto merken (gilt so auch auf anderen Geräten)
+  document.querySelectorAll("#lookcard input[name=look]").forEach((r) => r.addEventListener("change", () => {
+    const id = setzeLook(r.value);
+    document.querySelectorAll("#lookcard .lookwahl").forEach((l) => l.classList.toggle("on", l.dataset.lookid === id));
+    setze({ look: id });
+  }));
+  document.querySelectorAll("#lookcard input[name=netzdim]").forEach((r) => r.addEventListener("change", () => {
+    const w = setzeNetz(r.value);
+    document.querySelectorAll("#lookcard .netzwahl label").forEach((l) => l.classList.toggle("on", l.querySelector("input").value === w));
+    setze({ netz: w });
+  }));
+  document.getElementById("zbegleiten")?.addEventListener("click", () => document.getElementById("begleitcard")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
 /** Was gebaut ist, aber erst später sichtbar wird: ruhig gelistet, ohne Werbung. */
 function baldKarte() {
   const liste = me?.bald ?? [];
@@ -1086,32 +1718,49 @@ function baldKarte() {
     ${me.isAdmin ? `<label class="row small vorschaurow"><input type="checkbox" id="vorschau" ${me.preferences?.vorschau ? "checked" : ""}> Vorschau: fertige Bald-Funktionen für mich einschalten</label>` : ""}</div>`;
 }
 async function mehr() {
-  me = await api("/api/me");
+  me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const accounts = await api("/api/mail-accounts");
   const backup = me.isAdmin ? await api("/api/backup") : null;
+  const platzStand = me.isAdmin ? await api("/api/admin/platz").catch(() => null) : null;
   const cal = await api("/api/calendar");
   const push = await api("/api/push");
   const nutzung = await api("/api/ki-nutzung").catch(() => null);
+  const einr = await api("/api/einrichtung").catch(() => null);
+  const neu = await api("/api/neuigkeiten").catch(() => null);
   const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const sub = canPush ? await Promise.race([
     navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()),
     new Promise((ok) => setTimeout(() => ok(null), 3000)),
   ]).catch(() => null) : null;
+  await ladeSprachen();
   const accRow = (a) => `<div class="item"><div><div>${esc(a.email)}</div><div class="muted">${a.lastError ? `Problem beim Abrufen: ${esc(a.lastError)}` : a.lastSyncAt ? `Zuletzt abgeholt ${esc(new Date(a.lastSyncAt).toLocaleString("de-DE"))}` : "Wird gleich zum ersten Mal abgeholt"}</div></div><div class="row"><button data-sync="${esc(a.id)}">Jetzt abholen</button><button data-unlink="${esc(a.id)}">Trennen</button></div></div>`;
-  $app.innerHTML = `${top("Einstellungen")}
-    <div class="card"><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div>
-    <div class="card"><h3>Postfach</h3>
+  $app.innerHTML = `${top("Einstellungen")}<div class="einstellungen">
+    <div class="card profil"><span class="pinitial" aria-hidden="true">${esc((me.displayName || me.email || "?").trim().charAt(0).toUpperCase())}</span><div><b>${esc(me.displayName ?? me.email)}</b><div class="muted">${esc(me.email)}</div></div></div>
+    ${neu ? `<button class="card neu-zeile" data-go="neu"><span class="grow"><b>Neu bei Unnoise</b><span class="muted">${esc(neu.eintraege[0].titel)}</span></span>${neu.ungelesen ? `<span class="neu-zahl">${neu.ungelesen} neu</span>` : ""}<svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
+    ${zugangKarte()}
+    <h2 class="plain">Aussehen</h2>
+    ${lookAuswahl(esc)}
+    <h2 class="plain">Pearl</h2>
+    <div id="freiheit"></div>
+    <div id="gedaechtnis"></div>
+    ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
+    ${einr ? einrichtKarte(einr) : ""}
+    ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
+      <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
+    <div class="card"><h3>Rückmeldung</h3><p class="muted">Etwas hat geholfen, gestört oder fehlt dir? Schreib es Niklas direkt.</p><button id="rueckmeldung">Schreiben</button></div>
+    ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>KI-Kosten</h3><p class="muted">Budget für heute und diesen Monat, Tokens und wer wie viel nutzt.</p><button id="kikosten">Öffnen</button></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>Creator</h3><p class="muted">Creator-Codes anlegen, Provisionen sehen und als ausgezahlt markieren.</p><button id="partneradmin">Öffnen</button></div>` : ""}
+    ${platzStand ? `<div class="card${platzStand.warnung ? " warn" : ""}"><h3>Speicher</h3><p class="muted">${platzStand.prozent} % belegt, noch ${platzStand.freiGb} von ${platzStand.gesamtGb} GB frei.${platzStand.warnung ? " Zeit, die Platte zu vergrößern oder Briefe auszulagern." : " Ab 70 % bekommst du eine Mitteilung."}</p></div>` : ""}
+    ${me.isAdmin ? `<div class="card"><h3>KI in Frankfurt</h3><p class="muted" id="kistate">${nutzung?.ki === "platzhalter" ? "Noch kein AWS-Zugang für Bedrock eingetragen. Pearl läuft ohne KI." : "Claude über Amazon Bedrock, EU-Region. Prüf kurz, ob die KI antwortet."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
+    <h2 class="plain">Verbindungen</h2>
+    ${!frei("postfach") ? `<div class="card"><h3>Postfach</h3>${accounts.length ? `<p class="muted">${accounts.map((a) => esc(a.email)).join(", ")}: Der Abruf ruht, solange dein Tarif kein Postfach enthält. Die Verbindung bleibt.</p><div class="row small">${accounts.map((a) => `<button data-unlink="${esc(a.id)}">${esc(a.email)} trennen</button>`).join("")}</div>` : ""}${sperrKarte("postfach", "Pearl liest dein iCloud-Postfach mit, findet Rechnungen und Fristen und sortiert Werbung aus.")}</div>` : `<div class="card"><h3>Postfach</h3>
       ${accounts.length ? `<div class="list">${accounts.map(accRow).join("")}</div>` : `<p class="muted">Verbinde dein iCloud-Postfach. Pearl liest nur mit, markiert nichts als gelesen und verschickt nichts ohne dein Ja. Beim ersten Mal hole ich die Mails der letzten 30 Tage.</p>`}
       <details ${accounts.length ? "" : "open"}><summary class="muted">${accounts.length ? "Weiteres Postfach verbinden" : "So geht's"}</summary>
         <ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Pearl“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
         <form id="mailform" style="display:grid;gap:10px"><input name="email" type="email" placeholder="deine@icloud.com" required><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button><div class="err" id="mailerr"></div></form>
       </details>
-    </div>
-    ${nutzung && nutzung.ki === "claude" ? `<div class="card"><h3>KI heute</h3><p class="muted">Damit die Kosten im Rahmen bleiben, hat jeder Bereich ein Tageslimit. Um Mitternacht geht es wieder bei null los.</p>
-      <div class="list">${[["gespraech", "Gespräch"], ["lesen", "Post lesen"], ["entwurf", "Antworten entwerfen"], ["kennenlernen", "Kennenlernen"]].map(([k, l]) => `<div class="item"><div>${l}</div><div class="muted">${nutzung.heute[k].used} von ${nutzung.heute[k].limit}</div></div>`).join("")}</div></div>` : ""}
-    ${me.isAdmin ? `<div class="card"><h3>Beta</h3><p class="muted">Persönliche Codes anlegen, sperren und die Zahlen der Woche ansehen.</p><button id="betaadmin">Öffnen</button></div>` : ""}
-    ${me.isAdmin ? `<div class="card"><h3>KI in Frankfurt</h3><p class="muted" id="kistate">${nutzung?.ki === "platzhalter" ? "Noch kein AWS-Zugang für Bedrock eingetragen. Pearl läuft ohne KI." : "Claude über Amazon Bedrock, EU-Region. Prüf kurz, ob die KI antwortet."}</p><button id="kicheck">Jetzt prüfen</button></div>` : ""}
-    <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
+    </div>`}
     <div class="card"><h3>Mitteilungen</h3>
       ${!canPush
         ? `<p class="muted">Auf dem iPhone geht das, wenn Unnoise auf dem Home-Bildschirm liegt: In Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. Unnoise von dort öffnen und hier einschalten.</p>`
@@ -1128,29 +1777,45 @@ async function mehr() {
     ${backup ? backupCard(backup) : ""}
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
-    <div class="card"><button data-go="protokoll">Aktionsprotokoll ansehen</button></div>
-    ${an("begleiten") ? `<div class="card begleiten" id="begleitcard"><h3>Begleiten</h3><p class="muted">Lade …</p></div>` : ""}
+    <div class="card"><button data-go="protokoll">Aktivität ansehen</button></div>
+    <h2 class="plain">Sicherheit und Daten</h2>
+    <div class="card"><h3>Zwei-Faktor-Anmeldung</h3>${me.totpEnabled ? `<p class="muted">Ist eingeschaltet.</p>` : `<p class="muted">Schützt dein Konto mit einem Code aus einer Authenticator-App.</p><button class="primary" id="totp">Einrichten</button><div id="totpbox"></div>`}</div>
     <div class="card" id="ewcard"><h3>Gesundheitsdaten</h3><p class="muted">Lade …</p></div>
     ${planKarte()}
     ${baldKarte()}
     <div class="card meinedaten"><h3>Meine Daten</h3>
-      <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen oder endgültig löschen.</p>
-      <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
+      <p class="muted">Alles gehört dir. Du kannst es jederzeit mitnehmen, mit Pearl neu anfangen oder endgültig löschen.</p>
+      <div class="row small"><button data-daten="export">Alles herunterladen</button><button class="danger" data-daten="reset">Pearl zurücksetzen</button><button class="danger" data-daten="loeschen">Konto löschen</button></div>
       <form id="datenform" hidden class="datenform">
         <p id="datenhint"></p>
         <input type="password" name="password" autocomplete="current-password" placeholder="Dein Passwort" required>
         ${me.totpEnabled ? `<input name="totp" inputmode="numeric" autocomplete="one-time-code" placeholder="Code aus der Authenticator-App">` : ""}
-        <input name="bestaetigung" placeholder="Zur Bestätigung LÖSCHEN tippen" autocomplete="off" hidden>
+        <input name="bestaetigung" placeholder="Zur Bestätigung LÖSCHEN tippen" autocomplete="off" autocapitalize="characters" hidden>
         <button class="primary" id="datengo"></button><div class="err" id="datenerr"></div></form></div>
-    <div class="card"><button id="logout">Abmelden</button></div>`;
+    <button id="logout" class="abmelden">Abmelden</button></div>`;
   wireCommon();
   wireDaten();
+  wireZugang();
   if (an("begleiten")) wireBegleiten();
+  wireCreator();
   $app.querySelectorAll("[data-buchen]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try { const r = await api("/api/abo/checkout", { method: "POST", body: { plan: b.dataset.buchen } }); haptic(); location.href = r.url; }
     catch (err) { b.disabled = false; document.getElementById("abomsg").textContent = err.message; }
   });
+  const kBtn = document.getElementById("kuendigen");
+  if (kBtn) kBtn.onclick = () => { document.getElementById("kuendigbox").hidden = false; kBtn.hidden = true; };
+  const kGo = document.getElementById("kuendigengo");
+  if (kGo) kGo.onclick = async () => {
+    kGo.disabled = true;
+    try {
+      const r = await api("/api/abo/kuendigen", { method: "POST" }); haptic();
+      const ok = document.getElementById("kuendigok");
+      ok.textContent = `Deine Kündigung ist am ${new Date(r.eingang).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })} eingegangen. Dein Tarif läuft ${r.bis ? `bis ${fmtDate(r.bis)}` : "bis zum Ende der bezahlten Zeit"}, danach Free. ${r.mail ? `Die Bestätigung geht auch per Mail an ${r.email}.` : "Bitte speichere diese Bestätigung, zum Beispiel als Bildschirmfoto."}`;
+      ok.hidden = false; document.getElementById("kuendigbox").hidden = true;
+      me = await api("/api/me"); setzeBereichArten(me.bereichArten);
+    } catch (err) { kGo.disabled = false; document.getElementById("abomsg").textContent = err.message; }
+  };
   const portalBtn = document.getElementById("aboportal");
   if (portalBtn) portalBtn.onclick = async () => {
     portalBtn.disabled = true;
@@ -1186,11 +1851,14 @@ async function mehr() {
     catch (err) { msg.textContent = err.message; }
   });
   document.getElementById("vorschau")?.addEventListener("change", async (e) => {
-    try { await api("/api/vorlieben", { method: "PATCH", body: { vorschau: e.target.checked } }); haptic(); me = await api("/api/me"); mehr(); } catch (err) { e.target.checked = !e.target.checked; }
+    try { await api("/api/vorlieben", { method: "PATCH", body: { vorschau: e.target.checked } }); haptic(); me = await api("/api/me"); setzeBereichArten(me.bereichArten); mehr(); } catch (err) { e.target.checked = !e.target.checked; }
   });
   wireEinwilligung().catch(() => {});
+  freiheitKarte(document.getElementById("freiheit"));
+  gedaechtnisKarte(document.getElementById("gedaechtnis")).catch(() => {});
   $app.querySelector('[data-go="protokoll"]').onclick = protokoll;
-  document.getElementById("mailform").onsubmit = async (e) => {
+  const mf = document.getElementById("mailform");
+  if (mf) mf.onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Verbinde …";
     try { await api("/api/mail-accounts", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); mehr(); }
@@ -1207,6 +1875,7 @@ async function mehr() {
   });
   wireBackup();
   wirePush(push, sub);
+  document.getElementById("einrichtung")?.addEventListener("click", () => { haptic(); go("einrichtung"); });
   document.getElementById("relife").onclick = onboarding;
   document.getElementById("toene").onchange = async (e) => { sound.on = e.target.checked; await api("/api/vorlieben", { method: "PATCH", body: { toene: sound.on } }); if (sound.on) chime("erledigt"); };
   const cn = document.getElementById("calnew");
@@ -1222,6 +1891,9 @@ async function mehr() {
   if (co) co.onclick = async () => { if (confirm("Kalender-Abo beenden?")) { await api("/api/calendar/token", { method: "DELETE" }); mehr(); } };
   document.getElementById("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); showAuth(); };
   const ba = document.getElementById("betaadmin"); if (ba) ba.onclick = () => go("beta");
+  const rm = document.getElementById("rueckmeldung"); if (rm) rm.onclick = () => { sessionStorage.setItem("rmzurueck", "mehr"); go("rueckmeldung"); };
+  const pa = document.getElementById("partneradmin"); if (pa) pa.onclick = () => go("creator");
+  const kk = document.getElementById("kikosten"); if (kk) kk.onclick = () => go("kikosten");
   const kc = document.getElementById("kicheck");
   if (kc) kc.onclick = async () => {
     kc.disabled = true; kc.textContent = "Ich klopfe an …";
@@ -1246,9 +1918,152 @@ async function mehr() {
   };
 }
 
+// ---------- Einrichtung: alles verbinden, Schritt für Schritt, zugeschnitten auf den Tarif ----------
+const SCHRITT = {
+  push: { titel: "Mitteilungen", kurz: "Mitteilungen", warum: "Ich sage dir Bescheid, wenn eine Frist näher rückt oder wichtige Post kommt. An ruhigen Tagen bleibt es still." },
+  kalender: { titel: "Kalender", kurz: "Kalender", warum: "Deine Fristen und Termine erscheinen in Apple oder Google Kalender, mit Erinnerung am Vortag. Erledigtes verschwindet von selbst." },
+  postfach: { titel: "Postfach", kurz: "Postfach", warum: "Ich lese dein iCloud-Postfach mit, finde Rechnungen und Fristen und sortiere Werbung aus. Ich markiere nichts als gelesen und verschicke nichts ohne dein Ja." },
+  bank: { titel: "Bank", kurz: "Bank", warum: "Ich finde Abos und Fixkosten und schaue nach doppelten Abbuchungen und Preiserhöhungen. Ich lese nur, überweisen kann ich nichts." },
+};
+/** Was der nächste Tarif dazubringt, als leiser Satz am Ende (Rang 0 = Free). */
+const MEHR_AB = ["Ab Lite liest Pearl auch dein Postfach mit und denkt mit dir mit.", "Ab Standard kommen Bank und Geld-Radar dazu.", "Ab Suite kommt der Post-Service dazu, sobald er da ist."];
+const listeUnd = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} und ${xs.at(-1)}`;
+
+/** Karte unter „Mehr“: wie weit die Einrichtung ist. */
+function einrichtKarte(e) {
+  const da = e.schritte.filter((x) => x.verfuegbar);
+  const fertig = da.filter((x) => x.erledigt).length;
+  return `<div class="card einrichtkarte"><h3>Einrichtung</h3>
+    <div class="einrichtpunkte" aria-hidden="true">${da.map((x) => `<i class="${x.erledigt ? "on" : ""}"></i>`).join("")}</div>
+    <p class="muted">${e.offen.length ? `${fertig} von ${da.length} verbunden. Noch offen: ${esc(listeUnd(e.offen.map((id) => SCHRITT[id].kurz)))}.` : "Alles verbunden, was dein Tarif hergibt."}</p>
+    <button class="${e.offen.length ? "primary" : ""}" id="einrichtung">${e.offen.length ? "Weiter einrichten" : "Einrichtung ansehen"}</button></div>`;
+}
+
+/** Jetzt: neu freigeschaltete oder offene Verbindungen, dezent und mit „Später“. */
+async function einrichtungJetzt() {
+  const host = document.getElementById("einrichtjetzt");
+  if (!host) return;
+  const e = await api("/api/einrichtung").catch(() => null);
+  if (!e || !document.body.contains(host)) return;
+  const kannte = Array.isArray(me?.preferences?.einrichtungGesehen);
+  const leise = e.leiseBis && new Date(e.leiseBis) > new Date();
+  let titel = null;
+  if (e.neu.length && kannte) titel = `Neu für dich: ${listeUnd(e.neu.map((id) => SCHRITT[id].kurz))} verbinden`;
+  else if (e.neu.length) titel = `Richte Unnoise fertig ein: ${listeUnd(e.neu.map((id) => SCHRITT[id].kurz))}`;
+  else if (e.offen.length && !leise) titel = `Noch offen: ${listeUnd(e.offen.map((id) => SCHRITT[id].kurz))}`;
+  if (!titel) { host.innerHTML = ""; return; }
+  host.innerHTML = `<div class="card haette einrichtjetzt" role="button" tabindex="0"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>${esc(titel)}</b><span class="muted small">Ein paar Handgriffe, dann arbeite ich im Hintergrund für dich.</span></span>
+    <button class="quiet small" data-einrspaeter>Später</button></div>`;
+  const karte = host.firstElementChild;
+  karte.onclick = (ev) => { if (ev.target.closest("[data-einrspaeter]")) return; haptic(); go("einrichtung"); };
+  host.querySelector("[data-einrspaeter]").onclick = async () => {
+    haptic(); host.innerHTML = "";
+    const gesehen = [...new Set([...(me.preferences?.einrichtungGesehen ?? []), ...e.offen])];
+    await api("/api/vorlieben", { method: "PATCH", body: { einrichtungGesehen: gesehen, einrichtungLeiseBis: new Date(Date.now() + 7 * 86400000).toISOString() } }).catch(() => {});
+    me.preferences = { ...me.preferences, einrichtungGesehen: gesehen };
+  };
+}
+
+/** Die Einrichtung selbst: ein Schritt pro Bildschirm, jeder mit „Später“. Am Ende kurz, was ein höherer Tarif dazubringt. */
+async function einrichtung(i = null) {
+  $tabs.hidden = false;
+  const e = await api("/api/einrichtung");
+  const schritte = e.schritte;
+  // Alles, was hier angeboten wird, gilt als gesehen (für „Neu für dich“ nach einem Tarifwechsel)
+  const gesehen = [...new Set([...(me.preferences?.einrichtungGesehen ?? []), ...schritte.map((x) => x.id)])];
+  if (gesehen.length !== (me.preferences?.einrichtungGesehen ?? []).length) {
+    api("/api/vorlieben", { method: "PATCH", body: { einrichtungGesehen: gesehen } }).catch(() => {});
+    me.preferences = { ...me.preferences, einrichtungGesehen: gesehen };
+  }
+  if (i === null) { i = schritte.findIndex((x) => x.verfuegbar && !x.erledigt); if (i < 0) i = schritte.length; }
+  const weiter = () => { haptic(); einrichtung(i + 1); };
+  const kopf = `<div class="top"><button class="back" id="einrzurueck" aria-label="Zurück">‹ ${i > 0 ? "Zurück" : "Mehr"}</button><b>Einrichtung</b><span></span></div>
+    <div class="einrichtpunkte gross" aria-label="Schritt ${Math.min(i + 1, schritte.length)} von ${schritte.length}">${schritte.map((x, k) => `<i class="${x.erledigt ? "on" : ""} ${k === i ? "jetzt" : ""}"></i>`).join("")}</div>`;
+
+  // Ende: Überblick und ein leiser Satz zum Tarif
+  if (i >= schritte.length) {
+    const rang = me?.freigabe?.rang ?? 0;
+    const tarif = me?.isAdmin ? "" : e.testphase
+      ? "Gerade ist alles offen, weil du Pearl testest. Mitteilungen und Kalender bleiben danach in jedem Tarif, das Postfach gibt es ab Lite, die Bank ab Standard."
+      : MEHR_AB[rang] ?? "";
+    $app.innerHTML = `${kopf}<div class="intro-orb">${orb()}</div>
+      <h1>${e.offen.length ? "Fürs Erste fertig." : "Alles verbunden."}</h1>
+      <div class="card list einrichtliste">${schritte.map((x) => `<button class="item" data-schritt="${schritte.indexOf(x)}"><span class="grow"><b>${esc(SCHRITT[x.id].titel)}</b></span>
+        <span class="zpill ${x.erledigt ? "done" : "wait"}">${x.erledigt ? "Verbunden" : x.verfuegbar ? "Später" : "Kommt bald"}</span></button>`).join("")}</div>
+      ${e.offen.length ? `<p class="muted">Was offen ist, findest du jederzeit unter Mehr bei „Einrichtung“.</p>` : ""}
+      ${tarif ? `<p class="small einrichttarif">${esc(tarif)} <button type="button" class="link" data-go="plan">Tarife ansehen</button></p>` : ""}
+      <div class="actions"><button class="primary" id="einrfertig">Los geht's</button></div>`;
+    $app.querySelectorAll("[data-schritt]").forEach((b) => b.onclick = () => einrichtung(Number(b.dataset.schritt)));
+    $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => go(el.dataset.go));
+    document.getElementById("einrfertig").onclick = () => { haptic(); go("jetzt"); };
+    document.getElementById("einrzurueck").onclick = () => einrichtung(i - 1);
+    return;
+  }
+
+  const x = schritte[i], t = SCHRITT[x.id];
+  let inhalt = "";
+  if (!x.verfuegbar) inhalt = `<p class="muted">Das Verbinden kommt bald. Du musst dafür nichts tun, ich sage dir Bescheid.</p>
+      ${x.id === "bank" && frei("radar") ? `<p class="muted">Bis dahin kannst du einen Kontoauszug als CSV einlesen. Ich finde darin Abos und Fixkosten, gespeichert wird der Auszug nicht.</p><button id="einrkonto">Kontoauszug einlesen</button>` : ""}`;
+  else if (x.erledigt) inhalt = `<p class="einrok">${PENCHECK}<span>Ist verbunden.</span></p>`;
+  else if (x.id === "push") inhalt = kannPush()
+    ? `<button class="primary" id="einraktion">Mitteilungen einschalten</button>`
+    : `<p class="muted">Auf dem iPhone und iPad gehen Mitteilungen nur, wenn Unnoise auf dem Home-Bildschirm liegt:</p>
+       <ol class="muted"><li>In Safari unten auf „Teilen“ tippen.</li><li>„Zum Home-Bildschirm“ wählen.</li><li>Unnoise von dort öffnen und hier weitermachen.</li></ol>`;
+  else if (x.id === "kalender") inhalt = `<button class="primary" id="einraktion">Kalender verbinden</button><div id="einrbox"></div>`;
+  else if (x.id === "postfach") inhalt = `<ol class="muted"><li>Öffne <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> und melde dich an.</li><li>Unter „Anmeldung und Sicherheit“ auf „App-spezifische Passwörter“ tippen und eins für „Pearl“ erstellen.</li><li>Das Passwort hier eintragen.</li></ol>
+      <form id="einrmail" class="einrform"><input name="email" type="email" placeholder="deine@icloud.com" required autocomplete="email"><input name="appPassword" placeholder="App-Passwort (xxxx-xxxx-xxxx-xxxx)" autocomplete="off" required><button class="primary">Verbinden</button></form>`;
+  else if (x.id === "bank") inhalt = `<p class="muted">Du meldest dich direkt bei deiner Bank an. Danach geht es bei deinen Verträgen weiter.</p><button class="primary" id="einraktion">Bank auswählen</button>`;
+
+  $app.innerHTML = `${kopf}
+    <section class="card einrschritt"><span class="label">Schritt ${i + 1} von ${schritte.length}</span><h2 class="plain">${esc(t.titel)}</h2><p>${esc(t.warum)}</p>${inhalt}<p class="err" id="einrerr"></p></section>
+    <div class="actions"><button class="${x.erledigt || !x.verfuegbar ? "primary" : "quiet"}" id="einrweiter">${x.erledigt || !x.verfuegbar ? "Weiter" : "Später"}</button></div>`;
+  const err = (m) => { document.getElementById("einrerr").textContent = m; };
+  document.getElementById("einrzurueck").onclick = () => i > 0 ? einrichtung(i - 1) : go("mehr");
+  document.getElementById("einrweiter").onclick = weiter;
+  const aktion = document.getElementById("einraktion");
+  document.getElementById("einrkonto")?.addEventListener("click", async () => kontoImport((await api("/api/vertraege")).kategorien));
+  if (x.id === "push" && aktion) aktion.onclick = async () => {
+    aktion.disabled = true;
+    try {
+      const { publicKey } = await api("/api/push");
+      if (!await pushAbonnieren(publicKey)) { aktion.disabled = false; return err("Mitteilungen sind für Unnoise in den Einstellungen des Geräts ausgeschaltet."); }
+      chime("fertig"); einrichtung(i + 1);
+    } catch (e2) { aktion.disabled = false; err(e2.message); }
+  };
+  if (x.id === "kalender" && aktion) aktion.onclick = async () => {
+    aktion.disabled = true;
+    try {
+      const r = await api("/api/calendar/token", { method: "POST" });
+      aktion.hidden = true;
+      document.getElementById("einrbox").innerHTML = `<p><a class="button primary" href="${esc(r.webcal)}">In Apple Kalender abonnieren</a></p>
+        <p class="muted small">Für Google Kalender: „Andere Kalender“, „Per URL“ und diesen Link einfügen. Halte ihn geheim, wer ihn hat, sieht deine Fristen.</p><p><code class="secret">${esc(r.url)}</code></p>`;
+      const w = document.getElementById("einrweiter"); w.textContent = "Weiter"; w.className = "primary";
+    } catch (e2) { aktion.disabled = false; err(e2.message); }
+  };
+  if (x.id === "bank" && aktion) aktion.onclick = () => bankWahl();
+  const mf = document.getElementById("einrmail");
+  if (mf) mf.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const b = mf.querySelector("button"); b.disabled = true; b.textContent = "Verbinde …";
+    try { await api("/api/mail-accounts", { method: "POST", body: Object.fromEntries(new FormData(mf)) }); chime("fertig"); einrichtung(i + 1); }
+    catch (e2) { b.disabled = false; b.textContent = "Verbinden"; err(e2.message); }
+  };
+}
+
 function b64ToBytes(b64) {
   const s = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+const kannPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+/** Mitteilungen auf diesem Gerät einschalten. false, wenn die Erlaubnis fehlt. */
+async function pushAbonnieren(publicKey) {
+  if (await Notification.requestPermission() !== "granted") return false;
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  const reg = await navigator.serviceWorker.ready;
+  const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  await api("/api/push/subscribe", { method: "POST", body: s.toJSON() });
+  return true;
 }
 
 function wirePush(push, sub) {
@@ -1257,10 +2072,7 @@ function wirePush(push, sub) {
   if (on) on.onclick = async () => {
     on.disabled = true;
     try {
-      if (await Notification.requestPermission() !== "granted") { err("Mitteilungen sind in den Einstellungen des iPhones für Unnoise ausgeschaltet."); on.disabled = false; return; }
-      const reg = await navigator.serviceWorker.ready;
-      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(push.publicKey) });
-      await api("/api/push/subscribe", { method: "POST", body: s.toJSON() });
+      if (!await pushAbonnieren(push.publicKey)) { err("Mitteilungen sind in den Einstellungen des iPhones für Unnoise ausgeschaltet."); on.disabled = false; return; }
       mehr();
     } catch (e) { err(e.message); on.disabled = false; }
   };
@@ -1313,12 +2125,109 @@ function wireBackup() {
   const x = document.getElementById("bkreset"); if (x) x.onclick = () => run(true);
 }
 
+/** Aktivität: was Pearl, du und deine Begleitung getan haben, nach Tagen. Nichts wird gelöscht. */
 async function protokoll() {
-  const log = await api("/api/actions");
-  $app.innerHTML = `${top("Aktionsprotokoll")}<p class="muted">Alles, was Pearl getan hat. Nichts wird gelöscht.</p>
-    <div class="card list">${log.length ? log.map((a) => `<div class="item"><div><div>${esc(a.detail?.title ?? a.actionKind)}</div><div class="muted">${esc(a.actionKind.replace(/_/g, " "))} · ${esc(new Date(a.createdAt).toLocaleString("de-DE"))}</div></div></div>`).join("") : `<p class="muted">Noch nichts passiert.</p>`}</div>
+  const log = await api("/api/aktivitaet");
+  const WER = { pearl: "Pearl", du: "Du", begleitung: "Begleitung" };
+  const tagName = (d) => { const h = new Date(); const g = new Date(h); g.setDate(h.getDate() - 1);
+    return d.toDateString() === h.toDateString() ? "Heute" : d.toDateString() === g.toDateString() ? "Gestern" : d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }); };
+  const gruppen = [];
+  for (const a of log) { const t = tagName(new Date(a.at)); const g = gruppen.at(-1); if (g && g.t === t) g.e.push(a); else gruppen.push({ t, e: [a] }); }
+  $app.innerHTML = `${top("Aktivität")}<p class="muted">Was in den letzten 30 Tagen passiert ist. Pearl handelt nach außen nur mit deinem Ja.</p>
+    ${gruppen.length ? gruppen.map((g) => `<h2 class="plain">${esc(g.t)}</h2><div class="card list aktivitaet">${g.e.map((a) =>
+      `<div class="item"><span class="wer wer-${esc(a.wer)}">${esc(WER[a.wer] ?? "")}</span><div class="grow">${esc(a.text)}${a.ok ? "" : ` <span class="muted">(nicht geklappt)</span>`}</div><span class="muted">${esc(new Date(a.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))}</span></div>`).join("")}</div>`).join("")
+      : `<div class="card"><p class="muted">Noch nichts passiert.</p></div>`}
     <div class="actions"><button data-go="mehr">Zurück</button></div>`;
   wireCommon();
+}
+
+/** Neu bei Unnoise: was sich geändert hat, dauerhaft in den Einstellungen. */
+async function neuBeiUnnoise() {
+  const { eintraege, ungelesen } = await api("/api/neuigkeiten");
+  const datumLang = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
+  $app.innerHTML = `${top("Neu bei Unnoise")}<p class="muted">Was sich zuletzt geändert hat.</p>
+    <div class="neuliste">${eintraege.map((n, i) => `<article class="card neu-eintrag${i < ungelesen ? " ungelesen" : ""}">
+      <div class="muted small">${esc(datumLang(n.datum))}${i < ungelesen ? " · neu" : ""}</div>
+      <h3>${esc(n.titel)}</h3><p>${esc(n.text)}</p>
+      ${n.wo ? `<button class="quiet" data-go="${esc(n.wo)}">Ansehen</button>` : ""}</article>`).join("")}</div>
+    <div class="actions"><button data-go="mehr">Zurück</button></div>`;
+  wireCommon();
+  if (ungelesen) api("/api/neuigkeiten/gesehen", { method: "POST" }).catch(() => {});
+}
+
+// ---------- Tägliche Runde ----------
+const RUNDE_ART = { freigabe: "Braucht dein Ja", frist: "Steht an", post: "Neu angekommen" };
+
+/** Karte in der Übersicht: was heute dran ist und wie weit die Runde ist. */
+async function rundeJetzt() {
+  const host = document.getElementById("rundejetzt");
+  if (!host) return;
+  let r;
+  try { r = await api("/api/tagesrunde"); } catch { return; }
+  if (!r.punkte.length || !document.body.contains(host)) return;
+  const n = r.punkte.length, durch = n - r.offen;
+  host.innerHTML = r.offen ? `<section class="card runde-card" aria-label="Deine Runde heute">
+      <div class="row spread"><b>Deine Runde heute</b><span class="muted">${durch} von ${n} durch</span></div>
+      <div class="runde-balken" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${durch}"><span style="width:${Math.round((durch / n) * 100)}%"></span></div>
+      <p class="muted">${r.offen === 1 ? "Ein Punkt" : `${r.offen} Punkte`} aus allem, was gerade läuft. In ein paar Minuten durch.</p>
+      <div class="decide"><button class="primary" data-runde>${durch ? "Weitermachen" : "Runde starten"}</button><button class="quiet" data-aktiv>Was passiert ist</button></div>
+    </section>`
+    : `<button class="card runde-card fertig" data-aktiv><span class="check" aria-hidden="true">${PENCHECK}</span><span class="grow"><b>Runde für heute geschafft</b><span class="muted">Ansehen, was passiert ist</span></span></button>`;
+  const st = host.querySelector("[data-runde]");
+  if (st) st.onclick = () => rundeLauf(r);
+  host.querySelector("[data-aktiv]").onclick = () => { haptic(); go("aktivitaet"); };
+}
+
+/** Die Runde Punkt für Punkt, im ruhigen Vollbild wie der Fokus. */
+function rundeLauf(r) {
+  haptic();
+  const liste = r.punkte.filter((p) => p.status === "offen");
+  const el = document.createElement("div");
+  el.className = "focus runde";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "Tägliche Runde");
+  document.body.appendChild(el);
+  let i = 0, erledigt = 0;
+  const close = (danach) => { el.classList.add("out"); setTimeout(() => el.remove(), 220); if (danach) danach(); else go(location.hash.slice(1) || "jetzt"); };
+  const markiere = (id, status) => api("/api/tagesrunde/punkt", { method: "POST", body: { id, status } }).catch(() => null);
+  const weiter = () => { el.querySelector(".focus-in")?.classList.add("swipe"); setTimeout(() => { i++; render(); }, 380); };
+  const render = () => {
+    const p = liste[i];
+    if (!p) {
+      chime("fertig"); haptic("stark");
+      el.innerHTML = `<div class="focus-in"><div class="reward-check" aria-hidden="true">${PENCHECK}</div>
+        <p class="reward-title">Runde geschafft.</p>
+        <p class="reward-sub">${erledigt ? `${erledigt === 1 ? "Eine Sache" : `${erledigt} Sachen`} erledigt. Der Rest wartet in Ruhe auf morgen.` : "Alles angesehen. Nichts davon musste heute sein."}</p>
+        <button class="primary big" data-x>Fertig</button></div>`;
+      el.querySelector("[data-x]").onclick = () => close();
+      return;
+    }
+    const [bg, fg] = areaColor(p.bereich);
+    const knoepfe = p.art === "freigabe"
+      ? `<button class="primary big" data-ja>Ja, erledigen</button><button data-ansehen>Ansehen</button>`
+      : p.art === "frist" ? `<button class="primary big" data-erledigt>Erledigt</button>`
+      : `<button class="primary big" data-gesehen>Gesehen</button>`;
+    el.innerHTML = `<div class="focus-top"><span>Runde · ${i + 1} von ${liste.length}</span><button class="ghost light" data-x aria-label="Runde unterbrechen">Später weiter</button></div>
+      <div class="focus-in">
+        <span class="runde-art">${esc(RUNDE_ART[p.art])}</span>
+        ${p.bereich ? `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(p.bereich)}</span>` : ""}
+        <h2 class="focus-title">${esc(p.titel)}</h2>
+        ${p.zusatz ? `<p class="reward-sub">${esc(p.zusatz)}</p>` : ""}
+        <div class="focus-actions">${knoepfe}<button class="ghost light" data-spaeter>Morgen</button></div>
+        ${p.dokumentId ? `<button class="srcchip" data-doc="${esc(p.dokumentId)}">${p.art === "post" ? "Öffnen" : "Brief ansehen"}</button>` : ""}
+      </div>`;
+    el.querySelector("[data-x]").onclick = () => close();
+    el.querySelector("[data-spaeter]").onclick = async () => { haptic(); await markiere(p.id, "spaeter"); weiter(); };
+    const fertig = async () => { erledigt++; chime("erledigt"); haptic("stark"); await markiere(p.id, "erledigt"); weiter(); };
+    const e = el.querySelector("[data-erledigt]");
+    if (e) e.onclick = async () => { try { await api(`/api/obligations/${p.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return alert(err.message); } fertig(); };
+    const g = el.querySelector("[data-gesehen]"); if (g) g.onclick = fertig;
+    const ja = el.querySelector("[data-ja]");
+    if (ja) ja.onclick = async () => { try { await api(`/api/proposals/${p.id}/decision`, { method: "POST", body: { decision: "ja" } }); } catch (err) { return alert(err.message); } fertig(); };
+    const an_ = el.querySelector("[data-ansehen]"); if (an_) an_.onclick = () => close(() => freigabe(p.id));
+    const doc = el.querySelector("[data-doc]"); if (doc) doc.onclick = () => window.open(`/api/documents/${doc.dataset.doc}/file`, "_blank");
+  };
+  render();
 }
 
 start();
@@ -1326,15 +2235,16 @@ start();
 // ---------- Verträge & Fixkosten ----------
 let pendingBank = null;
 let pendingVertrag = null;
-const KAT_TONE = { mobilfunk: TONE.blau, internet: TONE.blau, software: TONE.blau, strom: TONE.mint, gas: TONE.mint, versicherung: TONE.lila, kredit: TONE.lila, miete: TONE.lila, streaming: TONE.rose, fitness: TONE.rose, zeitung: TONE.rose };
-const katColor = (k) => KAT_TONE[k] ?? ["var(--tile-soft)", "var(--quiet)"];
+const KAT_BEREICH = { mobilfunk: "Wohnen", internet: "Wohnen", strom: "Wohnen", gas: "Wohnen", miete: "Wohnen", versicherung: "Geld", kredit: "Geld", software: "Arbeit", streaming: "Freizeit", zeitung: "Freizeit", fitness: "Gesundheit" };
+const katColor = (k) => areaColor(KAT_BEREICH[k]);
 const eur = (cents, opts = {}) => (cents / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0, ...opts });
 const datum = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
 const fristText = (f) => f.tage === 0 ? "heute" : f.tage === 1 ? "morgen" : `in ${f.tage} Tagen`;
 const BILLING = { monat: "im Monat", quartal: "im Quartal", halbjahr: "im Halbjahr", jahr: "im Jahr" };
 
 async function vertraege() {
-  const [r, bk, rd] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] })), an("radar") ? api("/api/radar").catch(() => null) : null]);
+  const [r, bk, rd] = await Promise.all([api("/api/vertraege"), api("/api/bank").catch(() => ({ verfuegbar: false, links: [] })), an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null]);
+  const geld = an("radar") && frei("radar");
   const aktiv = r.vertraege.filter((v) => v.status === "aktiv");
   const rest = r.vertraege.filter((v) => v.status !== "aktiv");
   const nf = r.naechsteFrist;
@@ -1355,7 +2265,7 @@ async function vertraege() {
         <button class="srcchip bell ${v.reminder ? "on" : ""}" data-bell="${esc(v.id)}" aria-pressed="${v.reminder}"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>${v.reminder ? "Wecker an" : "Wecker"}</button></div>` : ""}
     </article>`;
   };
-  $app.innerHTML = `${top("Verträge")}
+  $app.innerHTML = `<div class="top"><button class="back" id="vback">‹ Zurück</button><span class="needs">Verträge</span></div>
     <section class="vhero">
       <div class="label">Deine Fixkosten</div>
       <div class="vsum"><b data-count="${Math.round(r.summe.monatlichCents / 100)}">${Math.round(r.summe.monatlichCents / 100)}</b><span>€ im Monat</span></div>
@@ -1369,11 +2279,13 @@ async function vertraege() {
     ${aktiv.map(card).join("") || `<button class="snap" id="vneu2"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Ersten Vertrag eintragen</b><span class="muted small">Handy, Strom, Fitness, Streaming …</span></span></button>`}
     ${!an("radar") ? "" : bk.links.map((l) => `<section class="card banklink"><div class="row nowrap"><span class="initial bankicon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span>
         <div class="grow"><div class="post-from">${esc(l.bank)}</div><div class="muted small">${esc(l.konten.map((k) => k.iban ?? k.name).filter(Boolean).join(", ") || "verbunden")}${l.abgelaufen ? " · Freigabe abgelaufen" : l.lastSyncAt ? ` · zuletzt ${esc(new Date(l.lastSyncAt).toLocaleDateString("de-DE", { day: "numeric", month: "short" }))}` : ""}</div></div></div>
-        <div class="row small">${l.abgelaufen ? `<button class="srcchip" data-bankneu>Neu verbinden</button>` : `<button class="srcchip primarychip" data-sync="${esc(l.id)}">Abos abgleichen</button>`}<button class="srcchip" data-trenn="${esc(l.id)}">Trennen</button></div></section>`).join("")}
-    ${an("radar") && bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Pearl liest nur, überweisen kann es nichts.</span></span></button>` : ""}
-    ${an("radar") ? `<button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>` : ""}
+        <div class="row small">${!geld ? "" : l.abgelaufen ? `<button class="srcchip" data-bankneu>Neu verbinden</button>` : `<button class="srcchip primarychip" data-sync="${esc(l.id)}">Abos abgleichen</button>`}<button class="srcchip" data-trenn="${esc(l.id)}">Trennen</button></div></section>`).join("")}
+    ${an("radar") && !frei("radar") ? sperrKarte("radar", "Bank verbinden, Kontoauszug einlesen und das Geld-Radar: Abos finden, doppelte Abbuchungen und Preiserhöhungen sehen.") : ""}
+    ${geld && bk.verfuegbar ? `<button class="snap banksnap" data-bankneu><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/></svg></span><span><b>${bk.links.length ? "Weitere Bank verbinden" : "Bank verbinden"}</b><span class="muted small">Sparkasse, Volksbank, DKB, ING und viele mehr. Pearl liest nur, überweisen kann es nichts.</span></span></button>` : ""}
+    ${geld ? `<button class="snap kontosnap" id="konto"><span class="snap-i"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 11h16M8 15h3"/></svg></span><span><b>Kontoauszug einlesen</b><span class="muted small">CSV aus dem Online-Banking. Ich finde Abos und Fixkosten, gespeichert wird der Auszug nicht.</span></span></button>` : ""}
     ${rest.length ? `<h2 class="plain">Gekündigt und beendet</h2>${rest.map(card).join("")}` : ""}
     <p class="muted small vnote">Fehlt eine Angabe, rechne ich mit dem Gesetz für Verträge seit März 2022: nach der Mindestlaufzeit monatlich kündbar, ein Monat Frist. Verbindlich ist dein Vertrag.</p>`;
+  document.getElementById("vback").onclick = () => { haptic(); go(hub); };
   $app.querySelectorAll("#vneu, #vneu2").forEach((b) => b.onclick = () => vertragForm(null, r.kategorien));
   document.getElementById("konto")?.addEventListener("click", () => kontoImport(r.kategorien));
   $app.querySelectorAll("[data-bankneu]").forEach((b) => b.onclick = () => bankWahl());
@@ -1389,7 +2301,7 @@ async function vertraege() {
   if (pendingBank) {
     const st = pendingBank; pendingBank = null;
     if (st === "ok") { const l = bk.links.at(-1); reward("Bank verbunden.", "Ich schaue gleich nach Abos und Fixkosten.", { after: async () => { if (l) vorschlaegeZeigen(await api(`/api/bank/${l.id}/abgleich`, { method: "POST" }).catch((e) => { alert(e.message); return null; }), r.kategorien, "Bankabgleich"); } }); }
-    else alert(st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
+    else alert(st === "tarif" ? "Bank verbinden gibt es ab Standard. Unter Mehr findest du die Tarife." : st === "abgebrochen" ? "Du hast den Bank-Login abgebrochen. Kein Problem, du kannst es jederzeit nochmal versuchen." : "Das Verbinden hat nicht geklappt. Versuch es bitte nochmal.");
   }
   $app.querySelectorAll("[data-v]").forEach((el) => el.onclick = (e) => { if (e.target.closest("button:not([data-v])")) return; vertragForm(r.vertraege.find((v) => v.id === el.dataset.v), r.kategorien); });
   if (pendingVertrag) { const id = pendingVertrag; pendingVertrag = null; const v = r.vertraege.find((x) => x.id === id); if (v) vertragForm(v, r.kategorien); }
@@ -1533,22 +2445,34 @@ function wireDaten() {
   const form = document.getElementById("datenform"); if (!form) return;
   let mode = "export";
   const hint = document.getElementById("datenhint"), go_ = document.getElementById("datengo"), conf = form.querySelector('[name="bestaetigung"]');
-  document.querySelectorAll("[data-daten]").forEach((b) => b.onclick = () => {
-    mode = b.dataset.daten; haptic();
-    form.hidden = false; form.classList.toggle("danger", mode === "loeschen");
-    conf.hidden = mode !== "loeschen"; conf.required = mode === "loeschen";
-    hint.innerHTML = mode === "export" ? "Du bekommst eine ZIP-Datei mit allen Daten (maschinenlesbar) und deinen Briefen. Passwörter und Zugangsdaten sind nicht dabei."
-      : "<b>Das lässt sich nicht rückgängig machen.</b> Briefe, Verträge, Aufgaben, Gespräche, Netz und Login werden sofort gelöscht. Lade dir vorher am besten alles herunter.";
-    go_.textContent = mode === "export" ? "Export erstellen" : "Endgültig löschen";
+  const WORT = { loeschen: "LÖSCHEN", reset: "ZURÜCKSETZEN" };
+  const HINWEIS = {
+    export: "Du bekommst eine ZIP-Datei mit allen Daten (maschinenlesbar) und deinen Briefen. Passwörter und Zugangsdaten sind nicht dabei.",
+    loeschen: "<b>Das lässt sich nicht rückgängig machen.</b> Briefe, Verträge, Aufgaben, Gespräche, Netz und Login werden sofort gelöscht. Lade dir vorher am besten alles herunter.",
+    reset: `<b>Alle deine Daten bei Pearl werden gelöscht. Das lässt sich nicht rückgängig machen.</b>
+      <span class="muted small" style="display:block;margin-top:6px">Weg sind: Gespräche, Kennenlernen und Netz, Briefe und Dokumente, Fristen und Aufgaben, Verträge, Geld-Radar, Tresor und Ziele. Danach fängt Pearl neu mit dir an.<br>
+      Bleiben: dein Konto, Login und Tarif, verbundene Postfächer und Banken, Mitteilungen, Kalender, gemeinsame Haushalte und Vorhaben.</span>
+      <button type="button" class="small" id="erstexport" style="margin-top:8px">Erst alles herunterladen</button>`,
+  };
+  const zeige = (m) => {
+    mode = m; haptic();
+    form.hidden = false; form.classList.toggle("danger", mode !== "export");
+    conf.hidden = !WORT[mode]; conf.required = !!WORT[mode];
+    conf.placeholder = WORT[mode] ? `Zur Bestätigung ${WORT[mode]} tippen` : "";
+    hint.innerHTML = HINWEIS[mode];
+    const ex = document.getElementById("erstexport"); if (ex) ex.onclick = () => zeige("export");
+    go_.textContent = mode === "export" ? "Export erstellen" : mode === "reset" ? "Pearl zurücksetzen" : "Endgültig löschen";
     document.getElementById("datenerr").textContent = "";
     form.querySelector('[name="password"]').focus();
-  });
+  };
+  document.querySelectorAll("[data-daten]").forEach((b) => b.onclick = () => zeige(b.dataset.daten));
   form.onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(form));
     go_.disabled = true;
     try {
-      const res = await fetch(mode === "export" ? "/api/me/export" : "/api/me/loeschen", { method: "POST", headers: { "content-type": "application/json", "x-lotse": "1" }, body: JSON.stringify(body) });
+      if (mode !== "export") body.bestaetigung = (body.bestaetigung ?? "").trim().toUpperCase();
+      const res = await fetch({ export: "/api/me/export", reset: "/api/me/zuruecksetzen", loeschen: "/api/me/loeschen" }[mode], { method: "POST", headers: { "content-type": "application/json", "x-lotse": "1" }, body: JSON.stringify(body) });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Das hat nicht geklappt.");
       if (mode === "export") {
         const blob = await res.blob();
@@ -1556,6 +2480,9 @@ function wireDaten() {
         a.download = (res.headers.get("content-disposition")?.match(/filename="([^"]+)"/) ?? [])[1] ?? "unnoise-export.zip";
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         form.reset(); form.hidden = true; haptic(); chime("fertig");
+      } else if (mode === "reset") {
+        $tabs.hidden = true;
+        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("aufgeräumt", "var(--p-mint)")}.</h1></div></div><p class="lead">Pearl hat alles vergessen. Lass uns neu anfangen.</p><button class="primary" onclick="location.href='/'">Los geht's</button></div>`;
       } else {
         $tabs.hidden = true;
         $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Unnoise ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
@@ -1632,17 +2559,17 @@ const SUCH_ICON = {
   aufgabe: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
 };
 let sucheLetzte = "";
-function suche() {
+function suche(alsTab = false) {
   const back = location.hash.slice(1) || "jetzt";
-  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Suche</span></div>
-    <h1>Was ${scrib("suchst", "var(--p-lav)")} du?</h1>
+  $app.innerHTML = `${alsTab ? `<div class="top"><b>Suche</b><div class="row"><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>` : `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Suche</span></div>`}
+    ${alsTab ? "" : `<h1>Was ${scrib("suchst", "var(--p-lav)")} du?</h1>`}
     <input id="squery" type="search" placeholder="Absender, Betrag, Vertragsnummer, Stichwort" autocomplete="off" enterkeyhint="search" value="${esc(sucheLetzte)}">
-    <div id="sres" class="sres"></div>`;
-  document.getElementById("back").onclick = () => go(back);
+    <div id="sres" class="sres"></div>${alsTab ? `<div id="sammlungen"></div>` : ""}`;
+  document.getElementById("back")?.addEventListener("click", () => go(back));
+  if (alsTab) sammlungen(document.getElementById("sammlungen")).catch(() => {});
   const input = document.getElementById("squery");
   const res = document.getElementById("sres");
-  const leer = `<p class="muted">Ich suche in deiner Post, auch im Text der Briefe, in Verträgen und in Aufgaben.</p>
-    <div class="chips">${["Versicherung", "Rechnung", "Kündigung", "Finanzamt"].map((x) => `<button class="chip" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+  const leer = `<div class="chips">${["Versicherung", "Rechnung", "Kündigung", "Finanzamt"].map((x) => `<button class="chip" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
   const hl = (text, q) => {
     let out = esc(text);
     for (const w of q.toLowerCase().split(/\s+/).filter((x) => x.length >= 2).slice(0, 6)) {
@@ -1652,7 +2579,7 @@ function suche() {
     return out;
   };
   const zeile = (t, q) => {
-    const meta = t.typ === "dokument" ? [t.art, t.von && t.von !== t.titel ? t.von : null, fmtDate(t.datum), t.aussortiert ? "aussortiert" : t.bereich]
+    const meta = t.typ === "dokument" ? [t.art, t.von && t.von !== t.titel ? t.von : null, fmtDate(t.datum), t.aussortiert ? "aussortiert" : t.bereich, t.aehnlich ? "passt inhaltlich" : null]
       : t.typ === "vertrag" ? [t.von && t.von !== t.titel ? t.von : null, t.betragCents ? `${eur(t.betragCents)} ${BILLING[t.takt] ?? ""}`.trim() : null, t.status === "aktiv" ? null : t.status === "gekuendigt" ? "gekündigt" : "beendet"]
       : [t.datum ? `fällig ${fmtDate(t.datum)}` : null, t.status === "offen" ? null : t.status, t.betragCents ? eur(t.betragCents) : null, t.bereich];
     return `<button class="srow" data-typ="${t.typ}" data-id="${esc(t.id)}"${t.dokument ? ` data-dok="${esc(t.dokument)}"` : ""}>
@@ -1691,7 +2618,27 @@ function suche() {
   input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 220); };
   input.onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(timer); run(); input.blur(); } };
   run();
-  setTimeout(() => input.focus(), 50);
+  if (!alsTab) setTimeout(() => input.focus(), 50);
+}
+
+/** Unter der Suche: alle Sammlungen über alle Bereiche, je mit einer Zeile Stand. */
+async function sammlungen(host) {
+  const [vt, zl, vl, tr, hh, rd] = await Promise.all([api("/api/vertraege").catch(() => null), an("ziele") ? api("/api/ziele").catch(() => null) : null, api("/api/vorhaben").catch(() => null),
+    an("tresor") ? api("/api/tresor").catch(() => null) : null, an("haushalt") ? api("/api/haushalt").catch(() => null) : null, an("radar") && frei("radar") ? api("/api/radar").catch(() => null) : null]);
+  if (!host?.isConnected) return;
+  const zeile = (go_, titel, sub) => `<button class="item sammelzeile" data-go="${go_}"><span class="grow"><b>${esc(titel)}</b><span class="muted small">${esc(sub)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  const vf = vt?.naechsteFrist;
+  const zeilen = [
+    zeile("eingang", "Eingang", "Post und Dokumente, auch Aussortiertes"),
+    zeile("vertraege", "Verträge und Fixkosten", vt?.summe.anzahl ? `${vt.summe.anzahl} laufend, ${Math.round(vt.summe.monatlichCents / 100)} € im Monat${vf ? `, nächste Frist ${fristText(vf)}` : ""}` : "Noch keine eingetragen"),
+    zl ? zeile("ziele", "Ziele und Wünsche", (() => { const n = zl.ziele.filter((z) => !z.archiviert && !z.erreicht).length; return n ? `${n} aktiv` : "Aufschreiben, dranbleiben"; })()) : "",
+    vl ? zeile("vorhaben", "Vorhaben", (() => { const a = vl.vorhaben.filter((v) => !v.archiviert); return a.length ? a.map((v) => v.titel).slice(0, 2).join(", ") : "Gemeinsam etwas planen"; })()) : "",
+    tr ? zeile("tresor", "Tresor", tr.items.length ? `${tr.items.length} ${tr.items.length === 1 ? "Dokument" : "Dokumente"} sicher verwahrt` : "Ausweis, Pass, Führerschein") : "",
+    hh ? zeile("haushalt", "Haushalt", hh.haushalt ? hh.haushalt.name : "Kosten und Aufgaben teilen") : "",
+    rd ? zeile("radar", "Geld-Radar", "Geld, das dir zusteht") : "",
+  ].filter(Boolean).join("");
+  host.innerHTML = `<h2 class="plain">Über alle Bereiche</h2><div class="card list sammel">${zeilen}</div>`;
+  host.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
 }
 
 // ---------- Geld-Radar ----------
@@ -1720,7 +2667,7 @@ const HH_ART = { wg: "WG", paar: "Zu zweit", familie: "Familie" };
 async function haushalt(state, { neu = false } = {}) {
   const r = state ?? await api(`/api/haushalt${hhAktiv ? `?haushalt=${encodeURIComponent(hhAktiv)}` : ""}`);
   hhAktiv = r.haushalt?.id ?? null;
-  const back = () => { if (neu && r.haushalt) return haushalt(); go("du"); };
+  const back = () => { if (neu && r.haushalt) return haushalt(); go(hub); };
   if (!r.haushalt || neu) {
     $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
       <h1>${neu ? "Noch ein" : "Gemeinsamer"} ${scrib("Haushalt", "var(--p-mint)")}</h1>
@@ -1850,7 +2797,7 @@ async function vorhaben() {
       </form></section>
     <p class="muted small vnote">Kosten werden hier nur notiert und fair aufgeteilt. Überweisen tut ihr selbst.</p>
     <div class="err" id="vherr"></div>`;
-  document.getElementById("back").onclick = () => go("du");
+  document.getElementById("back").onclick = () => go(hub);
   $app.querySelectorAll("[data-vh]").forEach((b) => b.onclick = () => { haptic(); go(`vorhaben/${b.dataset.vh}`); });
   const f = document.getElementById("vhneu");
   const sync = () => {
@@ -1903,6 +2850,7 @@ async function vorhabenDetail(vid, state) {
       : r.meineHinweise.length ? `<p>Alles erledigt, was nur dich betrifft.</p>`
       : gefragt ? `<p class="muted">Gerade nichts, woran ich für dich denken müsste.</p>`
       : `<p>Soll ich schauen, was davon nur dich betrifft? Ich nehme dafür deine eigenen Verträge, ${v.typ === "umzug" ? "zum Beispiel Ummelden, Strom und Internet" : v.typ === "urlaub" ? "zum Beispiel ob dein Ausweis bis nach der Reise gilt" : "zum Beispiel Fristen"}. Die anderen sehen davon nichts.</p><button class="primary" id="vhmit">Ja, denk mit</button>`}
+      ${r.gespraeche ? `<details class="vhgespr" id="vhgespr"><summary>${r.gespraeche === 1 ? "Ein Gespräch" : `${r.gespraeche} Gespräche`} mit Pearl liegen hier</summary><div class="chat mini" id="vhchat"><p class="muted small">Lädt …</p></div></details>` : ""}
     </section>
     <h2 class="plain">Gemeinsame Schritte</h2>
     <section class="card list">${offen.map(schritt).join("") || `<p class="muted">Alles erledigt.</p>`}
@@ -1932,6 +2880,12 @@ async function vorhabenDetail(vid, state) {
   const err = (e) => { document.getElementById("vherr").textContent = e.message; };
   const run = async (fn) => { try { haptic(); vorhabenDetail(v.id, await fn()); } catch (e) { err(e); } };
   document.getElementById("back").onclick = () => go("vorhaben");
+  document.getElementById("vhgespr")?.addEventListener("toggle", async (e) => {
+    const box = document.getElementById("vhchat");
+    if (!e.currentTarget.open || box.dataset.da) return;
+    box.dataset.da = "1";
+    try { box.innerHTML = (await api(`/api/chat?vorhaben=${encodeURIComponent(v.id)}`)).map(renderMsg).join(""); wireAblage(box); } catch (x) { box.textContent = x.message; }
+  });
   document.getElementById("vhmit")?.addEventListener("click", () => { localStorage.setItem(`vh-hinweise-${v.id}`, "1"); chime("fertig"); run(() => api(`/api/vorhaben/${v.id}/hinweise`, { method: "POST", body: {} })); });
   document.getElementById("vhinvite")?.addEventListener("click", async () => {
     try {
@@ -1998,7 +2952,7 @@ async function tresor() {
   const item = (t) => {
     const [l, bg, fg] = TRESOR_ZUSTAND[t.zustand];
     return `<button class="card tresoritem z-${t.zustand}" data-tresor="${esc(t.id)}">
-      <span class="row nowrap"><span class="fundtag" style="background:${bg};color:${fg}">${esc(l)}</span>${t.datei ? `<span class="muted small">📎 Datei</span>` : ""}</span>
+      <span class="row nowrap"><span class="fundtag" style="background:${bg};color:${fg}">${esc(l)}</span>${t.datei ? `<span class="muted small dateihinweis"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.8-7.8"/></svg>Datei</span>` : ""}</span>
       <b>${esc(t.titel)}${t.fuer ? ` <span class="muted">· ${esc(t.fuer)}</span>` : ""}</b>
       <span class="muted small">${t.ablauf ? `${t.zustand === "abgelaufen" ? "Abgelaufen am" : "Gültig bis"} ${esc(datumKurz(t.ablauf))}${t.zustand === "bald" ? `, noch ${t.tage} Tage` : ""}` : esc(t.artName)}</span>
       ${t.zustand === "bald" || t.zustand === "abgelaufen" ? `<span class="small">${esc(t.tipp ?? "")}</span>` : ""}</button>`;
@@ -2006,11 +2960,11 @@ async function tresor() {
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
     <h1>Dein ${scrib("Tresor", "var(--p-lav)")}</h1>
     <p class="lead small-lead">Die wichtigen Papiere an einem Ort. Ich erinnere dich so früh, dass ein Termin beim Amt noch drin ist.</p>
-    ${tr.items.map(item).join("")}
+    <div class="tresorgrid">${tr.items.map(item).join("")}</div>
     ${tr.fehlt.length ? `<h2 class="plain">Fehlt noch</h2><div class="chips">${tr.fehlt.map((f) => `<button class="chip" data-neu="${esc(f.art)}">+ ${esc(f.name)}</button>`).join("")}</div>` : ""}
     <div class="row small" style="margin-top:16px"><button class="primary" data-neu="">Dokument hinzufügen</button></div>
     <p class="muted small vnote">Dateien im Tresor liegen verschlüsselt auf unserem Server in Deutschland. Sie gehen nie an die KI und tauchen nicht im Eingang auf.</p>`;
-  document.getElementById("back").onclick = () => go("du");
+  document.getElementById("back").onclick = () => go(hub);
   $app.querySelectorAll("[data-neu]").forEach((el) => el.onclick = () => { haptic(); tresorForm(null, tr.arten, el.dataset.neu || "personalausweis"); });
   $app.querySelectorAll("[data-tresor]").forEach((el) => el.onclick = () => { haptic(); tresorForm(tr.items.find((t) => t.id === el.dataset.tresor), tr.arten); });
 }
@@ -2052,7 +3006,7 @@ function tresorForm(t, arten, art = "personalausweis") {
       const saved = await api(t ? `/api/tresor/${t.id}` : "/api/tresor", { method: t ? "PATCH" : "POST", body });
       const file = form.querySelector('[name="datei"]').files[0];
       if (file) {
-        const fd = new FormData(); fd.append("file", file);
+        const fd = new FormData(); const klein = await verkleinern(file); fd.append("file", klein, klein.name);
         const res = await fetch(`/api/tresor/${saved.id}/datei`, { method: "POST", headers: { "x-lotse": "1" }, body: fd });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Die Datei hat nicht geklappt.");
       }
@@ -2064,11 +3018,12 @@ function tresorForm(t, arten, art = "personalausweis") {
 function radarTeaser(rd) {
   const n = rd.offen;
   return `<button class="card radarteaser ${n ? "hot" : ""}" data-go="radar">${RADAR_MINI}
-    <span class="grow"><span class="label">Geld-Radar</span><b>${n ? (rd.potenzialCents ? `${esc(eur(rd.potenzialCents))} für dich gefunden` : `${n} ${n === 1 ? "Fund" : "Funde"} für dich`) : rd.gespartCents ? `${esc(eur(rd.gespartCents))} schon geholt` : "Ich suche Geld für dich"}</b>
+    <span class="grow"><span class="label">Geld-Radar</span><b>${n ? (rd.potenzialCents ? `${esc(eur(rd.potenzialCents))} für dich gefunden` : `${n} ${n === 1 ? "Fund" : "Funde"} für dich`) : rd.gespartCents ? `${esc(eur(rd.gespartCents))} zurückgeholt` : "Ich suche Geld für dich"}</b>
       <span class="muted small">${n ? `${n} ${n === 1 ? "Sache" : "Sachen"} zum Anschauen` : "Lies einen Kontoauszug ein, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen und Gebühren."}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 async function geldRadar() {
-  const r = await api("/api/radar");
+  const [r, ck] = await Promise.all([api("/api/radar"), api("/api/radar/check").catch(() => ({ fragen: [] }))]);
+  const checkOffen = ck.fragen.filter((q) => q.antwort === null);
   const offen = r.funde.filter((f) => f.status === "offen");
   const done = r.funde.filter((f) => f.status === "erledigt");
   const geld = offen.filter((f) => f.art !== "anspruch"), anspr = offen.filter((f) => f.art === "anspruch");
@@ -2082,7 +3037,7 @@ async function geldRadar() {
       <h3>${esc(f.titel)}</h3>
       <p>${esc(f.text)}</p>${f.weil ? `<p class="muted small fweil">Warum ich drauf komme: ${esc(f.weil)}</p>` : ""}
       ${f.status === "offen" && tage !== null ? `<div class="vline ${tage <= 14 ? "soon" : ""}"><span>Geht noch bis <b>${esc(datum(f.frist))}</b>${tage <= 14 ? ` · noch ${tage} ${tage === 1 ? "Tag" : "Tage"}` : ""}</span></div>` : ""}
-      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">Offiziell prüfen</a>` : ""}
+      ${f.status === "offen" ? `<div class="row small">${f.brief ? `<button class="srcchip primarychip" data-brief="${esc(f.id)}">Brief vorbereiten</button>` : ""}${f.link ? `<a class="srcchip primarychip" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer" title="${esc(f.linkText ?? "")}">${f.brief ? "Mehr dazu" : "Offiziell prüfen"}</a>` : ""}
         <button class="srcchip" data-geholt="${esc(f.id)}">Erledigt</button><button class="srcchip" data-passt="${esc(f.id)}">Passt so</button></div>` : ""}
     </article>`;
   };
@@ -2091,10 +3046,15 @@ async function geldRadar() {
       <div class="radar big ${offen.length ? "" : "calm"}" aria-hidden="true"><i class="ring r1"></i><i class="ring r2"></i><i class="ring r3"></i><i class="sweep"></i>${blips}</div>
       <div class="radarnum">${offen.length && r.potenzialCents ? `<b data-count="${Math.round(r.potenzialCents / 100)}">${Math.round(r.potenzialCents / 100)}</b><span>€ für dich gefunden</span>`
         : offen.length ? `<b>${offen.length}</b><span>${offen.length === 1 ? "Fund" : "Funde"} für dich</span>` : `<b class="quiet">Alles ruhig</b>`}</div>
-      ${r.gespartCents ? `<p class="saved">Schon geholt: ${scrib(eur(r.gespartCents), "var(--p-mint)")}</p>` : ""}
+      ${r.gespartCents ? `<div class="bilanz"><p class="saved">Unnoise hat dir ${scrib(eur(r.gespartCents), "var(--p-mint)")} zurückgeholt</p>
+        <button class="srcchip primarychip" id="bilanzteilen">Teilen</button></div>` : ""}
     </section>
+    ${checkOffen.length ? `<section class="card checkcard" id="geldcheck"><div class="label">Kurzer Check</div>
+      <b>${checkOffen.length === 1 ? "Noch eine Frage" : `${checkOffen.length} Fragen, eine Minute`}</b>
+      <p class="muted small">Flug verspätet, Kaution nicht zurück, Rundfunkbeitrag doppelt? Manches sehe ich nicht im Konto. Du antwortest nur mit Ja oder Nein.</p>
+      <div class="row small"><button class="srcchip primarychip" id="checkstart">Los geht's</button></div></section>` : ""}
     ${offen.length ? `${geld.length ? `<p class="lead small-lead">Ich habe deine Abbuchungen und Verträge durchgesehen. Briefe schreibe ich dir vor, schicken tust du sie selbst, mit deinem Namen.</p>${geld.map(card).join("")}` : ""}
-      ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir beim Kennenlernen erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
+      ${anspr.length ? `<h2 class="plain">Könnte dir zustehen</h2><p class="muted">Aus dem, was du mir erzählt hast. Ob es wirklich passt, sagt dir der offizielle Rechner oder die Stelle selbst, ich prüfe deinen Fall nicht.</p>${anspr.map(card).join("")}` : ""}`
       : `<section class="card"><p class="muted">Gerade nichts gefunden. Lies einen aktuellen Kontoauszug ein oder gleich deine Bank ab, dann schaue ich nach doppelten Abbuchungen, Preiserhöhungen, Gebühren und Verträgen, bei denen Nachfragen lohnt.</p>
         <div class="row small"><button class="srcchip primarychip" data-go="vertraege">Zu Verträgen und Konto</button></div></section>`}
     ${done.length ? `<h2 class="plain">Schon geholt</h2>${done.map(card).join("")}` : ""}
@@ -2104,11 +3064,13 @@ async function geldRadar() {
   $app.querySelectorAll("[data-brief]").forEach((el) => el.onclick = () => { haptic(); radarBriefZeigen(r.funde.find((f) => f.id === el.dataset.brief)); });
   $app.querySelectorAll("[data-geholt]").forEach((el) => el.onclick = async () => {
     const f = r.funde.find((x) => x.id === el.dataset.geholt);
+    const cents = await betragFragen(f);
+    if (cents === undefined) return;
     el.disabled = true;
-    try { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { el.disabled = false; return alert(err.message); }
+    try { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "erledigt", gespartCents: cents } }); } catch (err) { el.disabled = false; return alert(err.message); }
     el.closest(".fund")?.classList.add("vanish");
     haptic("stark"); chime("fertig");
-    reward(f.betragCents ? `${eur(f.betragCents)} geholt.` : "Erledigt.", f.betragCents && f.proJahr ? "Jedes Jahr. Das bleibt bei dir." : "Gut gemacht.", {
+    reward(cents ? `${eur(cents)} geholt.` : "Erledigt.", cents && f.proJahr ? "Jedes Jahr. Das bleibt bei dir." : cents ? "Das bleibt bei dir." : "Gut gemacht.", {
       undo: async () => { await api(`/api/radar/${f.id}`, { method: "PATCH", body: { status: "offen" } }); },
       after: () => geldRadar(),
     });
@@ -2118,13 +3080,127 @@ async function geldRadar() {
     try { await api(`/api/radar/${el.dataset.passt}`, { method: "PATCH", body: { status: "verworfen" } }); haptic(); el.closest(".fund")?.classList.add("vanish"); setTimeout(() => geldRadar(), 320); }
     catch (err) { el.disabled = false; alert(err.message); }
   });
+  const bt = document.getElementById("bilanzteilen");
+  if (bt) bt.onclick = () => { haptic(); bilanzTeilen(r); };
+  const cs = document.getElementById("checkstart");
+  if (cs) cs.onclick = () => { haptic(); geldCheck(checkOffen); };
   countUp(); stagger();
 }
+
+/** Fragt beim Erledigen, wie viel wirklich zurückkam. undefined = abgebrochen, null = ohne Betrag. */
+function betragFragen(f) {
+  return new Promise((resolve) => {
+    const vor = f.betragCents ? (f.betragCents / 100).toLocaleString("de-DE", { minimumFractionDigits: f.betragCents % 100 ? 2 : 0 }) : "";
+    const el = document.createElement("div");
+    el.className = "reward betragsheet";
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "btitel");
+    el.innerHTML = `<form class="reward-in"><p class="reward-title" id="btitel">${f.proJahr ? "Wie viel sparst du im Jahr?" : "Wie viel ist zurückgekommen?"}</p>
+      <p class="reward-sub">Das zählt für deine Bilanz. Nur für dich, außer du teilst sie.</p>
+      <label class="betragfeld"><input id="bbetrag" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(vor)}" aria-label="Betrag in Euro"><span>€</span></label>
+      <p class="err" id="berr"></p>
+      <button class="primary" type="submit">Speichern</button><button class="ghost" type="button" data-ohne>Ohne Betrag erledigt</button><button class="ghost" type="button" data-weg>Abbrechen</button></form>`;
+    document.body.appendChild(el);
+    const inp = el.querySelector("#bbetrag"); inp.focus(); inp.select();
+    const done = (v) => { el.classList.add("out"); setTimeout(() => el.remove(), 200); resolve(v); };
+    el.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      const raw = inp.value.trim().replace(/\s|€/g, "");
+      if (!raw) return done(null);
+      const n = Number(raw.replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+      if (!Number.isFinite(n) || n < 0 || n > 1_000_000) { el.querySelector("#berr").textContent = "Das sieht nicht nach einem Betrag aus."; return; }
+      done(Math.round(n * 100));
+    };
+    el.querySelector("[data-ohne]").onclick = () => done(null);
+    el.querySelector("[data-weg]").onclick = () => done(undefined);
+    el.onkeydown = (e) => { if (e.key === "Escape") done(undefined); };
+  });
+}
+
+/** Kurzer Check: eine Frage nach der anderen, Ja oder Nein, am Ende ein Rutsch an die API. */
+function geldCheck(fragen) {
+  const antworten = {};
+  let i = 0;
+  const zeige = () => {
+    const q = fragen[i];
+    $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Kurzer Check · ${i + 1} von ${fragen.length}</span></div>
+      <div class="checkbar" aria-hidden="true"><i style="width:${Math.round((i / fragen.length) * 100)}%"></i></div>
+      <h1 class="checkfrage">${esc(q.frage)}</h1>
+      <div class="decide checkdecide"><button class="primary" data-a="ja">Ja</button><button data-a="nein">Nein</button></div>
+      <p class="muted small vnote">Ich prüfe deinen Fall nicht. Ich zeige dir nur, wo es sich lohnen kann nachzuhaken, und wie das offiziell geht.</p>`;
+    document.getElementById("back").onclick = () => { if (i > 0) { i--; zeige(); } else geldRadar(); };
+    $app.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
+      haptic(); antworten[q.id] = b.dataset.a; i++;
+      if (i < fragen.length) return zeige();
+      $app.querySelectorAll("[data-a]").forEach((x) => x.disabled = true);
+      try { await api("/api/radar/check", { method: "POST", body: { antworten } }); } catch (err) { return alert(err.message); }
+      const ja = Object.values(antworten).filter((v) => v === "ja").length;
+      if (ja) reward(ja === 1 ? "Ein Hinweis für dich." : `${ja} Hinweise für dich.`, "Steht jetzt im Geld-Radar, mit dem offiziellen Weg dazu.", { after: () => geldRadar() });
+      else geldRadar();
+    });
+  };
+  zeige();
+}
+
+const BILANZ_ART = { doppelt: "Doppelte Abbuchung", preiserhoehung: "Preiserhöhung", gebuehren: "Kontogebühren", mahngebuehr: "Mahngebühren", bestandskunde: "Besserer Tarif", anspruch: "Ansprüche" };
+/** Teilbares Bild: nur Summe und Arten, nie Anbieter, Daten oder Namen. */
+async function bilanzBild(r) {
+  await document.fonts?.ready;
+  const W = 1080, H = 1350, c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  const g = x.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, "#F4F1EC"); g.addColorStop(1, "#E6F4EE");
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // Ruhiges Radar als Marke, oben über dem Text
+  const cx = W / 2, cy = 330;
+  const glow = x.createRadialGradient(cx, cy, 0, cx, cy, 220);
+  glow.addColorStop(0, "rgba(63,179,151,.20)"); glow.addColorStop(1, "rgba(63,179,151,0)");
+  x.fillStyle = glow; x.beginPath(); x.arc(cx, cy, 220, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = "rgba(63,179,151,.45)"; x.lineWidth = 3; x.setLineDash([10, 12]);
+  for (const rad of [70, 135, 200]) { x.beginPath(); x.arc(cx, cy, rad, 0, Math.PI * 2); x.stroke(); }
+  x.setLineDash([]);
+  for (const [ang, d, col] of [[-50, 135, "#3FB397"], [200, 110, "#9B8BEA"], [20, 190, "#6E95E6"], [-130, 175, "#EA8DB1"]]) {
+    const bx = cx + Math.cos(ang * Math.PI / 180) * d, by = cy + Math.sin(ang * Math.PI / 180) * d;
+    x.fillStyle = col; x.globalAlpha = .2; x.beginPath(); x.arc(bx, by, 30, 0, Math.PI * 2); x.fill();
+    x.globalAlpha = .95; x.beginPath(); x.arc(bx, by, 14, 0, Math.PI * 2); x.fill();
+  }
+  x.globalAlpha = 1;
+  x.textAlign = "center"; x.fillStyle = "#1C1D20";
+  x.font = '500 46px Inter, -apple-system, sans-serif';
+  x.fillText("Unnoise hat mir", W / 2, 650);
+  const betrag = eur(r.gespartCents);
+  let size = 200; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`;
+  while (x.measureText(betrag).width > W - 140 && size > 90) { size -= 8; x.font = `400 ${size}px "Instrument Serif", Georgia, serif`; }
+  const base = 650 + size * 0.92;
+  x.fillText(betrag, W / 2, base);
+  // Pinselstrich unter dem Betrag
+  const bw = x.measureText(betrag).width + 40, ly = base + 34;
+  x.strokeStyle = "#3FB397"; x.lineWidth = 10; x.lineCap = "round";
+  x.beginPath(); x.moveTo(W / 2 - bw / 2, ly + 6); x.bezierCurveTo(W / 2 - bw / 6, ly - 10, W / 2 + bw / 6, ly + 14, W / 2 + bw / 2, ly - 2); x.stroke();
+  x.font = '500 46px Inter, -apple-system, sans-serif';
+  x.fillText("zurückgeholt.", W / 2, ly + 92);
+  const arten = (r.geholt?.arten ?? []).map((a) => BILANZ_ART[a]).filter(Boolean);
+  x.fillStyle = "#6B6E75"; x.font = '400 34px Inter, -apple-system, sans-serif';
+  if (arten.length) x.fillText(arten.slice(0, 3).join(" · "), W / 2, 1130);
+  x.fillText("Geld, das sonst liegen geblieben wäre.", W / 2, arten.length ? 1182 : 1150);
+  x.fillStyle = "#1C1D20"; x.font = '600 34px Inter, -apple-system, sans-serif';
+  x.fillText(location.host || "Unnoise", W / 2, 1280);
+  return new Promise((res) => c.toBlob(res, "image/png"));
+}
+async function bilanzTeilen(r) {
+  const text = `Unnoise hat mir ${eur(r.gespartCents)} zurückgeholt.`;
+  const blob = await bilanzBild(r).catch(() => null);
+  const file = blob ? new File([blob], "unnoise-bilanz.png", { type: "image/png" }) : null;
+  if (file && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text }); } catch {} return; }
+  if (navigator.share) { try { await navigator.share({ text, url: location.origin }); } catch {} return; }
+  if (file) { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+}
+
 async function radarBriefZeigen(f) {
   if (!f) return geldRadar();
   const r = await api(`/api/radar/${f.id}/brief`);
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Brief</span></div>
-    <h1>An ${esc(f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
+    <h1>An ${esc(f.anbieter === "Vermieter" ? "deinen Vermieter" : f.anbieter ?? "den Anbieter")} ${scrib("schreiben", "var(--p-lav)")}</h1>
     <p class="lead small-lead">Ich habe ihn vorgeschrieben. Lies drüber, ändere, was du willst, und schick ihn selbst ab. Die Antwort lese ich mit, wenn sie in deinem Postfach landet.</p>
     <section class="card"><input id="rbetreff" value="${esc(r.betreff)}" aria-label="Betreff"><textarea id="rtext" class="letter" rows="13">${esc(r.text)}</textarea></section>
     ${f.art === "doppelt" && f.frist ? `<section class="card hint"><div class="label">Schneller geht's über die Bank</div><p class="muted">Eine Lastschrift kannst du bis ${esc(datum(f.frist))} in deiner Banking-App zurückgeben. Dann ist das Geld sofort wieder da, und der Brief erklärt dem Anbieter, warum.</p></section>` : ""}
@@ -2268,13 +3344,18 @@ async function betaKarte() {
   let r; try { r = await api("/api/beta/frage"); } catch { return; }
   const f = r.frage;
   if (!f) {
+    if (r.tester && !r.gruenderplatz) {
+      host.innerHTML = `<button class="card haette rmjetzt" data-go="rueckmeldung"><span class="grow"><b>Etwas aufgefallen?</b><span class="muted small">Ein Satz an Niklas reicht. Er liest jede Nachricht selbst.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+      host.querySelector("[data-go]").onclick = () => { haptic(); sessionStorage.setItem("rmzurueck", "jetzt"); go("rueckmeldung"); };
+      return;
+    }
     if (r.gruenderplatz) {
       host.innerHTML = `<button class="card haette" data-go="gruenderplatz"><span class="orb mini" aria-hidden="true"></span><span class="grow"><b>Dein Gründerplatz.</b><span class="muted small">12 Monate zum Gründerpreis. Reservieren kostet nichts.</span></span><span class="chev" aria-hidden="true">›</span></button>`;
       host.querySelector("[data-go]").onclick = () => { haptic(); go("gruenderplatz"); };
     }
     return;
   }
-  host.innerHTML = `<section class="card betafrage"><span class="label">Kurze Frage aus der Beta</span><h3>${esc(f.text)}</h3>${f.bezugTitel ? `<p class="muted">${esc(f.bezugTitel)}</p>` : ""}
+  host.innerHTML = `<section class="card betafrage"><span class="label">Kurze Frage</span><h3>${esc(f.text)}</h3>${f.bezugTitel ? `<p class="muted">${esc(f.bezugTitel)}</p>` : ""}
     ${f.art === "wahl" ? `<div class="chips">${f.optionen.map((o) => `<button class="chip" data-antwort="${esc(o.value)}">${esc(o.label)}</button>`).join("")}</div>`
       : `<form class="betatext"><textarea name="t" rows="3" maxlength="2000" placeholder="Ein Satz reicht"></textarea><button class="primary">Senden</button></form>`}
     <button class="quiet small" data-spaeter>Nicht jetzt</button></section>`;
@@ -2289,6 +3370,29 @@ async function betaKarte() {
   host.querySelector("[data-spaeter]").onclick = () => senden("uebersprungen");
   const form = host.querySelector(".betatext");
   if (form) form.onsubmit = (e) => { e.preventDefault(); const t = form.t.value.trim(); if (t) senden(t); };
+}
+
+/** Rückmeldung an Niklas: ein freier Satz, jederzeit. */
+async function rueckmeldung() {
+  const zurueck = sessionStorage.getItem("rmzurueck") || "mehr";
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
+    <h1>Deine ${scrib("Rückmeldung", "var(--p-mint)")}.</h1>
+    <p class="lead small-lead">Was hat geholfen, was hat gestört, was fehlt dir? Ein Satz reicht. Niklas baut Unnoise und liest jede Nachricht selbst.</p>
+    <form id="rmform" class="card" style="display:grid;gap:10px"><textarea name="t" rows="5" maxlength="2000" placeholder="Zum Beispiel: Pearl hat mich falsch verstanden, oder mir fehlt etwas." required></textarea>
+      <button class="primary">Senden</button><p class="err" id="rmerr"></p></form>`;
+  document.getElementById("back").onclick = () => go(zurueck);
+  const form = document.getElementById("rmform");
+  setTimeout(() => form.t.focus({ preventScroll: true }), 200);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = form.t.value.trim(); if (!text) return;
+    form.querySelector("button").disabled = true;
+    try { await api("/api/rueckmeldung", { method: "POST", body: { text, ort: zurueck } }); }
+    catch (err) { form.querySelector("button").disabled = false; document.getElementById("rmerr").textContent = err.message; return; }
+    haptic("stark");
+    form.outerHTML = `<section class="card ok"><div class="check">${PENCHECK}</div><div><h3>Danke.</h3><div class="muted">Kommt direkt bei Niklas an.</div></div></section>`;
+    setTimeout(() => go(zurueck), 2200);
+  };
 }
 
 /** Gründerplatz: Stufe reservieren, ohne Zahlung. */
@@ -2319,13 +3423,14 @@ async function gruenderplatz() {
 
 /** Betreiber: Codes je Welle anlegen, Liste, Wochenzahlen. */
 async function betaAdmin(neu = null) {
-  const [codes, alle] = await Promise.all([api("/api/admin/beta/codes"), api("/api/admin/beta/woche")]);
+  const [codes, alle, rm] = await Promise.all([api("/api/admin/beta/codes"), api("/api/admin/beta/woche"), api("/api/admin/rueckmeldungen").catch(() => ({ rueckmeldungen: [] }))]);
   const pct = (q) => q.anteil === null ? "–" : `${q.anteil} %`;
   const zahl = (label, q, ziel) => `<div class="item"><div class="grow">${esc(label)}<div class="muted small">Ziel ${esc(ziel)} · Basis ${q.basis}</div></div><b>${pct(q)}</b></div>`;
   const STATUS = { offen: "offen", eingeloest: "eingelöst", gesperrt: "gesperrt", abgelaufen: "abgelaufen" };
   $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Beta</span></div>
-    <h1>Beta 1</h1>
-    <div class="card"><h3>Diese Woche</h3><p class="muted">${alle.tester} Tester, ${alle.aktiv7} in den letzten 7 Tagen aktiv.</p>
+    <h1>Erste Tester</h1>
+    <div class="card"><h3>Rückmeldungen</h3>${rm.rueckmeldungen.length ? `<div class="list">${rm.rueckmeldungen.map((x) => `<div class="item"><div class="grow">${esc(x.text)}<div class="muted small">${esc(x.name ?? x.email)} · <a href="mailto:${esc(x.email)}">${esc(x.email)}</a> · ${esc(new Date(x.at).toLocaleString("de-DE", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }))}</div></div></div>`).join("")}</div>` : `<p class="muted">Noch keine. Jede neue kommt auch als Mitteilung.</p>`}</div>
+    <div class="card"><h3>Diese Woche</h3><p class="muted">${alle.tester} Tester, ${alle.aktiv7} in den letzten 7 Tagen aktiv. Wer sich ohne Code registriert, zählt als Welle 0 (die ersten 50).</p>
       <div class="list">${zahl("Pearl an 4 von 7 Tagen", alle.pearlVierTage, "40 %")}${zahl("Brief in Woche 1", alle.briefWoche1, "70 %")}${zahl("5 Dokumente oder Verträge in Woche 1", alle.fuenfDokumenteWoche1, "70 %")}
         ${zahl("Brief richtig verstanden", alle.briefRichtig, "85 %")}${zahl("Aktiv nach 4 Wochen", alle.aktivNach4Wochen, "50 %")}${zahl("Sehr enttäuscht ohne Unnoise", alle.sehrEnttaeuscht, "40 %")}
         ${zahl(`Gründerplatz reserviert (Lite ${alle.reserviert.lite}, Standard ${alle.reserviert.standard}, Suite ${alle.reserviert.suite})`, alle.reserviert, "30 %")}</div>
@@ -2345,4 +3450,58 @@ async function betaAdmin(neu = null) {
     catch (err) { alert(err.message); }
   };
   $app.querySelectorAll("[data-sperren]").forEach((b) => b.onclick = async () => { await api(`/api/admin/beta/codes/${b.dataset.sperren}`, { method: "DELETE" }); betaAdmin(); });
+}
+
+/** Betreiber: KI-Kosten, Budget und wer wie viel nutzt. */
+async function kiKosten() {
+  const k = await api("/api/admin/ki-kosten");
+  const eur = (v) => v.toLocaleString("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 4 : 2 });
+  const tok = (n) => n >= 1e6 ? `${(n / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} Mio.` : n >= 1e3 ? `${Math.round(n / 1e3).toLocaleString("de-DE")} Tsd.` : String(n);
+  const ART = { gespraech: "Gespräch", lesen: "Post lesen", entwurf: "Entwürfe", kennenlernen: "Kennenlernen" };
+  const TARIF = { betreiber: "Betreiber", probe: "Probezeit", free: "Free", lite: "Lite", standard: "Standard", suite: "Suite" };
+  const balken = (label, b) => { const p = b.limit ? Math.min(100, Math.round((b.eur / b.limit) * 100)) : 100;
+    return `<div class="item"><div class="grow">${esc(label)}<div class="muted small">${eur(b.eur)} von ${eur(b.limit)}</div>
+      <div style="height:6px;border-radius:3px;background:var(--line);margin-top:6px"><div style="height:6px;border-radius:3px;width:${p}%;background:${p >= 100 ? "var(--p-rose)" : p >= 80 ? "var(--p-lav)" : "var(--p-mint)"}"></div></div></div><b>${p} %</b></div>`; };
+  const zeile = (titel, z, extra = "") => `<div class="item"><div class="grow">${titel}<div class="muted small">${z.aufrufe} Aufrufe · ${tok(z.tokensEin)} rein · ${tok(z.tokensAus)} raus${extra}</div></div><b>${eur(z.eur)}</b></div>`;
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">KI-Kosten</span></div>
+    <h1>KI-Kosten</h1>
+    <p class="lead small-lead">${k.modell ? `Modell ${esc(k.modell)}. ` : ""}Ist ein Budget aufgebraucht, macht Pearl Pause, bis Tag oder Monat vorbei sind. Grenzen in der .env: KI_BUDGET_TAG_EUR, KI_BUDGET_MONAT_EUR, KI_BUDGET_FREE_MONAT_EUR.</p>
+    <div class="card"><h3>Budget</h3><div class="list">${balken("Heute, alle", k.budget.tag)}${balken("Dieser Monat, alle", k.budget.monat)}${balken("Dieser Monat, Free und Probezeit", k.budget.free)}</div></div>
+    <div class="card"><h3>Wofür, diesen Monat</h3>${k.arten.length ? `<div class="list">${k.arten.map((a) => zeile(esc(ART[a.art] ?? a.art), a)).join("")}</div>` : `<p class="muted">Noch nichts.</p>`}</div>
+    <div class="card"><h3>Wer, diesen Monat</h3>${k.nutzer.length ? `<div class="list">${k.nutzer.map((n) => zeile(esc(n.email), n, ` · ${esc(TARIF[n.tarif] ?? n.tarif)}`)).join("")}</div>` : `<p class="muted">Noch niemand.</p>`}</div>
+    <div class="card"><h3>Letzte 30 Tage</h3>${k.tage.length ? `<div class="list">${k.tage.slice().reverse().map((t) => zeile(esc(new Date(t.tag).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" })), t)).join("")}</div>` : `<p class="muted">Noch nichts.</p>`}</div>`;
+  document.getElementById("back").onclick = () => go("mehr");
+}
+
+/** Betreiber: Creator anlegen, Zahlen, Auszahlung markieren, pausieren. */
+async function partnerAdmin(neu = null) {
+  const { partner } = await api("/api/admin/partner");
+  const eur = (c) => (c / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button><span class="needs">Creator</span></div>
+    <h1>Creator</h1>
+    <p class="lead small-lead">Keine Gage. Follower sparen 10 % in den ersten 12 Monaten, Creator bekommen 10 % davon, was diese Menschen in ihren ersten 12 Monaten netto zahlen.</p>
+    ${neu ? `<div class="card note"><b>${esc(neu.code)} angelegt.</b> Einblick-Link für den Creator, nur jetzt sichtbar:<br><code>${esc(neu.einblick)}</code><br>Link für Follower: <code>${esc(location.origin)}/#code/${esc(neu.code)}</code></div>` : ""}
+    <div class="card"><h3>Creator anlegen</h3><form id="paform" style="display:grid;gap:10px">
+      <input name="name" placeholder="Name, wie er in der App steht" required maxlength="80">
+      <input name="code" placeholder="Code, z. B. LENA" required maxlength="20">
+      <input name="kontakt" placeholder="Kontakt (E-Mail oder Handle)">
+      <label>Beta-Plätze über diesen Code <input name="betaPlaetze" type="number" min="0" max="1000" value="0"></label>
+      <button class="primary">Anlegen</button></form></div>
+    <div class="card"><h3>Alle Creator</h3>${partner.length ? `<div class="list">${partner.map((p) => `<div class="item"><div class="grow"><b>${esc(p.name)}</b> · ${esc(p.code)}${p.pausiert ? " · pausiert" : ""}
+        <div class="muted small">${p.anmeldungen} angemeldet${p.betaPlaetze ? `, ${p.beta} von ${p.betaPlaetze} Beta-Plätzen` : ""}, ${p.zahlend} zahlen · wartet ${eur(p.provision.wartetCent)} · fällig ${eur(p.provision.faelligCent)} · ausgezahlt ${eur(p.provision.ausgezahltCent)}${p.vertragAm ? ` · Vertrag ${esc(p.vertragAm)}` : " · ohne Vertrag"}</div></div>
+        <div class="row small">${p.provision.faelligCent ? `<button data-auszahlen="${esc(p.id)}">Ausgezahlt</button>` : ""}${p.vertragAm ? "" : `<button class="quiet" data-vertrag="${esc(p.id)}">Vertrag heute</button>`}<button class="quiet" data-pause="${esc(p.id)}" data-an="${p.pausiert ? "0" : "1"}">${p.pausiert ? "Fortsetzen" : "Pausieren"}</button></div></div>`).join("")}</div>` : `<p class="muted">Noch keine.</p>`}</div>`;
+  document.getElementById("back").onclick = () => go("mehr");
+  const f = document.getElementById("paform");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try { partnerAdmin(await api("/api/admin/partner", { method: "POST", body: { name: f.name.value, code: f.code.value, kontakt: f.kontakt.value || undefined, betaPlaetze: Number(f.betaPlaetze.value || 0) } })); }
+    catch (err) { alert(err.message); }
+  };
+  $app.querySelectorAll("[data-auszahlen]").forEach((b) => b.onclick = async () => {
+    const referenz = prompt("Referenz der Überweisung oder Gutschrift-Nummer");
+    if (!referenz) return;
+    await api(`/api/admin/partner/${b.dataset.auszahlen}/auszahlung`, { method: "POST", body: { referenz } }); partnerAdmin();
+  });
+  $app.querySelectorAll("[data-vertrag]").forEach((b) => b.onclick = async () => { await api(`/api/admin/partner/${b.dataset.vertrag}`, { method: "PATCH", body: { vertragAm: new Date().toISOString().slice(0, 10) } }); partnerAdmin(); });
+  $app.querySelectorAll("[data-pause]").forEach((b) => b.onclick = async () => { await api(`/api/admin/partner/${b.dataset.pause}`, { method: "PATCH", body: { pausiert: b.dataset.an === "1" } }); partnerAdmin(); });
 }
