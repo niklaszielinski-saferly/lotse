@@ -86,6 +86,53 @@ const OHNE_KI_ABLEGEN = `UPDATE documents d SET status = 'verarbeitet', category
         summary = 'Automatische Benachrichtigung ohne Aufgabe, ohne KI abgelegt.'
   WHERE d.status = 'wartet_auf_ki' AND d.source = 'mail' AND d.read_at IS NULL AND d.read_attempts = 0 AND ${WERT_SQL} < 0`;
 
+/** Name eines Absenders ohne KI: der Anzeigename aus „Von“, sonst die Domain („service@paypal.de“ wird „Paypal“). Exportiert für Tests. */
+export function absenderName(von: string | null, adresse: string | null): string | null {
+  const anzeige = von?.replace(/<[^>]*>/g, "").replace(/["']/g, "").trim();
+  if (anzeige && !anzeige.includes("@") && anzeige.length >= 2) return anzeige.slice(0, 120);
+  const dom = (adresse ?? von ?? "").toLowerCase().match(/@([a-z0-9.-]+)/)?.[1];
+  if (!dom) return null;
+  const teile = dom.split(".").filter((t) => !["mail", "email", "e", "news", "info", "service", "noreply", "notification", "notifications", "mailing", "em", "go"].includes(t));
+  const kern = teile.length >= 2 ? teile[teile.length - 2] : teile[0];
+  return kern ? kern.charAt(0).toUpperCase() + kern.slice(1) : null;
+}
+
+/**
+ * Ohne KI abgelegte Mails trotzdem zuordnen: Absender wie bei früheren Mails derselben Adresse, sonst neu aus Name oder Domain.
+ * Bereich vom Absender; Belege (Zahlungen, Kontoauszüge, Bestellungen) ohne bekannten Bereich landen bei „Geld“, wenn es den gibt.
+ */
+async function ohneKiZuordnen(c: pg.PoolClient, userId: string): Promise<void> {
+  const docs = (await c.query(
+    `SELECT d.id, d.sender_address, d.original_name, d.title ~* '${BELEG_MUSTER}' AS beleg FROM documents d
+      WHERE d.sender_id IS NULL AND d.summary = 'Automatische Benachrichtigung ohne Aufgabe, ohne KI abgelegt.' LIMIT 500`)).rows;
+  if (!docs.length) return;
+  const geld = (await c.query("SELECT id FROM life_areas WHERE lower(name) = 'geld' AND state <> 'ausgeblendet' LIMIT 1")).rows[0]?.id ?? null;
+  const cache = new Map<string, { id: string; area: string | null }>();
+  for (const d of docs) {
+    const schluessel = (d.sender_address ?? d.original_name ?? "").toLowerCase();
+    let a = cache.get(schluessel);
+    if (!a && d.sender_address) {
+      const r = (await c.query(
+        `SELECT x.sender_id AS id, COALESCE(x.life_area_id, s.life_area_id) AS area FROM documents x JOIN actors s ON s.id = x.sender_id
+          WHERE x.sender_address = $1 ORDER BY x.received_at DESC LIMIT 1`, [d.sender_address])).rows[0];
+      if (r) a = { id: r.id, area: r.area };
+    }
+    if (!a) {
+      const name = absenderName(d.original_name, d.sender_address);
+      if (!name) continue;
+      const da = (await c.query("SELECT id, life_area_id FROM actors WHERE lower(name) = lower($1) LIMIT 1", [name])).rows[0];
+      a = da ? { id: da.id, area: da.life_area_id } : { id: (await c.query("INSERT INTO actors (user_id, kind, name) VALUES ($1, 'organisation', $2) RETURNING id", [userId, name])).rows[0].id, area: null };
+    }
+    cache.set(schluessel, a);
+    await c.query("UPDATE documents SET sender_id = $2, life_area_id = COALESCE(life_area_id, $3) WHERE id = $1", [d.id, a.id, a.area ?? (d.beleg ? geld : null)]);
+  }
+}
+
+/** Ablegen ohne KI und gleich zuordnen. */
+async function ablegenOhneKi(pool: pg.Pool, userId: string): Promise<void> {
+  await asUser(pool, userId, async (c) => { await c.query(OHNE_KI_ABLEGEN); await ohneKiZuordnen(c, userId); });
+}
+
 /**
  * Das erste Kennenlernen (nur mit verbundenem Postfach, sonst gibt es nichts nachzulesen) ist fertig,
  * wenn nichts mehr wartet oder die Tagesgrenze erreicht ist: einmal Bescheid sagen.
@@ -115,7 +162,7 @@ export async function readPending(
   // Konten ohne Pearl (Free nach dem Kennenlernen): Benachrichtigungen ohne Aufgabe trotzdem ohne KI ablegen,
   // damit der Eingang ruhig bleibt. Kostet nichts.
   const ruhend = (await pool.query(`SELECT id FROM users WHERE NOT ${pearlWachSql()} AND NOT ${freiLesenSql()} AND EXISTS (SELECT 1 FROM mail_accounts m WHERE m.user_id = users.id)`)).rows;
-  for (const u of ruhend) await asUser(pool, u.id, (c) => c.query(OHNE_KI_ABLEGEN)).catch((e) => log(`Ablegen ${u.id}: ${(e as Error).message}`));
+  for (const u of ruhend) await ablegenOhneKi(pool, u.id).catch((e) => log(`Ablegen ${u.id}: ${(e as Error).message}`));
   for (const u of users) {
     // Free: nur so viele, wie diesen Monat noch frei sind
     let max = opts.perUser ?? 10;
@@ -126,7 +173,7 @@ export async function readPending(
     }
     // Automatische Benachrichtigungen ohne Anzeichen für eine Aufgabe (Versand, Belege, noreply) legt Pearl ohne KI ab.
     // Das spart das Kontingent für das, was zählt. Mit „Neu lesen“ liest sie so eine Mail trotzdem.
-    await asUser(pool, u.id, (c) => c.query(OHNE_KI_ABLEGEN));
+    await ablegenOhneKi(pool, u.id);
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts
