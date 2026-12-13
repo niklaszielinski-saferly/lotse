@@ -1,0 +1,87 @@
+/* Deine Pearl: Karte als Fingerabdruck, Gestalten, Verbinden. Ruhig, ohne Effekte: Qualität über Typo, Abstände, Material. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pkseite h1 { margin-bottom: 6px; }
+.pkintro { margin: 0 0 22px; line-height: 1.45; }
+.pkintro.mitte { text-align: center; margin: 12px 8px 18px; }
+.pkfuss { margin: 14px 6px 0; line-height: 1.45; }
+.pkleer { margin: 0 6px; }
+
+/* Die Karte */
+.pkarte { width: var(--pkw); max-width: 100%; box-sizing: border-box; border-radius: calc(var(--pkw) * .093); padding: calc(var(--pkw) * .073);
+  background: var(--pkbg); color: var(--pkink); display: flex; flex-direction: column; gap: calc(var(--pkw) * .04); text-align: left;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 0 0 1px rgba(20,21,26,.06), 0 24px 48px -18px rgba(40,40,70,.28); }
+.pkarte.dunkel { box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 1px rgba(255,255,255,.07), 0 24px 60px -16px rgba(0,0,0,.7); }
+.pkkopf { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.pkkopf b { font-size: max(13px, calc(var(--pkw) * .073)); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; }
+.pkarte.serif .pkkopf b { font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-size: max(15px, calc(var(--pkw) * .11)); }
+.pkkopf span { font-size: max(8px, calc(var(--pkw) * .033)); font-weight: 600; letter-spacing: .14em; text-transform: uppercase; opacity: .55; }
+.pkarte canvas { width: 100%; aspect-ratio: 1; display: block; }
+.pkarte p { margin: 0; font-size: max(12px, calc(var(--pkw) * .046)); line-height: 1.35; opacity: .72; }
+.pkarte.klein { padding: 5px; border-radius: 12px; gap: 0; }
+.pkarte.klein .pkkopf { display: none; }
+
+.pkbuehne { display: flex; justify-content: center; width: 100%; background: none; border: 0; padding: 0; margin: 0 0 18px; cursor: pointer; }
+.pkknoepfe { display: flex; gap: 10px; margin: 0 0 22px; }
+.pkknoepfe button { flex: 1; min-height: 48px; border-radius: 24px; }
+.pkcode label { display: grid; gap: 2px; margin-bottom: 12px; }
+.pkcode input { flex: 1; min-width: 0; letter-spacing: .14em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.pkpunkt { width: 10px; height: 10px; border-radius: 5px; flex: none; }
+.pkleute .item, .pkbereiche .item { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; }
+.pkleute .item .grow, .pkbereiche .item .grow { display: grid; gap: 2px; }
+.pkzeile { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; }
+.pkzeile .pkarte { flex: none; }
+.pkzeile .grow { display: grid; gap: 2px; }
+
+/* Gestalten */
+.pkvorschau { display: flex; justify-content: center; margin: 4px 0 6px; min-height: 300px; }
+.pkseg { margin: 0 2px; }
+.pklooks { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; margin: 0 -20px; padding: 2px 20px 6px; }
+.pklooks::-webkit-scrollbar { display: none; }
+.pklooks button { flex: none; width: 88px; display: grid; justify-items: center; gap: 7px; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--quiet); cursor: pointer; }
+.pklooks button.on { color: var(--ink); font-weight: 600; }
+.pklookmuster { width: 84px; height: 56px; border-radius: 14px; background: var(--pkbg); box-shadow: 0 0 0 1px var(--line); display: flex; align-items: center; justify-content: center; gap: 4px; }
+.pklooks button.on .pklookmuster { box-shadow: 0 0 0 2px var(--ink); }
+.pklookmuster i { width: 7px; height: 7px; border-radius: 4px; background: oklch(.7 .12 300); }
+.pklookmuster i:nth-child(2) { width: 9px; height: 9px; background: var(--pkink); }
+.pklookmuster i:nth-child(3) { background: oklch(.7 .12 120); }
+.pkschloss svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; opacity: .5; }
+.pkzeilefeld input { width: 100%; border: 0; background: none; font: inherit; color: var(--ink); outline: 0; padding: 0; }
+
+/* Schalter wie in iOS */
+input.pkschalter { appearance: none; -webkit-appearance: none; flex: none; width: 51px; height: 31px; border-radius: 16px; margin: 0; position: relative; cursor: pointer;
+  background: color-mix(in oklch, var(--quiet) 35%, transparent); transition: background-color .2s; border: 0; }
+input.pkschalter::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.25); transition: transform .2s; }
+input.pkschalter:checked { background: #34C759; }
+input.pkschalter:checked::after { transform: translateX(20px); }
+input.pkschalter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Zeigen */
+.pkcodeanzeige { display: grid; justify-items: center; gap: 2px; margin-top: 4px; }
+.pkcodeanzeige b { font-size: 28px; font-weight: 600; letter-spacing: .16em; font-variant-numeric: tabular-nums; }
+
+/* Verbindung */
+.pkpaar { position: relative; height: 230px; margin: 16px 0 4px; }
+.pkpaar .pklinks { position: absolute; left: 6%; top: 22px; transform: rotate(-4deg); }
+.pkpaar .pkrechts { position: absolute; right: 6%; top: 0; transform: rotate(4deg); }
+.pkneuvh { display: flex; gap: 8px; align-items: center; }
+.pkneuvh input { flex: 1; min-width: 0; }
+.pkneuvh select { flex: none; max-width: 110px; }
+.pkfenster { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.pkvorschlaege { margin-top: 12px; }
+.pkloesen { display: block; margin: 26px auto 0; background: none; border: 0; color: var(--rot); font: inherit; font-size: 15px; min-height: 44px; cursor: pointer; text-align: center; }
+.pkseite .item .grow { display: grid; gap: 2px; text-align: left; }
+.pkseite .item.pkvs { flex-wrap: wrap; }
+.pkseite .item.pkvs .grow { flex: 1 1 100%; }
+.pkseite .item.pkvs .row { margin-left: auto; }
+
+/* Netz: Schalter Netzlinien oben rechts */
+.netzlinien { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--ink); cursor: pointer; }
+/* Deine Pearl als Kugel */
+.pkkugel { display: block; margin: 8px auto 14px; padding: 0; border: 0; background: none; width: min(300px, calc(100vw - 72px)); aspect-ratio: 1; border-radius: 50%; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.pkkugel canvas { width: 100%; height: 100%; display: block; }
+.pkkugel:active { transform: scale(.985); }
+.pkwer { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 0 8px; }
+.pkwer span { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); font-size: 14px; }
+.pkwer i { width: 8px; height: 8px; border-radius: 50%; }
+.pkseite .mitte { text-align: center; }
+button.orbtap { padding: 0; border: 0; cursor: pointer; }
