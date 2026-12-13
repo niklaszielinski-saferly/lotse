@@ -971,7 +971,7 @@ const hctx = () => ({ $app, api, esc, haptic, chime, reward, eur, zurueck: () =>
   },
   kuendigeVertrag: async (vid) => { const v = (await api("/api/vertraege")).vertraege.find((x) => x.id === vid); if (v) kuendigen(v); else go("vertraege"); } });
 /** Helfer für „Gibt's was Neues?“ und das Tagebuch (tagesfrage.js). */
-const tctx = () => ({ $app, api, esc, haptic, chime, go, top,
+const tctx = () => ({ $app, api, esc, haptic, chime, go, top, pearlKarte,
   erzaehlen: (text) => { pendingQuestion = text; pendingTagesfrage = true; go("gespraech"); } });
 const views = { tagebuch: () => tagebuchSeite(tctx()), "tagebuch/schreiben": () => tagebuchSchreiben(tctx()), aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {

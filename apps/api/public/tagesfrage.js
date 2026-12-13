@@ -1,7 +1,7 @@
 // „Gibt's was Neues?“: einmal am Tag eine ruhige Frage, auf etwa fünf Minuten angelegt. Freiwillig und ohne Druck:
 // keine Serien, keine Zähler, „Heute nicht“ hat keine Folgen. Mit KI wird die Antwort ein Gespräch mit Pearl,
 // ohne KI steht sie nur im Tagebuch. Alles bleibt nachlesbar und löschbar.
-// Bekommt die Helfer der App über ctx: { $app, api, esc, haptic, chime, go, top, erzaehlen }.
+// Bekommt die Helfer der App über ctx: { $app, api, esc, haptic, chime, go, top, pearlKarte, erzaehlen }.
 
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const I_FEDER = svg('<path d="M5 19c3-1 5.5-2.5 8-5l5.5-5.5a2.1 2.1 0 0 0-3-3L10 11c-2.5 2.5-4 5-5 8z"/><path d="M5 19l4-4"/>');
@@ -81,7 +81,7 @@ export async function tagebuchSchreiben(ctx) {
     ctx.chime?.("erledigt");
     $app.querySelector(".tf-blatt").innerHTML = `<h1>Steht in deinem Tagebuch.</h1>
       <p class="lead">Danke. Du kannst es jederzeit nachlesen.</p>
-      <p class="muted small tf-hinweis">Mit Pearl würde ich mir daraus merken, was für später zählt, und vorschlagen, was ansteht.</p>
+      ${ctx.pearlKarte ? ctx.pearlKarte("Mit Pearl würde ich mitdenken", "Ich würde mir daraus merken, was für später zählt, und vorschlagen, was ansteht.") : `<p class="muted small tf-hinweis">Mit Pearl würde ich mir daraus merken, was für später zählt, und vorschlagen, was ansteht.</p>`}
       <div class="decide"><button class="primary" data-go="jetzt">Zur Übersicht</button><button data-go="tagebuch">Tagebuch</button></div>`;
     $app.querySelectorAll(".tf-blatt [data-go]").forEach((b) => b.onclick = () => { haptic(); ctx.go(b.dataset.go); });
   };
