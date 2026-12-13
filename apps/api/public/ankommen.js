@@ -1,7 +1,7 @@
 // Ankommen: der erste Weg nach der Registrierung. Leitmotiv „Rauschen wird Ordnung“:
 // Aus Punkten entsteht die Pearl, jeder Bereich, den du antippst, fließt als Farbe in ihre Wolke.
 // Bewusst ohne KI-Aufrufe: Kennenlernen passiert danach im Gespräch, nicht in einem Fragebogen.
-// Bekommt die Helfer der App über ctx: { $app, $tabs, api, esc, haptic, chime, me, fertig }.
+// Bekommt die Helfer der App über ctx: { $app, api, esc, haptic, chime, me, fertig }.
 import { kugel, hinueber } from "/kugel.js";
 import { bereichHue, bereichVon } from "/farben.js";
 import { LOOKS, aktuellerLook } from "/looks.js";
@@ -48,8 +48,7 @@ export function farbton(name) {
 }
 
 export async function ankommen(c) {
-  const { $app, $tabs, esc, haptic, chime, me } = c;
-  $tabs.hidden = true;
+  const { $app, esc, haptic, chime, me } = c;
   document.documentElement.classList.add("ank-an");
   const kraft = LOOKS[aktuellerLook()]?.kraft ?? 0.85;
   const name = (me.displayName ?? "").trim().split(/\s+/)[0] || "";

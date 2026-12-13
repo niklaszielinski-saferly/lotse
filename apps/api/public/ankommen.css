@@ -6,7 +6,6 @@
   -webkit-font-smoothing: antialiased; overflow: hidden;
 }
 :root.ank-an body { overflow: hidden; }
-:root.ank-an .askdock, :root.ank-an #tabs { display: none !important; }
 
 .ank-kugel {
   position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 28px); width: var(--kg); height: var(--kg);
@@ -131,13 +130,6 @@
 .auth { margin-top: max(4vh, env(safe-area-inset-top)); padding: 0 4px; }
 
 /* Übersicht am ersten Tag: drei erste Schritte als ruhige iOS-Liste */
-.erstschritte .erstzeile { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--ink); font: inherit; text-align: left; cursor: pointer; justify-content: flex-start; }
-.erstschritte .erstzeile:last-child { border-bottom: 0; }
-.erstschritte .erstzeile b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
-.erstschritte .erstzeile .muted { display: block; margin-top: 2px; }
-.erstschritte .ersticon { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.erstschritte .ersticon svg { width: 19px; height: 19px; fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.erstschritte .weiter { width: 16px; height: 16px; fill: none; stroke: var(--quiet); stroke-width: 2; opacity: .6; flex: none; }
 
 /* Vertrauen wächst im Moment: einmalige Frage, ob Pearl etwas künftig selbst darf */
 .vertrauen { position: fixed; inset: 0; z-index: 200; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .28); animation: ank-rein .3s ease both; }
