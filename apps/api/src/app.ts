@@ -2194,6 +2194,24 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       vorbereitet: await vorbereitet(c, (kind) => ({ zahlung: "Überweisungsdaten liegen bereit", antwort: "Antwort ist vorgeschrieben", kuendigung: "Kündigung ist vorgeschrieben", termin: "Kalendereintrag liegt bereit", frist: "Bitte um mehr Zeit ist vorgeschrieben" } as Record<string, string>)[kind] ?? null),
     })));
 
+    // Ankommen als Gespräch: Was Pearl und du beim Ankommen gesagt habt, wird der Anfang deines Chats.
+    // Genau einmal je Konto (preferences.ankommenVerlauf), knapp begrenzt; es sind ohnehin nur deine eigenen Nachrichten.
+    priv.post("/api/ankommen/verlauf", async (req) => {
+      const roh = (req.body as { nachrichten?: unknown })?.nachrichten;
+      const liste = (Array.isArray(roh) ? roh : []).slice(0, 40)
+        .map((n) => n && typeof n === "object" ? n as { rolle?: unknown; text?: unknown } : {})
+        .filter((n) => (n.rolle === "pearl" || n.rolle === "ich") && typeof n.text === "string" && n.text.trim())
+        .map((n) => ({ role: n.rolle === "pearl" ? "assistant" : "user", content: (n.text as string).trim().slice(0, 1500) }));
+      const ok = await asUser(pool, req.userId!, async (c) => {
+        const schon = (await c.query("SELECT preferences->>'ankommenVerlauf' AS v FROM users WHERE id = $1 FOR UPDATE", [req.userId])).rows[0]?.v;
+        if (schon) return false;
+        for (const m of liste) await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, $2, $3)", [req.userId, m.role, m.content]);
+        await c.query("UPDATE users SET preferences = preferences || jsonb_build_object('ankommenVerlauf', now()::text) WHERE id = $1", [req.userId]);
+        return true;
+      });
+      return { ok, gespeichert: ok ? liste.length : 0 };
+    });
+
     priv.get("/api/ankommen/stand", async (req) => {
       const uid = req.userId!;
       const z = await asUser(pool, uid, async (c) => (await c.query(

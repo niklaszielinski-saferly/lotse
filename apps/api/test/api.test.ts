@@ -4126,3 +4126,20 @@ test("Chat: Anhang-Stand eines Dokuments für das Gespräch, nur eigene", async 
   assert.equal(k.aufgaben.length, 1);
   assert.equal((await app.inject({ method: "GET", url: `/api/documents/${doc}/kurz`, headers: { cookie: fremd } })).statusCode, 404);
 });
+
+test("Ankommen als Gespräch: Verlauf wird einmal der Anfang des Chats, nur eigene, begrenzt", async () => {
+  const c = await register("ankverlauf@test.de");
+  const fremd = await register("ankverlauf-fremd@test.de");
+  const post = (cookie: string, nachrichten: unknown) => app.inject({ method: "POST", url: "/api/ankommen/verlauf", headers: { ...H, cookie }, payload: { nachrichten } });
+  const r = (await post(c, [{ rolle: "pearl", text: "Ich bin Pearl." }, { rolle: "ich", text: "Postfach verbinden" }, { rolle: "system", text: "x" }, { rolle: "pearl", text: "  " }, { rolle: "pearl", text: "y".repeat(3000) }])).json();
+  assert.deepEqual(r, { ok: true, gespeichert: 3 });
+  const chat = (await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: c } })).json() as { role: string; content: string }[];
+  assert.deepEqual(chat.map((m) => m.role), ["assistant", "user", "assistant"]);
+  assert.equal(chat[0].content, "Ich bin Pearl.");
+  assert.equal(chat[2].content.length, 1500);
+  // Ein zweites Mal geht nicht: der Anfang bleibt, wie er war
+  assert.deepEqual((await post(c, [{ rolle: "pearl", text: "Noch einmal" }])).json(), { ok: false, gespeichert: 0 });
+  assert.equal(((await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: c } })).json() as unknown[]).length, 3);
+  // Andere sehen davon nichts
+  assert.equal(((await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: fremd } })).json() as unknown[]).length, 0);
+});
