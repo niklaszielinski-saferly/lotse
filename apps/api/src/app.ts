@@ -16,7 +16,7 @@ import { takeAi, usageToday, ausgaben } from "./budget.js";
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
+import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, PROBE_TAGE, isPlan, isPreisgruppe, neuePreisgruppe, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -585,7 +585,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const bereichArten = Object.fromEntries((await als(pool, req.userId!).query("SELECT name, grundart FROM life_areas WHERE grundart IS NOT NULL")).rows.map((r) => [r.name, r.grundart]));
       return { partner, bereichArten, email: u.email, displayName: u.display_name, tier: u.autonomy_tier, preferences: u.preferences, totpEnabled: u.totp_enabled, isAdmin: u.is_admin, ki: await kiFuer(req.userId!), testbetrieb: !!u.is_admin && ai.testbetrieb === true,
         plan, freigabe: await freigabeFuer(sys, req.userId!), verbindungen: { postfach: !!opts.mail, bank: !!opts.bank },
-        plaene: plaene(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
+        plaene: plaene(plan.preisgruppe), studi: studiAngebot(plan.preisgruppe), bezahlen: !!opts.zahlung, recht: rechtsLinks(), features, bald: BALD.filter((b) => !features.includes(b.id)).map(({ id, name, text }) => ({ id, name, text })) };
     });
 
     priv.post("/api/auth/totp/setup", async (req) => {
@@ -2180,6 +2180,47 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ok: true, plan };
     });
 
+    // ---------- Faire Plätze ----------
+    // Studienrabatt vormerken. Den Nachweis prüft später ein Dienst wie UNiDAYS, wir sammeln keine Ausweise.
+    priv.post("/api/studi/vormerken", async (req) => {
+      await sys.query("UPDATE users SET studi_vorgemerkt = coalesce(studi_vorgemerkt, now()) WHERE id = $1", [req.userId]);
+      await logAction(req.userId!, null, "studi_vorgemerkt", {}, "ok");
+      return { ok: true, vorgemerkt: true };
+    });
+    priv.delete("/api/studi/vormerken", async (req) => {
+      await sys.query("UPDATE users SET studi_vorgemerkt = NULL WHERE id = $1", [req.userId]);
+      return { ok: true, vorgemerkt: false };
+    });
+
+    // Freie Plätze: vergibt nur der Betreiber, auf Bestätigung einer Partnerorganisation. Gespeichert wird nur die Organisation.
+    priv.get("/api/admin/freie-plaetze", async (req) => {
+      await requireAdmin(req.userId!);
+      const liste = (await sys.query("SELECT email, freier_platz_partner AS partner, freier_platz_seit AS seit FROM users WHERE freier_platz_partner IS NOT NULL ORDER BY freier_platz_seit")).rows;
+      const studi = Number((await sys.query("SELECT count(*) AS n FROM users WHERE studi_vorgemerkt IS NOT NULL")).rows[0].n);
+      return { kontingent: await freiePlaetze(sys), liste, studiVorgemerkt: studi };
+    });
+    priv.put("/api/admin/freier-platz", async (req) => {
+      await requireAdmin(req.userId!);
+      const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+      const partner = str(req.body, "partner", { max: 120 })!.trim();
+      if (partner.length < 2) throw new HttpError(400, "Bitte die Partnerorganisation angeben.");
+      const u = (await sys.query("SELECT id, freier_platz_partner, abo_id, abo_status FROM users WHERE lower(email) = $1", [email])).rows[0];
+      if (!u) throw new HttpError(404, "Kein Konto mit dieser Adresse.");
+      if (u.abo_id && ["active", "trialing", "past_due", "incomplete"].includes(u.abo_status)) throw new HttpError(409, "Dieses Konto hat ein laufendes Abo. Bitte erst dort kündigen.");
+      if (!u.freier_platz_partner && (await freiePlaetze(sys)).frei < 1) throw new HttpError(409, "Gerade ist kein freier Platz übrig.");
+      await sys.query("UPDATE users SET plan = $2, freier_platz_partner = $3, freier_platz_seit = coalesce(freier_platz_seit, now()) WHERE id = $1", [u.id, FREIER_PLATZ_PLAN, partner]);
+      await logAction(u.id, null, "freier_platz_vergeben", { partner }, "ok");
+      return { ok: true, kontingent: await freiePlaetze(sys) };
+    });
+    priv.delete("/api/admin/freier-platz", async (req) => {
+      await requireAdmin(req.userId!);
+      const email = str(req.body, "email", { max: 200 })!.trim().toLowerCase();
+      const r = await sys.query("UPDATE users SET plan = CASE WHEN abo_id IS NULL THEN 'free' ELSE plan END, freier_platz_partner = NULL, freier_platz_seit = NULL WHERE lower(email) = $1 AND freier_platz_partner IS NOT NULL RETURNING id", [email]);
+      if (!r.rowCount) throw new HttpError(404, "Kein freier Platz mit dieser Adresse.");
+      await logAction(r.rows[0].id, null, "freier_platz_beendet", {}, "ok");
+      return { ok: true, kontingent: await freiePlaetze(sys) };
+    });
+
     // ---------- Bezahlen ----------
     const appBase = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || `${req.protocol}://${req.host}`;
     async function stripeKunde(userId: string): Promise<{ customerId: string; gruppe: "a" | "b"; probeBis: Date | null; aboAktiv: boolean }> {
@@ -2197,6 +2238,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Pearl startet.");
       const { plan } = (req.body ?? {}) as { plan?: unknown };
       if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
+      if ((await sys.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
       const k = await stripeKunde(req.userId!);
       const base = appBase(req);
       if (k.aboAktiv) return { url: (await opts.zahlung.portal({ customerId: k.customerId, gruppe: k.gruppe, returnUrl: `${base}/#mehr` })).url, portal: true };
