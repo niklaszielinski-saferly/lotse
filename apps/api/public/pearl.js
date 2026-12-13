@@ -106,7 +106,7 @@ export async function pearlSeite(c) {
     <h1>Deine Pearl</h1>
     <button class="pkkugel" id="pkkugel" aria-label="In deine Pearl eintauchen"><canvas></canvas></button>
     <div class="pkwer"><span><i style="background:var(--ink)"></i>Du</span>${d.verbindungen.map((v) => `<span><i style="background:${punkt(v.karte)}"></i>${c.esc(v.karte.titel)}</span>`).join("")}</div>
-    <p class="muted pkintro mitte">Eine Wolke aus dir${d.verbindungen.length ? " und allen, mit denen du verbunden bist. Von anderen fließen nur Farben ein, nie Inhalte" : ""}. Tipp drauf, um hineinzutauchen.</p>
+    <p class="muted pkintro mitte">Eine Cloud aus dir${d.verbindungen.length ? " und allen, mit denen du verbunden bist. Von anderen fließen nur Farben ein, nie Inhalte" : ""}. Tipp drauf, um hineinzutauchen.</p>
     <button class="card pkfreigabezeile" id="pkfreigabe"><span class="grow"><b>Freigegeben</b><span class="muted small">Was Verbundene in deiner Pearl sehen. Nichts ist von selbst sichtbar.</span></span>${WEITER}</button>
     <h2 class="plain">Deine Karte</h2>
     <p class="muted pkintro">Dein Fingerabdruck, gezeichnet aus deinem Netz. Keine Inhalte, nur wie dein Leben gerade verteilt ist.</p>

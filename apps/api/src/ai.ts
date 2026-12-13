@@ -71,6 +71,8 @@ export interface ChatReply {
   werkzeuge?: { name: string; ok: boolean }[];
   /** Vorschläge, die Pearl dabei angelegt hat und die auf ein Ja warten */
   vorschlaege?: { id: string; titel: string }[];
+  /** Kapitel im Gespräch: Thema des laufenden Abschnitts und ob die letzte Nachricht ein neues Thema beginnt */
+  kapitel?: { thema: string; neu: boolean } | null;
   /** Nur mit Anhang: true, wenn der Anhang echte Post oder ein Vorgang ist (Brief, Rechnung, Vertrag, Bescheid) und abgelegt werden soll */
   anhangAblegen?: boolean;
 }
@@ -442,7 +444,8 @@ export class ClaudeProvider implements AiProvider {
     if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null, merken: [], ...extra };
     const { text, sources, ablage, merken } = parseChat(r.text, { ...ctx, ...gefunden });
     const anhangAblegen = ctx.anhang ? leseAnhangAblegen(r.text) : undefined;
-    return { text: pruefeAntwort(glaetteAntwort(text)).text, sources, provider: "claude", ablage, merken, ...extra, ...(anhangAblegen !== undefined ? { anhangAblegen } : {}) };
+    const kapitel = leseKapitel(r.text);
+    return { text: pruefeAntwort(glaetteAntwort(text)).text, sources, provider: "claude", ablage, merken, ...extra, ...(anhangAblegen !== undefined ? { anhangAblegen } : {}), kapitel };
   }
 
   async ask(ctx: AskContext): Promise<AskTurn | null> {
@@ -792,7 +795,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     ctx.werkzeuge ? WERKZEUG_REGELN : "",
     OFFEN,
     ctx.anhang ? ANHANG : "",
-    "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer. anhang_ablegen: nur bei einem Anhang true, sonst false.",
+    "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer. anhang_ablegen: nur bei einem Anhang true, sonst false. kapitel.thema: worum es in diesem Abschnitt des Gesprächs geht, zwei bis sechs Wörter wie eine Kapitelüberschrift (z. B. 'Physik, Aufgabe 3', 'Umzug im Februar', 'Serie für heute Abend'), ohne Namen anderer Menschen. kapitel.neu: true nur, wenn die letzte Nachricht deutlich ein anderes Thema anfängt als die Nachrichten davor; bei Rückfragen, Fortsetzungen und am Anfang false.",
     ABLAGE,
     MERKEN,
     TON_BEISPIELE,
@@ -928,8 +931,9 @@ export function leseFestigung(raw: unknown, gedaechtnis: NonNullable<ChatContext
 const CHAT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["antwort", "belege", "ablage", "merken", "anhang_ablegen"],
+  required: ["antwort", "belege", "ablage", "merken", "anhang_ablegen", "kapitel"],
   properties: {
+    kapitel: { type: "object", additionalProperties: false, required: ["thema", "neu"], properties: { thema: { type: "string" }, neu: { type: "boolean" } } },
     anhang_ablegen: { type: "boolean" },
     merken: {
       type: "array",
@@ -958,6 +962,15 @@ const CHAT_SCHEMA = {
  * Liest Pearls JSON-Antwort. Behält nur Belege und Ablageorte, die es für diesen Nutzer wirklich gibt.
  * Kommt kein JSON zurück, gilt der Text als Antwort im alten Format mit Belegzeile.
  */
+/** Kapitel aus der Antwort: kurzes Thema (höchstens 60 Zeichen) und ob ein neues beginnt. Fehlt es, kein Kapitel. */
+export function leseKapitel(raw: string): { thema: string; neu: boolean } | null {
+  try {
+    const k = JSON.parse(raw)?.kapitel;
+    const thema = typeof k?.thema === "string" ? k.thema.replace(/[„“"]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) : "";
+    return thema ? { thema, neu: k.neu === true } : null;
+  } catch { return null; }
+}
+
 /** Liest aus der Antwort, ob ein angehängtes Bild oder PDF als Post abgelegt werden soll. Im Zweifel nein. */
 export function leseAnhangAblegen(raw: string): boolean {
   try { return JSON.parse(raw)?.anhang_ablegen === true; } catch { return false; }

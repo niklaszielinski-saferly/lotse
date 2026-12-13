@@ -4178,3 +4178,44 @@ test("Ankommen als Gespräch: Verlauf wird einmal der Anfang des Chats, nur eige
   // Andere sehen davon nichts
   assert.equal(((await app.inject({ method: "GET", url: "/api/chat", headers: { cookie: fremd } })).json() as unknown[]).length, 0);
 });
+
+test("Kapitel: neues Thema bekommt eigene Episode, Liste und Nachlesen nur eigene; Anhang geht mit ins Gespräch", async () => {
+  const mock = new MockTransport();
+  const app5 = await buildApp({ pool: appPool, server: serverPool, ai: new ClaudeProvider(mock), filesDir, inviteCode: "einladung-123" });
+  try {
+    const reg = async (email: string) => {
+      const r = await app5.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { email, password: "sehr-geheimes-pw", zustimmung: true, displayName: "K", inviteCode: "einladung-123" } });
+      assert.equal(r.statusCode, 201, r.body);
+      return `lotse_session=${r.cookies.find((x) => x.name === "lotse_session")!.value}`;
+    };
+    const a = await reg("kapitel-a@test.de"), b = await reg("kapitel-b@test.de");
+    await pool.query("UPDATE users SET plan = 'pearl' WHERE email IN ('kapitel-a@test.de', 'kapitel-b@test.de')");
+    const chat = (payload: unknown, cookie = a) => app5.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie }, payload: payload as Record<string, unknown> });
+    const antwort = (thema: string, neu: boolean, extra: Record<string, unknown> = {}) => ({ text: JSON.stringify({ antwort: "Gut.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", grundart: "", aufgaben: [] }, merken: [], anhang_ablegen: false, kapitel: { thema, neu }, ...extra }) });
+    mock.dann(antwort("Umzug im Februar", false), antwort("Umzug im Februar", false), antwort("Physik, Aufgabe 3", true));
+    const r1 = (await chat({ message: "Ich ziehe im Februar um" })).json();
+    const r2 = (await chat({ message: "Was muss ich zuerst machen?" })).json();
+    assert.equal(r1.episode, r2.episode, JSON.stringify(r2));
+    assert.ok(r2.kapitel, JSON.stringify(r2)); assert.equal(r2.kapitel.neu, false);
+    const r3 = (await chat({ message: "Ganz was anderes: Physik Aufgabe 3?" })).json();
+    assert.notEqual(r3.episode, r2.episode, "neues Thema, neues Kapitel");
+    assert.ok(r3.kapitel, JSON.stringify(r3)); assert.equal(r3.kapitel.neu, true);
+    const liste = (await app5.inject({ method: "GET", url: "/api/kapitel", headers: { cookie: a } })).json() as { id: string; thema: string; anzahl: number }[];
+    const umzug = liste.find((k) => k.id === r1.episode)!;
+    assert.equal(umzug.thema, "Umzug im Februar");
+    assert.equal(umzug.anzahl, 4);
+    const verlauf = (await app5.inject({ method: "GET", url: "/api/chat", headers: { cookie: a } })).json() as { episode: string }[];
+    assert.ok(verlauf.every((m) => m.episode));
+    const nach = (await app5.inject({ method: "GET", url: `/api/kapitel/${r1.episode}`, headers: { cookie: a } })).json();
+    assert.equal(nach.nachrichten.length, 4);
+    assert.equal((await app5.inject({ method: "GET", url: `/api/kapitel/${r1.episode}`, headers: { cookie: b } })).statusCode, 404);
+    // Anhang: das Bild geht als Block mit in die Anfrage, wird nicht gespeichert, Ablegen nur auf Pearls Wort
+    mock.dann(antwort("Physik, Aufgabe 3", false, { anhang_ablegen: false }));
+    const r4 = await chat({ message: "", anhang: { mime: "image/png", daten: Buffer.from("bild").toString("base64") } });
+    assert.equal(r4.statusCode, 200, r4.body);
+    assert.equal(r4.json().anhangAblegen, false);
+    const letzte = mock.anfragen.at(-1)!.messages.at(-1)!.content as { type: string }[];
+    assert.deepEqual(letzte.map((x) => x.type), ["image", "text"]);
+    assert.equal((await chat({ message: "x", anhang: { mime: "text/html", daten: "YWJj" } })).statusCode, 400);
+  } finally { await app5.close(); }
+});
