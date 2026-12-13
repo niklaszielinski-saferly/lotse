@@ -1200,27 +1200,33 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   const unten = () => window.scrollTo({ top: document.body.scrollHeight, behavior: calm() ? "auto" : "smooth" });
   const sag = (text, cls = "") => { const d = document.createElement("div"); d.className = `pg-msg pearl ${cls}`; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); return d; };
   const ich = (text) => { const d = document.createElement("div"); d.className = "pg-msg ich"; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); };
-  const weg = () => host.querySelector(".pg-antworten")?.remove();
+  const weg = () => { host.querySelector(".pg-antworten")?.remove(); document.querySelector("#pgvorschlaege .pg-antworten")?.remove(); };
   const kurzDatum = (t) => new Date(t).toLocaleDateString("de-DE", { day: "numeric", month: "long" });
-  const karte = (o) => {
-    const d = document.createElement("section");
-    d.className = "card task-card pg-karte";
+  /** Eine Sache als normale Nachricht: was es ist, worum es geht, bis wann. Das Schreiben hängt klein daran wie eine Datei. */
+  const nachricht = (o, einleitung) => {
     const worum = o.worum || o.sourceExcerpt;
-    const quelle = o.gegenueber || o.quelleAm ? `${o.sourceKind === "mail" ? "Aus einer Mail" : "Aus einem Schreiben"}${o.gegenueber ? ` von ${kurzName(o.gegenueber)}` : ""}${o.quelleAm ? ` vom ${kurzDatum(o.quelleAm)}` : ""}` : "";
-    d.innerHTML = `<div class="row spread">${areaChip(o.lifeArea)}<span class="pill ${o.urgency}">${esc(o.dueLabel ?? "Offen")}</span></div>
-      <h3>${esc(o.title)}</h3>${kuemmertChip(o)}${worum ? `<p class="pg-worum">${esc(worum)}</p>` : ""}${o.zusammen > 1 ? `<p class="muted small">${o.zusammen} Schreiben${o.gegenueber ? ` von ${esc(kurzName(o.gegenueber))}` : ""} zur selben Sache. Es gilt das neueste.</p>` : ""}${o.handlung ? `<p class="hd-spur">${esc(o.handlung)}</p>` : ""}
-      ${quelle || o.sourceDocumentId ? `<div class="pg-quelle">${quelle ? `<span class="muted small">${esc(quelle)}</span>` : ""}${o.sourceDocumentId ? `<button class="srcchip" data-doc="${esc(o.sourceDocumentId)}"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>Ansehen</button>` : ""}</div>` : ""}`;
-    host.appendChild(d);
-    d.querySelector("[data-doc]")?.addEventListener("click", () => { haptic(); window.open(`/api/documents/${o.sourceDocumentId}/file`, "_blank"); });
+    const kopf = einleitung || `„${o.title}“${o.dueLabel ? `, ${klein(o.dueLabel)}` : ""}.`;
+    const teile = [kopf, worum, o.zusammen > 1 ? `Dazu gehören ${o.zusammen} Schreiben${o.gegenueber ? ` von ${kurzName(o.gegenueber)}` : ""}, es gilt das neueste.` : "", o.handlung, o.kuemmert ? `${o.kuemmert} kümmert sich darum.` : ""].filter(Boolean);
+    const d = sag(teile.join(" "));
+    if (o.sourceDocumentId) {
+      const wer = o.gegenueber ? kurzName(o.gegenueber) : "";
+      const a = document.createElement("button"); a.className = "pg-anhang";
+      a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg><span>${esc(`${o.sourceKind === "mail" ? "Mail" : "Schreiben"}${wer ? ` von ${wer}` : ""}${o.quelleAm ? ` · ${kurzDatum(o.quelleAm)}` : ""}`)}</span>`;
+      a.onclick = () => { haptic(); window.open(`/api/documents/${o.sourceDocumentId}/file`, "_blank"); };
+      d.appendChild(a);
+    }
   };
+  // Antwortvorschläge stehen als schlichte Zeile über dem Eingabefeld, nicht als Knöpfe im Verlauf
+  const leiste = () => document.getElementById("pgvorschlaege");
   const antworten = (liste) => {
     weg(); letzte = liste;
     const d = document.createElement("div"); d.className = "pg-antworten";
     d.innerHTML = liste.map((a, i) => `<button class="${a.haupt ? "haupt" : ""}" data-i="${i}">${esc(a.text)}</button>`).join("");
-    host.appendChild(d);
+    (leiste() ?? host).appendChild(d);
+    requestAnimationFrame(unten);
     d.querySelectorAll("button").forEach((el) => el.onclick = async () => {
       haptic(); const a = liste[Number(el.dataset.i)]; d.remove();
-      if (a.sag !== false) { host.querySelectorAll(".pg-karte:not(.alt)").forEach((k) => k.classList.add("alt")); ich(a.text); }
+      if (a.sag !== false) ich(a.text);
       await a.tun();
       unten();
     });
@@ -1237,8 +1243,7 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   const ueberleitung = (n) => `${eins([`Dann schauen wir auf „${n.title}“`, `Als Nächstes wäre „${n.title}“`, `Was du noch angehen könntest: „${n.title}“`])}${n.dueLabel ? `, ${klein(n.dueLabel)}` : ""}.`;
   const zeige = (o, einleitung) => {
     aktuell = o;
-    if (einleitung) sag(einleitung);
-    karte(o);
+    nachricht(o, einleitung);
     antworten([
       ...(o.handeln ? [{ text: o.handeln, haupt: true, sag: false, tun: () => { hub = "jetzt"; go(`handeln/${o.id}`); } }] : []),
       { text: o.kind === "kuendigung" ? "Behalte ich" : "Erledigt", haupt: !o.handeln, tun: async () => {
@@ -1255,7 +1260,7 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
       ...(schlange.length > 1 ? [{ text: "Was steht noch an?", tun: () => {
         const rest = schlange.filter((x) => x.id !== o.id).slice(0, 3);
         sag(`Danach kommen ${rest.map((x) => `„${x.title}“${x.dueAt ? ` (${new Date(x.dueAt).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }).replace(",", "")})` : ""}`).join(", ").replace(/, ([^,]*)$/, " und $1")}. Eins nach dem anderen.`);
-        antworten([{ text: "Okay, dann das Erste", tun: () => zeige(o, `Gut. Dann „${o.title}“.`) }, { text: "Alles im Kalender", sag: false, tun: () => go("zeit") }]);
+        antworten([{ text: "Okay, dann das Erste", tun: () => zeige(o, `Gut. Dann „${o.title}“.`) }]);
       } }] : []),
     ]);
   };
@@ -1278,10 +1283,17 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
         chips.push({ text: "Kurz ansehen", haupt: !brennt.length, sag: false, tun: () => rundeLauf(r) });
       }
     } catch {}
-    const vorb = document.querySelector(".pg-vorb");
-    if (vorb && vorb.hidden && vorb.querySelector(".card")) {
-      sag("Wenn du magst, habe ich noch etwas vorbereitet:");
-      host.appendChild(vorb); vorb.hidden = false;
+    // Was Pearl vorbereitet hat, sagt sie in einem Satz; eine Antwort öffnet es (die Karten selbst bleiben unsichtbar)
+    const vorb = [...(document.querySelectorAll(".pg-vorb > div[id]") ?? [])].map((h) => {
+      const k = h.querySelector(".card"); if (!k) return null;
+      const titel = (k.querySelector("b, h3")?.textContent ?? "").trim();
+      const knopf = k.matches("button") ? k : k.querySelector("button.primary, button");
+      return titel && knopf ? { titel, knopf } : null;
+    }).filter(Boolean).slice(0, 3);
+    if (vorb.length) {
+      const namen = vorb.map((v) => v.titel.replace(/[.?!:]+$/, "").replace(/^(Dein|Deine|Deinen)\b/, (w) => w.toLowerCase()));
+      sag(`Wenn du magst, habe ich noch vorbereitet: ${namen.length > 1 ? `${namen.slice(0, -1).join(", ")} und ${namen.at(-1)}` : namen[0]}.`);
+      vorb.forEach((v) => chips.push({ text: v.titel, sag: false, tun: () => v.knopf.click() }));
     }
     chips.push({ text: "Meine Bereiche", sag: false, tun: () => go("pearl") });
     antworten(chips);
@@ -1301,7 +1313,14 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     if (vorher) { try { lage = { ...(await api(`/api/lage?seit=${encodeURIComponent(vorher)}`)), vorher }; } catch {} }
     if (!document.body.contains(host)) return;
     sag(`${anrede ? `${anrede} ` : ""}${pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage)}`);
-    if (b.freigabe) { const d = document.createElement("div"); d.innerHTML = freigabeHtml; host.appendChild(d.firstElementChild); wireCommon(); return; }
+    if (b.freigabe) {
+      // Die Freigabe als Gespräch: Pearl sagt, worum es geht; die Antworten lösen die gewohnten Schritte aus
+      const d = document.createElement("div"); d.innerHTML = freigabeHtml; d.hidden = true; host.appendChild(d); wireCommon();
+      if (b.freigabe.reason) sag(b.freigabe.reason);
+      const klick = (sel) => () => d.querySelector(sel)?.click();
+      antworten([{ text: "Ja, erledigen", haupt: true, tun: klick("[data-fja]") }, { text: "Erst ansehen", sag: false, tun: klick("[data-fopen]") }, { text: "Nein", tun: klick("[data-fnein]") }]);
+      return;
+    }
     const erst = schlange.find((x) => !spaeter.includes(x.id));
     if (erst) zeige(erst, null);
     else if (schlange.length) ende("");
@@ -1664,7 +1683,7 @@ async function gespraech() {
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
     <div class="chat" id="chat">${msgs.map(renderMsg).join("")}${msgs.length ? `<div class="pg-tag">Heute, ${esc(uhr)}</div>` : ""}</div>
     <section class="vorbereitet pg-vorb" aria-label="Für dich vorbereitet" hidden><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="richtungjetzt"></div><div id="fragejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div></section>
-    <div class="composer2 pg-schreiben">${kiNote(me?.ki, null, "gespraech")}
+    <div class="composer2 pg-schreiben">${kiNote(me?.ki, null, "gespraech")}<div class="pg-vorschlaege" id="pgvorschlaege"></div>
       <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="Schreib Pearl etwas" autocomplete="off" enterkeyhint="send">
         <button class="pg-senden" aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
     </div>`;
