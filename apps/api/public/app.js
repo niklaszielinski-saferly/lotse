@@ -42,7 +42,7 @@ async function api(path, { method = "GET", body, form } = {}) {
 
 const today = () => new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long" }) : "";
-const top = (title, extra = "") => `<div class="top"><b>${esc(title)}</b><div class="row">${extra}<button class="icon sucheb" data-suche aria-label="Suchen"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
+const top = (title, extra = "") => `<div class="top"><div class="row nowrap topl"><button class="icon zurueck" data-zurueck aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><b>${esc(title)}</b></div><div class="row">${extra}<button class="icon sucheb" data-suche aria-label="Suchen"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div></div>`;
 
 // Farblogik (farben.js): Du bist neutral, jeder Lebensbereich hat einen festen Farbton auf dem Farbkreis,
 // alle gleich hell und gleich kräftig. Fläche und Schrift kommen als CSS-Variablen, damit hell und dunkel von allein passen.
@@ -554,7 +554,7 @@ function ankommenStarten(start) {
     pushAn: kannPush() && Notification.permission !== "denied" ? async () => pushAbonnieren((await api("/api/push")).publicKey) : null,
     fertig: async (ziel) => {
       me = await api("/api/me"); setzeBereichArten(me.bereichArten);
-      $tabs.hidden = false;
+      $tabs.hidden = true;
       if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
       go(ziel);
     } });
@@ -633,7 +633,7 @@ async function onboarding() {
     }
   }
   go2 ??= await chat.ask({ type: "choice", options: wartet ? [{ value: wartet, label: "Zum Vorhaben" }] : [{ value: "karte", label: "Pearl ansehen" }, { value: "jetzt", label: "Los geht's" }] });
-  $tabs.hidden = false;
+  $tabs.hidden = true;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   go(go2);
 }
@@ -992,9 +992,13 @@ const tctx = () => ({ $app, api, esc, haptic, chime, go, top, pearlKarte,
   erzaehlen: (text) => { pendingQuestion = text; pendingTagesfrage = true; go("gespraech"); } });
 /** Helfer für die Richtung (richtung.js). */
 const rctx = () => ({ $app, api, esc, haptic, chime, go, top, pearlKarte, frag: (q) => { pendingQuestion = q; go("gespraech"); } });
-const views = { richtung: () => richtungSeite(rctx()), tagebuch: () => tagebuchSeite(tctx()), "tagebuch/schreiben": () => tagebuchSchreiben(tctx()), aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { richtung: () => richtungSeite(rctx()), tagebuch: () => tagebuchSeite(tctx()), "tagebuch/schreiben": () => tagebuchSchreiben(tctx()), aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await jetzt(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt: gespraech, gespraech, pearl: pearlRaum, uebersicht: jetzt, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+/** Wohin „Zurück“ führt: die Seiten, die man von hier aus aufgerufen hat. Ohne Tabs gibt es nur das Gespräch und den Weg dorthin zurück. */
+const VERLAUF = [];
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
+  if (tab === "jetzt" || tab === "gespraech") VERLAUF.length = 0;
+  else if (VERLAUF.at(-1) !== tab) VERLAUF.push(tab);
   location.hash = tab;
   if (/^(jetzt|suche|bereich\/)/.test(tab)) hub = tab;
   document.body.dataset.view = tab.split("/")[0];
@@ -1012,7 +1016,7 @@ function go(tab) {
     : hd ? () => handeln(hctx(), hd[1])
     : ak ? () => akteSeite(decodeURIComponent(ak[1]), decodeURIComponent(ak[2]))
     : pkv ? () => pearlVerbindung(pctx(), pkv[1]) : pkc ? () => pearlCode(pctx(), pkc[1].toUpperCase())
-    : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? jetzt;
+    : bh ? () => bereichSeite(decodeURIComponent(bh[1])) : zh ? () => zielDetail(zctx(), zh[1]) : vh ? () => vorhabenDetail(vh[1]) : vl ? () => vorhabenLink(vl[1]) : views[tab] ?? gespraech;
   const nr = ++ansichtNr;
   view().then(() => { if (nr === ansichtNr) stagger(); }).catch((e) => {
     // Eine Ansicht, die man schon verlassen hat, darf die neue nicht überschreiben
@@ -1026,7 +1030,9 @@ function go(tab) {
 let ansichtNr = 0;
 $tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) { haptic(); go(b.dataset.tab); } };
 matchMedia("(min-width: 900px)").addEventListener("change", () => { if ((location.hash.slice(1) || "jetzt") === "jetzt" && !$tabs.hidden) go("jetzt"); });
-$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); go("suche"); } });
+$app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) { haptic(); go("mehr"); } if (e.target.closest("[data-suche]")) { haptic(); go("suche"); }
+  if (e.target.closest("[data-chat]")) { haptic(); go("jetzt"); }
+  if (e.target.closest("[data-zurueck]")) { haptic(); VERLAUF.pop(); go(VERLAUF.pop() ?? "jetzt"); } });
 
 async function start() {
   // Creator-Einblick ohne Anmeldung
@@ -1045,7 +1051,7 @@ async function start() {
   ladeSprachen();
   if (!me.preferences?.onboarded) return onboarding();
   if (await nochImKennenlernen()) { $tabs.hidden = true; return ankommenStarten("lernen"); }
-  $tabs.hidden = false;
+  $tabs.hidden = true;
   // Schnellaktionen vom App-Symbol
   const h = location.hash.slice(1);
   if (h === "sprechen") { pendingVoice = true; location.hash = "gespraech"; }
@@ -1178,9 +1184,8 @@ const PG_EINGABE = `<div class="composer2 pg-schreiben schwebt"><form class="row
   <button type="button" class="icon briefcam" id="pgcam" aria-label="Brief fotografieren"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
   <label class="sr" for="pgm">Nachricht an Pearl</label><input id="pgm" name="m" dir="auto" placeholder="Schreib Pearl etwas" autocomplete="off" enterkeyhint="send">
   <button class="pg-senden" aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form></div>`;
-function pearlGespraech(b, freigabeHtml) {
-  const host = document.getElementById("pg");
-  if (!host) return;
+function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), anrede = "") {
+  if (!host) return Promise.resolve();
   const heute = new Date().toISOString().slice(0, 10);
   // „Später“ gilt bis morgen, auch wenn die App zwischendurch zu war; dann bringt Pearl es wieder
   let spaeter = []; try { const x = JSON.parse(localStorage.getItem(SPAETER_KEY) ?? "{}"); spaeter = x.tag === heute ? x.ids : []; } catch {}
@@ -1192,7 +1197,7 @@ function pearlGespraech(b, freigabeHtml) {
   const klein = (t) => t ? `${t.charAt(0).toLowerCase()}${t.slice(1)}` : "";
   // Abwechslung ohne KI: jede Formulierung reihum, nie zweimal dieselbe hintereinander
   const eins = (arr) => { const k = arr[arr.length - 1].slice(0, 12), n = zuege.get(k) ?? 0; zuege.set(k, n + 1); return arr[n % arr.length]; };
-  const unten = () => host.lastElementChild?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "end" });
+  const unten = () => window.scrollTo({ top: document.body.scrollHeight, behavior: calm() ? "auto" : "smooth" });
   const sag = (text, cls = "") => { const d = document.createElement("div"); d.className = `pg-msg pearl ${cls}`; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); return d; };
   const ich = (text) => { const d = document.createElement("div"); d.className = "pg-msg ich"; d.innerHTML = `<p>${esc(text)}</p>`; host.appendChild(d); };
   const weg = () => host.querySelector(".pg-antworten")?.remove();
@@ -1273,7 +1278,12 @@ function pearlGespraech(b, freigabeHtml) {
         chips.push({ text: "Kurz ansehen", haupt: !brennt.length, sag: false, tun: () => rundeLauf(r) });
       }
     } catch {}
-    chips.push({ text: "Bereiche ansehen", sag: false, tun: () => document.querySelector(".bkopf")?.scrollIntoView({ behavior: calm() ? "auto" : "smooth" }) });
+    const vorb = document.querySelector(".pg-vorb");
+    if (vorb && vorb.hidden && vorb.querySelector(".card")) {
+      sag("Wenn du magst, habe ich noch etwas vorbereitet:");
+      host.appendChild(vorb); vorb.hidden = false;
+    }
+    chips.push({ text: "Meine Bereiche", sag: false, tun: () => go("pearl") });
     antworten(chips);
   };
   const weiter = (quittung, kurz) => {
@@ -1281,39 +1291,16 @@ function pearlGespraech(b, freigabeHtml) {
     if (!naechste) return ende(kurz);
     zeige(naechste, `${quittung} ${ueberleitung(naechste)}`);
   };
-  // Frei schreiben: echte Antwort von Pearl, mit Bezug auf die Sache, die gerade gezeigt wird. Danach geht es weiter wie vorher.
-  const form = document.getElementById("pgform");
-  if (form) {
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const text = form.m.value.trim();
-      if (!text) return;
-      form.m.value = ""; form.m.blur(); haptic();
-      const zurueck = letzte; weg();
-      ich(text);
-      const w = document.createElement("div"); w.className = "pg-msg pearl tippt"; w.innerHTML = `<span class="dots" aria-label="Pearl schreibt"><i></i><i></i><i></i></span>`;
-      host.appendChild(w); unten();
-      try {
-        const r = await api("/api/chat", { method: "POST", body: aktuell ? { message: text, bezug: aktuell.id } : { message: text } });
-        const belege = (r.sources ?? []).filter((x) => x.kind === "dokument").slice(0, 2);
-        w.className = "pg-msg pearl";
-        w.innerHTML = `<p>${esc(r.content)}</p>${belege.length ? `<div class="srcchips">${belege.map((x) => `<button class="srcchip" data-doc="${esc(x.id)}">${esc(x.title)}</button>`).join("")}</div>` : ""}`;
-        w.querySelectorAll("[data-doc]").forEach((el) => el.onclick = () => { haptic(); window.open(`/api/documents/${el.dataset.doc}/file`, "_blank"); });
-        if (aktuellerLook() === "unnoise") entrausche(w.querySelector("p"));
-      } catch (err) { w.className = "pg-msg pearl"; w.innerHTML = `<p>${esc(err.message)}</p>`; }
-      if (zurueck) antworten(zurueck);
-      unten();
-    };
-    document.getElementById("pgcam").onclick = () => $file.click();
-    form.m.placeholder = "Schreib Pearl etwas";
-  }
+  // Frei schreiben läuft über die eine Eingabe des Gesprächs; hier nur: worauf es sich bezieht, und danach weiter wie vorher
+  let zurueck = null;
+  pgSteuer = { bezug: () => aktuell?.id ?? null, vor: () => { zurueck = letzte; weg(); }, nach: () => { if (zurueck && document.body.contains(host)) antworten(zurueck); zurueck = null; } };
   // Einstieg: Pearls erste Worte (mit dem, was seit dem letzten Besuch kam), dann genau eine Sache
   const vorher = letzterBesuch();
   const anfang = async () => {
     let lage = null;
     if (vorher) { try { lage = { ...(await api(`/api/lage?seit=${encodeURIComponent(vorher)}`)), vorher }; } catch {} }
     if (!document.body.contains(host)) return;
-    sag(pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage));
+    sag(`${anrede ? `${anrede} ` : ""}${pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage)}`);
     if (b.freigabe) { const d = document.createElement("div"); d.innerHTML = freigabeHtml; host.appendChild(d.firstElementChild); wireCommon(); return; }
     const erst = schlange.find((x) => !spaeter.includes(x.id));
     if (erst) zeige(erst, null);
@@ -1657,62 +1644,121 @@ function wireAblage(root) {
   });
 }
 
+/**
+ * Die App ist ein Gespräch: früherer Verlauf, dann spricht Pearl zuerst (was los ist, genau eine Sache),
+ * darunter eine einzige Eingabe. Alles andere liegt auf der Pearl-Seite (Kugel oben links).
+ */
 async function gespraech() {
-  const msgs = await api("/api/chat");
-  $app.innerHTML = `<div class="top chathead"><div class="row"><button class="orb mini orbtap" id="orbtap" aria-label="Deine Pearl öffnen"></button><div><b>Pearl</b><div class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</div></div></div>
+  const [msgs, b] = await Promise.all([api("/api/chat"), api("/api/briefing").catch(() => null)]);
+  if (b) badge(b.zahlen.heute);
+  const ruhe = !!b?.ruhemodus, erst = !!b && !b.counts.dokumente && !b.next && !b.freigabe;
+  const f = b?.freigabe;
+  const freigabe = f ? `<section class="card freigabe-card" aria-label="Freigabe">
+      <div class="row spread"><span class="needs">Braucht dein Ja</span>${b.counts.freigaben > 1 ? `<span class="muted">+${b.counts.freigaben - 1} weitere</span>` : ""}</div>
+      <h3>${esc(f.title)}</h3>${f.reason ? `<p class="muted">${esc(f.reason)}</p>` : ""}
+      <div class="decide"><button class="primary" data-fja="${esc(f.id)}">Ja, erledigen</button><button data-fopen="${esc(f.id)}">Ansehen</button><button class="quiet" data-fnein="${esc(f.id)}">Nein</button></div></section>` : "";
+  const uhr = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  $app.innerHTML = `<div class="top chathead"><button class="chatkopf" id="orbtap" aria-label="Deine Pearl öffnen"><span class="pearlpunkte kopfpearl" id="kopfpearl"><canvas></canvas><span class="orb mini" aria-hidden="true"></span></span><span><b>Pearl</b><span class="kennt">${me?.ki === "schlaeft" ? "ruht gerade" : "kümmert sich um den Rest"}</span></span></button>
       <button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
-    <div class="chat${msgs.length ? "" : " leer"}" id="chat">${msgs.length ? msgs.map(renderMsg).join("") : `<div class="chatleer"><button class="pearlpunkte chatpearl" id="chatpearl" aria-label="Deine Pearl öffnen"><canvas></canvas><span class="orb" aria-hidden="true"></span></button><h2>${esc(new Date().getHours() < 11 ? "Guten Morgen" : new Date().getHours() < 18 ? "Hallo" : "Guten Abend")}${me?.displayName ? `, ${esc(me.displayName)}` : ""}.</h2><p class="muted">Schreib mir, was dich beschäftigt. Ich kenne deine Post, deine Termine und deine Bereiche und antworte mit Quelle.</p></div>`}</div>
-    <div class="composer2">${kiNote(me?.ki, null, "gespraech")}
-      <div class="sugg-row">${VORSCHLAEGE.map((v) => `<button class="sugg2" data-sugg="${esc(v)}">${esc(v)}</button>`).join("")}</div>
-      <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="${SpeechRec ? "Schreib oder sprich …" : "Schreib Pearl"}" autocomplete="off">
-        ${SpeechRec ? `<button type="button" class="mic" id="mic" aria-label="Sprechen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>` : `<button class="primary">Senden</button>`}</form>
+    <div class="chat" id="chat">${msgs.map(renderMsg).join("")}${msgs.length ? `<div class="pg-tag">Heute, ${esc(uhr)}</div>` : ""}</div>
+    <section class="vorbereitet pg-vorb" aria-label="Für dich vorbereitet" hidden><div id="sichtenjetzt"></div><div id="aufrjetzt"></div><div id="richtungjetzt"></div><div id="fragejetzt"></div><div id="einrichtjetzt"></div><div id="betajetzt"></div></section>
+    <div class="composer2 pg-schreiben">${kiNote(me?.ki, null, "gespraech")}
+      <form class="row nowrap" id="send"><button type="button" class="icon briefcam" id="briefcam" aria-label="Brief fotografieren und fragen"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><label class="sr" for="m">Nachricht an Pearl</label><input id="m" name="m" dir="auto" placeholder="Schreib Pearl etwas" autocomplete="off" enterkeyhint="send">
+        <button class="pg-senden" aria-label="Senden"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
     </div>`;
-  document.getElementById("orbtap").onclick = () => { haptic(); go("karte"); };
-  const cp = document.getElementById("chatpearl");
-  if (cp) { cp.onclick = () => { haptic(); go("karte"); }; if (aktuellerLook() === "unnoise") startPearl(pctx(), cp); }
+  const kp = document.getElementById("kopfpearl");
+  document.getElementById("orbtap").onclick = () => { haptic(); go("pearl"); };
+  if (aktuellerLook() === "unnoise") startPearl(pctx(), kp).then(() => { kp.onclick = null; }).catch(() => {});
   const chat = document.getElementById("chat");
   const form = document.getElementById("send");
   const down = () => window.scrollTo(0, document.body.scrollHeight);
-  // Kopf und Eingabe bekommen erst dann eine milchige Fläche, wenn wirklich Text darunter durchläuft
   const kopf = $app.querySelector(".chathead"), unten = $app.querySelector(".composer2");
   const schweben = () => {
     if (!document.body.contains(chat)) { window.removeEventListener("scroll", schweben); return; }
-    const top = kopf.getBoundingClientRect().bottom, bot = unten.getBoundingClientRect().top;
-    const msgs = chat.querySelectorAll(".msg");
-    kopf.classList.toggle("schwebt", window.scrollY > 4 && !!msgs.length && msgs[0].getBoundingClientRect().top < top);
-    unten.classList.toggle("schwebt", !!msgs.length && msgs[msgs.length - 1].getBoundingClientRect().bottom > bot + 1);
+    kopf.classList.toggle("schwebt", window.scrollY > 4);
+    unten.classList.toggle("schwebt", chat.getBoundingClientRect().bottom > unten.getBoundingClientRect().top + 1);
   };
   window.addEventListener("scroll", schweben, { passive: true });
   new MutationObserver(schweben).observe(chat, { childList: true, subtree: true });
-  down();
-  schweben();
   wireCommon();
   wireAblage(chat);
-  const send = async (text, { speak = false, tagesfrage = false } = {}) => {
-    if (!chat.querySelector(".msg")) { chat.innerHTML = ""; chat.classList.remove("leer"); }
+  // Pearl spricht zuerst: in denselben Verlauf, ohne KI
+  const gruss = new Date().getHours() < 11 ? "Guten Morgen" : new Date().getHours() < 18 ? "Hallo" : "Guten Abend";
+  const anrede = `${gruss}${me?.displayName ? `, ${me.displayName}` : ""}.`;
+  if (b && !erst && !ruhe) pearlGespraech(b, freigabe, chat, anrede).then(down);
+  else {
+    const d = document.createElement("div"); d.className = "pg-msg pearl";
+    d.innerHTML = `<p>${esc(`${anrede} ${ruhe ? "Ruhemodus ist an. Ich passe auf und melde mich nur, wenn es wirklich zählt." : msgs.length ? "Schreib mir einfach, was ansteht." : "Schön, dass du da bist. Schreib mir, was gerade ansteht, oder fotografier einen Brief. Den Rest ordne ich."}`)}</p>`;
+    chat.appendChild(d);
+  }
+  down();
+  schweben();
+  // Was Pearl vorbereitet hat (Mails durchsehen, Aufräumen, Tagesfrage …), bietet sie am Ende des Gesprächs an
+  if (b) {
+    if (an("begleiten")) begleitTeaser();
+    Promise.allSettled([
+      !erst && einrichtungJetzt(), betaKarte(),
+      tagesfrageKarte(tctx(), document.getElementById("fragejetzt")),
+      sichtenTeaser(sctx(), document.getElementById("sichtenjetzt")),
+      aufraeumenTeaser(actx(), document.getElementById("aufrjetzt")),
+      !erst && richtungKarte(rctx(), document.getElementById("richtungjetzt")),
+    ]).then(() => verdichteVorbereitet());
+  }
+  const send = async (text, { tagesfrage = false } = {}) => {
+    pgSteuer?.vor();
     chat.insertAdjacentHTML("beforeend", renderMsg({ role: "user", content: text }));
     chat.insertAdjacentHTML("beforeend", `<div class="msg assistant typing" id="wait"><span class="dots"><i></i><i></i><i></i></span></div>`);
     haptic();
     down();
     let r;
     try {
-      r = await api("/api/chat", { method: "POST", body: tagesfrage ? { message: text, tagesfrage: true } : { message: text } }); document.getElementById("wait").outerHTML = renderMsg(r);
+      const bezug = pgSteuer?.bezug();
+      r = await api("/api/chat", { method: "POST", body: { message: text, ...(tagesfrage ? { tagesfrage: true } : {}), ...(bezug ? { bezug } : {}) } });
+      document.getElementById("wait").outerHTML = renderMsg(r);
       if (aktuellerLook() === "unnoise") entrausche([...chat.querySelectorAll(".msg.assistant .mtext")].pop());
-      if (me?.preferences?.vorlesen && !speak) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
+      if (me?.preferences?.vorlesen) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
     }
     catch (e) { document.getElementById("wait").textContent = e.message; }
+    pgSteuer?.nach();
     wireCommon();
+    wireAblage(chat);
     down();
     return r;
   };
   form.onsubmit = (e) => { e.preventDefault(); const t = form.m.value.trim(); if (t) { form.m.value = ""; send(t); } };
-  form.m.addEventListener("keydown", (e) => { if (e.key === "Enter" && SpeechRec) { e.preventDefault(); form.requestSubmit(); } });
-  $app.querySelectorAll("[data-sugg]").forEach((b) => b.onclick = () => (b.dataset.sugg === BRIEF_ERKLAEREN ? fotografierenUndFragen() : send(b.dataset.sugg)));
   document.getElementById("briefcam").onclick = () => fotografierenUndFragen();
-  const mic = document.getElementById("mic");
-  if (mic) mic.onclick = () => (form.m.value.trim() ? form.requestSubmit() : sprachmodus(send));
   if (pendingQuestion) { const q = pendingQuestion, tf = pendingTagesfrage; pendingQuestion = null; pendingTagesfrage = false; send(q, { tagesfrage: tf }); }
-  if (pendingVoice) { pendingVoice = false; if (SpeechRec) sprachmodus(send); }
+  pendingVoice = false;
+}
+/** Steuerung des laufenden Gesprächs in der Startseite: worauf sich eine freie Nachricht bezieht, Antworten danach wieder zeigen. */
+let pgSteuer = null;
+
+/** Die Pearl-Seite: deine Kugel, deine Bereiche drumherum, dazu Kalender, Suche und Netz. Mehr gibt es nicht. */
+async function pearlRaum() {
+  const b = await api("/api/briefing");
+  // Gleich benannte Bereiche nur einmal; höchstens acht, die mit offenen Sachen zuerst
+  const bereiche = (b.bereiche ?? []).filter((a, i, l) => l.findIndex((x) => x.name.toLowerCase() === a.name.toLowerCase()) === i)
+    .map((a, i) => ({ a, i })).sort((x, y) => (y.a.offen ? 1 : 0) - (x.a.offen ? 1 : 0) || x.i - y.i).slice(0, 8).map((x) => x.a);
+  const n = bereiche.length;
+  const knoten = bereiche.map((a, i) => {
+    const w = (-Math.PI / 2) + (i / Math.max(n, 1)) * Math.PI * 2 + (n % 2 ? 0 : Math.PI / n);
+    const x = 50 + Math.cos(w) * 41, y = 50 + Math.sin(w) * 41;
+    const [, fg] = areaColor(a.name);
+    return `<button class="rk" data-go="bereich/${encodeURIComponent(a.name)}" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--c:${fg}"><b>${esc(a.name)}</b><small>${esc(a.offen ? `${a.offen} offen` : "ruhig")}</small></button>`;
+  }).join("");
+  const post = b.woche?.post ?? 0;
+  $app.innerHTML = `<div class="raum">
+    <div class="raumkopf"><button class="icon zurueck" data-chat aria-label="Zurück zum Gespräch"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button class="avatar" data-avatar aria-label="Profil und Einstellungen">${esc((me?.displayName || me?.email || "?").trim().charAt(0).toUpperCase())}</button></div>
+    <div class="raumbuehne"><button class="pearlpunkte raumpearl" id="raumpearl" aria-label="In dein Netz eintauchen"><canvas></canvas><span class="orb" aria-hidden="true"></span></button>${knoten}</div>
+    <h1 class="raumtitel">Deine Pearl</h1>
+    <p class="muted raumtext">${esc(`${b.counts.dokumente === 1 ? "Ein Schreiben" : `${b.counts.dokumente} Schreiben`} geordnet${n ? `, ${n === 1 ? "ein Bereich" : `${n} Bereiche`}` : ""}${post ? `, ${post} davon diese Woche` : ""}.`)}<br>${n ? "Tipp einen Bereich an, um hineinzusehen." : "Bereiche entstehen von selbst aus deinem Alltag."}</p>
+    <div class="raumleiste"><button data-go="zeit"><svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>Kalender</button><button data-go="suche"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>Suchen</button><button data-go="du"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="12" cy="17" r="2"/><path d="M8 7.5l8 .5M7 9l4 6.5M17 10l-4 5.5"/></svg>Netz</button></div>
+    <button class="primary raumzurueck" data-chat>Zurück zum Gespräch</button></div>`;
+  window.scrollTo(0, 0);
+  wireCommon();
+  const rp = document.getElementById("raumpearl");
+  if (aktuellerLook() === "unnoise") startPearl(pctx(), rp).then(() => { rp.onclick = () => { haptic(); go("du"); }; }).catch(() => {});
+  else rp.onclick = () => { haptic(); go("du"); };
 }
 let pendingVoice = false;
 
@@ -2547,7 +2593,7 @@ async function einrichtungJetzt() {
 
 /** Die Einrichtung selbst: ein Schritt pro Bildschirm, jeder mit „Später“. Am Ende kurz, was ein höherer Tarif dazubringt. */
 async function einrichtung(i = null) {
-  $tabs.hidden = false;
+  $tabs.hidden = true;
   const e = await api("/api/einrichtung");
   const schritte = e.schritte;
   // Alles, was hier angeboten wird, gilt als gesehen (für „Neu für dich“ nach einem Tarifwechsel)
