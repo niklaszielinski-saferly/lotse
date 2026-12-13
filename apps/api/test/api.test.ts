@@ -1083,7 +1083,8 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
     }
   })();
   (leser as unknown as { name: string }).name = "claude";
-  const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki')", [uid, t]);
+  // Eingang kurz vor dem Lesen, sonst gilt die Post als alt
+  const add = (t: string) => pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', $2, $2, 'Text', 'wartet_auf_ki', '2027-03-10T12:00:00Z')", [uid, t]);
   await add("anja-1");
   await readPending(serverPool, leser, filesDir, { now: tag, push: fakePush });
   assert.equal(mine().length, 1);
@@ -1092,6 +1093,22 @@ test("Mitteilungen: Brief braucht dich, Vortag-Erinnerung, nachts Ruhe, KI-Check
   await add("anja-2");
   await readPending(serverPool, leser, filesDir, { now: nacht, push: fakePush });
   assert.equal(mine().length, 1, "nachts keine Mitteilung");
+
+  // Nachgelesene alte Post: keine Mitteilung, abgelaufene Aufgabe entsteht nicht, Dokument nicht dringend
+  await pool.query("INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'mail', 'anja-alt', 'anja-alt', 'Text', 'wartet_auf_ki', '2027-01-05T10:00:00Z')", [uid]);
+  const altLeser = new (class extends PlaceholderProvider {
+    async read(doc: ReadInput): Promise<DocReading | null> {
+      if (doc.title !== "anja-alt") return null;
+      return { title: "Alte Mahnung", summary: "Bitte zahlen.", sender: { name: "Stadtwerke", kind: "organisation" }, area: "Wohnen", urgency: "rot", werbung: false,
+        tasks: [{ kind: "zahlung", title: "Alte Rechnung zahlen", due: "2027-01-20", amountCents: 100, excerpt: "" }, { kind: "aufgabe", title: "Ohne Frist", due: null, amountCents: null, excerpt: "" }] };
+    }
+  })();
+  (altLeser as unknown as { name: string }).name = "claude";
+  await readPending(serverPool, altLeser, filesDir, { now: tag, push: fakePush });
+  assert.equal(mine().length, 1, "alte Post meldet sich nicht");
+  const altDoc = (await pool.query("SELECT status, urgency FROM documents WHERE user_id = $1 AND source_ref = 'anja-alt'", [uid])).rows[0];
+  assert.deepEqual([altDoc.status, altDoc.urgency], ["verarbeitet", "gruen"]);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1 AND title IN ('Alte Rechnung zahlen', 'Ohne Frist')", [uid])).rows[0].n, 0);
 
   // Vortag-Erinnerung: abends, einmal, nur für morgen
   await pool.query("INSERT INTO obligations (user_id, kind, title, due_at) VALUES ($1, 'frist', 'Antrag abgeben', '2027-03-11T12:00:00+01:00'), ($1, 'frist', 'Später', '2027-03-20T12:00:00+01:00')", [uid]);
