@@ -112,6 +112,12 @@ export async function readPending(
       if (!f || f.rest <= 0) continue;
       max = Math.min(max, f.rest);
     }
+    // Automatische Benachrichtigungen ohne Anzeichen für eine Aufgabe (Versand, Belege, noreply) legt Pearl ohne KI ab.
+    // Das spart das Kontingent für das, was zählt. Mit „Neu lesen“ liest sie so eine Mail trotzdem.
+    await asUser(pool, u.id, (c) => c.query(
+      `UPDATE documents d SET status = 'verarbeitet', category = COALESCE(d.category, 'post'), read_at = now(),
+              summary = 'Automatische Benachrichtigung ohne Aufgabe, ohne KI abgelegt.'
+        WHERE d.status = 'wartet_auf_ki' AND d.source = 'mail' AND d.read_at IS NULL AND d.read_attempts = 0 AND ${WERT_SQL} < 0`));
     const docs = await asUser(pool, u.id, async (c) =>
       (await c.query(
         `SELECT d.id, d.title, d.storage_key, d.mime_type, d.text_content, d.received_at, d.original_name, d.read_attempts

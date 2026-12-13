@@ -97,11 +97,11 @@ async function imBudget(pool: pg.Pool, userId: string, now: Date): Promise<boole
 
 /**
  * Startschwung: In den ersten START_STUNDEN (Standard 48) nach der Anmeldung liest Pearl bis zu START_LESEN Dokumente am Tag
- * (Standard 300), damit sie ein Leben in Stunden kennenlernt statt in einer Woche. Die Gesamtgrenze der Testphase bleibt.
+ * (Standard 200, damit von den 300 der Testphase etwas für neue Post bleibt), damit sie ein Leben in Stunden kennenlernt statt in einer Woche. Die Gesamtgrenze der Testphase bleibt.
  */
 export function startLesen(): { stunden: number; grenze: number } {
   const zahl = (roh: string | undefined, std: number) => { const v = roh?.trim() ? Number(roh) : NaN; return Number.isFinite(v) && v >= 0 ? Math.floor(v) : std; };
-  return { stunden: zahl(process.env.START_STUNDEN, 48), grenze: zahl(process.env.START_LESEN, 300) };
+  return { stunden: zahl(process.env.START_STUNDEN, 48), grenze: zahl(process.env.START_LESEN, 200) };
 }
 async function imStartschwung(pool: pg.Pool, userId: string, now: Date): Promise<boolean> {
   const { stunden } = startLesen();

@@ -3082,6 +3082,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       // So hat Pearl nach wenigen Minuten ein erstes Bild, statt auf den nächsten Takt zu warten.
       void (async () => {
         for (let i = 0; i < 6; i++) if ((await syncAccount(sys, req.userId!, row.id, fetcher)) < 200) break;
+        // Durchsehen ist für Neues gedacht: Ältere Post ordnet Pearl selbst (und das Große Aufräumen), statt 700 Karten zum Wischen
+        await asUser(pool, req.userId!, (c) => c.query("UPDATE documents SET gesehen_am = now() WHERE source = 'mail' AND gesehen_am IS NULL AND received_at < now() - interval '3 days'"));
         void app.leser.kick();
       })().catch((err) => app.log.warn({ err: err.message }, "Erster Abruf fehlgeschlagen"));
       return reply.status(201).send({ id: row.id, email: row.email });

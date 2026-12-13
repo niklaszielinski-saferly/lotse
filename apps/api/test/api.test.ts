@@ -3914,8 +3914,8 @@ test("Handeln: Aufgabe mit Überweisungsdaten, Vorlage ohne KI, um Raten bitten 
 test("Ankommen: Startschwung, Wichtiges zuerst, Stand fürs Kennenlernen, eine Meldung am Ende", async () => {
   const c = await register("nele@test.de");
   const uid = (await pool.query("SELECT id FROM users WHERE email = 'nele@test.de'")).rows[0].id;
-  // Startschwung: in den ersten 48 Stunden bis zu 300 am Tag, danach das normale Tageslimit
-  assert.equal((await usageToday(serverPool, uid)).lesen.limit, 300);
+  // Startschwung: in den ersten 48 Stunden bis zu 200 am Tag, danach das normale Tageslimit
+  assert.equal((await usageToday(serverPool, uid)).lesen.limit, 200);
   await pool.query("UPDATE users SET created_at = now() - interval '3 days' WHERE id = $1", [uid]);
   assert.equal((await usageToday(serverPool, uid)).lesen.limit, 80);
   await pool.query("UPDATE users SET created_at = now() WHERE id = $1", [uid]);
@@ -3944,10 +3944,13 @@ test("Ankommen: Startschwung, Wichtiges zuerst, Stand fürs Kennenlernen, eine M
   const st0 = (await app.inject({ method: "GET", url: "/api/ankommen/stand", headers: { cookie: c } })).json();
   assert.equal(st0.post, 3); assert.equal(st0.wartet, 3); assert.equal(st0.fertig, false);
   await readPending(serverPool, leser, filesDir, { perUser: 10, push: fakePush });
-  // Wichtiges zuerst: Mahnung und die Antwort eines Menschen vor dem Versand-Beleg
+  // Wichtiges wird gelesen, die automatische Versandmail legt Pearl ohne KI ab
   const meine = reihenfolge.filter((t) => ["Mahnung: offene Rechnung", "Re: Samstag", "Ihre Bestellung wurde versandt"].includes(t));
-  assert.equal(meine.length, 3);
-  assert.equal(meine[2], "Ihre Bestellung wurde versandt");
+  assert.deepEqual([...meine].sort(), ["Mahnung: offene Rechnung", "Re: Samstag"]);
+  const versand = (await pool.query("SELECT status, summary FROM documents WHERE user_id = $1 AND source_ref = '<nele-1@x>'", [uid])).rows[0];
+  assert.equal(versand.status, "verarbeitet"); assert.match(versand.summary, /ohne KI abgelegt/);
+  // Ältere Post muss niemand durchwischen: nur die letzten drei Tage stehen im Stapel
+  assert.equal((await app.inject({ method: "GET", url: "/api/durchsehen", headers: { cookie: c } })).json().offen, 2);
   const st = (await app.inject({ method: "GET", url: "/api/ankommen/stand", headers: { cookie: c } })).json();
   assert.equal(st.gelesen, 3); assert.equal(st.wartet, 0); assert.equal(st.fristen, 1); assert.equal(st.fertig, true);
   // Eine Meldung am Ende statt einer je Brief, und nur einmal
