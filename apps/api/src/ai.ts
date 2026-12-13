@@ -95,6 +95,8 @@ export interface AiProvider {
   plan?(input: PlanInput): Promise<ZielPlan | null>;
   /** Erklärt einen Brief in einfacher Sprache oder einer anderen Sprache, oder beantwortet eine Rückfrage. Fehlt = keine KI. */
   erklaere?(input: ErklaerInput): Promise<string | null>;
+  /** Beantwortet eine Frage nur aus mitgegebenem Text (z. B. „Frag meine Pearl“). Fehlt = keine KI. */
+  frag?(p: { system: string; text: string }): Promise<string | null>;
   /** Klopft einmal kurz bei der KI an. Für den Check nach dem Eintragen des Schlüssels. */
   ping(): Promise<{ ok: boolean; detail: string; model?: string }>;
 }
@@ -438,6 +440,12 @@ export class ClaudeProvider implements AiProvider {
 
   async erklaere(input: ErklaerInput): Promise<string | null> {
     return erklaere(this.transport, input);
+  }
+
+  async frag(p: { system: string; text: string }): Promise<string | null> {
+    const r = await this.transport.create({ system: p.system, maxTokens: 400, messages: [{ role: "user", content: p.text }] });
+    if (r.stop === "refusal") return null;
+    return r.text.trim() || null;
   }
 
   async ping() {

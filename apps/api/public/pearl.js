@@ -88,6 +88,7 @@ export async function pearlSeite(c) {
     <button class="pkkugel" id="pkkugel" aria-label="In deine Pearl eintauchen"><canvas></canvas></button>
     <div class="pkwer"><span><i style="background:var(--ink)"></i>Du</span>${d.verbindungen.map((v) => `<span><i style="background:${punkt(v.karte)}"></i>${c.esc(v.karte.titel)}</span>`).join("")}</div>
     <p class="muted pkintro mitte">Eine Wolke aus dir${d.verbindungen.length ? " und allen, mit denen du verbunden bist. Von anderen fließen nur Farben ein, nie Inhalte" : ""}. Tipp drauf, um hineinzutauchen.</p>
+    <button class="card pkfreigabezeile" id="pkfreigabe"><span class="grow"><b>Freigegeben</b><span class="muted small">Was Verbundene in deiner Pearl sehen. Nichts ist von selbst sichtbar.</span></span>${WEITER}</button>
     <h2 class="plain">Deine Karte</h2>
     <p class="muted pkintro">Dein Fingerabdruck, gezeichnet aus deinem Netz. Keine Inhalte, nur wie dein Leben gerade verteilt ist.</p>
     <button class="pkbuehne" id="pkgestalten" aria-label="Karte gestalten">${karteHtml(c, meineKarte(d), { groesse: 300 })}</button>
@@ -109,6 +110,7 @@ export async function pearlSeite(c) {
   const kv = c.$app.querySelector("#pkkugel canvas");
   kugel(kv, quellen.length ? quellen : [{ hue: 250, n: 1, wer: 0 }], { dunkel: matchMedia("(prefers-color-scheme: dark)").matches, kraft: LOOKS[aktuellerLook()]?.kraft ?? 0.85 });
   document.getElementById("pkkugel").onclick = () => { c.haptic(); c.go("du"); };
+  document.getElementById("pkfreigabe").onclick = () => { c.haptic(); c.go("karte/freigabe"); };
   for (const id of ["pkgestalten", "pkgestalten2"]) document.getElementById(id).onclick = () => { c.haptic(); c.go("karte/gestalten"); };
   document.getElementById("pkzeigen").onclick = () => { c.haptic(); c.go("karte/zeigen"); };
   for (const b of c.$app.querySelectorAll("[data-pkv]")) b.onclick = () => { c.haptic(); c.go(`karte/p/${b.dataset.pkv}`); };
@@ -236,6 +238,7 @@ export async function pearlVerbindung(c, id) {
   c.$app.innerHTML = `${kopf(c, "karte", "Deine Pearl")}<div class="pkseite">
     <h1>Du und ${name}</h1>
     <div class="pkpaar"><div class="pklinks">${karteHtml(c, { ...meineKarte(ich), namen: false, zeile: "" }, { groesse: 150 })}</div><div class="pkrechts">${karteHtml(c, { ...k, namen: false, zeile: "" }, { groesse: 150 })}</div></div>
+    <div id="pkfrei"></div>
     ${offenVonIhr.length ? `<h2 class="plain">${name} schlägt vor</h2><div class="card list">${offenVonIhr.map((x) => `<div class="item pkvs"><span class="grow"><b>${c.esc(x.titel)}</b><span class="muted small">${c.esc(wannText(x))}</span></span>
       <span class="row nowrap"><button class="small" data-absagen="${c.esc(x.id)}">Passt nicht</button><button class="small primary" data-zusagen="${c.esc(x.id)}">Zusagen</button></span></div>`).join("")}</div>` : ""}
     <h2 class="plain">Zusammen</h2>
@@ -256,6 +259,7 @@ export async function pearlVerbindung(c, id) {
     <button class="pkloesen" id="pkloesen">Verbindung lösen</button></div>`;
   zurueckDrahten(c, "karte");
   malen(c.$app);
+  freigegebenZeigen(c, id, document.getElementById("pkfrei"));
   const fehler = (m) => { document.getElementById("pkterr").textContent = m; };
   for (const b of c.$app.querySelectorAll("[data-vh]")) b.onclick = () => { c.haptic(); c.go(`vorhaben/${b.dataset.vh}`); };
   document.getElementById("pkneuvh").onsubmit = async (e) => {
@@ -284,5 +288,108 @@ export async function pearlVerbindung(c, id) {
     c.haptic();
     if (!loesen.dataset.sicher) { loesen.dataset.sicher = "1"; loesen.textContent = `Wirklich lösen? ${k.titel} sieht deine Karte dann nicht mehr.`; return; }
     try { await c.api(`/api/karte/p/${id}`, { method: "DELETE" }); c.go("karte"); } catch (err) { fehler(err.message); }
+  };
+}
+
+// ---------- Freigegeben: was Verbundene sehen dürfen ----------
+const ICON = {
+  zeit: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
+  arbeit: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/>',
+  wuensche: '<rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M12 9v11M4 13h16M12 9c-1-3-5-4-5-1.5S12 9 12 9zm0 0c1-3 5-4 5-1.5S12 9 12 9z"/>',
+  empfehlungen: '<path d="M5 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H5zM19 5h-6a2 2 0 0 0-2 2"/><path d="M19 5v12h-6"/>',
+  gut: '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>',
+  frag: '<path d="M5 6h14v9H9l-4 3z"/>',
+};
+const FARBE = { zeit: 150, arbeit: 250, wuensche: 20, empfehlungen: 300, gut: 200, frag: 270 };
+const ikon = (k) => `<span class="pkic" style="background:oklch(.62 .1 ${FARBE[k]})" aria-hidden="true"><svg viewBox="0 0 24 24">${ICON[k]}</svg></span>`;
+const TAG = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("de-DE", { weekday: "short" }).replace(".", "");
+
+/** Deine Freigaben: jeder Teil einzeln, alles aus, bis du es einschaltest. Speichert von selbst. */
+export async function pearlFreigabe(c) {
+  const d = await c.api("/api/freigabe");
+  let f = d.freigabe, wuensche = d.wuensche;
+  const speichern = async (teil) => { try { f = (await c.api("/api/freigabe", { method: "PUT", body: teil })).freigabe; const g = document.getElementById("pkgespeichert"); if (g) g.textContent = "Gespeichert"; } catch (e) { document.getElementById("pkferr").textContent = e.message; } };
+  const chips = (liste, art) => `<div class="pkchips">${liste.map((t, i) => `<span class="chip">${c.esc(t)}<button class="pkchipweg" data-weg="${art}" data-i="${i}" aria-label="Entfernen">×</button></span>`).join("")}</div>
+    <form class="row nowrap pkneu" data-neu="${art}"><input maxlength="60" placeholder="${art === "gut" ? "z. B. isst vegetarisch" : "z. B. ein Buch, ein Ort, ein Podcast"}"><button class="small">Dazu</button></form>`;
+  const zeichnen = () => {
+    const teil = (k, titel, text, an, mehr = "") => `<div class="item pkfteil"><div class="row nowrap pkfkopf">${ikon(k)}<span class="grow"><b>${titel}</b><span class="muted small">${text}</span></span>
+      <input type="checkbox" role="switch" class="pkschalter" data-an="${k}" ${an ? "checked" : ""} aria-label="${titel}"></div>${an && mehr ? `<div class="pkfmehr">${mehr}</div>` : ""}</div>`;
+    c.$app.innerHTML = `${kopf(c, "karte", "Deine Pearl", `<span class="needs" id="pkgespeichert"></span>`)}<div class="pkseite">
+      <h1>Freigegeben</h1>
+      <p class="muted pkintro">Was Verbundene in deiner Pearl sehen. Nichts ist von selbst sichtbar, du gibst alles einzeln frei.</p>
+      <div class="card list">
+        ${teil("zeit", "Wann ich Zeit habe", "Nur frei oder belegt, nie was du vorhast", f.zeit)}
+        ${teil("arbeit", "Woran ich gerade arbeite", f.arbeit.text ? c.esc(f.arbeit.text) : "Ein Ziel, das du bewusst zeigst", f.arbeit.an, `<input id="pkarbeit" maxlength="80" value="${c.esc(f.arbeit.text)}" placeholder="z. B. Abgabe der Diss im April">`)}
+        ${teil("wuensche", "Wunschliste", wuensche.length ? `${wuensche.length} ${wuensche.length === 1 ? "Idee" : "Ideen"}. Wer etwas verschenkt, erfährst du nicht.` : "Geschenkideen für Verbundene", f.wuensche,
+          `<div class="list pkwliste">${wuensche.map((w) => `<div class="item"><span class="grow">${c.esc(w.titel)}</span><button class="ghost small" data-wweg="${c.esc(w.id)}">Entfernen</button></div>`).join("")}</div>
+           <form class="row nowrap pkneu" id="pkwneu"><input maxlength="80" placeholder="Was wünschst du dir?"><button class="small">Dazu</button></form>`)}
+        ${teil("empfehlungen", "Empfehlungen", f.empfehlungen.liste.length ? `${f.empfehlungen.liste.length} Bücher, Orte oder Podcasts` : "Was du gut fandest", f.empfehlungen.an, chips(f.empfehlungen.liste, "empfehlungen"))}
+        ${teil("gut", "Gut zu wissen", f.gut.liste.length ? c.esc(f.gut.liste.join(", ")) : "Kleinigkeiten, die anderen helfen", f.gut.an, chips(f.gut.liste, "gut"))}
+        ${teil("frag", "Frag meine Pearl", "Antwortet Verbundenen nur aus dem, was hier freigegeben ist", f.frag)}
+      </div>
+      <h2 class="plain">Für wen</h2>
+      <div class="card"><div class="seg pkseg" role="radiogroup" aria-label="Für wen"><button role="radio" data-fuer="alle" class="${f.fuer === "alle" ? "on" : ""}">Alle Verbundenen</button><button role="radio" data-fuer="einzeln" class="${f.fuer !== "alle" ? "on" : ""}">Einzeln wählen</button></div>
+        ${f.fuer !== "alle" ? `<div class="list pkfuer">${d.verbindungen.length ? d.verbindungen.map((v) => `<label class="item"><span class="grow">${c.esc(v.name)}</span><input type="checkbox" role="switch" class="pkschalter" data-wer="${c.esc(v.id)}" ${f.fuer.includes(v.id) ? "checked" : ""}></label>`).join("") : `<p class="muted small">Noch niemand verbunden.</p>`}</div>` : ""}</div>
+      <div class="err" id="pkferr"></div>
+      <p class="muted small pkfuss">Was Pearl als privat gemerkt hat und alles zur Gesundheit bleibt immer draußen. Fotos gibt es nur in gemeinsamen Vorhaben, nie öffentlich.</p></div>`;
+    zurueckDrahten(c, "karte");
+    for (const el of c.$app.querySelectorAll("[data-an]")) el.onchange = async () => {
+      c.haptic(); const k = el.dataset.an, an = el.checked;
+      await speichern(["zeit", "wuensche", "frag"].includes(k) ? { [k]: an } : { [k]: { an } }); zeichnen();
+    };
+    const arbeit = document.getElementById("pkarbeit");
+    if (arbeit) { let t; arbeit.oninput = () => { clearTimeout(t); t = setTimeout(() => speichern({ arbeit: { text: arbeit.value } }), 600); }; }
+    for (const form of c.$app.querySelectorAll("[data-neu]")) form.onsubmit = async (e) => {
+      e.preventDefault(); const v = form.querySelector("input").value.trim(); if (!v) return;
+      const art = form.dataset.neu; c.haptic(); await speichern({ [art]: { liste: [...f[art].liste, v] } }); zeichnen();
+      c.$app.querySelector(`[data-neu="${art}"] input`)?.focus();
+    };
+    for (const b of c.$app.querySelectorAll("[data-weg]")) b.onclick = async () => {
+      const art = b.dataset.weg; c.haptic(); await speichern({ [art]: { liste: f[art].liste.filter((_, i) => i !== Number(b.dataset.i)) } }); zeichnen();
+    };
+    const wneu = document.getElementById("pkwneu");
+    if (wneu) wneu.onsubmit = async (e) => {
+      e.preventDefault(); const v = wneu.querySelector("input").value.trim(); if (!v) return;
+      try { wuensche = [...wuensche, await c.api("/api/freigabe/wuensche", { method: "POST", body: { titel: v } })]; c.haptic(); zeichnen(); document.querySelector("#pkwneu input")?.focus(); }
+      catch (err) { document.getElementById("pkferr").textContent = err.message; }
+    };
+    for (const b of c.$app.querySelectorAll("[data-wweg]")) b.onclick = async () => { await c.api(`/api/freigabe/wuensche/${b.dataset.wweg}`, { method: "DELETE" }); wuensche = wuensche.filter((w) => w.id !== b.dataset.wweg); c.haptic(); zeichnen(); };
+    for (const b of c.$app.querySelectorAll("[data-fuer]")) b.onclick = async () => { c.haptic(); await speichern({ fuer: b.dataset.fuer === "alle" ? "alle" : (f.fuer === "alle" ? [] : f.fuer) }); zeichnen(); };
+    for (const el of c.$app.querySelectorAll("[data-wer]")) el.onchange = async () => {
+      const ids = new Set(f.fuer === "alle" ? [] : f.fuer); el.checked ? ids.add(el.dataset.wer) : ids.delete(el.dataset.wer);
+      c.haptic(); await speichern({ fuer: [...ids] });
+    };
+  };
+  zeichnen();
+}
+
+/** Was jemand mit dir teilt, auf der Seite eurer Verbindung. */
+async function freigegebenZeigen(c, id, box) {
+  let g;
+  try { g = await c.api(`/api/karte/p/${id}/freigegeben`); } catch { return; }
+  if (!document.body.contains(box)) return;
+  const name = c.esc(g.name);
+  const teile = [];
+  if (g.zeit) teile.push(`<h2 class="plain">Wann ${name} Zeit hat</h2><div class="card"><div class="pkwoche">${g.zeit.map((t) => `<div><span>${c.esc(TAG(t.tag))}</span><i class="${t.frei.length ? "frei" : ""}"></i></div>`).join("")}</div>
+    <p class="muted small">Grün heißt frei. Was ${name} vorhat, siehst du nicht.</p></div>`);
+  if (g.arbeit) teile.push(`<h2 class="plain">Arbeitet gerade an</h2><div class="card list"><div class="item">${ikon("arbeit")}<span class="grow"><b>${c.esc(g.arbeit)}</b></span></div></div>`);
+  if (g.wuensche?.length) teile.push(`<h2 class="plain">Wunschliste</h2><div class="card list">${g.wuensche.map((w) => `<div class="item">${ikon("wuensche")}<span class="grow"><b>${c.esc(w.titel)}</b>${w.vergeben && !w.vonMir ? `<span class="muted small">Schon vergeben</span>` : w.vonMir ? `<span class="muted small">Schenkst du. ${name} erfährt es nicht.</span>` : ""}</span>
+    ${w.vergeben && !w.vonMir ? "" : `<button class="small ${w.vonMir ? "" : "primary"}" data-wunsch="${c.esc(w.id)}" data-vergeben="${w.vonMir ? 0 : 1}">${w.vonMir ? "Doch nicht" : "Ich schenke das"}</button>`}</div>`).join("")}</div>`);
+  if (g.empfehlungen) teile.push(`<h2 class="plain">${name} empfiehlt</h2><div class="card"><div class="pkchips">${g.empfehlungen.map((t) => `<span class="chip">${c.esc(t)}</span>`).join("")}</div></div>`);
+  if (g.gut) teile.push(`<h2 class="plain">Gut zu wissen</h2><div class="card"><div class="pkchips">${g.gut.map((t) => `<span class="chip">${c.esc(t)}</span>`).join("")}</div></div>`);
+  if (g.frag) teile.push(`<h2 class="plain">Frag ${name}s Pearl</h2><div class="card"><form class="row nowrap pkneu" id="pkfrage"><input maxlength="300" placeholder="Zum Beispiel: Worüber würde sich ${name} freuen?"><button class="small primary">Fragen</button></form>
+    <div id="pkantwort"></div><p class="muted small">Antwortet nur aus dem, was ${name} freigegeben hat.</p></div>`);
+  box.innerHTML = teile.join("");
+  for (const b of box.querySelectorAll("[data-wunsch]")) b.onclick = async () => {
+    c.haptic();
+    try { await c.api(`/api/karte/p/${id}/wunsch/${b.dataset.wunsch}`, { method: "POST", body: { vergeben: b.dataset.vergeben === "1" } }); freigegebenZeigen(c, id, box); }
+    catch (e) { b.textContent = e.message; }
+  };
+  const frage = document.getElementById("pkfrage");
+  if (frage) frage.onsubmit = async (e) => {
+    e.preventDefault(); const q = frage.querySelector("input").value.trim(); if (!q) return;
+    const a = document.getElementById("pkantwort"); a.innerHTML = `<p class="muted small">Pearl denkt nach …</p>`; c.haptic();
+    try { const r = await c.api(`/api/karte/p/${id}/frage`, { method: "POST", body: { frage: q } }); a.innerHTML = `<div class="pkantwort">${c.esc(r.antwort)}</div>`; }
+    catch (err) { a.innerHTML = `<p class="err">${c.esc(err.message)}</p>`; }
   };
 }

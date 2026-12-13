@@ -96,3 +96,47 @@ export function freieFenster(belegt: { beginn: Date; ende?: Date | null }[], jet
 }
 
 export const vorname = (s: string | null | undefined) => (s ?? "").trim().split(/\s+/)[0] || "Jemand";
+
+// ---------- Freigegebener Bereich ----------
+/**
+ * Was Verbundene in deiner Pearl sehen dürfen. Alles ist aus, bis du es einschaltest.
+ * fuer: "alle" (alle Verbundenen) oder die Ids einzelner Verbindungen.
+ */
+export interface Freigabe {
+  zeit: boolean;
+  arbeit: { an: boolean; text: string };
+  wuensche: boolean;
+  empfehlungen: { an: boolean; liste: string[] };
+  gut: { an: boolean; liste: string[] };
+  frag: boolean;
+  fuer: "alle" | string[];
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const kurz = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+const liste = (v: unknown) => (Array.isArray(v) ? v.map((x) => kurz(x, 60)).filter(Boolean).slice(0, 12) : []);
+export function freigabe(x: unknown): Freigabe {
+  const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  const teil = (k: string) => (o[k] && typeof o[k] === "object" ? o[k] : {}) as Record<string, unknown>;
+  return {
+    zeit: o.zeit === true,
+    arbeit: { an: teil("arbeit").an === true, text: kurz(teil("arbeit").text, 80) },
+    wuensche: o.wuensche === true,
+    empfehlungen: { an: teil("empfehlungen").an === true, liste: liste(teil("empfehlungen").liste) },
+    gut: { an: teil("gut").an === true, liste: liste(teil("gut").liste) },
+    frag: o.frag === true,
+    fuer: Array.isArray(o.fuer) ? o.fuer.filter((id): id is string => typeof id === "string" && UUID.test(id)).slice(0, 100) : "alle",
+  };
+}
+export const darfSehen = (f: Freigabe, verbindung: string) => f.fuer === "alle" || f.fuer.includes(verbindung);
+
+/** Anleitung für „Frag meine Pearl“: antwortet nur aus dem, was freigegeben ist. Exportiert für Tests. */
+export function fragPrompt(name: string, teile: string[], frage: string): { system: string; text: string } {
+  const system = [
+    `Du bist die Pearl von ${name}. Jemand, mit dem ${name} verbunden ist, stellt dir eine Frage.`,
+    `Du antwortest ausschließlich aus den freigegebenen Angaben unten. Weißt du etwas nicht daraus, sag freundlich, dass ${name} dazu nichts freigegeben hat, und nenne höchstens, was freigegeben ist und passen könnte.`,
+    "Erfinde nichts, rate nicht, gib keine Einschätzungen über die Person ab. Keine Gesundheit, keine Geldsachen, nichts Privates.",
+    "Antworte kurz, freundlich und natürlich auf Deutsch, in zwei bis drei Sätzen, ohne Emojis.",
+  ].join("\n");
+  const text = `Freigegeben von ${name}:\n${teile.length ? teile.map((t) => `- ${t}`).join("\n") : "- (nichts)"}\n\nFrage: ${frage}`;
+  return { system, text };
+}

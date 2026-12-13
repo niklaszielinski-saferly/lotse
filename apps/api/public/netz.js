@@ -312,7 +312,7 @@ export class Netz {
     const gauss = (r) => { const u = Math.max(1e-6, r()), w = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * w); };
     if (P.dark) ctx.globalCompositeOperation = "lighter";
     for (const n of this.nodes.values()) {
-      if (!this.sichtbar(n) || !n._p) continue;
+      if (!this.sichtbar(n) || !n._p || n.type === "ich") continue; // die Wolke bist du: kein Punkt in der Mitte
       const g = wiegen(n); if (g <= 0.02) continue;
       const mitte = n.type === "ich" || n === this.fokus;
       const gg = n.type === "bereich" ? Math.sqrt((n.menge ?? 1) / this.mengeMax) : 0;
@@ -776,6 +776,7 @@ export class Netz {
       const fog = nebel(sc);
       if (fl) {
         // Wie die Knoten auf der Karte: ein Kern mit weichem Hof, du als Punkt mit feinem Ring
+        if (this.wolkig && n.type === "ich") continue;
         const mitte = n.type === "ich" || n === this.fokus, h = this.heimat.get(n.id);
         const gg = n.type === "bereich" ? Math.sqrt((n.menge ?? 1) / this.mengeMax) : 0;
         const tinte = P.dark ? "#F1F2F6" : "#16171C", gross = this.sel === n ? 1.3 : 1;
@@ -881,7 +882,7 @@ export class Netz {
     const [x, y] = this.toWorld(px, py);
     let best = null, bd = Infinity;
     for (const n of this.game ? this.spielPunkte : this.nodes.values()) {
-      if (!this.sichtbar(n)) continue;
+      if (!this.sichtbar(n) || (n.type === "ich" && this.fluss && this.wolkig && !this.game)) continue;
       const [sx, sy, sc, z] = this.game || !n._p ? [n.x, n.y, 1, 0] : n._p;
       const d = Math.hypot(sx - x, sy - y) - (STYLE[n.type]?.r ?? 4) * sc + z * 0.002;
       if (d < bd) { bd = d; best = n; }
