@@ -2505,7 +2505,7 @@ function rundeLauf(r) {
         ${p.warum ? `<p class="runde-warum">${esc(p.warum)}</p>` : ""}
         ${p.art === "frist" && p.pruefen ? `<p class="runde-quelle">Die Mail ist schon älter. Hat sich das inzwischen erledigt?</p>` : ""}
         ${quelle ? `<p class="runde-quelle">${esc(quelle)}</p>` : ""}
-        <div class="focus-actions">${knoepfe}<button class="ghost light" data-spaeter>Morgen</button></div>
+        <div class="focus-actions">${knoepfe}<button class="ghost light" data-spaeter>Morgen</button>${p.art === "frist" ? `<button class="ghost light" data-verwerfen>Brauch ich nicht</button>` : ""}</div>
         ${p.dokumentId ? `<button class="srcchip" data-doc="${esc(p.dokumentId)}">${p.art === "post" ? "Öffnen" : "Brief ansehen"}</button>` : ""}
       </div>`;
     el.querySelector("[data-x]").onclick = () => close();
@@ -2514,6 +2514,9 @@ function rundeLauf(r) {
     const e = el.querySelector("[data-erledigt]");
     if (e) e.onclick = async () => { try { await api(`/api/obligations/${p.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return alert(err.message); } fertig(); };
     const g = el.querySelector("[data-gesehen]"); if (g) g.onclick = fertig;
+    // „Will ich nicht“: weglegen, Pearl legt sie aus demselben Anlass nicht wieder an
+    const vw = el.querySelector("[data-verwerfen]");
+    if (vw) vw.onclick = async () => { haptic(); try { await api(`/api/obligations/${p.id}`, { method: "PATCH", body: { status: "verworfen" } }); } catch (err) { return alert(err.message); } await markiere(p.id, "erledigt"); weiter(); };
     const ak = el.querySelector("[data-aktuell]");
     if (ak) ak.onclick = async () => { haptic(); try { await api(`/api/obligations/${p.id}`, { method: "PATCH", body: { aktuell: true } }); } catch (err) { return alert(err.message); } p.pruefen = false; render(); };
     const hr = el.querySelector("[data-handeln-runde]");
@@ -2527,6 +2530,18 @@ function rundeLauf(r) {
 }
 
 start();
+
+// Nach einem Ausrollen: Kommt die App aus dem Hintergrund zurück und die Oberfläche hat sich geändert, einmal neu laden.
+// Nur wenn gerade nichts getippt wird und keine Runde offen ist, damit nichts verloren geht.
+let oberflaecheStand = null;
+const standHolen = () => fetch("/api/stand", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((j) => j?.stand ?? null).catch(() => null);
+standHolen().then((s) => { oberflaecheStand = s; });
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !oberflaecheStand) return;
+  const s = await standHolen();
+  const tippt = document.activeElement?.matches?.("input, textarea, [contenteditable]");
+  if (s && s !== oberflaecheStand && !tippt && !document.querySelector(".focus, .reward")) location.reload();
+});
 
 // ---------- Verträge & Fixkosten ----------
 let pendingBank = null;

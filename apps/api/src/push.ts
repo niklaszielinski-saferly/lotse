@@ -120,7 +120,15 @@ export async function morningRun(pool: pg.Pool, sender: PushSender, now = new Da
     }));
     const msg = morningMessage(items, newMails, now, { ruhig: u.ruhig });
     if (!msg) continue;
-    if (await sendToUser(pool, u.id, msg, sender)) sent++;
+    if (await sendToUser(pool, u.id, msg, sender)) {
+      sent++;
+      // Was die Morgen-Mitteilung schon als „morgen fällig“ genannt hat, erinnert der Abend nicht noch einmal
+      const morgen = berlin(new Date(now.getTime() + 86_400_000)).day;
+      const genannt = items.filter((i) => berlin(i.dueAt).day === morgen && msg.body.includes(i.title)).map((i) => i.title);
+      if (genannt.length) await asUser(pool, u.id, (c) => c.query(
+        `UPDATE obligations SET reminded_at = now() WHERE status = 'offen' AND reminded_at IS NULL AND title = ANY($1::text[])
+           AND (due_at AT TIME ZONE 'Europe/Berlin')::date = $2::date`, [genannt, morgen])).catch(() => {});
+    }
   }
   if (sent) log(`Morgen-Mitteilung an ${sent} Nutzer`);
   return sent;

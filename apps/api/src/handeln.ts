@@ -244,9 +244,11 @@ export function vorlageSchreiben(e: VorlagenEingabe): { betreff: string; text: s
 }
 
 /** Welche Vorlagen zu einer Aufgabe passen, in der Reihenfolge, in der sie angeboten werden. */
-export function vorlagenFuer(kind: string): Vorlage[] {
+/** Klingt nach Abo oder Mitgliedschaft: dann gehört „beenden“ zu den Wegen, nicht nur „bezahlen“. */
+const ABO = /\b(abo|abonnement|mitgliedschaft|subscription|premium|plus|zahlungsmethode|zahlungsart|verlängerung|verlaengerung|monatlich|jährlich)\b/i;
+export function vorlagenFuer(kind: string, text = ""): Vorlage[] {
   switch (kind) {
-    case "zahlung": return ["raten", "stundung", "zahlfrist"];
+    case "zahlung": return ABO.test(text) ? ["kuendigung", "raten", "stundung", "zahlfrist"] : ["raten", "stundung", "zahlfrist"];
     case "antwort": return ["antwort", "mehr_zeit"];
     case "frist": return ["antwort", "mehr_zeit"];
     case "kuendigung": return ["kuendigung"];
