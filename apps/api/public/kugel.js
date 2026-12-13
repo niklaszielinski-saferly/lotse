@@ -91,10 +91,12 @@ function ausFarben(quellen) {
 }
 
 function aufbauen(quellen, hue, leer = false) {
-  // leer: eine Pearl, in der noch nichts liegt. Nur die Hülle und ein Hauch farbloser Staub.
+  // leer: eine Pearl, in der noch nichts liegt. Trotzdem lebendig: drei kleine Schwärme in den Perlmutt-Farben, noch ohne deine Bereiche.
   const nichts = leer && Array.isArray(quellen) && !quellen.length;
-  const { liste, signale } = nichts ? { liste: [], signale: [] } : Array.isArray(quellen) ? ausFarben(quellen) : ausNetz(quellen, hue);
-  const schwaerme = liste.length || nichts ? liste : ausFarben([]).liste;
+  const { liste, signale } = nichts
+    ? { liste: ausFarben([{ hue: 330, n: 1 }, { hue: 200, n: 1 }, { hue: 85, n: 1 }]).liste.map((q) => ({ ...q, anzahl: Math.round(q.anzahl * 0.6), sig: q.sig * 0.85 })), signale: [] }
+    : Array.isArray(quellen) ? ausFarben(quellen) : ausNetz(quellen, hue);
+  const schwaerme = liste.length ? liste : ausFarben([]).liste;
   const wolke = [];
   for (const q of schwaerme) {
     const r = saat(q.id + "w"), gs = gaussVon(r);
@@ -143,6 +145,8 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
   const st = { cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 * 0.9, kamera: KAMERA, licht: 1, aus: false, winkel: 0 };
   const still = calm(), t0 = performance.now();
   const hell = dunkel ? 0.86 : 0.62, hellW = dunkel ? 0.8 : 0.55;
+  // Auf hellem Grund wirken die Farben schnell milchig: dort satter malen
+  if (!dunkel) kraft = Math.min(1.35, kraft * 1.3);
 
   // Drehung um eine leicht geneigte Achse, dann Perspektive
   const neig = 0.32, cn = Math.cos(neig), sn = Math.sin(neig);
@@ -173,13 +177,13 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     if (perlmutt) for (const [h, off] of PERLMUTT) {
       const w = st.winkel * 1.3 + off, px = x0 + Math.cos(w) * Rs * 0.62, py = y0 + Math.sin(w) * Rs * 0.45;
       const g = ctx.createRadialGradient(px, py, 0, px, py, Rs * 0.95);
-      g.addColorStop(0, `oklch(${dunkel ? 0.8 : 0.9} 0.07 ${h} / ${(dunkel ? 0.16 : 0.22) * staerke})`); g.addColorStop(1, `oklch(0.8 0.07 ${h} / 0)`);
+      g.addColorStop(0, `oklch(${dunkel ? 0.8 : 0.9} 0.07 ${h} / ${(dunkel ? 0.16 : 0.1) * staerke})`); g.addColorStop(1, `oklch(0.8 0.07 ${h} / 0)`);
       ctx.fillStyle = g; ctx.fillRect(x0 - Rs, y0 - Rs, Rs * 2, Rs * 2);
     }
     ctx.globalCompositeOperation = "source-over";
     // Fresnel: zum Rand hin heller, so liest man eine Oberfläche
     const fr = ctx.createRadialGradient(x0, y0, Rs * 0.7, x0, y0, Rs);
-    fr.addColorStop(0, "rgba(255,255,255,0)"); fr.addColorStop(0.8, `rgba(255,255,255,${(dunkel ? 0.05 : 0.18) * staerke})`); fr.addColorStop(1, `rgba(255,255,255,${(dunkel ? 0.2 : 0.55) * staerke})`);
+    fr.addColorStop(0, "rgba(255,255,255,0)"); fr.addColorStop(0.8, `rgba(255,255,255,${(dunkel ? 0.05 : 0.1) * staerke})`); fr.addColorStop(1, `rgba(255,255,255,${(dunkel ? 0.2 : 0.35) * staerke})`);
     ctx.fillStyle = fr; ctx.fillRect(x0 - Rs, y0 - Rs, Rs * 2, Rs * 2);
     // Glanzlicht oben links, weich, und ein kleiner klarer Kern
     const gx = x0 - Rs * 0.38, gy = y0 - Rs * 0.44;
@@ -208,7 +212,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
   const backen = (male) => { const Rb = Math.round(Math.min(W, H) / 2 * 0.9 * dpr) + 2, c = document.createElement("canvas"); c.width = c.height = Rb * 2; male(c.getContext("2d"), Rb); return G.tex(c, true); };
   const glasTex = G && backen((c, Rb) => {
     const gl = c.createRadialGradient(Rb * 0.65, Rb * 0.6, Rb * 0.05, Rb, Rb, Rb - 1);
-    gl.addColorStop(0, dunkel ? "rgba(255,255,255,.055)" : "rgba(255,255,255,.6)"); gl.addColorStop(1, dunkel ? "rgba(255,255,255,.01)" : "rgba(255,255,255,.15)");
+    gl.addColorStop(0, dunkel ? "rgba(255,255,255,.055)" : "rgba(255,255,255,.22)"); gl.addColorStop(1, dunkel ? "rgba(255,255,255,.01)" : "rgba(255,255,255,.06)");
     c.fillStyle = gl; c.beginPath(); c.arc(Rb, Rb, Rb - 1, 0, 6.283); c.fill();
   });
   const hautTex = G && backen((c, Rb) => { c.scale(1, 1); haut(c, 1, Rb, Rb, Rb - 1, false); });
@@ -227,7 +231,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
       const p = projizieren(q, ca, sa, 1); if (!p) continue;
       const rr = q.sig * 3 * st.R * p.f; if (rr > Math.max(W, H) * 3) continue;
       const [r, g, b] = rgb(hellW, +(0.13 * kraft).toFixed(3), q.hue);
-      G.pt(p.sx, p.sy, rr, 2, r, g, b, (dunkel ? 0.2 : 0.22) * (0.5 + 0.5 * q.g) * auf * st.licht);
+      G.pt(p.sx, p.sy, rr, 2, r, g, b, (dunkel ? 0.2 : 0.5) * (0.5 + 0.5 * q.g) * auf * st.licht);
     }
     // Wolke
     const cw0 = +(0.15 * kraft).toFixed(3);
@@ -274,7 +278,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
       const staerke = Math.min(1, (st.kamera - 1.25) / 2.5) * st.licht * auf, hc = [st.cx, st.cy, Rs];
       for (const [h, off] of PERLMUTT) {
         const w = st.winkel * 1.3 + off, [r, g, b] = rgb(dunkel ? 0.8 : 0.9, 0.07, h);
-        G.pt(st.cx + Math.cos(w) * Rs * 0.62, st.cy + Math.sin(w) * Rs * 0.45, Rs * 0.95, 2, r, g, b, (dunkel ? 0.16 : 0.22) * staerke);
+        G.pt(st.cx + Math.cos(w) * Rs * 0.62, st.cy + Math.sin(w) * Rs * 0.45, Rs * 0.95, 2, r, g, b, (dunkel ? 0.16 : 0.1) * staerke);
       }
       G.flush(dunkel ? "screen" : "over", hc);
       G.quad(hautTex, st.cx - Rs - 1, st.cy - Rs - 1, Rs * 2 + 2, Rs * 2 + 2, staerke, "over", null);
@@ -298,7 +302,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
     if (!innen) {
       const f = (KAMERA - 1) / st.kamera, R = st.R * f;
       const gl = ctx.createRadialGradient(st.cx - R * 0.35, st.cy - R * 0.4, R * 0.05, st.cx, st.cy, R);
-      gl.addColorStop(0, dunkel ? "rgba(255,255,255,.055)" : "rgba(255,255,255,.6)"); gl.addColorStop(1, dunkel ? "rgba(255,255,255,.01)" : "rgba(255,255,255,.15)");
+      gl.addColorStop(0, dunkel ? "rgba(255,255,255,.055)" : "rgba(255,255,255,.22)"); gl.addColorStop(1, dunkel ? "rgba(255,255,255,.01)" : "rgba(255,255,255,.06)");
       ctx.globalAlpha = st.licht * auf; ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(st.cx, st.cy, R, 0, 6.283); ctx.fill();
     }
     if (dunkel) ctx.globalCompositeOperation = "lighter";
@@ -308,7 +312,7 @@ export function kugel(canvas, quellen, { dunkel = dunkelModus(), kraft = 0.85, i
       const rr = q.sig * 3 * st.R * p.f;
       if (rr > Math.max(W, H) * 3) continue;
       const au = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, rr);
-      au.addColorStop(0, `oklch(${hellW} ${(0.13 * kraft).toFixed(3)} ${q.hue} / ${((dunkel ? 0.2 : 0.22) * (0.5 + 0.5 * q.g) * auf).toFixed(3)})`);
+      au.addColorStop(0, `oklch(${hellW} ${(0.13 * kraft).toFixed(3)} ${q.hue} / ${((dunkel ? 0.2 : 0.5) * (0.5 + 0.5 * q.g) * auf).toFixed(3)})`);
       au.addColorStop(1, `oklch(${hellW} ${(0.13 * kraft).toFixed(3)} ${q.hue} / 0)`);
       ctx.globalAlpha = st.licht; ctx.fillStyle = au; ctx.beginPath(); ctx.arc(p.sx, p.sy, rr, 0, 6.283); ctx.fill();
     }
