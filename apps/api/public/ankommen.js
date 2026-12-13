@@ -33,7 +33,7 @@ const ICON = {
 const PLUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>`;
 const SCHLOSS = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="11" width="12" height="9" rx="2.5"/><path d="M9 11V8.5a3 3 0 0 1 6 0V11"/></svg>`;
 const privat = (n) => bereichVon(n) === "Gesundheit";
-const HAKEN = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg>`;
+
 
 /** Farbton eines Bereichs, Unbekanntes bekommt einen festen Ton aus dem Namen (wie auf der Karte). */
 export function farbton(name) {
@@ -49,7 +49,7 @@ export async function ankommen(c) {
   document.documentElement.classList.add("ank-an");
   const kraft = LOOKS[aktuellerLook()]?.kraft ?? 0.85;
   const name = (me.displayName ?? "").trim().split(/\s+/)[0] || "";
-  const wahl = { bereiche: [], eigene: [], anliegen: "", anrede: "du", ruhe: "normal", tier: me.tier ?? "versteht" };
+  const wahl = { bereiche: [], eigene: [], anliegen: "", anrede: "du", ruhe: "normal", tier: "organisiert" }; // ablegen, eintragen, vorschlagen; nach außen nur mit Ja
 
   $app.innerHTML = `<div class="ank" data-schritt="0">
     <div class="ank-kugel" id="ankkugel"><canvas></canvas></div>
@@ -154,31 +154,18 @@ export async function ankommen(c) {
   // 4 · Wie Pearl sein soll: eine Seite statt drei Fragen
   const einstellen = () => {
     const seg = (feld, opts) => `<div class="ank-seg" data-feld="${feld}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${wahl[feld] === v ? "an" : ""}">${l}</button>`).join("")}</div>`;
-    const stufen = [
-      ["versteht", "Verstehen", "Ich lese mit, erkläre und erinnere."],
-      ["organisiert", "Organisieren", "Dazu lege ich ab, trage ein und schlage Antworten vor."],
-      ["managt", "Erledigen", "Dazu bereite ich Schritte fertig vor, du gibst nur frei."],
-    ];
     return zeige(4, `
       <div class="ank-text"><h1>Wie soll ich sein?</h1><p class="ank-lead">Alles lässt sich später in den Einstellungen ändern.</p></div>
       <div class="ank-gruppe">
         <div class="ank-reihe"><span>Anrede</span>${seg("anrede", [["du", "Du"], ["sie", "Sie"]])}</div>
         <div class="ank-reihe"><span>Melden</span>${seg("ruhe", [["wenig", "Selten"], ["normal", "Normal"], ["viel", "Öfter"]])}</div>
       </div>
-      ${c.mitPearl ? `<p class="ank-kopf">Wie viel ich für dich tun darf</p><div class="ank-gruppe" id="ankstufen">${stufen.map(([v, l, h]) => {
-        const hin = c.stufeHinweis(v);
-        return `<button type="button" class="ank-wahl${wahl.tier === v ? " an" : ""}" data-tier="${v}"><div><b>${l}</b><span>${h}${hin ? ` ${esc(hin)}` : ""}</span></div>${HAKEN}</button>`;
-      }).join("")}</div>` : ""}
+      <p class="ank-fein">Nach außen passiert nichts ohne dein Ja. Wie frei ich sonst sein darf, stellst du jederzeit in den Einstellungen ein.</p>
       ${knoepfe("Fertig")}`, (s) => {
       s.querySelectorAll(".ank-seg").forEach((g) => g.onclick = (e) => {
         const b = e.target.closest("[data-v]"); if (!b) return;
         haptic(); wahl[g.dataset.feld] = b.dataset.v;
         g.querySelectorAll("button").forEach((x) => x.classList.toggle("an", x === b));
-      });
-      s.querySelector("#ankstufen")?.addEventListener("click", (e) => {
-        const b = e.target.closest("[data-tier]"); if (!b) return;
-        haptic(); wahl.tier = b.dataset.tier;
-        s.querySelectorAll("[data-tier]").forEach((x) => x.classList.toggle("an", x === b));
       });
       const haupt = s.querySelector("[data-weiter]");
       haupt.onclick = async () => {
