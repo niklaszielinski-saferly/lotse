@@ -257,7 +257,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       catch (e) { app.log.error(e); throw new HttpError(502, "Die Kündigung ging gerade nicht durch. Bitte versuch es gleich noch einmal oder schreib uns an hello@unnoise.app."); }
       await sys.query("UPDATE users SET abo_kuendigt = true, abo_bis = coalesce($2, abo_bis) WHERE id = $1", [u.id, bis]);
       await logAction(u.id, null, "abo_gekuendigt", { plan: u.plan, bis: bis?.toISOString() ?? null, eingang: eingang.toISOString(), quelle }, "ok");
-      if (opts.push) sendToUser(sys, u.id, { title: "Unnoise", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
+      if (opts.push) sendToUser(sys, u.id, { title: "Pearl", body: `Deine Kündigung ist eingegangen. Dein Tarif läuft${bis ? ` bis ${bis.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : " bis zum Ende der bezahlten Zeit"}, danach Free. Deine Daten bleiben.`, url: "/#mehr", tag: "kuendigung" }, opts.push).catch(() => {});
     }
     // In der App ohne Abo: Fehler anzeigen statt Mail
     if (!aktiv && quelle === "app") return { gefunden: false, eingang, bis, email: u?.email ?? null, mail: false };
@@ -361,7 +361,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         if ((await freieBetaPlaetze(sys, p.id)) <= 0) throw new HttpError(403, `Die Beta-Plätze über ${p.name} sind gerade alle vergeben. Trag dich gern auf unnoise.app ein, dann melden wir uns.`);
         partnerBeta = p;
       } else if (p) {
-        throw new HttpError(403, `Schön, dass du über ${p.name} kommst. Anmelden geht, sobald Unnoise startet. Dein Code gilt dann.`);
+        throw new HttpError(403, `Schön, dass du über ${p.name} kommst. Anmelden geht, sobald Pearl startet. Dein Code gilt dann.`);
       }
     }
     // Zusätzlich angegebener Creator-Code (z. B. mit Beta-Code oder Instanz-Code)
@@ -497,7 +497,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (ai.name === "platzhalter") return ai.name;
     return (await pearlWach(sys, userId)) ? ai.name : "schlaeft";
   }
-  const SCHLAEFT = "Im kostenlosen Unnoise erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Lite.";
+  const SCHLAEFT = "In der kostenlosen Version erkläre ich dir bis zu 5 Briefe im Monat und behalte die Fristen daraus im Blick. Für Gespräche mit mir, Entwürfe und alle Briefe brauchst du Lite.";
 
   // ---------- Backup ----------
   async function requireAdmin(userId: string) {
@@ -2220,7 +2220,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     // Tarif buchen: führt zu Stripe Checkout. Wer schon ein Abo hat, wechselt im Kundenportal.
     priv.post("/api/abo/checkout", async (req) => {
-      if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Unnoise startet.");
+      if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Pearl startet.");
       const { plan } = (req.body ?? {}) as { plan?: unknown };
       if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
       if ((await sys.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
