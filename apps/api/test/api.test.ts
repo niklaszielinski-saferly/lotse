@@ -54,6 +54,8 @@ class TestAi extends PlaceholderProvider {
   erklaerungen: ErklaerInput[] = [];
   erklaerResult: string | null = "Bu bir fatura. 80 Euro ödemen gerekiyor (Mahnung).";
   async erklaere(input: ErklaerInput) { this.erklaerungen.push(input); return this.erklaerResult; }
+  fragen: { system: string; text: string }[] = [];
+  async frag(p: { system: string; text: string }) { this.fragen.push(p); return "Dazu hat sie nichts freigegeben. Auf ihrer Wunschliste steht ein Kochkurs."; }
 }
 import type { WerkzeugAusfuehrer, WerkzeugErgebnis } from "../src/werkzeuge.js";
 const testAi = new TestAi();
@@ -3418,6 +3420,80 @@ test("Pearl-Karte: Code, Verbinden, Privates bleibt draußen, freie Zeiten, Vors
   // Lösen
   assert.equal((await send(ben, "DELETE", `/api/karte/p/${vid}`)).statusCode, 200);
   assert.equal((await get(anna, "/api/karte")).json().verbindungen.length, 0);
+});
+
+test("Freigegeben: nichts von selbst, nur für Verbundene, Wunsch anonym verschenkt, Frag meine Pearl, Album im Vorhaben", async () => {
+  const dora = await register("fg-dora@example.de"), emil = await register("fg-emil@example.de"), fritz = await register("fg-fritz@example.de");
+  const get = (c: string, url: string) => app.inject({ method: "GET", url, headers: { ...H, cookie: c } });
+  const send = (c: string, method: "POST" | "PUT" | "DELETE", url: string, payload?: object) => app.inject({ method, url, headers: { ...H, cookie: c }, payload: payload ?? {} });
+  const verbinden = async (a: string, b: string) => { const code = (await send(a, "POST", "/api/karte/code")).json().code; return (await send(b, "POST", "/api/karte/verbinden", { code })).json().id as string; };
+  const de = await verbinden(dora, emil), df = await verbinden(dora, fritz);
+
+  // Von selbst ist nichts sichtbar
+  let g = (await get(emil, `/api/karte/p/${de}/freigegeben`)).json();
+  assert.deepEqual([g.zeit, g.arbeit, g.wuensche, g.empfehlungen, g.gut, g.frag], [null, null, null, null, null, false]);
+  assert.equal((await get(dora, "/api/freigabe")).json().freigabe.zeit, false);
+
+  // Dora gibt frei; Unsinn wird bereinigt
+  const w = (await send(dora, "POST", "/api/freigabe/wuensche", { titel: "  Kochkurs   vegetarisch " })).json();
+  assert.equal(w.titel, "Kochkurs vegetarisch");
+  const put = await send(dora, "PUT", "/api/freigabe", { zeit: true, arbeit: { an: true, text: "Abgabe der Diss" }, wuensche: true, gut: { an: true, liste: ["Isst vegetarisch", 5, ""] }, frag: true, fuer: "alle" });
+  assert.equal(put.statusCode, 200, put.body);
+  assert.deepEqual(put.json().freigabe.gut.liste, ["Isst vegetarisch"]);
+  g = (await get(emil, `/api/karte/p/${de}/freigegeben`)).json();
+  assert.equal(g.arbeit, "Abgabe der Diss");
+  assert.equal(g.zeit.length, 5);
+  assert.equal(g.empfehlungen, null, "Empfehlungen bleiben aus");
+  assert.deepEqual(g.wuensche.map((x: { titel: string; vergeben: boolean }) => [x.titel, x.vergeben]), [["Kochkurs vegetarisch", false]]);
+
+  // Emil verschenkt den Wunsch: Fritz sieht „vergeben“, aber nicht von wem; Dora sieht es gar nicht
+  assert.equal((await send(emil, "POST", `/api/karte/p/${de}/wunsch/${w.id}`, { vergeben: true })).statusCode, 200);
+  const gf = (await get(fritz, `/api/karte/p/${df}/freigegeben`)).json();
+  assert.deepEqual([gf.wuensche[0].vergeben, gf.wuensche[0].vonMir], [true, false]);
+  assert.equal((await send(fritz, "POST", `/api/karte/p/${df}/wunsch/${w.id}`, { vergeben: true })).statusCode, 409);
+  assert.ok(!JSON.stringify((await get(dora, "/api/freigabe")).json()).includes("vergeben"), "Dora erfährt nichts über das Verschenken");
+  assert.equal((await send(fritz, "POST", `/api/karte/p/${de}/wunsch/${w.id}`, { vergeben: true })).statusCode, 404, "fremde Verbindung");
+
+  // Nur für Einzelne: Fritz sieht dann nichts mehr
+  await send(dora, "PUT", "/api/freigabe", { fuer: [de] });
+  assert.equal((await get(fritz, `/api/karte/p/${df}/freigegeben`)).json().arbeit, null);
+  assert.equal((await get(emil, `/api/karte/p/${de}/freigegeben`)).json().arbeit, "Abgabe der Diss");
+  assert.equal((await send(fritz, "POST", `/api/karte/p/${df}/frage`, { frage: "Was mag sie?" })).statusCode, 403);
+
+  // Frag meine Pearl: die KI bekommt nur Freigegebenes
+  const doraId = (await pool.query("SELECT id FROM users WHERE email = 'fg-dora@example.de'")).rows[0].id;
+  await als(pool, doraId).query("INSERT INTO gedaechtnis (user_id, text, privat, quelle) VALUES ($1, 'Geheimes Hobby', true, 'du')", [doraId]);
+  assert.equal((await send(emil, "POST", `/api/karte/p/${de}/frage`, { frage: "Was schenke ich ihr?" })).statusCode, 503, "ohne KI");
+  kiAn(true);
+  try {
+    testAi.fragen = [];
+    const f = await send(emil, "POST", `/api/karte/p/${de}/frage`, { frage: "Was schenke ich ihr?" });
+    assert.equal(f.statusCode, 200, f.body);
+    assert.ok(f.json().antwort.length > 0);
+    const p = testAi.fragen[0];
+    assert.ok(p.text.includes("Abgabe der Diss") && p.text.includes("Isst vegetarisch"));
+    assert.ok(!p.text.includes("Kochkurs"), "vergebene Wünsche nennt Pearl nicht");
+    assert.ok(!p.text.includes("Geheimes Hobby"), "Privates fließt nie ein");
+  } finally { kiAn(false); }
+
+  // Album im gemeinsamen Vorhaben: nur für die, die dabei sind
+  const vh = (await send(dora, "POST", `/api/karte/p/${de}/vorhaben`, { typ: "urlaub", titel: "Lissabon" })).json();
+  const bild = (c: string) => ({ headers: { ...H, cookie: c, "content-type": "multipart/form-data; boundary=X" },
+    payload: `--X\r\nContent-Disposition: form-data; name="file"; filename="a.jpg"\r\nContent-Type: image/jpeg\r\n\r\nJPEGDATA\r\n--X--\r\n` });
+  const up = await app.inject({ method: "POST", url: `/api/vorhaben/${vh.id}/fotos`, ...bild(dora) });
+  assert.equal(up.statusCode, 201, up.body);
+  const fid = up.json().id;
+  assert.equal((await get(emil, `/api/vorhaben/fotos/${fid}`)).body, "JPEGDATA");
+  assert.equal((await get(fritz, `/api/vorhaben/fotos/${fid}`)).statusCode, 404);
+  assert.equal((await app.inject({ method: "POST", url: `/api/vorhaben/${vh.id}/fotos`, ...bild(fritz) })).statusCode, 404);
+  assert.equal((await send(emil, "DELETE", `/api/vorhaben/fotos/${fid}`)).statusCode, 403, "nur wer hochgeladen hat");
+  const key = (await pool.query("SELECT storage_key FROM vorhaben_fotos WHERE id = $1", [fid])).rows[0].storage_key;
+  const roh = fs.readFileSync(path.join(filesDir, key));
+  assert.ok(!roh.includes(Buffer.from("JPEGDATA")), "verschlüsselt abgelegt");
+  // Gehen alle, verschwindet das Album samt Datei
+  await send(emil, "POST", `/api/vorhaben/${vh.id}/verlassen`);
+  await send(dora, "POST", `/api/vorhaben/${vh.id}/verlassen`);
+  assert.equal(fs.existsSync(path.join(filesDir, key)), false);
 });
 
 test("Pearl-Karte: freie Fenster in Berliner Zeit", async () => {

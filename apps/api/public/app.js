@@ -6,7 +6,7 @@ import { Netz } from "/netz.js";
 import { bereichHue, setzeBereichArten } from "/farben.js";
 import { zieleAnsicht, zielDetail, zieleTeaser, zieleJetzt, zieleRueckblick } from "/ziele.js";
 import { hinweisFuer, hinweisHtml } from "/hinweise.js";
-import { pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile } from "/pearl.js";
+import { pearlSeite, pearlGestalten, pearlZeigen, pearlCode, pearlVerbindung, pearlZeile, pearlFreigabe } from "/pearl.js";
 /** Beispiele fürs erste Anliegen: bewusst aus verschiedenen Leben, jedes Mal ein anderes */
 const ANLIEGEN_BEISPIELE = [
   "z. B. Masterarbeit bis März, Umzug planen, mehr Sport …",
@@ -866,7 +866,7 @@ let hub = "jetzt";
 /** Helfer für Deine Pearl (pearl.js). */
 const pctx = () => ({ $app, api, esc, haptic, go });
 const zctx = () => ({ $app, api, esc, scrib, haptic, chime, reward, go: (t) => go(t === "du" ? hub : t), eur, fmtDate });
-const views = { karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt, gespraech, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 function go(tab) {
   if (tab !== "du") { netz?.destroy(); netz = null; }
   location.hash = tab;
@@ -2797,6 +2797,38 @@ async function vorhaben() {
     } catch (err) { document.getElementById("vherr").textContent = err.message; }
   };
 }
+/** Album im Vorhaben: Fotos nur für die, die dabei sind. */
+async function vhAlbum(vid, leute) {
+  const box = document.getElementById("vhalbum");
+  if (!box) return;
+  let d;
+  try { d = await api(`/api/vorhaben/${vid}/fotos`); } catch (e) { box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`; return; }
+  if (!document.body.contains(box)) return;
+  box.innerHTML = `${d.fotos.length ? `<div class="vhfotos">${d.fotos.map((f) => `<button class="vhfoto" data-foto="${esc(f.id)}" data-mein="${f.vonMir ? 1 : 0}" aria-label="Foto ansehen"><img src="/api/vorhaben/fotos/${esc(f.id)}" alt="" loading="lazy"></button>`).join("")}</div>` : ""}
+    <div class="row vhalbumfuss"><span class="muted small grow">${d.fotos.length ? `${d.fotos.length} ${d.fotos.length === 1 ? "Foto" : "Fotos"} · ` : ""}${leute > 1 ? "nur für euch sichtbar" : "nur für die, die dabei sind"}</span>
+      <label class="chip vhfotoplus">Fotos hinzufügen<input type="file" accept="image/*" multiple hidden id="vhfotoin"></label></div><div class="err" id="vhfotoerr"></div>`;
+  document.getElementById("vhfotoin").onchange = async (e) => {
+    const files = [...e.target.files].slice(0, 30);
+    const label = box.querySelector(".vhfotoplus");
+    for (let i = 0; i < files.length; i++) {
+      label.firstChild.textContent = `Lädt ${i + 1} von ${files.length} …`;
+      const fd = new FormData(); fd.append("file", files[i]);
+      const res = await fetch(`/api/vorhaben/${vid}/fotos`, { method: "POST", headers: { "x-lotse": "1" }, body: fd });
+      if (!res.ok) { document.getElementById("vhfotoerr").textContent = (await res.json().catch(() => ({}))).error ?? "Das Foto ließ sich nicht hochladen."; break; }
+    }
+    haptic(); vhAlbum(vid, leute);
+  };
+  for (const b of box.querySelectorAll("[data-foto]")) b.onclick = () => {
+    haptic();
+    const o = document.createElement("div");
+    o.className = "vhgross";
+    o.innerHTML = `<img src="/api/vorhaben/fotos/${esc(b.dataset.foto)}" alt=""><div class="row">${b.dataset.mein === "1" ? `<button class="ghost" data-weg>Löschen</button>` : ""}<button class="primary" data-zu>Schließen</button></div>`;
+    document.body.appendChild(o);
+    o.querySelector("[data-zu]").onclick = () => o.remove();
+    o.querySelector("[data-weg]")?.addEventListener("click", async () => { await api(`/api/vorhaben/fotos/${b.dataset.foto}`, { method: "DELETE" }); o.remove(); vhAlbum(vid, leute); });
+  };
+}
+
 async function vorhabenDetail(vid, state) {
   const r = state ?? await api(`/api/vorhaben/${encodeURIComponent(vid)}`);
   const v = r.vorhaben;
@@ -2837,6 +2869,8 @@ async function vorhabenDetail(vid, state) {
             <label>Wer?<select name="zustaendig"><option value="">offen</option>${r.mitglieder.map((m) => `<option value="${esc(m.id)}">${esc(m.ich ? "Ich" : m.name)}</option>`).join("")}</select></label></div>
           <button class="primary">Hinzufügen</button></form></details></section>
     ${erledigt.length ? `<details class="vherledigt"><summary class="muted">${erledigt.length} erledigt</summary><section class="card list">${erledigt.map(schritt).join("")}</section></details>` : ""}
+    <h2 class="plain">Album</h2>
+    <section class="card vhalbum" id="vhalbum"><p class="muted small">Lädt …</p></section>
     <h2 class="plain">Kosten</h2>
     <section class="card hhgeld">
       <div class="vsum small"><b>${esc(eur(r.summeCents))}</b><span>zusammen</span></div>
@@ -2856,6 +2890,7 @@ async function vorhabenDetail(vid, state) {
   const err = (e) => { document.getElementById("vherr").textContent = e.message; };
   const run = async (fn) => { try { haptic(); vorhabenDetail(v.id, await fn()); } catch (e) { err(e); } };
   document.getElementById("back").onclick = () => go("vorhaben");
+  vhAlbum(v.id, r.mitglieder.length);
   document.getElementById("vhgespr")?.addEventListener("toggle", async (e) => {
     const box = document.getElementById("vhchat");
     if (!e.currentTarget.open || box.dataset.da) return;

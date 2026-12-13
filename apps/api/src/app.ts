@@ -41,7 +41,7 @@ import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
 import { NEUIGKEITEN, ungelesen } from "./neuigkeiten.js";
 import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
-import { einstellungen as pkEinstellungen, oeffentlich as pkOeffentlich, immerPrivat as pkImmerPrivat, neuerCode as pkNeuerCode, codeHash as pkCodeHash, normCode as pkNormCode, istCode as pkIstCode, freieFenster as pkFreieFenster, CODE_MINUTEN as PK_CODE_MINUTEN, type Bereich as PkBereich } from "./pearlkarte.js";
+import { einstellungen as pkEinstellungen, oeffentlich as pkOeffentlich, immerPrivat as pkImmerPrivat, neuerCode as pkNeuerCode, codeHash as pkCodeHash, normCode as pkNormCode, istCode as pkIstCode, freieFenster as pkFreieFenster, freigabe as pkFreigabe, darfSehen as pkDarfSehen, fragPrompt as pkFragPrompt, CODE_MINUTEN as PK_CODE_MINUTEN, type Bereich as PkBereich } from "./pearlkarte.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 export interface AppOptions {
@@ -3065,6 +3065,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const ids = (await db.query("DELETE FROM vorhaben_hinweise WHERE vorhaben_id = $1 AND user_id = $2 RETURNING obligation_id", [vid, req.userId])).rows.map((r) => r.obligation_id);
       await db.query("DELETE FROM vorhaben_teilnehmer WHERE vorhaben_id = $1 AND user_id = $2", [vid, req.userId]);
       if (ids.length) await asUser(pool, req.userId!, (c) => c.query("UPDATE obligations SET status = 'verworfen' WHERE id = ANY($1::uuid[]) AND status = 'offen'", [ids]));
+      // Ist niemand mehr dabei, verschwindet das Vorhaben samt Album
+      const weg = (await sys.query("SELECT f.storage_key FROM vorhaben_fotos f WHERE f.vorhaben_id = $1 AND NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = $1)", [vid])).rows;
+      for (const f of weg) fs.rmSync(path.join(opts.filesDir, f.storage_key), { force: true });
       await sys.query("DELETE FROM vorhaben v WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM vorhaben_teilnehmer t WHERE t.vorhaben_id = v.id)", [vid]);
       return { ok: true };
     });
@@ -3130,6 +3133,51 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const vid = await vDerZeile(req.userId!, "vorhaben_kosten", kid);
       await als(pool, req.userId!).query("DELETE FROM vorhaben_kosten WHERE id = $1", [kid]);
       return vLage(req.userId!, vid);
+    });
+
+    // ---------- Album im Vorhaben: nur für die, die dabei sind, verschlüsselt und an das Vorhaben gebunden ----------
+    const FOTO_MIME = new Set(["image/jpeg", "image/png", "image/heic", "image/webp"]);
+    const fotoAad = (vid: string) => `vorhaben:${vid}`;
+    priv.get("/api/vorhaben/:id/fotos", async (req) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      const rows = (await als(pool, req.userId!).query("SELECT id, von, created_at FROM vorhaben_fotos WHERE vorhaben_id = $1 ORDER BY created_at DESC LIMIT 300", [vid])).rows;
+      return { fotos: rows.map((r) => ({ id: r.id, vonMir: r.von === req.userId, am: r.created_at })) };
+    });
+    priv.post("/api/vorhaben/:id/fotos", async (req, reply) => {
+      const vid = uuidParam((req.params as { id: string }).id);
+      await vMitglied(req.userId!, vid);
+      const db = als(pool, req.userId!);
+      if (Number((await db.query("SELECT count(*) FROM vorhaben_fotos WHERE vorhaben_id = $1", [vid])).rows[0].count) >= 300) throw new HttpError(400, "Das Album ist voll.");
+      const file = await req.file();
+      if (!file) throw new HttpError(400, "Keine Datei erhalten.");
+      if (!FOTO_MIME.has(file.mimetype)) throw new HttpError(415, "Bitte ein Foto hochladen.");
+      const data = await file.toBuffer();
+      if (file.file.truncated) throw new HttpError(413, "Das Foto ist größer als 20 MB.");
+      fs.mkdirSync(path.join(opts.filesDir, "vorhaben"), { recursive: true, mode: 0o700 });
+      const storageKey = `vorhaben/${vid}-${crypto.randomUUID()}`;
+      fs.writeFileSync(path.join(opts.filesDir, storageKey), encryptFile(data, fotoAad(vid)), { mode: 0o600 });
+      const r = (await db.query("INSERT INTO vorhaben_fotos (vorhaben_id, von, storage_key, mime_type, size_bytes) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        [vid, req.userId, storageKey, file.mimetype, data.length])).rows[0];
+      return reply.status(201).send({ id: r.id });
+    });
+    priv.get("/api/vorhaben/fotos/:fid", async (req, reply) => {
+      const fid = uuidParam((req.params as { fid: string }).fid);
+      const r = (await als(pool, req.userId!).query("SELECT vorhaben_id, storage_key, mime_type FROM vorhaben_fotos WHERE id = $1", [fid])).rows[0];
+      if (!r) throw new HttpError(404, "Nicht gefunden");
+      const data = decryptFile(fs.readFileSync(path.join(opts.filesDir, r.storage_key)), fotoAad(r.vorhaben_id));
+      return reply.header("Content-Type", r.mime_type).header("X-Content-Type-Options", "nosniff").header("Cache-Control", "private, max-age=3600")
+        .header("Content-Disposition", "inline").send(data);
+    });
+    priv.delete("/api/vorhaben/fotos/:fid", async (req) => {
+      const fid = uuidParam((req.params as { fid: string }).fid);
+      const db = als(pool, req.userId!);
+      const r = (await db.query("SELECT vorhaben_id, von, storage_key FROM vorhaben_fotos WHERE id = $1", [fid])).rows[0];
+      if (!r) throw new HttpError(404, "Nicht gefunden");
+      if (r.von !== req.userId && (await vMitglied(req.userId!, r.vorhaben_id)) !== "anleger") throw new HttpError(403, "Löschen kann nur, wer das Foto hochgeladen hat.");
+      await db.query("DELETE FROM vorhaben_fotos WHERE id = $1", [fid]);
+      fs.rmSync(path.join(opts.filesDir, r.storage_key), { force: true });
+      return { ok: true };
     });
 
     // ---------- Dokumenten-Tresor ----------
@@ -3609,6 +3657,120 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       await logAction(req.userId!, null, "vorhaben_angelegt", { title: titel }, "ok");
       if (opts.push) sendToUser(sys, v.ander, { title: "Pearl", body: `${vorname(await userName(req.userId!))} hat „${titel}“ mit dir angelegt.`, url: `/#vorhaben/${vid}`, tag: `vorhaben-${vid}` }, opts.push).catch(() => {});
       return reply.status(201).send({ id: vid });
+    });
+
+    // ---------- Freigegebener Bereich: was Verbundene sehen dürfen ----------
+    async function freigabeVon(userId: string) {
+      const u = (await sys.query("SELECT display_name, email, preferences FROM users WHERE id = $1", [userId])).rows[0];
+      return { name: vorname(u?.display_name || u?.email?.split("@")[0] || "Jemand"), f: pkFreigabe(u?.preferences?.freigabe) };
+    }
+    const berlinTag = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+    /** Die nächsten fünf Tage, je Tag die freien Fenster. Es fließen nur Zeitpunkte, nie Titel. */
+    async function freieTage(userId: string) {
+      const belegt = (await als(pool, userId).query(
+        "SELECT due_at FROM obligations WHERE user_id = $1 AND kind = 'termin' AND status = 'offen' AND due_at BETWEEN now() - interval '2 hours' AND now() + interval '6 days'", [userId])).rows
+        .map((r) => ({ beginn: new Date(r.due_at) }));
+      const fenster = pkFreieFenster(belegt, new Date(), 5, 15);
+      return Array.from({ length: 5 }, (_, i) => {
+        const tag = berlinTag(new Date(Date.now() + i * 86400000));
+        return { tag, frei: fenster.filter((f) => berlinTag(new Date(f.beginn)) === tag) };
+      });
+    }
+    /** Was jemand mit mir teilt. Nur über eine bestehende Verbindung und nur, was freigegeben ist. */
+    async function freigegebenFuer(ichId: string, v: { id: string; ander: string }) {
+      const { name, f } = await freigabeVon(v.ander);
+      if (!pkDarfSehen(f, v.id)) return { name, zeit: null, arbeit: null, wuensche: null, empfehlungen: null, gut: null, frag: false, f };
+      const wuensche = f.wuensche ? (await sys.query(
+        "SELECT w.id, w.titel, g.von FROM pearl_wuensche w LEFT JOIN pearl_wunsch_vergeben g ON g.wunsch_id = w.id WHERE w.user_id = $1 ORDER BY w.created_at LIMIT 30", [v.ander])).rows
+        .map((w) => ({ id: w.id as string, titel: w.titel as string, vergeben: !!w.von, vonMir: w.von === ichId })) : null;
+      return {
+        name, f,
+        zeit: f.zeit ? await freieTage(v.ander) : null,
+        arbeit: f.arbeit.an && f.arbeit.text ? f.arbeit.text : null,
+        wuensche,
+        empfehlungen: f.empfehlungen.an && f.empfehlungen.liste.length ? f.empfehlungen.liste : null,
+        gut: f.gut.an && f.gut.liste.length ? f.gut.liste : null,
+        frag: f.frag,
+      };
+    }
+
+    priv.get("/api/freigabe", async (req) => {
+      const db = als(pool, req.userId!);
+      const u = (await db.query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0];
+      const wuensche = (await db.query("SELECT id, titel, quelle FROM pearl_wuensche WHERE user_id = $1 ORDER BY created_at", [req.userId])).rows;
+      const vs = (await db.query("SELECT id, a, b FROM pearl_verbindungen ORDER BY created_at LIMIT 100")).rows;
+      const leute = await Promise.all(vs.map(async (v) => ({ id: v.id, name: (await freigabeVon(v.a === req.userId ? v.b : v.a)).name })));
+      return { freigabe: pkFreigabe(u?.preferences?.freigabe), wuensche, verbindungen: leute };
+    });
+
+    priv.put("/api/freigabe", async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const db = als(pool, req.userId!);
+      const alt = pkFreigabe((await db.query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences?.freigabe);
+      const neu = pkFreigabe({ ...alt, ...b,
+        arbeit: { ...alt.arbeit, ...(b.arbeit && typeof b.arbeit === "object" ? b.arbeit : {}) },
+        empfehlungen: { ...alt.empfehlungen, ...(b.empfehlungen && typeof b.empfehlungen === "object" ? b.empfehlungen : {}) },
+        gut: { ...alt.gut, ...(b.gut && typeof b.gut === "object" ? b.gut : {}) } });
+      await db.query("UPDATE users SET preferences = coalesce(preferences, '{}'::jsonb) || jsonb_build_object('freigabe', $2::jsonb) WHERE id = $1", [req.userId, JSON.stringify(neu)]);
+      return { freigabe: neu };
+    });
+
+    priv.post("/api/freigabe/wuensche", async (req, reply) => {
+      const titel = str((req.body ?? {}) as Record<string, unknown>, "titel", { max: 80 })!.replace(/\s+/g, " ").trim();
+      if (!titel) throw new HttpError(400, "Was wünschst du dir?");
+      const db = als(pool, req.userId!);
+      if (Number((await db.query("SELECT count(*) FROM pearl_wuensche WHERE user_id = $1", [req.userId])).rows[0].count) >= 30) throw new HttpError(400, "Die Wunschliste ist voll.");
+      const w = (await db.query("INSERT INTO pearl_wuensche (user_id, titel) VALUES ($1, $2) RETURNING id, titel, quelle", [req.userId, titel])).rows[0];
+      return reply.status(201).send(w);
+    });
+
+    priv.delete("/api/freigabe/wuensche/:wid", async (req) => {
+      const wid = uuidParam((req.params as { wid: string }).wid);
+      await als(pool, req.userId!).query("DELETE FROM pearl_wuensche WHERE id = $1", [wid]);
+      return { ok: true };
+    });
+
+    priv.get("/api/karte/p/:id/freigegeben", async (req) => {
+      const v = await verbindung(req.userId!, uuidParam((req.params as { id: string }).id));
+      const { f: _f, ...rest } = await freigegebenFuer(req.userId!, v);
+      return rest;
+    });
+
+    // Einen Wunsch verschenken oder freigeben. Die Person mit der Wunschliste erfährt nie, wer.
+    priv.post("/api/karte/p/:id/wunsch/:wid", async (req) => {
+      const v = await verbindung(req.userId!, uuidParam((req.params as { id: string }).id));
+      const wid = uuidParam((req.params as { wid: string }).wid);
+      const { f } = await freigabeVon(v.ander);
+      const w = (await sys.query("SELECT w.id, g.von FROM pearl_wuensche w LEFT JOIN pearl_wunsch_vergeben g ON g.wunsch_id = w.id WHERE w.id = $1 AND w.user_id = $2", [wid, v.ander])).rows[0];
+      if (!w || !f.wuensche || !pkDarfSehen(f, v.id)) throw new HttpError(404, "Diesen Wunsch gibt es nicht.");
+      const vergeben = ((req.body ?? {}) as { vergeben?: unknown }).vergeben !== false;
+      if (vergeben) {
+        if (w.von && w.von !== req.userId) throw new HttpError(409, "Den schenkt schon jemand.");
+        await sys.query("INSERT INTO pearl_wunsch_vergeben (wunsch_id, von) VALUES ($1, $2) ON CONFLICT DO NOTHING", [wid, req.userId]);
+      } else await als(pool, req.userId!).query("DELETE FROM pearl_wunsch_vergeben WHERE wunsch_id = $1", [wid]);
+      return { vergeben, vonMir: vergeben };
+    });
+
+    // Frag meine Pearl: antwortet nur aus dem, was freigegeben ist. Die KI-Kosten trägt, wer fragt.
+    priv.post("/api/karte/p/:id/frage", async (req) => {
+      const v = await verbindung(req.userId!, uuidParam((req.params as { id: string }).id));
+      const frage = str((req.body ?? {}) as Record<string, unknown>, "frage", { max: 300 })!.trim();
+      if (!frage) throw new HttpError(400, "Was möchtest du wissen?");
+      const g = await freigegebenFuer(req.userId!, v);
+      if (!g.frag) throw new HttpError(403, `${g.name} hat das Fragen nicht freigegeben.`);
+      if (ai.name === "platzhalter" || !ai.frag) throw new HttpError(503, "Fragen geht, sobald mein KI-Schlüssel da ist.");
+      if (!(await takeAi(sys, req.userId!, "gespraech"))) throw new HttpError(429, "Für heute ist genug gefragt. Morgen gern wieder.");
+      const teile: string[] = [];
+      if (g.arbeit) teile.push(`Arbeitet gerade an: ${g.arbeit}`);
+      if (g.wuensche?.length) teile.push(`Wunschliste: ${g.wuensche.filter((w) => !w.vergeben).map((w) => w.titel).join("; ") || "alles schon vergeben"}`);
+      if (g.empfehlungen) teile.push(`Empfiehlt: ${g.empfehlungen.join("; ")}`);
+      if (g.gut) teile.push(`Gut zu wissen: ${g.gut.join("; ")}`);
+      if (g.zeit) teile.push(`Freie Zeiten (nur frei oder belegt): ${g.zeit.filter((t) => t.frei.length).map((t) => t.tag).join(", ") || "in den nächsten Tagen keine"}`);
+      let antwort: string | null = null;
+      try { antwort = await ai.frag(pkFragPrompt(g.name, teile, frage)); } catch (err) { app.log.warn({ err: (err as Error).message }, "Frag meine Pearl fehlgeschlagen"); }
+      if (!antwort) throw new HttpError(502, "Das hat gerade nicht geklappt. Versuch es gleich nochmal.");
+      await logAction(req.userId!, null, "pearl_gefragt", {}, "ok");
+      return { antwort };
     });
 
     priv.get("/api/netz", async (req) => {
