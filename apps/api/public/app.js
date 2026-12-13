@@ -1778,8 +1778,9 @@ function baldKarte() {
 async function mehr() {
   me = await api("/api/me"); setzeBereichArten(me.bereichArten);
   const accounts = await api("/api/mail-accounts");
-  const backup = me.isAdmin ? await api("/api/backup") : null;
-  const platzStand = me.isAdmin ? await api("/api/admin/platz").catch(() => null) : null;
+  // Betreiber-Funktionen gehen nur mit Zwei-Faktor (der Server prüft das auch)
+  const backup = me.isAdmin && me.totpEnabled ? await api("/api/backup").catch(() => null) : null;
+  const platzStand = me.isAdmin && me.totpEnabled ? await api("/api/admin/platz").catch(() => null) : null;
   const cal = await api("/api/calendar");
   const push = await api("/api/push");
   const nutzung = await api("/api/ki-nutzung").catch(() => null);
@@ -1836,6 +1837,7 @@ async function mehr() {
       <div class="row">${cal.active ? `<button id="calnew">Neuer Link</button><button id="caloff">Beenden</button>` : `<button class="primary" id="calnew">Kalender verbinden</button>`}</div>
       <div id="calbox"></div></div>
     ${backup ? backupCard(backup) : ""}
+    ${me.isAdmin && !me.totpEnabled ? `<div class="card"><h3>Backup und Betreiber-Ansichten</h3><p class="muted">Gehen nur mit Zwei-Faktor-Anmeldung, weil sie an die Daten aller Personen heranreichen. Richte sie unten unter Sicherheit und Daten ein.</p></div>` : ""}
     <div class="card"><h3>Töne</h3><label class="row"><input type="checkbox" id="toene" ${me.preferences?.toene !== false ? "checked" : ""}> Sanfte Töne beim Erledigen</label></div>
     <div class="card"><button id="relife">Lebenslage anpassen</button></div>
     <div class="card"><button data-go="protokoll">Aktivität ansehen</button></div>
@@ -2164,11 +2166,22 @@ function backupCard(b) {
 }
 
 function wireBackup() {
-  const run = async (replace) => {
+  // Erst Passwort und Code abfragen: wer das Backup einrichtet, kommt an die Daten aller Konten
+  const run = (replace) => {
     if (replace && !confirm("Neu einrichten? Der alte Kurzbefehl funktioniert dann nicht mehr. Alte Backups lassen sich weiter nur mit dem alten Code öffnen.")) return;
+    const box = document.getElementById("bkbox");
+    box.innerHTML = `<form id="bkform" class="datenform"><p class="muted">Zur Sicherheit: dein Passwort und der Code aus der Authenticator-App.</p>
+      <input type="password" name="password" autocomplete="current-password" placeholder="Dein Passwort" required>
+      <input name="totp" inputmode="numeric" autocomplete="one-time-code" placeholder="Code aus der Authenticator-App" required>
+      <button class="primary">Weiter</button><div class="err" id="bkerr"></div></form>`;
+    const f = document.getElementById("bkform");
+    f.querySelector('[name="password"]').focus();
+    f.onsubmit = (e) => { e.preventDefault(); einrichten(replace, f.password.value, f.totp.value); };
+  };
+  const einrichten = async (replace, password, totp) => {
     let r;
-    try { r = await api("/api/backup/setup", { method: "POST", body: { replace } }); }
-    catch (err) { alert(err.message); return; }
+    try { r = await api("/api/backup/setup", { method: "POST", body: { replace, password, totp } }); }
+    catch (err) { document.getElementById("bkerr").textContent = err.message; return; }
     document.querySelectorAll("#bksetup, #bkreset").forEach((el) => el.hidden = true);
     document.getElementById("bkbox").innerHTML = `
       <h3>1. Wiederherstellungscode sichern</h3>
@@ -2585,11 +2598,12 @@ function wireDaten() {
         form.reset(); form.hidden = true; haptic(); chime("fertig");
       } else if (mode === "reset") {
         $tabs.hidden = true;
-        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("aufgeräumt", "var(--p-mint)")}.</h1></div></div><p class="lead">Pearl hat alles vergessen. Lass uns neu anfangen.</p><button class="primary" onclick="location.href='/'">Los geht's</button></div>`;
+        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("aufgeräumt", "var(--p-mint)")}.</h1></div></div><p class="lead">Pearl hat alles vergessen. Lass uns neu anfangen.</p><button class="primary" data-heim>Los geht's</button></div>`;
       } else {
         $tabs.hidden = true;
-        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Pearl ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" onclick="location.href='/'">Zur Startseite</button></div>`;
+        $app.innerHTML = `<div class="auth"><div class="hero">${orb()}<div><h1>Alles ${scrib("gelöscht", "var(--p-rose)")}.</h1></div></div><p class="lead">Danke, dass du Pearl ausprobiert hast. Deine Daten sind weg, auch die Briefe.</p><button class="primary" data-heim>Zur Startseite</button></div>`;
       }
+      $app.querySelector("[data-heim]")?.addEventListener("click", () => { location.href = "/"; });
     } catch (err) { document.getElementById("datenerr").textContent = err.message; }
     go_.disabled = false;
   };
