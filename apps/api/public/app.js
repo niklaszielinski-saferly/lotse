@@ -2488,16 +2488,23 @@ function rundeLauf(r) {
       return;
     }
     const [bg, fg] = areaColor(p.bereich);
+    // Aus einer alten Mail, erst beim ersten Einlesen gefunden: erst fragen, ob das überhaupt noch ansteht
     const knoepfe = p.art === "freigabe"
       ? `<button class="primary big" data-ja>Ja, erledigen</button><button data-ansehen>Ansehen</button>`
-      : p.art === "frist" ? `<button class="primary big" data-erledigt>Erledigt</button>`
+      : p.art === "frist" && p.pruefen ? `<button class="primary big" data-erledigt>Hat sich erledigt</button><button data-aktuell>Steht noch an</button>`
+      : p.art === "frist" ? `${p.handeln ? `<button class="primary big" data-handeln-runde>${esc(p.handeln)}</button>` : ""}<button class="${p.handeln ? "" : "primary big"}" data-erledigt>Erledigt</button>`
       : `<button class="primary big" data-gesehen>Gesehen</button>`;
+    const kurzDatum = (t) => new Date(`${t}T12:00:00Z`).toLocaleDateString("de-DE", { day: "numeric", month: "long" });
+    const quelle = p.von || p.seit ? `${p.art === "post" ? "" : "Aus einer Mail"}${p.von ? ` von ${p.von}` : ""}${p.seit ? ` vom ${kurzDatum(p.seit)}` : ""}`.trim() : "";
     el.innerHTML = `<div class="focus-top"><span>Runde · ${i + 1} von ${liste.length}</span><button class="ghost light" data-x aria-label="Runde unterbrechen">Später weiter</button></div>
       <div class="focus-in">
-        <span class="runde-art">${esc(RUNDE_ART[p.art])}</span>
+        <span class="runde-art">${esc(p.art === "frist" && p.pruefen ? "Noch aktuell?" : RUNDE_ART[p.art])}</span>
         ${p.bereich ? `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(p.bereich)}</span>` : ""}
         <h2 class="focus-title">${esc(p.titel)}</h2>
         ${p.zusatz ? `<p class="reward-sub">${esc(p.zusatz)}</p>` : ""}
+        ${p.warum ? `<p class="runde-warum">${esc(p.warum)}</p>` : ""}
+        ${p.art === "frist" && p.pruefen ? `<p class="runde-quelle">Die Mail ist schon älter. Hat sich das inzwischen erledigt?</p>` : ""}
+        ${quelle ? `<p class="runde-quelle">${esc(quelle)}</p>` : ""}
         <div class="focus-actions">${knoepfe}<button class="ghost light" data-spaeter>Morgen</button></div>
         ${p.dokumentId ? `<button class="srcchip" data-doc="${esc(p.dokumentId)}">${p.art === "post" ? "Öffnen" : "Brief ansehen"}</button>` : ""}
       </div>`;
@@ -2507,6 +2514,10 @@ function rundeLauf(r) {
     const e = el.querySelector("[data-erledigt]");
     if (e) e.onclick = async () => { try { await api(`/api/obligations/${p.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return alert(err.message); } fertig(); };
     const g = el.querySelector("[data-gesehen]"); if (g) g.onclick = fertig;
+    const ak = el.querySelector("[data-aktuell]");
+    if (ak) ak.onclick = async () => { haptic(); try { await api(`/api/obligations/${p.id}`, { method: "PATCH", body: { aktuell: true } }); } catch (err) { return alert(err.message); } p.pruefen = false; render(); };
+    const hr = el.querySelector("[data-handeln-runde]");
+    if (hr) hr.onclick = () => { haptic(); close(() => { hub = "jetzt"; go(`handeln/${p.id}`); }); };
     const ja = el.querySelector("[data-ja]");
     if (ja) ja.onclick = async () => { try { await api(`/api/proposals/${p.id}/decision`, { method: "POST", body: { decision: "ja" } }); } catch (err) { return alert(err.message); } fertig(); };
     const an_ = el.querySelector("[data-ansehen]"); if (an_) an_.onclick = () => close(() => freigabe(p.id));

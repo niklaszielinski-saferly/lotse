@@ -755,6 +755,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
     priv.patch("/api/obligations/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
+      // „Steht noch an“ auf die Frage „Ist das noch aktuell?“: merken, nicht wieder fragen
+      if ((req.body as { aktuell?: unknown } | null)?.aktuell === true) {
+        const r = await asUser(pool, req.userId!, async (c) =>
+          (await c.query("UPDATE obligations SET aktuell_bestaetigt_am = now() WHERE id = $1 RETURNING *", [id])).rows[0]);
+        if (!r) throw new HttpError(404, "Nicht gefunden");
+        return mapObligation(r);
+      }
       const status = str(req.body, "status")!;
       if (!["offen", "erledigt", "verworfen"].includes(status)) throw new HttpError(400, "Unbekannter Status.");
       const row = await asUser(pool, req.userId!, async (c) =>

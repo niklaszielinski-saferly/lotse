@@ -3,6 +3,7 @@ import { asUser } from "./db.js";
 import { dueLabel, urgencyFor } from "./ampel.js";
 import { berlin } from "./push.js";
 import { einreihen } from "./warteschlange.js";
+import { handlungsLabel } from "./handeln.js";
 
 /**
  * Tägliche Runde: einmal am Tag stellt Pearl zusammen, was heute dran ist, egal aus welchem Bereich.
@@ -20,10 +21,21 @@ export interface Punkt {
   dringend: boolean;
   dokumentId: string | null;
   status: PunktStatus;
+  /** Worum es geht, aus dem Gelesenen: damit man ohne den Brief zu öffnen entscheiden kann. */
+  warum?: string | null;
+  /** Von wem und von wann die Quelle ist. */
+  von?: string | null;
+  seit?: string | null;
+  /** Aus einer alten Mail, die erst beim ersten Einlesen gefunden wurde: Pearl fragt, ob das noch aktuell ist. */
+  pruefen?: boolean;
+  /** Beschriftung des Knopfs zum Handeln aus der App (Bezahlen, Antworten, Kündigen …). */
+  handeln?: string | null;
 }
 export interface Runde { tag: string; punkte: Punkt[]; abgeschlossen: boolean; offen: number }
 
 export const MAX_PUNKTE = 6;
+/** Mail war beim Anlegen der Aufgabe schon so viele Tage alt: dann fragt Pearl, ob das noch aktuell ist. */
+export const ALT_TAGE = 10;
 const kurz = (s: string | null | undefined, n = 140) => (s ? (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s) : null);
 
 /** Sammelt die Punkte für heute. Läuft immer im Namen genau einer Person (RLS). */
@@ -53,7 +65,7 @@ export async function stelleZusammen(c: pg.PoolClient, now = new Date()): Promis
         AND d.category IS DISTINCT FROM 'newsletter'
       ORDER BY d.received_at DESC LIMIT 4`, [now],
   )).rows.filter((d) => !schonDa.has(d.id)).slice(0, 2).map((d): Punkt => ({
-    art: "post", id: d.id, titel: d.title, zusatz: kurz(d.von ? `Von ${d.von}` : d.summary), bereich: d.bereich ?? null, dringend: d.urgency === "rot", dokumentId: d.id, status: "offen",
+    art: "post", id: d.id, titel: d.title, zusatz: d.von ? `Von ${d.von}` : null, warum: kurz(d.summary, 260), bereich: d.bereich ?? null, dringend: d.urgency === "rot", dokumentId: d.id, status: "offen",
   }));
 
   return [...freigaben, ...fristen.filter((f) => f.dringend), ...post, ...fristen.filter((f) => !f.dringend)].slice(0, MAX_PUNKTE);
@@ -77,6 +89,29 @@ export async function aktualisiere(c: pg.PoolClient, punkte: Punkt[]): Promise<P
   return punkte.filter((p) => da.has(p.id)).map((p) => (fertig.has(p.id) ? { ...p, status: "erledigt" as const } : p));
 }
 
+/**
+ * Holt zu den Fristen der Runde frisch, worum es geht (Zusammenfassung, Absender, Datum der Mail), ob Pearl nachfragen soll
+ * und welcher Knopf zum Handeln passt. Frisch beim Lesen, damit auch eine schon gespeicherte Runde das zeigt und
+ * „Steht noch an“ sofort wirkt.
+ */
+export async function anreichern(c: pg.PoolClient, punkte: Punkt[]): Promise<Punkt[]> {
+  const f = punkte.filter((p) => p.art === "frist").map((p) => p.id);
+  if (!f.length) return punkte;
+  const info = new Map((await c.query(
+    `SELECT o.id, o.kind, o.source_document_id, d.summary, d.received_at, x.name AS von,
+            (d.received_at IS NOT NULL AND d.received_at < o.created_at - make_interval(days => ${ALT_TAGE}) AND o.aktuell_bestaetigt_am IS NULL) AS pruefen
+       FROM obligations o LEFT JOIN documents d ON d.id = o.source_document_id LEFT JOIN actors x ON x.id = COALESCE(o.counterparty, d.sender_id)
+      WHERE o.id = ANY($1::uuid[])`, [f])).rows.map((r) => [r.id as string, r]));
+  return punkte.map((p) => {
+    const o = p.art === "frist" ? info.get(p.id) : null;
+    if (!o) return p;
+    return {
+      ...p, warum: kurz(o.summary, 260), von: o.von ?? null, seit: o.received_at ? new Date(o.received_at).toISOString().slice(0, 10) : null,
+      pruefen: !!o.pruefen, handeln: handlungsLabel({ kind: o.kind, source_document_id: o.source_document_id }),
+    };
+  });
+}
+
 const alsRunde = (tag: string, punkte: Punkt[], abgeschlossen: boolean): Runde =>
   ({ tag, punkte, abgeschlossen, offen: punkte.filter((p) => p.status === "offen").length });
 
@@ -97,7 +132,7 @@ export async function holeRunde(pool: pg.Pool, userId: string, now = new Date())
       }
       r = neu.rows[0] ?? (await c.query("SELECT punkte, abgeschlossen_am FROM tagesrunde WHERE tag = $1", [day])).rows[0];
     }
-    const punkte = await aktualisiere(c, r.punkte as Punkt[]);
+    const punkte = await anreichern(c, await aktualisiere(c, r.punkte as Punkt[]));
     return alsRunde(day, punkte, !!r.abgeschlossen_am);
   });
 }

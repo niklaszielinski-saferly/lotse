@@ -118,6 +118,34 @@ test("Tägliche Runde: Freigabe zuerst, dann Dringendes, neue Post, Rest; einmal
   assert.equal((await call(fremd, "POST", "/api/tagesrunde/punkt", { id: gelb, status: "erledigt" })).statusCode, 404);
 });
 
+test("Tägliche Runde: worum es geht, von wem, Knopf zum Handeln; bei alter Mail erst fragen, ob es noch ansteht", async () => {
+  const cookie = await register("aktuell@example.org");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'aktuell@example.org'")).rows[0].id;
+  const von = (await pool.query("INSERT INTO actors (user_id, name, kind) VALUES ($1, 'SoundCloud', 'organisation') RETURNING id", [uid])).rows[0].id;
+  // Alte Mail (vor 40 Tagen), erst jetzt beim ersten Einlesen gefunden
+  const alt = (await pool.query(
+    "INSERT INTO documents (user_id, source, title, summary, sender_id, received_at) VALUES ($1, 'mail', 'Zahlung fehlgeschlagen', 'Die Abbuchung für SoundCloud Go ist fehlgeschlagen. Ohne neue Zahlungsmethode endet das Abo.', $2, now() - interval '40 days') RETURNING id",
+    [uid, von])).rows[0].id;
+  const o = (await pool.query("INSERT INTO obligations (user_id, kind, title, due_at, source_document_id) VALUES ($1, 'zahlung', 'SoundCloud-Zahlungsmethode aktualisieren', now() + interval '3 days', $2) RETURNING id", [uid, alt])).rows[0].id;
+  await pool.query("DELETE FROM tagesrunde WHERE user_id = $1", [uid]);
+  let p = (await call(cookie, "GET", "/api/tagesrunde")).json().punkte.find((x: { id: string }) => x.id === o);
+  assert.match(p.warum, /fehlgeschlagen/);
+  assert.equal(p.von, "SoundCloud");
+  assert.ok(p.seit);
+  assert.equal(p.pruefen, true, "aus alter Mail: erst fragen");
+  assert.equal(p.handeln, "Bezahlen");
+  // „Steht noch an“: wird gemerkt, nicht wieder gefragt, auch in der schon gespeicherten Runde
+  assert.equal((await call(cookie, "PATCH", `/api/obligations/${o}`, { aktuell: true })).statusCode, 200);
+  p = (await call(cookie, "GET", "/api/tagesrunde")).json().punkte.find((x: { id: string }) => x.id === o);
+  assert.equal(p.pruefen, false);
+  // Frische Aufgabe aus junger Mail wird nicht hinterfragt
+  const jung = (await pool.query("INSERT INTO documents (user_id, source, title, summary, received_at) VALUES ($1, 'mail', 'Rechnung', 'Bitte zahlen.', now() - interval '1 day') RETURNING id", [uid])).rows[0].id;
+  const o2 = (await pool.query("INSERT INTO obligations (user_id, kind, title, due_at, source_document_id) VALUES ($1, 'zahlung', 'Rechnung zahlen', now() + interval '2 days', $2) RETURNING id", [uid, jung])).rows[0].id;
+  await pool.query("DELETE FROM tagesrunde WHERE user_id = $1", [uid]);
+  p = (await call(cookie, "GET", "/api/tagesrunde")).json().punkte.find((x: { id: string }) => x.id === o2);
+  assert.equal(p.pruefen, false);
+});
+
 test("Tägliche Runde: Takt reiht ab 5 Uhr je aktiver Person einmal ein", async () => {
   await register("takt@example.org");
   const frueh = new Date("2026-12-14T03:00:00Z"); // 4 Uhr in Berlin
