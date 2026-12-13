@@ -310,17 +310,31 @@ export class Netz {
     this.schwarm ??= new Map();
     const saat = (id) => { let s = 0; for (const ch of id) s = (s * 31 + ch.charCodeAt(0)) >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
     const gauss = (r) => { const u = Math.max(1e-6, r()), w = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * w); };
+    // Die Hülle der Pearl, von innen gesehen: ganz leise Punkte auf einer großen Kugel um alles herum
+    if (!this.eben) {
+      let weit = 0; for (const n of this.nodes.values()) if (this.sichtbar(n)) weit = Math.max(weit, Math.hypot(n.x, n.y, n.z));
+      const RH = Math.max(BAHN * 1.2, weit * 1.3), N = 520;
+      this.huelle ??= Array.from({ length: N }, (_, i) => { const y = 1 - 2 * (i + 0.5) / N, rr = Math.sqrt(1 - y * y), th = i * 2.39996; return [rr * Math.cos(th), y, rr * Math.sin(th), 0.6 + ((i * 7919) % 97) / 97]; });
+      ctx.fillStyle = P.dark ? "oklch(0.86 0.02 250)" : "oklch(0.55 0.02 250)";
+      for (const [hx, hy, hz, hs] of this.huelle) {
+        const [px, py, sc] = this.project(hx * RH, hy * RH, hz * RH);
+        const tief = Math.max(0, Math.min(1, (sc - 0.6) * 1.6));
+        ctx.globalAlpha = (0.07 + 0.26 * tief) * (P.dark ? 1 : 0.8);
+        const sz = hs * (0.5 + 0.5 * tief) / Math.sqrt(k);
+        ctx.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+      }
+    }
     if (P.dark) ctx.globalCompositeOperation = "lighter";
     for (const n of this.nodes.values()) {
       if (!this.sichtbar(n) || !n._p || n.type === "ich") continue; // die Wolke bist du: kein Punkt in der Mitte
       const g = wiegen(n); if (g <= 0.02) continue;
       const mitte = n.type === "ich" || n === this.fokus;
       const gg = n.type === "bereich" ? Math.sqrt((n.menge ?? 1) / this.mengeMax) : 0;
-      const sig = mitte ? (n.type === "pearl" ? 34 : 20) : n.type === "pearl" ? 20 : n.type === "bereich" ? 13 + gg * 18 : 6.5, anzahl = mitte ? (n.type === "pearl" ? 320 : 140) : n.type === "pearl" ? 240 : n.type === "bereich" ? Math.round(70 + gg * 150) : 14;
+      const sig = mitte ? (n.type === "pearl" ? 34 : 20) : n.type === "pearl" ? 20 : n.type === "bereich" ? 13 + gg * 18 : 6.5, anzahl = mitte ? (n.type === "pearl" ? 320 : 140) : n.type === "pearl" ? 240 : n.type === "bereich" ? Math.round(90 + gg * 190) : 9;
       let sw = this.schwarm.get(n.id);
       if (!sw || sw.length !== anzahl) {
         const r = saat(n.id);
-        sw = Array.from({ length: anzahl }, () => { const a = r() * 6.2832, d = Math.abs(gauss(r)) * sig; const uy = r() * 2 - 1; return { a, d, uy: uy * 0.8, ur: Math.sqrt(1 - uy * uy), w: (0.25 + r() * 0.5) * (r() < 0.5 ? -1 : 1) / Math.sqrt(1 + d / 6), r: 0.35 + r() * 0.9, o: 0.25 + r() * 0.6 }; });
+        sw = Array.from({ length: anzahl }, () => { const a = r() * 6.2832, d = Math.abs(gauss(r)) * sig; const uy = r() * 2 - 1; return { a, d, uy: uy * 0.8, ur: Math.sqrt(1 - uy * uy), w: (0.25 + r() * 0.5) * (r() < 0.5 ? -1 : 1) / Math.sqrt(1 + d / 6), r: 0.3 + r() * 0.75, o: 0.25 + r() * 0.6 }; });
         this.schwarm.set(n.id, sw);
       }
       const h = this.heimat.get(n.id), col = n.type === "ich" ? tinte : h != null ? this.farbe(h) : P.quiet;
@@ -351,10 +365,13 @@ export class Netz {
       ctx.fillStyle = h != null ? this.farbe(h) : P.quiet;
       const m = lit ? 14 : 6;
       for (let i = 0; i < m; i++) {
-        const u = ((still ? 0 : t * 0.05) + l.ph + i / m) % 1, e = Math.sin(u * Math.PI), q = 1 - u;
-        const px = q * q * x1 + 2 * q * u * cx + u * u * x2 + Math.sin(i * 7.1 + t * 0.6) * 1.4, py = q * q * y1 + 2 * q * u * cy + u * u * y2 + Math.cos(i * 5.3 + t * 0.5) * 1.4;
-        ctx.globalAlpha = (near ? (lit ? 0.8 : 0.05) : 0.42) * e * Math.min(1, g);
-        ctx.beginPath(); ctx.arc(px, py, (lit ? 0.9 : 0.6) / Math.sqrt(k), 0, 6.283); ctx.fill();
+        // Ein Lichtpunkt mit kurzem Schweif, wie in deiner Pearl
+        for (let j = 0; j < (still ? 1 : 4); j++) {
+          const u = (((still ? 0 : t * 0.05) + l.ph + i / m - j * 0.012) % 1 + 1) % 1, e = Math.sin(u * Math.PI), q = 1 - u;
+          const px = q * q * x1 + 2 * q * u * cx + u * u * x2 + Math.sin(i * 7.1 + t * 0.6) * 1.4, py = q * q * y1 + 2 * q * u * cy + u * u * y2 + Math.cos(i * 5.3 + t * 0.5) * 1.4;
+          ctx.globalAlpha = (near ? (lit ? 0.8 : 0.05) : 0.45) * e * Math.min(1, g) * (1 - j / 4);
+          ctx.beginPath(); ctx.arc(px, py, (lit ? 0.9 : 0.6) * (1 - j * 0.15) / Math.sqrt(k), 0, 6.283); ctx.fill();
+        }
       }
     }
     ctx.globalCompositeOperation = "source-over";
@@ -670,7 +687,7 @@ export class Netz {
         const gg = Math.sqrt((b.menge ?? 1) / this.mengeMax), atem = still ? 1 : 1 + 0.06 * Math.sin(t * 0.4 + b.phase);
         const ax = mitte._p[0] + (b._p[0] - mitte._p[0]) * 0.8, ay = mitte._p[1] + (b._p[1] - mitte._p[1]) * 0.8, R = (55 + gg * 70) * atem;
         const au = ctx.createRadialGradient(ax, ay, 0, ax, ay, R);
-        au.addColorStop(0, this.farbe(h, (P.dark ? 0.3 : 0.2) * (0.45 + 0.55 * gg))); au.addColorStop(1, this.farbe(h, 0));
+        au.addColorStop(0, this.farbe(h, (P.dark ? 0.22 : 0.15) * (0.45 + 0.55 * gg))); au.addColorStop(1, this.farbe(h, 0));
         ctx.globalAlpha = Math.min(1, g) * (near ? 0.6 : 1); ctx.fillStyle = au; ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.283); ctx.fill();
       }
       if (this.wolkig) this.wolkeMalen(ctx, t, still, wiegen, near);
@@ -795,7 +812,15 @@ export class Netz {
           ctx.beginPath(); ctx.arc(x, y, 22 * g, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
           ctx.globalAlpha = dim ? 0.25 : 1; ctx.fillStyle = tinte; ctx.beginPath(); ctx.arc(x, y, 3.4 * g, 0, 6.283); ctx.fill();
         }
-        if (n.type !== "pearl" || mitte) {
+        if (this.wolkig && n.type !== "pearl" && n.type !== "bereich" && !mitte) {
+          // Wie in deiner Pearl: jedes Ding ein klarer kleiner Lichtkern mit Schein in der Farbe seines Bereichs
+          const sr = 7 * g * gross, sch = ctx.createRadialGradient(x, y, 0, x, y, sr);
+          sch.addColorStop(0, h != null ? this.farbe(h, P.dark ? 0.35 : 0.25) : P.quiet); sch.addColorStop(1, this.farbe(h ?? 0, 0));
+          ctx.globalAlpha = dim ? 0.25 : 1; ctx.fillStyle = sch; ctx.beginPath(); ctx.arc(x, y, sr, 0, 6.283); ctx.fill();
+          ctx.globalAlpha = dim ? 0.3 : 0.95;
+          ctx.fillStyle = n.type === "aufgabe" && n.urgency === "rot" ? P.rot : `oklch(${P.dark ? 0.94 : 0.42} ${P.dark ? 0.05 : 0.09} ${h ?? 250})`;
+          ctx.beginPath(); ctx.arc(x, y, Math.max(1, rr * 0.7), 0, 6.283); ctx.fill();
+        } else if (n.type !== "pearl" || mitte) {
           ctx.globalAlpha = (dim ? 0.25 : n.type === "bereich" || mitte ? 1 : 0.85);
           ctx.fillStyle = fc; ctx.beginPath(); ctx.arc(x, y, rr, 0, 6.283); ctx.fill();
         }
