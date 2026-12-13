@@ -1,7 +1,7 @@
 {
   "name": "lotse",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Adaptiver KI-Life-Manager (Arbeitstitel Lotse)",
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {

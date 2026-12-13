@@ -53,6 +53,7 @@ import { SPRECHWEISEN, BEISPIEL_FRAGE, MAX_EIGENE, istSprechweise, eigeneBeschre
 import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { einstellungen as pkEinstellungen, oeffentlich as pkOeffentlich, immerPrivat as pkImmerPrivat, neuerCode as pkNeuerCode, codeHash as pkCodeHash, normCode as pkNormCode, istCode as pkIstCode, freieFenster as pkFreieFenster, freigabe as pkFreigabe, darfSehen as pkDarfSehen, fragPrompt as pkFragPrompt, CODE_MINUTEN as PK_CODE_MINUTEN, type Bereich as PkBereich } from "./pearlkarte.js";
+import { ordne, ueberholt, schluessel, type OAufgabe } from "./ordner.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
 /** Faire Plätze (Studienrabatt vormerken, freie Plätze) erst mit FAIRE_PLAETZE=1. */
@@ -185,6 +186,8 @@ function mapObligation(o: Record<string, any>, now = new Date()) {
     lifeArea: o.life_area_name ?? null,
     sourceDocumentId: o.source_document_id,
     sourceExcerpt: o.source_excerpt,
+    // Woher die Aufgabe kommt (mail, upload, ...), damit der Knopf „Mail ansehen“ statt „Brief ansehen“ sagt
+    sourceKind: o.source_kind ?? null,
     kuemmert: o.kuemmert ?? null,
     kuemmertNotiz: o.kuemmert_notiz ?? null,
     // Handeln aus der App: Beschriftung des Knopfs neben „Erledigt“ und was zuletzt schon passiert ist
@@ -747,7 +750,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         (await c.query(
           `SELECT o.*, a.name AS life_area_name,
                   (SELECT helper_name FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert,
-                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz
+                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz,
+                  (SELECT dd.source FROM documents dd WHERE dd.id = o.source_document_id) AS source_kind
              FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
            WHERE ($1::text IS NULL OR o.status = $1) ORDER BY o.status = 'offen' DESC, o.due_at NULLS LAST, o.created_at`,
           [status ?? null],
@@ -992,6 +996,71 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return (await c.query(`${VERTRAG_SQL} WHERE k.id = $1`, [row.id])).rows[0];
     }
 
+    // Lage seit dem letzten Besuch: was neu kam, was davon zählt, was still abgelegt ist. Ohne KI, Pearl formuliert daraus in der App.
+    priv.get("/api/lage", async (req) => {
+      const q = req.query as Record<string, string>;
+      const seit = q.seit && !Number.isNaN(Date.parse(q.seit)) ? new Date(q.seit) : new Date(Date.now() - 24 * 3600_000);
+      const r = await asUser(pool, req.userId!, async (c) => {
+        const z = (await c.query(
+          `SELECT count(*) FILTER (WHERE category IS DISTINCT FROM 'newsletter')::int AS neu, count(*) FILTER (WHERE category = 'newsletter')::int AS werbung
+             FROM documents WHERE created_at > $1`, [seit])).rows[0];
+        const wichtig = (await c.query(
+          `SELECT o.id, o.kind, o.title, o.due_at, o.amount_cents, o.status, o.created_at, d.received_at AS quelle_am, d.created_at > $1 AS neu,
+                  COALESCE(cp.name, s.name) AS gegenueber, COALESCE(cp.kind, s.kind) AS gegenueber_art
+             FROM obligations o LEFT JOIN documents d ON d.id = o.source_document_id LEFT JOIN actors s ON s.id = d.sender_id LEFT JOIN actors cp ON cp.id = o.counterparty
+            WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST`, [seit])).rows;
+        return { z, wichtig };
+      });
+      const now = new Date();
+      return {
+        seit: seit.toISOString(), neu: r.z.neu, werbung: r.z.werbung,
+        wichtig: (() => { const b = ueberholt(r.wichtig as OAufgabe[]); return r.wichtig.filter((o) => o.neu && !b.weg.has(o.id)).slice(0, 6).map((o) => ({ ...o, gehoert_zu: (b.zusammen.get(o.id) ?? 1) > 1 })); })().map((o) => ({ id: o.id, kind: o.kind, title: o.title, amountCents: o.amount_cents === null ? null : Number(o.amount_cents), dueLabel: dueLabel(o.due_at ? new Date(o.due_at) : null, now), gegenueber: o.gegenueber, gegenueberArt: o.gegenueber_art, gehoertZu: o.gehoert_zu })),
+      };
+    });
+
+    // Ein Bereich als Ordner: je Gegenüber alles zusammen, mehrere Schreiben zur selben Sache als ein Vorgang, darüber nach Art gegliedert
+    priv.get("/api/bereich/:name/ordner", async (req) => {
+      const name = decodeURIComponent((req.params as { name: string }).name).slice(0, 80);
+      const r = await asUser(pool, req.userId!, async (c) => {
+        const area = (await c.query("SELECT id, name FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [name])).rows[0];
+        if (!area) return null;
+        const aufgaben = (await c.query(
+          `SELECT o.*, a.name AS life_area_name, d.source AS source_kind, d.received_at AS quelle_am,
+                  COALESCE(cp.name, ds.name) AS gegenueber, COALESCE(cp.kind, ds.kind) AS gegenueber_art,
+                  (SELECT helper_name FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert
+             FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
+             LEFT JOIN actors cp ON cp.id = o.counterparty
+             LEFT JOIN documents d ON d.id = o.source_document_id LEFT JOIN actors ds ON ds.id = d.sender_id
+            WHERE o.life_area_id = $1 AND o.status = 'offen'`, [area.id])).rows;
+        const schreiben = (await c.query(
+          `SELECT d.id, d.title, d.summary, d.received_at, d.source, d.bezug, s.name AS gegenueber, s.kind AS gegenueber_art,
+                  (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS offen
+             FROM documents d LEFT JOIN actors s ON s.id = d.sender_id
+            WHERE d.life_area_id = $1 AND d.category IS DISTINCT FROM 'newsletter'
+            ORDER BY d.received_at DESC NULLS LAST LIMIT 300`, [area.id])).rows;
+        const vertraege = (await c.query("SELECT id, name, provider, amount_cents, billing, status FROM contracts WHERE life_area_id = $1 AND status <> 'beendet'", [area.id])).rows;
+        const erledigt = (await c.query("SELECT title, done_at FROM obligations WHERE life_area_id = $1 AND status = 'erledigt' ORDER BY done_at DESC NULLS LAST LIMIT 3", [area.id])).rows;
+        return { area, aufgaben, schreiben, vertraege, erledigt };
+      });
+      if (!r) throw new HttpError(404, "Diesen Bereich gibt es nicht.");
+      const now = new Date();
+      const o = ordne(r.aufgaben, r.schreiben, r.vertraege);
+      const m = (x: Record<string, any>) => ({ ...mapObligation(x, now), gegenueber: x.gegenueber ?? null });
+      const vg = (v: { haupt: Record<string, any>; frueher: Record<string, any>[] }) => ({ haupt: m(v.haupt), frueher: v.frueher.map(m) });
+      const sch = (d: Record<string, any>) => ({ id: d.id, title: d.title, summary: d.summary, receivedAt: d.received_at, source: d.source, offen: d.offen });
+      return {
+        name: r.area.name,
+        offen: r.aufgaben.length,
+        gruppen: o.gruppen.map((g) => ({ art: g.art, titel: g.titel, ordner: g.ordner.map((x) => ({
+          key: x.key, name: x.name, art: x.art, gegenueberArt: x.gegenueberArt, offenCents: x.offenCents, naechste: x.naechste, zuletzt: x.zuletzt,
+          vorgaenge: x.vorgaenge.map(vg), schreiben: x.schreiben.slice(0, 12).map(sch), schreibenGesamt: x.schreiben.length,
+          vertraege: x.vertraege.map((v) => ({ id: v.id, name: v.name, amountCents: v.amount_cents, billing: v.billing })),
+        })) })),
+        ohne: o.ohne.map(vg),
+        erledigt: r.erledigt.map((e) => ({ title: e.title, doneAt: e.done_at })),
+      };
+    });
+
     priv.get("/api/vertraege", async (req) => {
       const rows = await asUser(pool, req.userId!, async (c) => {
         const all = (await c.query(`${VERTRAG_SQL} ORDER BY k.status = 'aktiv' DESC, k.created_at`)).rows;
@@ -1149,7 +1218,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         offen: (await c.query(
           `SELECT o.*, a.name AS life_area_name,
                   (SELECT helper_name FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert,
-                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz
+                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz,
+                  (SELECT dd.source FROM documents dd WHERE dd.id = o.source_document_id) AS source_kind
              FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
             WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST LIMIT 40`)).rows,
         post: (await c.query(
@@ -1754,7 +1824,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         open: (await c.query(
           `SELECT o.*, a.name AS life_area_name,
                   (SELECT helper_name FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert,
-                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz
+                  (SELECT note FROM care_claims cc WHERE cc.obligation_id = o.id ORDER BY cc.created_at DESC LIMIT 1) AS kuemmert_notiz,
+                  (SELECT dd.source FROM documents dd WHERE dd.id = o.source_document_id) AS source_kind,
+                  (SELECT dd.received_at FROM documents dd WHERE dd.id = o.source_document_id) AS quelle_am,
+                  COALESCE((SELECT x.name FROM actors x WHERE x.id = o.counterparty),
+                           (SELECT x.name FROM documents dd JOIN actors x ON x.id = dd.sender_id WHERE dd.id = o.source_document_id)) AS gegenueber
              FROM obligations o LEFT JOIN life_areas a ON a.id = o.life_area_id
            WHERE o.status = 'offen' ORDER BY o.due_at NULLS LAST`,
         )).rows,
@@ -1792,7 +1866,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
              FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at LIMIT 12`,
         )).rows,
       }));
-      const items = d.open.map((o) => mapObligation(o));
+      // Mehrere Schreiben zur selben Sache (Rechnung, Erinnerung, Mahnung) zählen als ein Vorgang: das neueste gilt
+      const bund = ueberholt(d.open as OAufgabe[]);
+      const items = d.open.filter((o) => !bund.weg.has(o.id)).map((o) => ({ ...mapObligation(o), gegenueber: o.gegenueber ?? null, zusammen: bund.zusammen.get(o.id) ?? 1 }));
       const red = items.filter((i) => i.urgency === "rot");
       const yellow = items.filter((i) => i.urgency === "gelb");
       const pending = d.proposals.length;

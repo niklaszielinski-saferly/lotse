@@ -6,6 +6,12 @@
 export interface Neuigkeit { id: string; datum: string; titel: string; text: string; wo?: string }
 
 export const NEUIGKEITEN: readonly Neuigkeit[] = [
+  { id: "2026-12-13-03-gespraech", datum: "2026-12-13", titel: "Pearl spricht zuerst", wo: "jetzt",
+    text: "Pearl 0.3: Die Übersicht ist jetzt ein Gespräch. Pearl sagt dir, was seit deinem letzten Besuch gekommen ist und was davon zählt, und legt den Rest still ab. Dann zeigt sie genau eine Sache. Du antwortest mit einem Tippen, etwa Erledigt, Später oder Brauch ich nicht, und Pearl macht mit der nächsten weiter. Unten kannst du ihr jederzeit schreiben." },
+  { id: "2026-12-13-03-akten", datum: "2026-12-13", titel: "Ordnung mit Tiefe", wo: "jetzt",
+    text: "Jeder Bereich gliedert sich jetzt von selbst: nach Art, etwa Zu bezahlen, Verträge und Abos oder Menschen, und darin je Absender ein eigener Ordner. Rechnung, Erinnerung und Mahnung zur selben Sache sind ein Vorgang, es gilt das neueste Schreiben. In jedem Ordner siehst du den Stand, die eine nächste Handlung und den ganzen Verlauf." },
+  { id: "2026-12-13-03-pearl", datum: "2026-12-13", titel: "Ruhiger reden, ruhiger lesen", wo: "gespraech",
+    text: "Im Gespräch steht die Eingabe jetzt unten, wo der Daumen ist, und deine Pearl empfängt dich groß. Der Eingang zeigt zuerst, was dich braucht, Belege stehen still dahinter." },
   { id: "2026-12-13-tagesfrage", datum: "2026-12-13", titel: "Gibt's was Neues?", wo: "jetzt",
     text: "Abends fragt Pearl einmal, ob es was Neues gibt. Fünf Minuten für dich: was war, was kommt, was dich beschäftigt. Pearl bleibt so auch bei dem auf dem Stand, was nicht per Mail kommt, und du kannst alles im Tagebuch nachlesen. Freiwillig, ohne Zähler, „Heute nicht“ reicht. Zeit und Rhythmus stellst du unter Einstellungen ein." },
   { id: "2026-12-13-handeln", datum: "2026-12-13", titel: "Direkt aus der Aufgabe handeln", wo: "jetzt",
