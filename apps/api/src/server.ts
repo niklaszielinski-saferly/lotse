@@ -12,6 +12,9 @@ import { ImapFetcher, syncAll } from "./mail.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 import { platzRun } from "./platz.js";
 import { pruefeUmgebung } from "./startpruefung.js";
+import { Warteschlange } from "./warteschlange.js";
+import { holeRunde, rundenEinreihen } from "./tagesrunde.js";
+import { createEinbetter, einbettenRunde } from "./einbetten.js";
 
 const pruefung = pruefeUmgebung(process.env);
 for (const w of pruefung.warnungen) console.warn(`Start: ${w}`);
@@ -34,7 +37,9 @@ const server = createServerPool();
 const mail = new ImapFetcher();
 const push = new WebPushSender();
 const filesDir = process.env.FILES_DIR ?? path.resolve(here, "../../../data/files");
+const einbetter = createEinbetter();
 const app = await buildApp({
+  einbetter,
   pool,
   server,
   mail,
@@ -55,31 +60,34 @@ const app = await buildApp({
 const port = Number(process.env.API_PORT ?? 4100);
 await app.listen({ port, host: "0.0.0.0" });
 
-// Postfächer alle 10 Minuten abholen, nie zwei Läufe gleichzeitig
-const SYNC_MS = Number(process.env.MAIL_SYNC_MINUTES ?? 10) * 60_000;
-let syncing = false;
-const tick = async () => {
-  if (syncing) return;
-  syncing = true;
-  try { await syncAll(server, mail, (m) => app.log.info(m)); }
-  finally { syncing = false; }
-  // Neue Mails gleich lesen lassen (ohne KI-Schlüssel passiert nichts)
-  void app.leser.kick();
-};
-setInterval(tick, SYNC_MS).unref();
-setTimeout(tick, 15_000).unref();
-
-// Liegengebliebene Post alle 5 Minuten nochmal versuchen, z. B. nach einem Fehler oder einem Neustart
-setInterval(() => { void app.leser.kick(); }, 5 * 60_000).unref();
-setTimeout(() => { void app.leser.kick(); }, 20_000).unref();
-
-// Morgen-Mitteilung: alle 5 Minuten prüfen, ob ab 8 Uhr (Berlin) jemand dran ist
-setInterval(() => { morningRun(server, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 5 * 60_000).unref();
-
-// Plattenplatz: stündlich prüfen, ab 70 % einmal am Tag den Betreiber warnen
-const platzCheck = () => { platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)).catch((e) => app.log.error(e)); };
-setInterval(platzCheck, 60 * 60_000).unref();
-setTimeout(platzCheck, 60_000).unref();
-
-// Erinnerung am Vortag einer Frist: ab 18 Uhr, jede Frist nur einmal
-setInterval(() => { reminderRun(server, push, new Date(), (m) => app.log.info(m)).catch((e) => app.log.error(e)); }, 10 * 60_000).unref();
+// Hintergrundarbeit über die Warteschlange in Postgres (warteschlange.ts): überlebt Neustarts, läuft nie doppelt,
+// Fehler werden mit Pause wiederholt und sind in der Tabelle sichtbar. Takte reihen je Zeitfenster genau einen Auftrag ein.
+const log = (m: string) => app.log.info(m);
+const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
+  takte: [
+    { art: "post_abholen", alleMinuten: Number(process.env.MAIL_SYNC_MINUTES ?? 10) },
+    // Liegengebliebene Post nochmal versuchen, z. B. nach einem Fehler oder einem Neustart
+    { art: "post_lesen", alleMinuten: 5 },
+    // Morgen-Mitteilung: ab 8 Uhr (Berlin), wer dran ist
+    { art: "morgen", alleMinuten: 5 },
+    // Erinnerung am Vortag einer Frist: ab 18 Uhr, jede Frist nur einmal
+    { art: "erinnerung", alleMinuten: 10 },
+    // Plattenplatz: ab 70 % einmal am Tag den Betreiber warnen
+    { art: "platz", alleMinuten: 60 },
+    // Tägliche Runde: ab 5 Uhr (Berlin) je Person ein Auftrag, damit die Runde morgens bereitliegt
+    { art: "tagesrunde", alleMinuten: 30 },
+    // Suche nach Bedeutung: neue und neu gelesene Dokumente bekommen ihren Vektor
+    ...(einbetter ? [{ art: "einbetten", alleMinuten: 10 }] : []),
+    { art: "aufraeumen", alleMinuten: 24 * 60 },
+  ],
+})
+  .bei("post_abholen", async () => { await syncAll(server, mail, log); void app.leser.kick(); })
+  .bei("post_lesen", async () => { await app.leser.kick(); })
+  .bei("morgen", async () => { await morningRun(server, push, new Date(), log); })
+  .bei("erinnerung", async () => { await reminderRun(server, push, new Date(), log); })
+  .bei("platz", async () => { await platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)); })
+  .bei("tagesrunde", async () => { const n = await rundenEinreihen(server); if (n) log(`Tägliche Runde: ${n} eingereiht`); })
+  .bei("tagesrunde_nutzer", async (a) => { if (a.user_id) await holeRunde(pool, a.user_id); })
+  .bei("einbetten", async () => { if (!einbetter) return; const n = await einbettenRunde(server, einbetter); if (n) log(`Suche nach Bedeutung: ${n} Dokumente eingeordnet`); })
+  .bei("aufraeumen", async () => { log(`Warteschlange: ${await schlange.aufraeumen()} erledigte Einträge gelöscht`); });
+schlange.start(30);

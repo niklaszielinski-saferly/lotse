@@ -4,7 +4,14 @@ import { bereichHue } from "/farben.js";
 const bdot = (name, art) => { const h = bereichHue(name, art); return h == null ? "" : `<span class="bdot" style="--h:${h}" aria-hidden="true"></span>`; };
 
 export const ZIEL_ICON = `<svg class="tresoricon zicon" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="10" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="3.2" fill="currentColor"/><path d="M24 24 38 10M33 9.5h5.5V15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const ART_ICON = { wunsch: "✦", sparen: "€", gewohnheit: "↻", zahl: "#", meilenstein: "⚑" };
+const svgI = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ART_ICON = {
+  wunsch: svgI('<path d="M12 4v16M4 12h16"/>'),
+  sparen: "€",
+  gewohnheit: svgI('<path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M19 4v4h-4"/>'),
+  zahl: "#",
+  meilenstein: svgI('<path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6"/>'),
+};
 const BEISPIELE = ["10 km am Stück laufen", "Notgroschen von 3 Monatsgehältern", "Jeden Abend 20 Minuten lesen", "Mehr selbst kochen", "Beförderung bis Ende nächsten Jahres", "Mal nach Japan", "Spanisch auf B1", "Eigene Wohnung"];
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const heuteIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
@@ -71,7 +78,7 @@ export async function zieleAnsicht(c) {
   const karte = (z) => `<button class="card zkarte ${z.erreicht ? "erreicht" : ""}" data-z="${esc(z.id)}"><span class="ztyp" aria-hidden="true">${ART_ICON[z.art]}</span>
       <span class="grow"><b>${esc(z.titel)}</b>${fortschritt(c, z)}<span class="muted small">${z.bereichName ? bdot(z.bereichName, z.bereichArt) : ""}${esc([z.bereichName, z.naechster && !z.erreicht ? `Als Nächstes: ${z.naechster.titel}` : z.stand.zusatz].filter(Boolean).join(" · "))}</span></span>
       <span class="chev" aria-hidden="true">›</span></button>`;
-  const wunsch = (z) => `<div class="item zwunsch"><span class="ztyp" aria-hidden="true">✦</span><div class="grow"><b>${esc(z.titel)}</b>${z.bereichName ? `<div class="muted small">${bdot(z.bereichName, z.bereichArt)}${esc(z.bereichName)}</div>` : ""}</div>
+  const wunsch = (z) => `<div class="item zwunsch"><span class="ztyp" aria-hidden="true">${ART_ICON.wunsch}</span><div class="grow"><b>${esc(z.titel)}</b>${z.bereichName ? `<div class="muted small">${bdot(z.bereichName, z.bereichArt)}${esc(z.bereichName)}</div>` : ""}</div>
       <button class="chip small" data-weg="${esc(z.id)}">Weg zeigen</button></div>`;
   $app.innerHTML = `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button></div>
     <h1>Ziele und ${scrib("Wünsche", "var(--p-mint)")}</h1>

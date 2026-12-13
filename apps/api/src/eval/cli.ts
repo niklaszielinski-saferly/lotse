@@ -10,19 +10,21 @@ import { laufeAblage, zusammenfassung } from "./ablage.js";
 import { laufeWerkzeuge } from "./werkzeuge.js";
 
 const ki = createAiProvider(process.env);
+// Pause zwischen den Fällen (Standard 3 s), damit das Testset die Bedrock-Quote nicht selbst aufbraucht: --pause=0 schaltet sie ab
+const pauseMs = Number(process.argv.find((a) => a.startsWith("--pause="))?.slice(8) ?? 3000);
 if (ki.name !== "claude") {
   console.error("Keine KI eingerichtet (Platzhalter). Bitte AWS-Zugang wie für den Server setzen.");
   process.exit(1);
 }
 // --ohne-werkzeuge: Ablage wie vor Schritt 4, zum Vergleich
-const e = await mitKiKontext(() => laufeAblage(ki, undefined, { werkzeuge: !process.argv.includes("--ohne-werkzeuge") }));
+const e = await mitKiKontext(() => laufeAblage(ki, undefined, { werkzeuge: !process.argv.includes("--ohne-werkzeuge"), pauseMs }));
 for (const x of e) {
   console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.person}] ${x.satz}\n       erwartet: ${x.erwartet}  bekommen: ${x.bekommen}${x.ton.length ? `  Ton: ${x.ton.join(", ")}` : ""}${x.gemerkt.length ? `  gemerkt: ${x.gemerkt.join("; ")}` : ""}${x.merkenOk === false ? "  MERKEN FALSCH" : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}`);
 }
 const s = zusammenfassung(e);
 console.log(`\nAblage: ${s.richtig}/${s.faelle} richtig (${s.quote} %). Merken: ${s.merkenRichtig}/${s.merkenGeprueft}. Ton auffällig: ${s.tonAuffaellig}. Im Schnitt ${s.msSchnitt} ms je Antwort.`);
 
-const w = await mitKiKontext(() => laufeWerkzeuge(ki));
+const w = await mitKiKontext(() => laufeWerkzeuge(ki, undefined, { pauseMs }));
 console.log("\nWerkzeuge:");
 for (const x of w) {
   console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.person}] ${x.satz}\n       erwartet: ${x.erwartet}  benutzt: ${x.benutzt.join(", ") || "keins"}${x.antwortOk ? "" : "  ANTWORT FALSCH"}${x.ton.length ? `  Ton: ${x.ton.join(", ")}` : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}`);

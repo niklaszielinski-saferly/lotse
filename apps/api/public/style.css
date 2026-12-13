@@ -1119,3 +1119,45 @@ button.link { background: none; border: 0; padding: 4px 0; color: var(--quiet); 
 .auth details.codes > summary::-webkit-details-marker { display: none; }
 .auth details.codes[open] > summary { margin-bottom: 10px; }
 .auth details.codes > input + input, .auth details.codes > p + input { margin-top: 10px; }
+
+/* ---------- Neue Struktur: Übersicht, Bereiche, Kalender, Suche ---------- */
+.bkopf { display: flex; align-items: center; justify-content: space-between; margin: 30px 0 12px; }
+.bkopf h2 { margin: 0; }
+.seg { display: flex; padding: 3px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+.seg button { flex: 1; min-width: 70px; height: 30px; border: 0; border-radius: 9px; background: none; color: var(--quiet); font: inherit; font-size: 13px; font-weight: 500; padding: 0 12px; cursor: pointer; }
+.seg button.on { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+.kalseg { margin: 0 0 14px; }
+.bento { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bk { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; min-height: 120px; padding: 15px; border-radius: 22px; border: 1px solid var(--line); text-align: left; font: inherit; color: var(--ink); cursor: pointer;
+  background: linear-gradient(160deg, color-mix(in oklch, var(--bt) 70%, transparent), var(--card) 72%); }
+.bk.breit { grid-column: span 2; min-height: 104px; }
+.bk b { display: block; font-size: 17px; font-weight: 600; }
+.bk .muted { display: block; margin-top: 3px; line-height: 1.35; }
+.bpunkt { display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--bf); }
+.bpunkt.gross { width: 14px; height: 14px; box-shadow: 0 0 0 6px var(--bt); margin: 6px 0 16px 4px; }
+.bzahl { position: absolute; right: 14px; top: 14px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--bf); color: var(--bg); font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.bhead h1 { margin-bottom: 4px; }
+.bsek { justify-content: space-between; }
+.bsek::before { display: none; }
+.bfrag { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 28px; text-align: left; font: inherit; color: inherit; }
+.day { border: 0; font: inherit; color: inherit; cursor: pointer; }
+.day.sel:not(.today) { outline: 2px solid var(--ink); outline-offset: -2px; }
+.kpunkte { display: flex; gap: 2px; height: 6px; }
+.kpunkte i { width: 5px; height: 5px; border-radius: 50%; }
+.monat { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; margin-bottom: 18px; }
+.monat .wt { font-size: 11px; font-weight: 600; color: var(--quiet); padding-bottom: 6px; }
+.mtag { height: 46px; border: 0; background: none; font: inherit; color: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer; }
+.mtag b { width: 32px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-weight: 400; font-size: 17px; }
+.mtag.today b { color: #ff453a; font-weight: 600; }
+.mtag.sel b { background: var(--ink); color: var(--bg); font-weight: 600; }
+.mtag.today.sel b { background: #ff453a; color: #fff; }
+.kalleer { margin: 0 4px 10px; }
+.sammel .sammelzeile { display: flex; width: 100%; align-items: center; gap: 12px; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.sammelzeile b { display: block; font-weight: 500; }
+.sammelzeile .muted { display: block; }
+.list button.item, .list .item button.item { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; text-align: left; font: inherit; color: inherit; cursor: pointer; padding: 14px 0; min-height: 0; }
+.list button.item:last-child { border-bottom: 0; }
+.monat { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.mtag { min-width: 0; padding: 0; border-radius: 0; box-shadow: none; }
+.netzpearl { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 16px; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.netzpearl b, .netzpearl .muted { display: block; }

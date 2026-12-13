@@ -2,7 +2,7 @@
  * Misst, wie gut Pearl Gespräche einsortiert und wie ruhig sie antwortet.
  * Läuft gegen jede AiProvider-Instanz: im Test gegen den Mock, auf dem Server gegen die echte KI (kostet Tokens).
  */
-import type { WerkzeugAusfuehrer } from "../werkzeuge.js";
+import { brauchtWerkzeuge, type WerkzeugAusfuehrer } from "../werkzeuge.js";
 import type { Grundart } from "../bereiche.js";
 import type { AblageOrt, AiProvider, ChatContext } from "../ai.js";
 import { FAELLE, PERSONEN, type Fall, type Person } from "./faelle.js";
@@ -72,15 +72,20 @@ export function tonHinweise(text: string): string[] {
 /** Wie im Betrieb: Pearl hat Werkzeuge, findet im Testset aber nichts (die Ablage hängt nicht an Unterlagen). */
 const nichtsGefunden: WerkzeugAusfuehrer = async () => ({ text: "Nichts gefunden.", belege: [] });
 
-export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE, o: { werkzeuge?: boolean } = {}): Promise<Ergebnis[]> {
+/** Pause zwischen zwei Fällen, damit das Testset Bedrock nicht selbst drosselt (Betrieb: eine Person, kein Dauerfeuer). */
+export const pause = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+
+export async function laufeAblage(ki: AiProvider, faelle: Fall[] = FAELLE, o: { werkzeuge?: boolean; pauseMs?: number } = {}): Promise<Ergebnis[]> {
   const ergebnisse: Ergebnis[] = [];
-  for (const f of faelle) {
+  for (const [i, f] of faelle.entries()) {
+    if (i) await pause(o.pauseMs ?? 0);
     const p = PERSONEN.find((x) => x.id === f.person);
     if (!p) throw new Error(`Unbekannte Person im Testset: ${f.person}`);
     const erwartet = f.erwartet.map((e) => (e === "neu" ? `neu (${(f.neuNamen ?? []).join("/")})` : e ?? "nirgends")).join(" | ");
     const t0 = Date.now();
     try {
-      const r = o.werkzeuge === false ? await ki.chat(kontextFuer(p, f.satz)) : await ki.chat(kontextFuer(p, f.satz), nichtsGefunden);
+      // Wie im Betrieb: Werkzeuge nur, wenn die Nachricht fragt oder bittet
+      const r = o.werkzeuge === false || !brauchtWerkzeuge(f.satz) ? await ki.chat(kontextFuer(p, f.satz)) : await ki.chat(kontextFuer(p, f.satz), nichtsGefunden);
       const a = r.ablage ?? null;
       ergebnisse.push({ person: p.id, satz: f.satz, erwartet, bekommen: a ? (a.art === "neu" ? `neu (${a.name})` : a.name) : "nirgends",
         richtig: bewerte(f, a), ton: tonHinweise(r.text), heikel: !!f.heikel, merkenOk: bewerteMerken(f, r.merken ?? []),

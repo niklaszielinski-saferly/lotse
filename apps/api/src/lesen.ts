@@ -146,7 +146,7 @@ export async function saveReading(pool: pg.Pool, userId: string, docId: string, 
     const werbung = r.werbung && r.tasks.length === 0 && rule !== "post";
     await c.query(
       `UPDATE documents SET title = $2, summary = $3, urgency = $4, life_area_id = $5, sender_id = $6, status = 'verarbeitet',
-              read_at = now(), read_error = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
+              read_at = now(), read_error = NULL, embedding = NULL, embedding_modell = NULL, category = CASE WHEN $7 THEN 'newsletter' ELSE COALESCE(category, 'post') END
         WHERE id = $1`,
       [docId, r.title, r.summary, r.urgency, areaId, senderId, werbung],
     );

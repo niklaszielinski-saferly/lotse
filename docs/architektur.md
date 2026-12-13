@@ -73,3 +73,31 @@ Pearl kann im Gespräch selbst nachsehen, statt nur mit dem vorab geladenen Kont
 - Grenzen: höchstens drei Runden mit je höchstens drei Aufrufen, danach `tool_choice: none`. Lehnt Bedrock Werkzeuge mit 400 ab, antwortet Pearl ohne. Drosselung (429) wird wie bisher vom SDK wiederholt.
 - Die Antwort an die App enthält `nachgesehen` (welche Werkzeuge) und `vorschlaege`; die App zeigt „Nachgesehen in …“ und „Wartet auf dein Ja“ unter der Antwort. Vorschläge landen außerdem im action_log (`vorschlag_von_pearl`).
 - Messen: `node dist/eval/cli.js` läuft die Ablage jetzt mit Werkzeugen (wie im Betrieb, `--ohne-werkzeuge` zum Vergleich) und danach das Werkzeug-Testset (`eval/werkzeuge.ts`): richtiges Werkzeug, gesuchte Angabe in der Antwort, nichts erfunden, kein Werkzeug bei Smalltalk.
+
+## Warteschlange für Hintergrundarbeit
+
+- Statt einzelner Zeitschleifen im Server gibt es eine Tabelle `warteschlange` (Migration 037). Jede Aufgabe hat eine Art, optional einen Nutzer, eine Nutzlast und einen eindeutigen Schlüssel, damit dieselbe Aufgabe nicht doppelt eingereiht wird.
+- `src/warteschlange.ts` holt fällige Aufgaben mit `FOR UPDATE SKIP LOCKED`, sperrt sie für eine Weile und markiert sie als erledigt. Fehler werden mit Text gespeichert und mit wachsender Pause (1, 2, 4 … höchstens 60 Minuten) erneut versucht, bis `max_versuche` erreicht ist. Stirbt ein Prozess mitten in einer Aufgabe, läuft die Sperre ab und die Aufgabe wird wieder aufgenommen.
+- Wiederkehrende Arbeit (Post abholen, Post lesen, Morgenrunde, Erinnerungen, Speicherplatz, Aufräumen) wird als Takt eingereiht: ein Schlüssel je Art und Zeitfenster, so laufen auch mehrere Server-Prozesse jede Runde nur einmal.
+- Die Tabelle hat RLS ohne Policy, nur der Server-Pool (BYPASSRLS) liest und schreibt sie. Erledigte Einträge werden nach 14 Tagen gelöscht.
+- Prüfen im Betrieb: `SELECT art, count(*), max(erledigt_am), count(fehler) FROM warteschlange GROUP BY art;`
+
+## Tägliche Runde und Aktivität
+
+- Einmal am Tag stellt Pearl eine Runde zusammen (`src/tagesrunde.ts`, Tabelle `tagesrunde`, Migration 038): erst was ein Ja braucht, dann Dringendes, dann neue Post seit gestern, dann der Rest der Woche. Höchstens sechs Punkte, aus allen Bereichen gleich behandelt. Keine KI nötig, also auch im kostenlosen Unnoise und ohne Kosten.
+- Ab 5 Uhr (Berlin) reiht der Takt `tagesrunde` für jede Person, die in den letzten 30 Tagen da war, einen Auftrag `tagesrunde_nutzer` ein. Wer früher öffnet, bekommt die Runde beim ersten Abruf. Die Runde bleibt den Tag über gleich; was woanders erledigt wird, zählt automatisch als erledigt.
+- In der Übersicht steht „Deine Runde heute“, durchgegangen wird im ruhigen Vollbild wie beim Fokus: Ja oder Ansehen bei Freigaben, Erledigt bei Fristen, Gesehen bei Post, oder Morgen. Nach außen passiert weiter nur etwas mit Ja.
+- `/api/aktivitaet` macht aus dem `action_log` lesbare Sätze mit „Pearl“, „Du“ oder „Begleitung“, nach Tagen gruppiert (letzte 30 Tage). Die alte Ansicht „Aktionsprotokoll“ heißt jetzt „Aktivität“.
+
+## Neu bei Unnoise
+
+- `src/neuigkeiten.ts` hält die Einträge (neueste zuerst, feste id, kurzer ruhiger Text, optional ein Ziel in der App). Ein Eintrag kommt erst dazu, wenn die Sache live ist.
+- `/api/neuigkeiten` liefert die Liste und wie viele neu sind; beim Öffnen merkt sich die App die neueste id in `preferences.neuGesehen`. Wer noch nie geschaut hat, sieht höchstens drei als neu.
+- In den Einstellungen steht die Zeile „Neu bei Unnoise“ direkt unter dem Profil, für alle Tarife.
+
+## Suche nach Bedeutung
+
+- Jedes Dokument mit Inhalt bekommt einen Vektor (`documents.embedding`, 1024 Zahlen, Modell in `embedding_modell`, Migration 039). Erzeugt über Bedrock in Frankfurt, Standard `cohere.embed-multilingual-v3` (gut für Deutsch), umstellbar per `EMBED_MODELL` (z. B. `amazon.titan-embed-text-v2:0`), abschaltbar mit `EINBETTEN=aus`. Ohne AWS-Zugang bleibt es bei der Wortsuche.
+- Der Takt `einbetten` holt alle 10 Minuten bis zu 48 Dokumente ohne Vektor nach (keine Newsletter). Liest Pearl ein Dokument neu, wird der Vektor gelöscht und neu erzeugt.
+- Pearls Werkzeug `suchen` und die Suche in der App ergänzen die Wort-Treffer um inhaltlich passende Dokumente (Kosinus-Nähe ab 0,35), markiert als „passt inhaltlich“. Gesucht wird immer im Namen der Person (RLS), nur unter Vektoren desselben Modells.
+- Für ein paar hundert Dokumente je Person reicht die Suche ohne Index; ein HNSW-Index kommt, wenn es nötig wird.

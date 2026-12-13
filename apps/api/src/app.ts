@@ -1,4 +1,4 @@
-import { fuehreAus } from "./werkzeuge.js";
+import { brauchtWerkzeuge, fuehreAus } from "./werkzeuge.js";
 import { type Grundart } from "./bereiche.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,6 +37,9 @@ import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, C
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
 import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
+import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
+import { NEUIGKEITEN, ungelesen } from "./neuigkeiten.js";
+import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
 import { zieleRoutes, zieleFuerPearl, zieleKoerperLoeschen } from "./ziele-routes.js";
 import { KATEGORIEN, naechsteFrist, proMonat, kuendigungsText, datumDe, heute, iso, toDate, type Kategorie, type VertragDaten } from "./vertraege.js";
 
@@ -63,6 +66,8 @@ export interface AppOptions {
   zahlung?: Zahlung | null;
   /** Mails an Nutzer (Resend); null = kein Versand */
   versand?: Versand | null;
+  /** Suche nach Bedeutung (Bedrock in Frankfurt); null = nur Suche nach Wörtern */
+  einbetter?: Einbetter | null;
 }
 
 /** Fassung der AGB, der bei der Registrierung zugestimmt wird. Bei geänderten AGB per AGB_VERSION hochzählen. */
@@ -1297,6 +1302,31 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     // ---------- Morgen-Briefing (feste Regeln) ----------
+    // Neu bei Unnoise: was sich geändert hat. Gesehen wird beim Öffnen vermerkt.
+    priv.get("/api/neuigkeiten", async (req) => {
+      const p = (await als(pool, req.userId!).query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences ?? {};
+      return { eintraege: NEUIGKEITEN, ungelesen: ungelesen(p.neuGesehen) };
+    });
+    priv.post("/api/neuigkeiten/gesehen", async (req) => {
+      await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ neuGesehen: NEUIGKEITEN[0].id })]);
+      return { ungelesen: 0 };
+    });
+    // Aktivität: was Pearl, du und deine Begleitung getan haben, als lesbare Sätze, nach Tagen
+    priv.get("/api/aktivitaet", async (req) => {
+      const rows = await asUser(pool, req.userId!, async (c) =>
+        (await c.query("SELECT id, action_kind, detail, result, created_at FROM action_log WHERE created_at >= now() - interval '30 days' ORDER BY id DESC LIMIT 200")).rows,
+      );
+      return rows.map((a) => ({ id: Number(a.id), art: a.action_kind, ok: a.result === "ok" || a.result === "ausgefuehrt", at: a.created_at, ...aktivitaetText(a.action_kind, a.detail) }));
+    });
+    // Tägliche Runde: einmal am Tag zusammengestellt, Punkt für Punkt abarbeitbar
+    priv.get("/api/tagesrunde", async (req) => holeRunde(pool, req.userId!));
+    priv.post("/api/tagesrunde/punkt", async (req) => {
+      const b = (req.body ?? {}) as { id?: unknown; status?: unknown };
+      if (typeof b.id !== "string" || !["erledigt", "spaeter", "offen"].includes(b.status as string)) throw new HttpError(400, "Punkt oder Status fehlt.");
+      const r = await markiere(pool, req.userId!, b.id, b.status as "erledigt" | "spaeter" | "offen");
+      if (!r) throw new HttpError(404, "Diesen Punkt gibt es in der Runde von heute nicht.");
+      return r;
+    });
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;
@@ -1560,6 +1590,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           punkte: punkte({ titel: o.title, rest: [o.source_excerpt, o.area] }, ws) + (o.status === "offen" ? 2 : 0),
         })),
       ].sort((a, b) => b.punkte - a.punkte).slice(0, 50).map(({ punkte: _p, ...t }) => t);
+      // Nach Bedeutung: passende Dokumente, in denen das Wort selbst nicht steht. Kommen nach den genauen Treffern.
+      if (opts.einbetter && q.trim().length >= 3) {
+        const schon = new Set(r.docs.map((d) => d.id as string));
+        const aehnlich = await asUser(pool, req.userId!, (c) => aehnlicheDokumente(c, opts.einbetter!, q, 6)).catch((err) => { req.log.warn(`Suche nach Bedeutung: ${(err as Error).message}`); return []; });
+        for (const d of aehnlich) {
+          if (schon.has(d.id)) continue;
+          treffer.push({ typ: "dokument" as const, id: d.id, titel: d.title || d.original_name || "Dokument", von: null, bereich: null,
+            datum: new Date(d.received_at).toISOString().slice(0, 10), aussortiert: false,
+            art: d.mime_type === "message/rfc822" ? "Mail" : d.mime_type === "application/pdf" ? "PDF" : "Brief",
+            ausschnitt: d.summary ? d.summary.slice(0, 160) : null, aehnlich: true } as (typeof treffer)[number]);
+        }
+      }
       return { q, treffer };
     });
 
@@ -1921,6 +1963,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       }));
       const orte = await ablageOrte(req.userId!);
       const chatVorhabenIds = new Set(orte.filter((o) => o.art === "vorhaben").map((o) => o.id));
+      // Einmal am Tag darf Pearl beiläufig nachfragen (Netz wächst im Gespräch statt über Fragekarten)
+      const heuteBerlin = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
       const chatCtx = {
         displayName: ctx.me.display_name,
         anrede: (ctx.me.preferences?.anrede === "sie" ? "sie" : "du") as "du" | "sie",
@@ -1941,6 +1985,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         history: ctx.history,
         message,
         sprache: typeof ctx.me.preferences?.sprache === "string" ? ctx.me.preferences.sprache : null,
+        nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
       };
       let reply;
       if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
@@ -1951,8 +1996,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         try {
           // Pearls Werkzeuge: jedes läuft für sich als genau diese Person (RLS), Vorschläge landen bei den Freigaben
           const werkzeug = async (name: string, input: unknown) =>
-            asUser(pool, req.userId!, (c) => fuehreAus(c, req.userId!, name, input, heute()));
-          reply = await ai.chat(chatCtx, werkzeug);
+            asUser(pool, req.userId!, (c) => fuehreAus(c, req.userId!, name, input, heute(), opts.einbetter));
+          reply = await ai.chat(chatCtx, brauchtWerkzeuge(message) ? werkzeug : undefined);
         } catch (err) {
           app.log.warn({ err: (err as Error).message }, "Gespräch: KI nicht erreichbar");
           reply = { text: "Ich komme gerade nicht an meine KI heran. Versuch es bitte in ein paar Minuten nochmal.", sources: [], provider: ai.name };
@@ -1965,6 +2010,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (benutzt.length) app.log.info({ werkzeuge: benutzt.map((w) => `${w.name}${w.ok ? "" : "!"}`) }, "Gespräch: Pearl hat nachgesehen");
       for (const v of vorschlaege) await logAction(req.userId!, v.id, "vorschlag_von_pearl", { title: v.titel }, "offen");
       const merken = reply.provider === "claude" ? (reply as ChatReply).merken ?? [] : [];
+      if (chatCtx.nachfragen && reply.provider === "claude" && /\?\s*$/.test(reply.text)) {
+        await als(pool, req.userId!).query("UPDATE users SET preferences = preferences || $2::jsonb WHERE id = $1", [req.userId, JSON.stringify({ nachgefragtAm: heuteBerlin })]);
+      }
       const saved = await asUser(pool, req.userId!, async (c) => {
         let vid: string | null = null, bid: string | null = null, name: string | null = null, neu = false;
         if (vorschlag?.art === "vorhaben" && chatVorhabenIds.has(vorschlag.id!)) { vid = vorschlag.id; name = vorschlag.name; }
