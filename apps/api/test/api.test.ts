@@ -2690,7 +2690,7 @@ test("Creator-Codes: Beta-Plätze, 10 % Rabatt beim Buchen, 10 % Provision für 
     assert.equal(voll.statusCode, 403);
     assert.match(voll.json().error, /alle vergeben/);
     // Ohne Beta-Plätze kein Zugang, aber freundlich
-    assert.match((await inj("POST", "/api/auth/register", undefined, { email: "follower3@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "MO123" })).json().error, /sobald Unnoise startet/);
+    assert.match((await inj("POST", "/api/auth/register", undefined, { email: "follower3@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "MO123" })).json().error, /sobald Pearl startet/);
     // Mit Einladung plus Creator-Code
     assert.equal((await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "einladung-123", partnerCode: "gibtsnicht" })).statusCode, 400);
     const r4 = await inj("POST", "/api/auth/register", undefined, { email: "follower4@test.de", password: "sehr-geheimes-pw", zustimmung: true, inviteCode: "einladung-123", partnerCode: "mo123" });
