@@ -107,7 +107,7 @@ export async function ankommen(c) {
   const frei = (platzhalter, ausweg) => new Promise((ok) => {
     feld.disabled = false; form.querySelector("button").disabled = false; feld.placeholder = platzhalter;
     const ende = (t) => {
-      feld.disabled = true; form.querySelector("button").disabled = true; feld.placeholder = "Pearl schreibt …"; feld.value = ""; feld.blur();
+      feld.disabled = true; form.querySelector("button").disabled = true; feld.placeholder = lernStatus && !lernStatus.classList.contains("fertig") ? "Pearl liest gerade …" : "Pearl schreibt …"; feld.value = ""; feld.blur();
       leiste.innerHTML = ""; form.onsubmit = null; ok(t);
     };
     form.onsubmit = (e) => { e.preventDefault(); const t = feld.value.trim(); if (t) ende(t.slice(0, 2000)); };
@@ -178,6 +178,7 @@ export async function ankommen(c) {
       ${c.pushAn ? `<button class="ak-bescheid" id="akbescheid">Sag mir Bescheid, wenn du fertig bist</button>` : ""}`;
     chat.appendChild(d); unten();
     kennt.textContent = "liest gerade";
+    if (feld.disabled) feld.placeholder = "Pearl liest gerade …";
     lernStatus = d;
     const satzEl = d.querySelector("#aksatz"), zahlenEl = d.querySelector("#akzahlen"), gesehenEl = d.querySelector("#akgesehen");
     const setze = (el, text) => {
@@ -196,7 +197,7 @@ export async function ankommen(c) {
     const zahlenText = () => [
       ziel.geholt ? `${zahl(anzeige.geholt)} ${art === "brief" && ziel.geholt === 1 ? "Brief" : "Mails"}` : "",
       ziel.abgelegt ? `${zahl(anzeige.abgelegt)} still abgelegt` : "",
-      ziel.gelesen ? `${zahl(anzeige.gelesen)} gelesen` : "",
+      ziel.gelesen ? `${zahl(anzeige.gelesen)} geordnet` : "",
       ziel.fristen ? `${zahl(anzeige.fristen)} ${ziel.fristen === 1 ? "Frist" : "Fristen"}` : "",
     ].filter(Boolean).join("  ·  ");
     let zaehlt = false;
@@ -229,15 +230,25 @@ export async function ankommen(c) {
         setze(satzEl, st.fertig ? "Fertig für den Anfang."
           : !abgeholt ? (st.postfaecher ? "Ich hole gerade deine Mails." : "Ich lese deinen Brief.")
           : st.gelesen < 3 ? "Ich sortiere aus, was nur Rauschen ist."
+          : Date.now() - seit > 25_000 ? "Das dauert gerade etwas länger. Ich bleibe dran."
           : "Ich lese das Wichtige zuerst.");
         if (st.beispiele?.length && !st.fertig) setze(gesehenEl, `Gerade gesehen: ${st.beispiele[runde % st.beispiele.length]}`);
         if (++runde % 4 === 1) api("/api/netz").then((w) => { if (w?.nodes?.some((n) => n.type === "bereich")) fuellen(w); }).catch(() => {});
         if (st.fertig) {
           aus = true; d.classList.add("fertig"); gesehenEl.textContent = ""; d.querySelector(".ak-bescheid")?.remove(); d.querySelector(".ak-gesehen")?.remove();
-          chime("fertig"); haptic("stark"); kennt.textContent = "kennt dich jetzt ein Stück";
+          chime("fertig"); haptic("stark"); kennt.textContent = "kennt dich jetzt ein Stück"; if (feld.disabled) feld.placeholder = "Pearl schreibt …";
           return loesen({ st });
         }
-        if (Date.now() - seit > 3 * 60_000 || Date.now() - start > 15 * 60_000) { aus = true; return loesen({ haengt: "langsam", st }); }
+        // Nie hängen bleiben: Pearl liest im Hintergrund weiter, im Gespräch geht es spätestens nach wenigen Minuten mit dem weiter,
+        // was sie schon hat (das Wichtige liest sie zuerst). Ganz ohne Fortschritt sagt sie es ehrlich und lässt dich rein.
+        const lauf = Date.now() - start, still = Date.now() - seit;
+        const genug = st.gelesen > 0 && ((lauf > 150_000 && st.gelesen >= 10) || lauf > 240_000 || still > 60_000);
+        if (genug) {
+          aus = true; d.classList.add("fertig"); setze(satzEl, "Genug für den Anfang. Den Rest lese ich im Hintergrund."); d.querySelector(".ak-bescheid")?.remove(); d.querySelector(".ak-gesehen")?.remove();
+          chime("fertig"); haptic("stark"); kennt.textContent = "kennt dich jetzt ein Stück"; if (feld.disabled) feld.placeholder = "Pearl schreibt …";
+          return loesen({ st, teil: true });
+        }
+        if (still > 90_000 || lauf > 5 * 60_000) { aus = true; return loesen({ haengt: "langsam", st }); }
       }
       setTimeout(tick, 2000);
     };
@@ -255,7 +266,7 @@ export async function ankommen(c) {
       chat.appendChild(lernStatus); unten();
       r = await lauf.weiter();
     }
-    return r.st;
+    return r.teil ? { ...r.st, teil: true } : r.st;
   };
 
   /** Die Fragen, die Pearl wirklich braucht: wie oft sie sich melden soll, und was dich gerade beschäftigt. */
@@ -288,7 +299,8 @@ export async function ankommen(c) {
     const funde = (en?.erkenntnisse ?? []).slice(0, 3);
     await pause(500);
     if (funde.length >= 2) {
-      await sag(`So, ich bin durch. ${durch > 1 ? `${zahl(durch)} Mails und Briefe habe ich mir angesehen. ` : ""}Das ist mir aufgefallen:`, { warte: 1100 });
+      await sag(st?.teil ? `So weit bin ich für den Anfang. ${durch > 1 ? `${zahl(durch)} Mails und Briefe habe ich mir angesehen, das Wichtige zuerst. Den Rest lese ich im Hintergrund weiter. ` : ""}Das ist mir schon aufgefallen:`
+        : `So, ich bin durch. ${durch > 1 ? `${zahl(durch)} Mails und Briefe habe ich mir angesehen. ` : ""}Das ist mir aufgefallen:`, { warte: 1100 });
       for (const e of funde) {
         const d = await sag(e.text, { warte: Math.min(1700, 700 + e.text.length * 6) });
         if (e.belege?.length) {
@@ -301,7 +313,7 @@ export async function ankommen(c) {
         }
       }
     } else if (st && durch) {
-      await sag(`So, ich bin durch. ${zahl(durch)} ${durch === 1 ? "Schreiben habe ich gelesen" : "Mails und Briefe habe ich mir angesehen"}${st.fristen ? ` und ${st.fristen === 1 ? "eine Frist" : `${zahl(st.fristen)} Fristen`} gefunden` : ""}.${st.wartet ? ` Den Rest lese ich ${st.heuteRest ? "gleich" : "ab morgen"} in Ruhe weiter.` : ""}`, { warte: 1100 });
+      await sag(`${st.teil ? "So weit bin ich für den Anfang." : "So, ich bin durch."} ${zahl(durch)} ${durch === 1 ? "Schreiben habe ich gelesen" : "Mails und Briefe habe ich mir angesehen"}${st.fristen ? ` und ${st.fristen === 1 ? "eine Frist" : `${zahl(st.fristen)} Fristen`} gefunden` : ""}.${st.wartet || st.teil ? ` Den Rest lese ich ${st.heuteRest ? "im Hintergrund" : "ab morgen"} in Ruhe weiter.` : ""}`, { warte: 1100 });
     }
     // Die Bereiche hat Pearl selbst aus deinem Leben gebildet, mit eigenen Namen. Umbenennen geht einfach im Gespräch.
     const namen = (en?.bereiche ?? []).filter((n, i, l) => l.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i).slice(0, 6);
