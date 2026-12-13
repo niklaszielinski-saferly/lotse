@@ -8,6 +8,8 @@ import { createAiProvider } from "../ai.js";
 import { mitKiKontext } from "../ki-kosten.js";
 import { laufeAblage, zusammenfassung } from "./ablage.js";
 import { laufeWerkzeuge } from "./werkzeuge.js";
+import { laufeErinnern, laufeFestigen } from "./erinnern.js";
+import { createEinbetter } from "../einbetten.js";
 
 const ki = createAiProvider(process.env);
 // Pause zwischen den Fällen (Standard 3 s), damit das Testset die Bedrock-Quote nicht selbst aufbraucht: --pause=0 schaltet sie ab
@@ -34,4 +36,13 @@ for (const x of w) {
 const wr = w.filter((x) => x.richtig).length;
 const wms = w.length ? Math.round(w.reduce((n, x) => n + x.ms, 0) / w.length) : 0;
 console.log(`\nWerkzeuge: ${wr}/${w.length} richtig. Richtiges Werkzeug: ${w.filter((x) => x.werkzeugOk).length}/${w.length}. Im Schnitt ${wms} ms je Antwort.`);
-if (process.argv.includes("--json")) console.log(JSON.stringify({ zusammenfassung: s, ergebnisse: e, werkzeuge: w }, null, 2));
+// Gedächtnis wie ein Gehirn: Erinnern (neueste 80 gegen nach Bedeutung) und Festigen
+const er = await mitKiKontext(() => laufeErinnern(ki, createEinbetter(), { pauseMs }));
+console.log("\nErinnern (die gesuchte Erinnerung ist die älteste von 120):");
+for (const x of er) console.log(`${x.richtig ? "ok  " : "FALSCH"} [${x.modus}] ${x.frage}${x.imKontext ? "" : "  (nicht im Kontext)"}${x.fehler ? `  Fehler: ${x.fehler}` : ""}\n       Pearl: ${x.antwort.slice(0, 160)}`);
+for (const m of ["neueste", "bedeutung"] as const) { const t = er.filter((x) => x.modus === m); if (t.length) console.log(`Erinnern ${m}: ${t.filter((x) => x.richtig).length}/${t.length} richtig, im Kontext ${t.filter((x) => x.imKontext).length}/${t.length}.`); }
+const fe = await mitKiKontext(() => laufeFestigen(ki, { pauseMs }));
+console.log("\nFestigen:");
+for (const x of fe) console.log(`${x.ok ? "ok  " : "FALSCH"} ${x.name}: [${x.thema}] ${x.essenz}\n       merken: ${x.merken.join("; ") || "nichts"}${x.hinweis.length ? `  Hinweis: ${x.hinweis.join(", ")}` : ""}${x.fehler ? `  Fehler: ${x.fehler}` : ""}`);
+console.log(`Festigen: ${fe.filter((x) => x.ok).length}/${fe.length} richtig.`);
+if (process.argv.includes("--json")) console.log(JSON.stringify({ zusammenfassung: s, ergebnisse: e, werkzeuge: w, erinnern: er, festigen: fe }, null, 2));

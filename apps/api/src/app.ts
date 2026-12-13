@@ -11,6 +11,9 @@ import type pg from "pg";
 import { asUser, als } from "./db.js";
 import { hashPassword, verifyPassword, newToken, sha256, newTotpSecret, verifyTotp, encryptFile, decryptFile, fileKey } from "./security.js";
 import { urgencyFor, dueLabel } from "./ampel.js";
+import { aktivitaet, aehnlich, ausduennen, fristWichtig, zusammen, type Spur } from "./gehirn.js";
+import { MIN_NAEHE } from "./einbetten.js";
+import { episodeFuer, erinnern, erinnernNachBedeutung } from "./erinnern.js";
 import { Leser, loadFile } from "./lesen.js";
 import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, probeLesenGrenze } from "./budget.js";
 import { platz } from "./platz.js";
@@ -37,8 +40,11 @@ import { istWohin, lernen, regelFuer, regelText, vorschlag, type Bilanz, type Ge
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen, CHECK_FRAGEN, type Fund } from "./radar.js";
 import { bankState, checkBankState, maskIban, type BankProvider } from "./bank.js";
 import { parseKonto, decodeCsv, findeWiederkehrende, type Buchung } from "./konto.js";
-import { kiKontextHook, budgets, eurAusMikro, preisliste } from "./ki-kosten.js";
+import { kiKontextHook, budgets, eurAusMikro, preisliste, kostenMikroEur } from "./ki-kosten.js";
 import { holeRunde, markiere, aktivitaetText } from "./tagesrunde.js";
+import { AUFRAEUMEN_SCHEMA, aktualisiere as aufraeumenAktualisiere, alsLauf, aufraeumenSystem, bildOhneKi, fuehreAus as aufraeumenAusfuehren, leseKi, plan as aufraeumenPlan,
+  regeln as aufraeumenRegeln, sammle as aufraeumenSammle, fortschritt as aufraeumenFortschritt, schaetzeMikroEur, uebersicht as aufraeumenUebersicht, zahlen as aufraeumenZahlen, zusammenhaengeOhneKi,
+  type Frage as AufraeumenFrage, type Schritt as AufraeumenSchritt } from "./aufraeumen.js";
 import { NEUIGKEITEN, ungelesen } from "./neuigkeiten.js";
 import { SPRECHWEISEN, BEISPIEL_FRAGE, MAX_EIGENE, istSprechweise, eigeneBeschreibung } from "./sprechweise.js";
 import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
@@ -97,7 +103,7 @@ export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
  * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
  * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
  */
-export const RESET_TABELLEN = ["erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+export const RESET_TABELLEN = ["aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
   "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
@@ -1360,6 +1366,157 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!r) throw new HttpError(404, "Diesen Punkt gibt es in der Runde von heute nicht.");
       return r;
     });
+    // ---------- Großes Aufräumen ----------
+    // Pearl schaut einmal über alles schon Gelesene, macht sich ein Bild, fragt nach und legt einen Plan vor.
+    // Ein Durchlauf ist ein KI-Aufruf auf Kurzfassungen, nichts wird neu gelesen. Ohne KI: Plan aus festen Regeln.
+    const KI_MODELL = () => ai.modell || process.env.BEDROCK_MODEL?.trim() || "eu.anthropic.claude-haiku-4-5";
+    const aufraeumenWer = async (userId: string) => {
+      const u = (await als(pool, userId).query("SELECT display_name, preferences FROM users WHERE id = $1", [userId])).rows[0];
+      return { name: u?.display_name ?? null, sie: u?.preferences?.anrede === "sie" };
+    };
+    /** Kann der nächste Durchlauf die KI nutzen? Wenn nicht, warum (ruhig formuliert). */
+    async function aufraeumenKi(userId: string): Promise<{ mitKi: boolean; grund: string | null; heute: { used: number; limit: number } }> {
+      const heute = (await usageToday(sys, userId)).aufraeumen;
+      if (!ai.aufraeumen || ai.name === "platzhalter") return { mitKi: false, grund: "Gerade ohne KI: ich ordne mit festen Regeln, was sich zählen lässt.", heute };
+      if ((await kiFuer(userId)) === "schlaeft") return { mitKi: false, grund: "Im Free-Tarif ordne ich mit festen Regeln. Mit Pearl schaue ich mir auch die Zusammenhänge an.", heute };
+      if (heute.used >= heute.limit) return { mitKi: false, grund: "Für heute habe ich genug aufgeräumt. Morgen schaue ich gern wieder mit ganzem Blick.", heute };
+      return { mitKi: true, grund: null, heute };
+    }
+    /** Was die Person in früheren Plänen so lassen wollte (letzte 180 Tage) und der letzte Plan für den Fortschritt. */
+    const aufraeumenVorher = async (c: pg.PoolClient) => {
+      const soLassen = (await c.query(
+        `SELECT DISTINCT s->>'titel' AS titel FROM aufraeumen a, jsonb_array_elements(a.schritte) s
+          WHERE a.created_at > now() - interval '180 days' AND s->>'status' = 'nein' LIMIT 40`)).rows.map((r) => r.titel as string);
+      const letzter = (await c.query("SELECT zahlen, schritte FROM aufraeumen ORDER BY created_at DESC LIMIT 1")).rows[0] ?? null;
+      return { soLassen, letzter };
+    };
+    const ladeLauf = (c: pg.PoolClient, id: string) => c.query("SELECT * FROM aufraeumen WHERE id = $1 FOR UPDATE", [id]).then((r) => r.rows[0]);
+
+    priv.get("/api/aufraeumen", async (req) => {
+      const uid = req.userId!;
+      const ki = await aufraeumenKi(uid);
+      const wer = await aufraeumenWer(uid);
+      return asUser(pool, uid, async (c) => {
+        let r = (await c.query("SELECT * FROM aufraeumen ORDER BY created_at DESC LIMIT 1")).rows[0];
+        if (r) {
+          const schritte = await aufraeumenAktualisiere(c, r.schritte);
+          if (JSON.stringify(schritte) !== JSON.stringify(r.schritte)) r = (await c.query("UPDATE aufraeumen SET schritte = $2 WHERE id = $1 RETURNING *", [r.id, JSON.stringify(schritte)])).rows[0];
+        }
+        const b = await aufraeumenSammle(c);
+        const text = aufraeumenUebersicht(b, aufraeumenRegeln(b));
+        const cent = ki.mitKi ? Math.max(0.1, Math.round(schaetzeMikroEur(aufraeumenSystem(wer).length, text.length, KI_MODELL()) / 1000) / 10) : 0;
+        return { letzter: r ? alsLauf(r) : null, vorschau: { ...ki, cent, zahlen: aufraeumenZahlen(b) } };
+      });
+    });
+
+    priv.post("/api/aufraeumen", async (req) => {
+      const uid = req.userId!;
+      // Von selbst (nach dem Ankommen): nur, wenn es noch nie gelaufen ist
+      if ((req.body as { auto?: unknown } | null)?.auto === true) {
+        const da = await asUser(pool, uid, async (c) => (await c.query("SELECT * FROM aufraeumen ORDER BY created_at DESC LIMIT 1")).rows[0]);
+        if (da) return { lauf: alsLauf(da), grund: null };
+      }
+      const ki = await aufraeumenKi(uid);
+      const wer = await aufraeumenWer(uid);
+      const { b, vorher } = await asUser(pool, uid, async (c) => ({ b: await aufraeumenSammle(c), vorher: await aufraeumenVorher(c) }));
+      const regel = aufraeumenRegeln(b, new Date(), vorher.soLassen);
+      const z = aufraeumenZahlen(b);
+      const seit = aufraeumenFortschritt(vorher.letzter, z);
+      let ergebnis: ReturnType<typeof leseKi> = null;
+      let kosten = 0;
+      if (ki.mitKi && (await takeAi(sys, uid, "aufraeumen"))) {
+        try {
+          const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), [], { soLassen: vorher.soLassen, seit }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
+          if (a) { ergebnis = leseKi(a.raw, b); if (a.usage) kosten = kostenMikroEur(a.usage, a.modell); }
+        } catch (err) {
+          app.log.warn({ err: (err as Error).message }, "Aufräumen mit KI fehlgeschlagen, Plan aus Regeln");
+        }
+      }
+      const schritte = aufraeumenPlan(regel, ergebnis?.schritte ?? []);
+      const fragen: AufraeumenFrage[] = (ergebnis?.fragen ?? []).map((f, i) => ({ ...f, nr: i + 1, antwort: null }));
+      const row = await asUser(pool, uid, async (c) => (await c.query(
+        `INSERT INTO aufraeumen (user_id, mit_ki, bild, zusammenhaenge, fragen, schritte, zahlen, fortschritt, kosten_mikroeur) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [uid, !!ergebnis, ergebnis?.bild ?? bildOhneKi(z), JSON.stringify(ergebnis?.zusammenhaenge.length ? ergebnis.zusammenhaenge : zusammenhaengeOhneKi(b)),
+          JSON.stringify(fragen), JSON.stringify(schritte), JSON.stringify(z), JSON.stringify(seit), kosten])).rows[0]);
+      await logAction(uid, null, "aufraeumen", { title: `Aufgeräumt: ${schritte.length === 1 ? "ein Schritt" : `${schritte.length} Schritte`} im Plan`, mitKi: !!ergebnis, kostenMikroEur: kosten }, "ok");
+      return { lauf: alsLauf(row), grund: ergebnis ? null : ki.mitKi ? "Mein genauer Blick hat gerade nicht geklappt. Das hier habe ich mit festen Regeln gefunden." : ki.grund };
+    });
+
+    priv.post("/api/aufraeumen/:id/schritt", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as { nr?: unknown; entscheidung?: unknown; ohne?: unknown };
+      const ent = b.entscheidung;
+      if (!Number.isInteger(b.nr) || !["ja", "erledigt", "spaeter", "nein", "offen"].includes(ent as string)) throw new HttpError(400, "Schritt oder Entscheidung fehlt.");
+      const ohne = new Set(Array.isArray(b.ohne) ? b.ohne.filter((x): x is string => typeof x === "string").slice(0, 50) : []);
+      const out = await asUser(pool, req.userId!, async (c) => {
+        const r = await ladeLauf(c, id);
+        if (!r) throw new HttpError(404, "Dieses Aufräumen gibt es nicht (mehr).");
+        const schritte = r.schritte as AufraeumenSchritt[];
+        const s = schritte.find((x) => x.nr === b.nr);
+        if (!s) throw new HttpError(404, "Diesen Schritt gibt es nicht.");
+        let geaendert = 0;
+        if (ent === "ja") {
+          if (s.art !== "freigabe" || !s.aktion) throw new HttpError(400, "Hier gibt es nichts freizugeben.");
+          if (s.status === "erledigt") throw new HttpError(409, "Das ist schon erledigt.");
+          geaendert = await aufraeumenAusfuehren(c, s, ohne);
+          s.status = "erledigt";
+        } else s.status = ent as AufraeumenSchritt["status"];
+        const neu = await aufraeumenAktualisiere(c, schritte);
+        await c.query("UPDATE aufraeumen SET schritte = $2 WHERE id = $1", [id, JSON.stringify(neu)]);
+        return { s, geaendert, neu };
+      });
+      if (ent === "ja") await logAction(req.userId!, null, "aufraeumen_freigabe", { title: out.s.titel, anzahl: out.geaendert, aktion: out.s.aktion?.typ }, "ok");
+      return { schritte: out.neu, geaendert: out.geaendert };
+    });
+
+    priv.post("/api/aufraeumen/:id/frage", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const b = (req.body ?? {}) as { nr?: unknown; antwort?: unknown };
+      const antwort = typeof b.antwort === "string" ? b.antwort.replace(/\s+/g, " ").trim().slice(0, 200) : b.antwort === null ? null : undefined;
+      if (!Number.isInteger(b.nr) || antwort === undefined) throw new HttpError(400, "Frage oder Antwort fehlt.");
+      return asUser(pool, req.userId!, async (c) => {
+        const r = await ladeLauf(c, id);
+        if (!r) throw new HttpError(404, "Dieses Aufräumen gibt es nicht (mehr).");
+        const fragen = (r.fragen as AufraeumenFrage[]).map((f) => (f.nr === b.nr ? { ...f, antwort: antwort || null } : f));
+        await c.query("UPDATE aufraeumen SET fragen = $2 WHERE id = $1", [id, JSON.stringify(fragen)]);
+        return { fragen };
+      });
+    });
+
+    // Mit den Antworten auf die Rückfragen den Plan nachschärfen: ein weiterer KI-Aufruf, die festen Schritte bleiben, wie sie sind
+    priv.post("/api/aufraeumen/:id/anpassen", async (req) => {
+      const uid = req.userId!;
+      const id = uuidParam((req.params as { id: string }).id);
+      const lauf = await asUser(pool, uid, async (c) => (await c.query("SELECT * FROM aufraeumen WHERE id = $1", [id])).rows[0]);
+      if (!lauf) throw new HttpError(404, "Dieses Aufräumen gibt es nicht (mehr).");
+      const antworten = (lauf.fragen as AufraeumenFrage[]).filter((f) => f.antwort).map((f) => ({ frage: f.frage, antwort: f.antwort! }));
+      if (!antworten.length) throw new HttpError(400, "Beantworte erst eine der Fragen.");
+      const ki = await aufraeumenKi(uid);
+      if (!ki.mitKi) throw new HttpError(429, ki.grund ?? "Gerade geht das nicht.");
+      if (!(await takeAi(sys, uid, "aufraeumen"))) throw new HttpError(429, "Für heute habe ich genug aufgeräumt. Morgen gern wieder.");
+      const wer = await aufraeumenWer(uid);
+      const { b, vorher } = await asUser(pool, uid, async (c) => ({ b: await aufraeumenSammle(c), vorher: await aufraeumenVorher(c) }));
+      const alt = lauf.schritte as AufraeumenSchritt[];
+      const regel = alt.filter((s) => s.quelle === "regel");
+      let ergebnis: ReturnType<typeof leseKi> = null, kosten = 0;
+      try {
+        const a = await ai.aufraeumen!({ system: aufraeumenSystem(wer), text: aufraeumenUebersicht(b, regel, new Date(), antworten, { soLassen: vorher.soLassen, seit: lauf.fortschritt }), schema: AUFRAEUMEN_SCHEMA as unknown as Record<string, unknown> });
+        if (a) { ergebnis = leseKi(a.raw, b); if (a.usage) kosten = kostenMikroEur(a.usage, a.modell); }
+      } catch (err) {
+        app.log.warn({ err: (err as Error).message }, "Aufräumen anpassen fehlgeschlagen");
+      }
+      if (!ergebnis) throw new HttpError(502, "Das Anpassen hat gerade nicht geklappt. Dein Plan bleibt, wie er ist.");
+      // Pearls neue Schritte ersetzen ihre alten; was schon erledigt war, bleibt im Plan stehen
+      const fertig = alt.filter((s) => s.quelle === "pearl" && s.status !== "offen");
+      const schritte = aufraeumenPlan(regel, [...fertig, ...ergebnis.schritte.filter((n) => !fertig.some((f) => f.titel === n.titel))]);
+      const row = await asUser(pool, uid, async (c) => (await c.query(
+        `UPDATE aufraeumen SET bild = $2, zusammenhaenge = CASE WHEN jsonb_array_length($3::jsonb) > 0 THEN $3::jsonb ELSE zusammenhaenge END, schritte = $4,
+                angepasst_am = now(), mit_ki = true, kosten_mikroeur = kosten_mikroeur + $5 WHERE id = $1 RETURNING *`,
+        [id, ergebnis!.bild, JSON.stringify(ergebnis!.zusammenhaenge), JSON.stringify(schritte), kosten])).rows[0]);
+      await logAction(uid, null, "aufraeumen_angepasst", { title: "Aufräum-Plan mit deinen Antworten angepasst", kostenMikroEur: kosten }, "ok");
+      return { lauf: alsLauf(row) };
+    });
+
     priv.get("/api/briefing", async (req) => {
       const ki = await kiFuer(req.userId!);
       const frei = ki === "schlaeft" ? await freieBriefe(sys, req.userId!) : null;
@@ -1542,6 +1699,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const t = b.sprechweiseText === "" ? "" : eigeneBeschreibung(b.sprechweiseText);
         if (t === null) throw new HttpError(400, `Beschreib es in 3 bis ${MAX_EIGENE} Zeichen.`);
         patch.sprechweiseText = t;
+      }
+      if (b.erinnern !== undefined) {
+        if (b.erinnern !== "bedeutung" && b.erinnern !== "neueste") throw new HttpError(400, "Erinnern geht nach Bedeutung oder nach Reihenfolge.");
+        patch.erinnern = b.erinnern;
       }
       if (typeof b.vorschau === "boolean") {
         const admin = (await sys.query("SELECT is_admin FROM users WHERE id = $1", [req.userId])).rows[0]?.is_admin;
@@ -1740,13 +1901,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                 (SELECT count(*)::int FROM obligations o WHERE o.source_document_id = d.id AND o.status = 'offen') AS offen
            FROM documents d LEFT JOIN life_areas a ON a.id = d.life_area_id LEFT JOIN actors s ON s.id = d.sender_id
           WHERE d.gesehen_am IS NULL AND d.source = 'mail' AND ($1::text IS NULL OR d.sender_address = $1)
-          ORDER BY d.received_at DESC LIMIT 40`, [nurAdresse])).rows;
+          ORDER BY d.received_at DESC LIMIT 1500`, [nurAdresse])).rows;
       const adressen = [...new Set(rows.map((d) => d.sender_address).filter(Boolean))];
       const bisher = new Map<string, Bilanz>((adressen.length ? (await c.query(
         `SELECT sender_address, count(*) FILTER (WHERE wisch = 'behalten')::int AS behalten, count(*) FILTER (WHERE wisch = 'aussortiert')::int AS aussortiert
            FROM documents WHERE wisch IS NOT NULL AND sender_address = ANY($1) GROUP BY sender_address`, [adressen])).rows : [])
         .map((r) => [r.sender_address, { behalten: r.behalten, aussortiert: r.aussortiert, adressen: 1 }]));
-      return rows.map((d) => {
+      const einzeln = rows.map((d) => {
         const absender = d.sender_name ?? absenderName(d.original_name, d.sender_address);
         const gelesen = d.status === "verarbeitet" && d.summary && !/^Newsletter oder Werbung, /.test(d.summary);
         // Ohne Zusammenfassung zeigt die Karte den Anfang der Mail. Das kostet keine KI.
@@ -1757,21 +1918,51 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           liest: d.status === "wartet_auf_ki", abbestellen: d.unsubscribe_url, offen: d.offen,
           vorschlag: vorschlag({ category: d.category, offen: d.offen, urgency: d.urgency, absender, pruefenGrund: d.pruefen_grund },
             regelFuer(regeln, d.sender_address), d.sender_address ? bisher.get(d.sender_address) ?? null : null),
+          verteiler: d.category === "newsletter",
         };
       });
+      // Verteiler und alles, was Pearl aussortieren würde, kommt je Absender als eine Karte: ein Wisch gilt für alle.
+      // Persönliche Mails bleiben einzeln. So wird auch ein großer Import überschaubar.
+      const buendel = new Map<string, (typeof einzeln)[number] & { ids: string[]; anzahl: number; betreffe: string[] }>();
+      const karten: ((typeof einzeln)[number] & { ids: string[]; anzahl: number; betreffe: string[] })[] = [];
+      for (const k of einzeln) {
+        const gebuendelt = k.adresse && (k.verteiler || k.vorschlag.wohin === "aussortiert");
+        const da = gebuendelt ? buendel.get(k.adresse!) : undefined;
+        if (da) { da.ids.push(k.id); da.anzahl++; if (da.betreffe.length < 3) da.betreffe.push(k.titel); continue; }
+        const karte = { ...k, ids: [k.id], anzahl: 1, betreffe: [k.titel] };
+        if (gebuendelt) buendel.set(k.adresse!, karte);
+        karten.push(karte);
+      }
+      for (const k of karten) if (k.anzahl > 1) k.vorschlag = { ...k.vorschlag, grund: `${k.anzahl} Mails von ${k.absender}. ${k.vorschlag.grund}` };
+      return karten;
     };
     const zuSichten = async (c: pg.PoolClient) => (await c.query("SELECT count(*)::int AS n FROM documents WHERE gesehen_am IS NULL AND source = 'mail'")).rows[0].n as number;
 
-    priv.get("/api/durchsehen", async (req) => asUser(pool, req.userId!, async (c) => ({ offen: await zuSichten(c), karten: await ladeKarten(c) })));
+    priv.get("/api/durchsehen", async (req) => asUser(pool, req.userId!, async (c) => {
+      const karten = await ladeKarten(c);
+      return { offen: await zuSichten(c), stapel: karten.length, karten: karten.slice(0, 60) };
+    }));
+    /** ids aus dem Body (ein Bündel), sonst nur die eine Mail. */
+    const wischIds = (id: string, body: unknown): string[] => {
+      const roh = (body as { ids?: unknown })?.ids;
+      if (!Array.isArray(roh)) return [id];
+      if (roh.length > 1500) throw new HttpError(400, "Zu viele Mails auf einmal");
+      const ids = [...new Set(roh.map((x) => uuidParam(String(x))))];
+      return ids.includes(id) ? ids : [id, ...ids];
+    };
 
     priv.post("/api/durchsehen/:id", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const wohin = (req.body as { wohin?: unknown })?.wohin;
       if (!istWohin(wohin)) throw new HttpError(400, "wohin muss behalten oder aussortiert sein");
       const vorgeschlagen = (req.body as { vorschlag?: unknown })?.vorschlag;
+      const ids = wischIds(id, req.body);
       return asUser(pool, req.userId!, async (c) => {
+        const adressen = new Set<string>();
+        for (const id of ids) {
         const d = (await c.query("SELECT id, category, status, summary, sender_address, wisch FROM documents WHERE id = $1 FOR UPDATE", [id])).rows[0];
         if (!d) throw new HttpError(404, "Nicht gefunden");
+        if (d.sender_address) adressen.add(d.sender_address);
         const vorher = d.wisch ? undefined : d.category === "newsletter" ? "newsletter" : "post";
         if (wohin === "aussortiert") {
           // Schon Gelesenes behält seine Zusammenfassung, damit Zurückholen nichts kostet. Ungelesenes liest Pearl gar nicht erst.
@@ -1791,7 +1982,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await c.query(
           `UPDATE documents SET gesehen_am = now(), wisch = $2, wisch_vorschlag = $3, wisch_vorher = COALESCE($4, wisch_vorher) WHERE id = $1`,
           [id, wohin, istWohin(vorgeschlagen) ? vorgeschlagen : null, vorher ?? null]);
-        const gelernt = await gelerntText(c, await lernen(c, req.userId!, d.sender_address));
+        }
+        const d = { sender_address: adressen.size === 1 ? [...adressen][0] : null };
+        const gelernt: Awaited<ReturnType<typeof gelerntText>> = [];
+        for (const a of adressen) gelernt.push(...await gelerntText(c, await lernen(c, req.userId!, a)));
         // Frische Vorschläge für die übrigen Karten desselben Absenders, damit Pearl sofort zeigt, was sie gelernt hat
         const vorschlaege = d.sender_address ? Object.fromEntries((await ladeKarten(c, d.sender_address)).map((k) => [k.id, k.vorschlag])) : {};
         return { ok: true, gelernt, offen: await zuSichten(c), vorschlaege };
@@ -1801,10 +1995,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Rückgängig: die Mail kommt zurück in den Stapel, so wie sie vorher war.
     priv.post("/api/durchsehen/:id/zurueck", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
+      const ids = wischIds(id, req.body);
       return asUser(pool, req.userId!, async (c) => {
+        const adressen = new Set<string>();
+        for (const id of ids) {
         const d = (await c.query("SELECT id, category, summary, sender_address, wisch, wisch_vorher FROM documents WHERE id = $1 FOR UPDATE", [id])).rows[0];
         if (!d) throw new HttpError(404, "Nicht gefunden");
-        if (!d.wisch) return { ok: true, gelernt: [] };
+        if (!d.wisch) continue;
+        if (d.sender_address) adressen.add(d.sender_address);
         if (d.wisch_vorher === "post" && d.category === "newsletter") {
           await c.query(
             `UPDATE documents SET category = 'post',
@@ -1816,7 +2014,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                summary = COALESCE(summary, 'Newsletter oder Werbung, automatisch aussortiert.') WHERE id = $1`, [id]);
         }
         await c.query("UPDATE documents SET gesehen_am = NULL, wisch = NULL, wisch_vorschlag = NULL, wisch_vorher = NULL WHERE id = $1", [id]);
-        const gelernt = await gelerntText(c, await lernen(c, req.userId!, d.sender_address));
+        }
+        const gelernt: Awaited<ReturnType<typeof gelerntText>> = [];
+        for (const a of adressen) gelernt.push(...await gelerntText(c, await lernen(c, req.userId!, a)));
         return { ok: true, gelernt };
       });
     });
@@ -2133,9 +2333,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const message = str(req.body, "message", { max: 4000 })!.trim();
       if (!message) throw new HttpError(400, "Die Nachricht ist leer.");
       const ctx = await asUser(pool, req.userId!, async (c) => {
-        const frageId = Number((await c.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2) RETURNING id", [req.userId, message])).rows[0].id);
-        const gedaechtnis = (await c.query(
+        // Gespräche als Erlebnisse: jede Nachricht gehört zu einer Episode (reine Zuordnung, ohne KI)
+        const episode = await episodeFuer(c, req.userId!);
+        const frageId = Number((await c.query("INSERT INTO chat_messages (user_id, role, content, episode_id) VALUES ($1, 'user', $2, $3) RETURNING id", [req.userId, message, episode])).rows[0].id);
+        const prefs = (await c.query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences ?? {};
+        // Erinnern nach Bedeutung (Schalter): passende und neueste Erinnerungen, dazu die Essenz früherer Gespräche. Sonst die neuesten 80.
+        const erinnert = erinnernNachBedeutung(prefs) ? await erinnern(c, opts.einbetter, message, episode) : null;
+        const gedaechtnis = erinnert?.gedaechtnis ?? (await c.query(
           "SELECT id, text, privat, created_at FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 80")).rows;
+        const fruehere = erinnert?.fruehere ?? [];
         const obligations = (await c.query(
           `SELECT o.*, a.name AS area, s.name AS from_name FROM obligations o
              LEFT JOIN life_areas a ON a.id = o.life_area_id LEFT JOIN actors s ON s.id = o.counterparty
@@ -2149,7 +2355,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const actors = (await c.query("SELECT ac.name, ac.kind, a.name AS area FROM actors ac LEFT JOIN life_areas a ON a.id = ac.life_area_id ORDER BY ac.created_at DESC LIMIT 60")).rows;
         const areas = (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY name")).rows.map((r) => r.name as string);
         const me = (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
-        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, frageId };
+        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, fruehere, frageId, episode };
       });
       const now = new Date();
       // Geteiltes Gedächtnis: nur Vorhaben, bei denen diese Person mitmacht, und nur was im Vorhaben selbst steht
@@ -2187,6 +2393,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         vorhaben: chatVorhaben,
         ziele: await zieleFuerPearl(pool, req.userId!).catch(() => []),
         gedaechtnis: ctx.gedaechtnis.map((g, i) => ({ code: `G${i + 1}`, id: g.id as string, text: g.text as string, privat: !!g.privat, seit: isoDay(new Date(g.created_at)) })),
+        fruehere: ctx.fruehere,
         ablageOrte: orte,
         history: ctx.history,
         message,
@@ -2233,8 +2440,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           else { bid = (await c.query("INSERT INTO life_areas (user_id, name, grundart, created_by) VALUES ($1, $2, $3, 'jarvis') RETURNING id", [req.userId, vorschlag.name, vorschlag.grundart ?? null])).rows[0].id; name = vorschlag.name; neu = true; }
         }
         const row = (await c.query(
-          "INSERT INTO chat_messages (user_id, role, content, sources, ablage_vorhaben, ablage_bereich) VALUES ($1, 'assistant', $2, $3, $4, $5) RETURNING id, created_at",
-          [req.userId, reply.text, JSON.stringify(reply.sources), vid, bid])).rows[0];
+          "INSERT INTO chat_messages (user_id, role, content, sources, ablage_vorhaben, ablage_bereich, episode_id) VALUES ($1, 'assistant', $2, $3, $4, $5, $6) RETURNING id, created_at",
+          [req.userId, reply.text, JSON.stringify(reply.sources), vid, bid, ctx.episode])).rows[0];
         const obl: string[] = [];
         if (vid || bid) {
           const schon = new Set((await c.query("SELECT lower(title) AS t FROM obligations WHERE status = 'offen'")).rows.map((x) => x.t as string));
@@ -2274,7 +2481,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         `SELECT g.*, a.name AS bereich, left(m.content, 160) AS zitat FROM gedaechtnis g
            LEFT JOIN life_areas a ON a.id = g.life_area_id LEFT JOIN chat_messages m ON m.id = g.quelle_chat_id
           ORDER BY g.ersetzt_am IS NOT NULL, g.created_at DESC LIMIT 300`)).rows;
-      return { aktuell: rows.filter((r) => !r.ersetzt_am).map(gedaechtnisZeile), frueher: rows.filter((r) => r.ersetzt_am).slice(0, 50).map(gedaechtnisZeile) };
+      const prefs = (await c.query("SELECT preferences FROM users WHERE id = $1", [req.userId])).rows[0]?.preferences;
+      return { aktuell: rows.filter((r) => !r.ersetzt_am).map(gedaechtnisZeile), frueher: rows.filter((r) => r.ersetzt_am).slice(0, 50).map(gedaechtnisZeile), erinnern: erinnernNachBedeutung(prefs) ? "bedeutung" : "neueste" };
     }));
     priv.post("/api/gedaechtnis", async (req, reply) => {
       const text = str(req.body, "text", { max: 300 })!.trim();
@@ -2438,7 +2646,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (!opts.zahlung) throw new HttpError(503, "Buchen geht hier, sobald Pearl startet.");
       const { plan, intervall = "monat" } = (req.body ?? {}) as { plan?: unknown; intervall?: unknown };
       if (!isBezahlPlan(plan)) throw new HttpError(400, "Unbekannter Tarif.");
-      if (!isIntervall(intervall)) throw new HttpError(400, "Bitte monatlich oder jährlich wählen.");
+      if (!isIntervall(intervall)) throw new HttpError(400, "Pearl gibt es zurzeit nur monatlich.");
       if (faireAn() && (await sys.query("SELECT freier_platz_partner FROM users WHERE id = $1", [req.userId])).rows[0]?.freier_platz_partner) throw new HttpError(409, "Du hast einen freien Platz, da gibt es nichts zu buchen.");
       const k = await stripeKunde(req.userId!);
       const base = appBase(req);
@@ -4029,17 +4237,23 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
 
     priv.get("/api/netz", async (req) => {
-      const netz: { nodes: Record<string, unknown>[]; links: { a: string; b: string }[] } = await asUser(pool, req.userId!, async (c) => {
+      const netz: { nodes: Record<string, unknown>[]; links: { a: string; b: string; w?: number; quer?: string }[] } = await asUser(pool, req.userId!, async (c) => {
         const me = (await c.query("SELECT display_name, email FROM users WHERE id = $1", [req.userId])).rows[0];
         const areas = (await c.query(
           "SELECT a.id, a.name, a.grundart, (SELECT count(*)::int FROM chat_messages m WHERE m.ablage_bereich = a.id AND m.role = 'assistant') AS gespraeche FROM life_areas a WHERE a.state <> 'ausgeblendet' ORDER BY a.created_at")).rows;
         const actors = (await c.query("SELECT id, name, kind, life_area_id FROM actors ORDER BY created_at LIMIT 150")).rows;
-        const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
+        const obs = (await c.query("SELECT id, title, kind, due_at, status, life_area_id, counterparty, source_document_id, created_at FROM obligations WHERE status = 'offen' ORDER BY due_at NULLS LAST LIMIT 150")).rows;
         const docs = (await c.query("SELECT id, title, life_area_id, sender_id, received_at FROM documents WHERE category IS DISTINCT FROM 'newsletter' ORDER BY received_at DESC LIMIT 60")).rows;
         const facts = (await c.query(
-          "SELECT question_id, topic, answer, life_area_id, source, label, private FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
+          "SELECT question_id, topic, answer, life_area_id, source, label, private, created_at FROM profile_answers WHERE answer IS NOT NULL ORDER BY created_at DESC LIMIT 200",
         )).rows;
-        const gemerkt = (await c.query("SELECT id, text, privat, life_area_id FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
+        const gemerkt = (await c.query("SELECT id, text, privat, life_area_id, created_at FROM gedaechtnis WHERE ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 120")).rows;
+        // Wichtiges, das man selten anfasst: laufende Verträge und Dokumente im Tresor (ohne Gesundheitskarte)
+        const vertraege = (await c.query("SELECT id, name, life_area_id, source_document_id, created_at FROM contracts WHERE status <> 'beendet' ORDER BY created_at LIMIT 40")).rows;
+        const tresor = (await c.query("SELECT id, titel, created_at FROM tresor WHERE art <> 'gesundheitskarte' ORDER BY created_at LIMIT 20")).rows;
+        // Pearls Antworten der letzten Monate: worauf sie sich gestützt hat (Nutzung und was zusammengehört)
+        const antworten = (await c.query(
+          "SELECT sources, created_at FROM chat_messages WHERE role = 'assistant' AND jsonb_array_length(sources) > 0 AND created_at > now() - interval '180 days' ORDER BY id DESC LIMIT 400")).rows;
         const priv = new Set(CARDS.filter((x) => x.private).map((x) => x.id));
         const nodes: { id: string; type: string; label: string; group?: string; urgency?: string; grundart?: string | null; gespraeche?: number }[] = [
           { id: "me", type: "ich", label: me.display_name || "Ich" },
@@ -4078,8 +4292,57 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           nodes.push({ id: `g:${g.id}`, type: "wissen", label: g.privat ? "Privat" : String(g.text).slice(0, 40), group: "Gedächtnis" });
           links.push({ a: areaKey(g.life_area_id), b: `g:${g.id}` });
         }
+        for (const v of vertraege) {
+          nodes.push({ id: `v:${v.id}`, type: "vertrag", label: String(v.name).slice(0, 40) });
+          links.push({ a: v.source_document_id && docs.some((d) => d.id === v.source_document_id) ? `d:${v.source_document_id}` : areaKey(v.life_area_id), b: `v:${v.id}` });
+        }
+        for (const t of tresor) { nodes.push({ id: `t:${t.id}`, type: "vertrag", label: String(t.titel).slice(0, 40) }); links.push({ a: "me", b: `t:${t.id}` }); }
         const ids = new Set(nodes.map((n) => n.id));
-        return { nodes, links: links.filter((l) => ids.has(l.a) && ids.has(l.b)) };
+        const struktur = links.filter((l) => ids.has(l.a) && ids.has(l.b));
+
+        // ---------- Wie ein Gehirn (nur die Funktionsweise): Aktivität verblasst, Wichtigkeit bleibt ----------
+        const beleg = (s: { kind?: string; id?: string }) => (s?.kind === "dokument" ? `d:${s.id}` : s?.kind === "frist" ? `o:${s.id}` : null);
+        const spuren: Spur[] = [];
+        const am = (x: unknown) => new Date(x as string);
+        for (const d of docs) spuren.push({ id: `d:${d.id}`, am: am(d.received_at), gewicht: 1 });
+        for (const o of obs) spuren.push({ id: `o:${o.id}`, am: am(o.created_at), gewicht: 1 });
+        for (const f of facts) spuren.push({ id: `f:${f.question_id}`, am: am(f.created_at), gewicht: 0.8 });
+        for (const g of gemerkt) spuren.push({ id: `g:${g.id}`, am: am(g.created_at), gewicht: 1 });
+        for (const v of vertraege) spuren.push({ id: `v:${v.id}`, am: am(v.created_at), gewicht: 0.6 });
+        for (const t of tresor) spuren.push({ id: `t:${t.id}`, am: am(t.created_at), gewicht: 0.6 });
+        const belegListen: { ids: string[]; am: Date }[] = [];
+        for (const a of antworten) {
+          const bs = (Array.isArray(a.sources) ? a.sources : []).map(beleg).filter((x: string | null): x is string => !!x && ids.has(x));
+          for (const b of bs) spuren.push({ id: b, am: am(a.created_at), gewicht: 0.7 });
+          if (bs.length > 1) belegListen.push({ ids: bs, am: am(a.created_at) });
+        }
+        const akt = aktivitaet(spuren);
+        const wichtig = new Map<string, number>();
+        for (const o of obs) wichtig.set(`o:${o.id}`, fristWichtig({ id: o.id, kind: o.kind, urgency: urgencyFor(o.due_at ? new Date(o.due_at) : null, now) }));
+        for (const o of obs) if (o.source_document_id) wichtig.set(`d:${o.source_document_id}`, Math.max(wichtig.get(`d:${o.source_document_id}`) ?? 0, 0.8));
+        for (const v of vertraege) { wichtig.set(`v:${v.id}`, 1); if (v.source_document_id) wichtig.set(`d:${v.source_document_id}`, 1); }
+        for (const t of tresor) wichtig.set(`t:${t.id}`, 1);
+        for (const n of nodes as Record<string, unknown>[]) {
+          if (["ich", "bereich", "person", "organisation"].includes(n.type as string)) continue;
+          n.aktiv = akt.get(n.id as string) ?? 0;
+          if (wichtig.has(n.id as string)) n.wichtig = wichtig.get(n.id as string);
+        }
+        // Gerade gefragt: die Belege von Pearls letzter Antwort (wenn sie keine zwei Stunden her ist) senden Signale
+        const letzte = antworten[0];
+        if (letzte && Date.now() - am(letzte.created_at).getTime() < 2 * 3600_000) {
+          for (const s of letzte.sources ?? []) { const b = beleg(s); const n = b ? (nodes as Record<string, unknown>[]).find((x) => x.id === b) : null; if (n) n.jetzt = true; }
+        }
+        // Querlinien: was in derselben Antwort vorkommt, und Dokumente mit ähnlicher Bedeutung (Vektoren der Suche)
+        const docIds = docs.map((d) => d.id);
+        const paare = docIds.length > 1 ? (await c.query(
+          `SELECT x.id AS a, y.id AS b, 1 - (x.embedding <=> y.embedding) AS naehe FROM documents x JOIN documents y ON x.id < y.id
+            WHERE x.id = ANY($1::uuid[]) AND y.id = ANY($1::uuid[]) AND x.embedding IS NOT NULL AND y.embedding IS NOT NULL
+              AND x.embedding_modell IS NOT DISTINCT FROM y.embedding_modell AND (x.sender_id IS DISTINCT FROM y.sender_id OR x.sender_id IS NULL)`, [docIds])).rows : [];
+        const quer = ausduennen([
+          ...zusammen(belegListen),
+          ...aehnlich(paare.map((p) => ({ a: `d:${p.a}`, b: `d:${p.b}`, naehe: Number(p.naehe) })), MIN_NAEHE),
+        ], struktur, ids);
+        return { nodes, links: [...struktur, ...quer] };
       });
       // Verbundene Pearls: eine eigene kleine Wolke in ihren Farben, ohne Inhalte. Verbunden ist sie nur über das, was ihr teilt.
       const vs = (await als(pool, req.userId!).query("SELECT id, a, b FROM pearl_verbindungen ORDER BY created_at LIMIT 30")).rows;

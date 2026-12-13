@@ -35,6 +35,7 @@ Vier Tabs: **Übersicht** (dein Leben in Bereichen, als Nächstes, Morgenrunde),
 - Eingang: Briefe als Foto oder PDF, verschlüsselt gespeichert (AES-256-GCM), Postfach per IMAP nur lesend, Leselimit je Tag (`AI_LIMIT_LESEN`)
 - Suche nach Bedeutung: Vektoren über Bedrock (Cohere multilingual) in Frankfurt
 - Morgenrunde und Aktivität, Warteschlange in Postgres statt Zeitschleifen
+- Großes Aufräumen (`src/aufraeumen.ts`, `public/aufraeumen.js`): Pearl schaut einmal über alles schon Gelesene, macht sich ein Bild, stellt Rückfragen und legt einen Plan in zwei Teilen vor (im Leben, in Pearl). Ein KI-Aufruf auf Kurzfassungen (Zählart `aufraeumen`, Standard 3 am Tag), ohne KI ein Plan aus festen Regeln. Ablegen, Abhaken, Zusammenlegen und Ruhen lassen nur nach Ja; läuft einmal von selbst, sobald alles Verbundene gelesen ist
 - Looks (Still, Papier, Unnoise, Kontrast, Aurora, Magazin), Netz 2D/3D, Hinweise „Gut zu wissen“
 - „Neu bei Pearl“ in den Einstellungen (Einträge in `apps/api/src/neuigkeiten.ts`, einer je Live-Feature)
 - Geld-Radar, Haushalt, Ziele und Tresor sind gebaut, aber hinter dem Schalter `FEATURES` (z. B. `FEATURES=radar,haushalt,ziele,tresor`); ohne ihn zeigt die App sie als „bald“

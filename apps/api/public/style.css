@@ -949,7 +949,10 @@ nav#tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var
 .card.haette .grow { display: flex; flex-direction: column; gap: 2px; }
 .orb.mini.schlaeft { filter: grayscale(.85) brightness(1.05); opacity: .75; animation: none; }
 .plancard .list { margin-top: 8px; }
-.plancard .item { align-items: flex-start; gap: 12px; }
+.plancard .item { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.plancard .item > .grow { flex: 1 1 180px; min-width: 0; }
+.plancard .item > .buchen { flex-basis: 100%; gap: 8px; margin-top: 2px; }
+.composer2 > .card.haette { margin: 0 0 10px; }
 .plancard .item.aktiv b { color: var(--ink); }
 .plancard .preis { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .plancard .preis button { margin-top: 6px; }

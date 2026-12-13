@@ -30,7 +30,7 @@ export async function sichtenTeaser(ctx, host) {
   host.innerHTML = `<button class="card sichten-teaser" data-sichten>
       <span class="st-stapel" aria-hidden="true"><i></i><i></i><i></i></span>
       <span class="grow"><b>${s.offen === 1 ? "Eine neue Mail" : `${s.offen} neue Mails`}</b>
-        <span class="muted small">${aus && s.karten.length > 1 ? `Vorsortiert: ${aus} würde ich aussortieren. Einmal durchsehen, fertig.` : "Einmal durchsehen, ich habe schon vorsortiert."}</span></span>
+        <span class="muted small">${s.stapel && s.stapel < s.offen ? `Newsletter habe ich je Absender gebündelt, das sind ${s.stapel} Karten. Ein Wisch gilt fürs ganze Bündel.` : aus && s.karten.length > 1 ? `Vorsortiert: ${aus} würde ich aussortieren. Einmal durchsehen, fertig.` : "Einmal durchsehen, ich habe schon vorsortiert."}</span></span>
       <svg class="weiter" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
   host.querySelector("[data-sichten]").onclick = () => durchsehen(ctx, { start: s });
 }
@@ -47,8 +47,8 @@ export async function durchsehen(ctx, { start, danach } = {}) {
   document.documentElement.classList.add("sichten-offen");
 
   let karten = (start ?? await api("/api/durchsehen")).karten.slice();
-  let gesamt = start?.offen ?? karten.length;
-  if (!start) gesamt = (await api("/api/durchsehen").catch(() => ({ offen: karten.length }))).offen;
+  let gesamt = start?.stapel ?? karten.length;
+  if (!start) gesamt = (await api("/api/durchsehen").catch(() => ({ stapel: karten.length }))).stapel ?? karten.length;
   let i = 0;
   const verlauf = []; // { karte, wohin } für Rückgängig
   const gelerntHier = new Map(); // schluessel -> { text, urteil }
@@ -74,8 +74,9 @@ export async function durchsehen(ctx, { start, danach } = {}) {
       <div class="sk-kopf"><span class="sk-ini" aria-hidden="true">${esc(initialen(k.absender))}</span>
         <div class="grow"><div class="sk-von">${esc(k.absender)}</div>${k.adresse ? `<div class="sk-adr">${esc(k.adresse)}</div>` : ""}</div>
         <span class="sk-zeit">${esc(datumKurz(k.receivedAt))}</span></div>
-      <h3 class="sk-betreff">${esc(k.titel || "(ohne Betreff)")}</h3>
-      ${text ? `<p class="sk-text">${esc(text)}</p>` : ""}
+      ${k.anzahl > 1 ? `<div class="sk-buendel"><span class="sk-anzahl">${k.anzahl} Mails</span><ul>${k.betreffe.map((b) => `<li>${esc(b || "(ohne Betreff)")}</li>`).join("")}${k.anzahl > k.betreffe.length ? `<li class="muted">und ${k.anzahl - k.betreffe.length} weitere</li>` : ""}</ul></div>`
+        : `<h3 class="sk-betreff">${esc(k.titel || "(ohne Betreff)")}</h3>
+      ${text ? `<p class="sk-text">${esc(text)}</p>` : ""}`}
       <div class="sk-meta">${k.bereich ? `<span class="areachip" style="--a-bg:${bg};--a-fg:${fg}">${esc(k.bereich)}</span>` : ""}${k.offen ? `<span class="sk-offen">${k.offen === 1 ? "1 Aufgabe darin" : `${k.offen} Aufgaben darin`}</span>` : ""}<button class="sk-ganz" data-ansehen>${I_DOK}Ganze Mail</button></div>
       <div class="sk-pearl"><span class="sk-perle" aria-hidden="true"></span><div><b>Pearl würde ${aus ? "aussortieren" : "behalten"}</b><span>${esc(k.vorschlag.grund)}</span></div></div>
     </article>`;
@@ -157,13 +158,13 @@ export async function durchsehen(ctx, { start, danach } = {}) {
       oben.style.opacity = "0";
       await new Promise((r) => setTimeout(r, 240));
     }
-    zaehler[wohin]++;
+    zaehler[wohin] += k.anzahl ?? 1;
     verlauf.push({ karte: k, wohin });
     i++;
     besetzt = false;
     zeichne();
     try {
-      const r = await api(`/api/durchsehen/${k.id}`, { method: "POST", body: { wohin, vorschlag: k.vorschlag.wohin } });
+      const r = await api(`/api/durchsehen/${k.id}`, { method: "POST", body: { wohin, vorschlag: k.vorschlag.wohin, ids: k.ids ?? [k.id] } });
       for (const g of r.gelernt ?? []) { if (g.art === "neu") gelerntHier.set(g.schluessel, g); else gelerntHier.delete(g.schluessel); }
       // Pearl lernt sofort: übrige Karten desselben Absenders bekommen den neuen Vorschlag
       let anders = false;
@@ -179,7 +180,7 @@ export async function durchsehen(ctx, { start, danach } = {}) {
       }
     } catch (err) {
       alert(err.message);
-      verlauf.pop(); zaehler[wohin]--; i--; zeichne();
+      verlauf.pop(); zaehler[wohin] -= k.anzahl ?? 1; i--; zeichne();
     }
   };
 
@@ -187,13 +188,13 @@ export async function durchsehen(ctx, { start, danach } = {}) {
     const letzte = verlauf.pop();
     if (!letzte || besetzt) return;
     haptic();
-    zaehler[letzte.wohin]--;
+    zaehler[letzte.wohin] -= letzte.karte.anzahl ?? 1;
     // Entscheidungen laufen der Reihe nach, die letzte Karte liegt also direkt vor der aktuellen
     i = karten.indexOf(letzte.karte);
     el.querySelector(".sk-aktionen").innerHTML = "";
     zeichne();
     try {
-      const r = await api(`/api/durchsehen/${letzte.karte.id}/zurueck`, { method: "POST" });
+      const r = await api(`/api/durchsehen/${letzte.karte.id}/zurueck`, { method: "POST", body: { ids: letzte.karte.ids ?? [letzte.karte.id] } });
       for (const g of r.gelernt ?? []) if (g.art === "vergessen") gelerntHier.delete(g.schluessel);
     } catch {}
   };
