@@ -1044,7 +1044,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     priv.get("/api/bereich/:name/ordner", async (req) => {
       const name = decodeURIComponent((req.params as { name: string }).name).slice(0, 80);
       const r = await asUser(pool, req.userId!, async (c) => {
-        const area = (await c.query("SELECT id, name FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [name])).rows[0];
+        const area = (await c.query("SELECT id, name, grundart FROM life_areas WHERE lower(name) = lower($1) LIMIT 1", [name])).rows[0];
         if (!area) return null;
         const aufgaben = (await c.query(
           `SELECT o.*, a.name AS life_area_name, d.source AS source_kind, d.received_at AS quelle_am,
@@ -1062,7 +1062,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
             ORDER BY d.received_at DESC NULLS LAST LIMIT 300`, [area.id])).rows;
         const vertraege = (await c.query("SELECT id, name, provider, amount_cents, billing, status FROM contracts WHERE life_area_id = $1 AND status <> 'beendet'", [area.id])).rows;
         const erledigt = (await c.query("SELECT title, done_at FROM obligations WHERE life_area_id = $1 AND status = 'erledigt' ORDER BY done_at DESC NULLS LAST LIMIT 3", [area.id])).rows;
-        return { area, aufgaben, schreiben, vertraege, erledigt };
+        // Was Pearl sich zu diesem Bereich gemerkt hat und worüber zuletzt gesprochen wurde: dieselben Bausteine wie überall, nur gefiltert
+        const gemerkt = (await c.query(
+          "SELECT id, text, privat FROM gedaechtnis WHERE life_area_id = $1 AND ersetzt_am IS NULL ORDER BY created_at DESC LIMIT 4", [area.id])).rows;
+        const gespraeche = (await c.query(
+          `SELECT x.created_at, x.episode_id, (SELECT left(y.content, 160) FROM chat_messages y WHERE y.id < x.id AND y.role = 'user' ORDER BY y.id DESC LIMIT 1) AS frage
+             FROM chat_messages x WHERE x.ablage_bereich = $1 AND x.role = 'assistant' ORDER BY x.id DESC LIMIT 3`, [area.id])).rows;
+        return { area, aufgaben, schreiben, vertraege, erledigt, gemerkt, gespraeche };
       });
       if (!r) throw new HttpError(404, "Diesen Bereich gibt es nicht.");
       const now = new Date();
@@ -1080,6 +1086,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         })) })),
         ohne: o.ohne.map(vg),
         erledigt: r.erledigt.map((e) => ({ title: e.title, doneAt: e.done_at })),
+        grundart: r.area.grundart ?? null,
+        gemerkt: r.gemerkt.map((g) => ({ id: g.id, text: g.text, privat: g.privat })),
+        gespraeche: r.gespraeche.filter((g) => g.frage).map((g) => ({ frage: g.frage, am: g.created_at, kapitel: g.episode_id ?? null })),
       };
     });
 

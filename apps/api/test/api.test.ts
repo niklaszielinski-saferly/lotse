@@ -4116,6 +4116,15 @@ test("0.3: Bereich als Ordner, Übersicht ohne überholte Schreiben, Lage seit d
   assert.equal(o.vorgaenge[0].haupt.title, "Mahnung bezahlen");
   assert.equal(o.vorgaenge[0].frueher.length, 1);
   assert.equal(o.schreibenGesamt, 2);
+  // Bereichs-Pearl: Grundart, was Pearl sich dazu gemerkt hat, worüber zuletzt gesprochen wurde
+  const area = (await pool.query("SELECT id FROM life_areas WHERE user_id = $1 AND name = 'Geld'", [uid])).rows[0].id;
+  await pool.query("INSERT INTO gedaechtnis (user_id, text, life_area_id, quelle) VALUES ($1, 'Zahlt Rechnungen lieber am Monatsanfang', $2, 'gespraech')", [uid, area]);
+  await pool.query("INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', 'Wie viel ist bei der Bank offen?')", [uid]);
+  await pool.query("INSERT INTO chat_messages (user_id, role, content, ablage_bereich) VALUES ($1, 'assistant', '74,90 Euro.', $2)", [uid, area]);
+  const bp = (await app.inject({ method: "GET", url: "/api/bereich/Geld/ordner", headers: { cookie: c } })).json();
+  assert.equal(bp.grundart, "geld");
+  assert.deepEqual(bp.gemerkt.map((g: { text: string }) => g.text), ["Zahlt Rechnungen lieber am Monatsanfang"]);
+  assert.deepEqual(bp.gespraeche.map((g: { frage: string }) => g.frage), ["Wie viel ist bei der Bank offen?"]);
   // Übersicht: nur das neueste Schreiben, mit Zahl dazu
   const b = (await app.inject({ method: "GET", url: "/api/briefing", headers: { cookie: c } })).json();
   const offen = [b.next, ...b.naechste].filter(Boolean).filter((x: { title: string }) => x.title.endsWith("bezahlen"));
