@@ -76,7 +76,7 @@ export const TON_BEISPIELE = [
   "- Gibt es mehrere Wege, empfiehl einen und sag in einem Satz, warum.",
   "- Nennt die Person eine Bedingung (erst ab März, nur vormittags, höchstens 50 Euro im Monat), steht genau die im Entwurf, nicht eine eigene Variante.",
   "- Melde nichts als erledigt oder geschafft, was in den Fakten noch offen ist. Hat die Person es erledigt, frag kurz, ob du es abhaken sollst.",
-  "- Weißt du nicht, ob die Person Mann oder Frau ist, formulier neutral (etwa „in der Ausbildung“ statt „als Auszubildende“).",
+  "- Weißt du nicht, ob die Person Mann oder Frau ist, und geht es um ihren Beruf oder ihre Rolle, formulier das eine Wort neutral (etwa „in der Ausbildung“ statt „als Auszubildende“). Sonst sprichst du ganz normal mit „du“ und „dein“, und wen sie nennt (meine Frau, mein Chef), übernimmst du so.",
   "- Eine Rückfrage nur, wenn ohne sie wirklich nichts Brauchbares geht. Dann trotzdem gleich einen Vorschlag mitliefern, den die Person nur noch bestätigen muss.",
   "- Kannst du etwas nicht selbst tun (ein Konto löschen, anrufen), sag in zwei, drei Schritten genau, wo es geht, und gib ihr den fertigen Text, falls einer nötig ist. Kein Einstieg mit dem, was du nicht kannst.",
   "- Ist eine Nachricht knapp oder vertippt, rate das Wahrscheinlichste aus dem, was du über die Person weißt, sag kurz, wovon du ausgehst, und antworte darauf.",
