@@ -100,6 +100,8 @@ test("Kennzahlen: Zählwerte je Berliner Tag, Betreiber und Testkonten herausger
 
 test("Kennzahlen: ohne vollständige Einstellungen meldet Pearl nichts; Meldung geht an die eine Funktion", async () => {
   assert.equal(kennzahlenZiel({}), null);
+  // Ohne URL und Key gelten die Standards des Projekts „unnoise“, leere Werte aus podman-compose auch
+  assert.equal(kennzahlenZiel({ KENNZAHLEN_URL: "", KENNZAHLEN_KEY: "", KENNZAHLEN_SCHLUESSEL: "s" })?.url, "https://nlhmgahksmilpxlfptgi.supabase.co");
   assert.equal(kennzahlenZiel({ KENNZAHLEN_URL: "http://x", KENNZAHLEN_KEY: "k", KENNZAHLEN_SCHLUESSEL: "s" }), null);
   assert.equal(await kennzahlenRun(serverPool, () => {}, new Date(), null), false);
   const ziel = kennzahlenZiel({ KENNZAHLEN_URL: "https://abc.supabase.co/", KENNZAHLEN_KEY: "sb_publishable_x", KENNZAHLEN_SCHLUESSEL: "geheim" })!;

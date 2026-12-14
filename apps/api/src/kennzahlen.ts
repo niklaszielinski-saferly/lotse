@@ -127,10 +127,14 @@ export async function kennzahlenRechnen(db: pg.Pool, now = new Date(), ohne = au
 
 export interface KennzahlenZiel { url: string; key: string; schluessel: string }
 
+/** Supabase-Projekt „unnoise“. Beides ist öffentlich (publishable), deshalb als Standard im Code: podman-compose setzt Standardwerte nicht immer ein. */
+export const KENNZAHLEN_URL_STANDARD = "https://nlhmgahksmilpxlfptgi.supabase.co";
+export const KENNZAHLEN_KEY_STANDARD = "sb_publishable_BsyV8hUZKY2vTFwIZ0Sqww_Osf7PfIL";
+
 /** Ziel aus der Umgebung, oder null, wenn etwas fehlt (dann meldet Pearl nichts). */
 export function kennzahlenZiel(env = process.env): KennzahlenZiel | null {
-  const url = env.KENNZAHLEN_URL?.trim().replace(/\/+$/, "");
-  const key = env.KENNZAHLEN_KEY?.trim();
+  const url = (env.KENNZAHLEN_URL?.trim() || KENNZAHLEN_URL_STANDARD).replace(/\/+$/, "");
+  const key = env.KENNZAHLEN_KEY?.trim() || KENNZAHLEN_KEY_STANDARD;
   const schluessel = env.KENNZAHLEN_SCHLUESSEL?.trim();
   if (!url || !key || !schluessel || !/^https:\/\//.test(url)) return null;
   return { url, key, schluessel };
