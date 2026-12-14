@@ -36,5 +36,6 @@ test("Pearl kennt die Fenster der App und bietet sie nur zu echten Aufgaben an",
   const system = chatPrompt({ displayName: null, today: "Montag", obligations: [], documents: [], history: [], message: "Hi" }).system;
   assert.match(system, /Entwurfsseite/);
   assert.match(system, /widersprich nicht/);
+  assert.match(system, /Profilkreis oben rechts/);
   assert.doesNotMatch(system, /Pearl selbst senden/);
 });
