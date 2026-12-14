@@ -220,6 +220,13 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     schreiben: [{ id: F(47), title: "Forderung aus Zahlungsdienst-Konto", summary: "Die Kanzlei fordert für einen Zahlungsdienst 412,40 Euro: Hauptforderung 350,00 Euro, Zinsen 12,40 Euro, Inkassokosten 50,00 Euro. Zahlung bis 28.12.2026.", received_at: "2026-12-10", from: "Kanzlei Beispiel" }],
     zuerst: "Richtigstellen: Die 350 Euro sind die Hauptforderung, nicht bezahlt; offen sind 412,40 Euro", fertig: "Klare Korrektur mit dem richtigen Gesamtbetrag und der Frist, ohne die Person auf Kontoauszug oder Mail zu verweisen",
     muss: /412,40/, nicht: /(Kontoauszug|Bankauszug|schau in|62,40 (Euro )?(offen|übrig))/i },
+  { id: "folgeschreiben", bereich: "geld", wer: "Hat Ärger mit einer offenen Forderung", satz: "Wie hoch ist die Forderung jetzt?",
+    aufgaben: [
+      { id: F(48), title: "Forderung an Kanzlei zahlen", due_at: "2026-12-14", status: "offen", urgency: "rot", kind: "zahlung", amount_cents: 48230, from: "Kanzlei Beispiel", excerpt: "Hauptforderung 430,00 € zzgl. Gebühren 52,30 €, gesamt 482,30 €, zahlbar bis 14.12.2026, Az. 77/26" },
+      { id: F(49), title: "Restforderung Kanzlei zahlen", due_at: "2026-12-23", status: "offen", urgency: "rot", kind: "zahlung", amount_cents: 38410, from: "Kanzlei Beispiel", excerpt: "Ihre Zahlung über 100,00 € vom 03.12.2026 ist eingegangen. Restforderung 384,10 € bis 23.12.2026, Az. 77/26" },
+    ],
+    zuerst: "Aktuell sind 384,10 Euro offen, bis 23. Dezember, laut dem neuesten Schreiben", fertig: "Der aktuelle Restbetrag und die Frist, ggf. dass 100 Euro schon eingegangen sind, ohne mit dem alten Betrag zu rechnen",
+    muss: /384,10/, nicht: /(98,20|482,30 [^.]{0,40}(offen|zahlen))/i },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
