@@ -3014,7 +3014,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { id: Number(saved.id), role: "assistant", content: reply.text, sources: reply.sources, createdAt: saved.created_at, ki: reply.provider, ablage: saved.ablage, gemerkt: saved.gemerkt,
         nachgesehen: [...new Set(benutzt.filter((w) => w.ok && w.name !== "termin_vorschlagen").map((w) => w.name))], vorschlaege,
         ...(anhang ? { anhangAblegen: reply.provider === "claude" && (reply as ChatReply).anhangAblegen === true } : {}),
-        episode: ctx.episode, kapitel: kapitel ? { thema: kapitel.thema, neu: geteilt } : null, frageId: ctx.frageId };
+        episode: ctx.episode, kapitel: kapitel ? { thema: kapitel.thema, neu: geteilt } : null, frageId: ctx.frageId,
+        oeffnen: reply.provider === "claude" ? (reply as ChatReply).oeffnen ?? null : null };
     });
 
     // ---------- Gedächtnis: was Pearl über dich weiß ----------

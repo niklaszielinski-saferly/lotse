@@ -75,7 +75,12 @@ export interface ChatReply {
   kapitel?: { thema: string; neu: boolean } | null;
   /** Nur mit Anhang: true, wenn der Anhang echte Post oder ein Vorgang ist (Brief, Rechnung, Vertrag, Bescheid) und abgelegt werden soll */
   anhangAblegen?: boolean;
+  /** Ein Fenster der App, das Pearl zu einer Aufgabe anbietet (z. B. den fertigen Entwurf einer Zusage) */
+  oeffnen?: Oeffnen | null;
 }
+
+export const OEFFNEN_ARTEN = ["entwurf", "zusage", "absage", "andere_zeit", "kalender", "zahlung"] as const;
+export interface Oeffnen { aufgabeId: string; art: (typeof OEFFNEN_ARTEN)[number] }
 
 export interface Merken { text: string; privat: boolean; ersetzt: string | null }
 
@@ -445,7 +450,8 @@ export class ClaudeProvider implements AiProvider {
     const { text, sources, ablage, merken } = parseChat(r.text, { ...ctx, ...gefunden });
     const anhangAblegen = ctx.anhang ? leseAnhangAblegen(r.text) : undefined;
     const kapitel = leseKapitel(r.text);
-    return { text: pruefeAntwort(glaetteAntwort(text)).text, sources, provider: "claude", ablage, merken, ...extra, ...(anhangAblegen !== undefined ? { anhangAblegen } : {}), kapitel };
+    const oeffnen = leseOeffnen(r.text, gefunden.obligations.map((o) => o.id));
+    return { text: pruefeAntwort(glaetteAntwort(text)).text, sources, provider: "claude", ablage, merken, ...extra, ...(anhangAblegen !== undefined ? { anhangAblegen } : {}), kapitel, oeffnen };
   }
 
   async ask(ctx: AskContext): Promise<AskTurn | null> {
@@ -794,8 +800,9 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
       : "Du stützt dich bei Fristen, Beträgen und Briefen nur auf die Fakten unten. Wenn dort etwas fehlt, sag es.",
     ctx.werkzeuge ? WERKZEUG_REGELN : "",
     OFFEN,
+    APP,
     ctx.anhang ? ANHANG : "",
-    "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer. anhang_ablegen: nur bei einem Anhang true, sonst false. kapitel.thema: worum es in diesem Abschnitt des Gesprächs geht, zwei bis sechs Wörter wie eine Kapitelüberschrift (z. B. 'Physik, Aufgabe 3', 'Umzug im Februar', 'Serie für heute Abend'), ohne Namen anderer Menschen. kapitel.neu: true nur, wenn die letzte Nachricht deutlich ein anderes Thema anfängt als die Nachrichten davor; bei Rückfragen, Fortsetzungen und am Anfang false.",
+    "Du antwortest immer als JSON. antwort: deine Antwort an die Person. belege: die genutzten Fakten als 'F:<id>' oder 'D:<id>', sonst leer. anhang_ablegen: nur bei einem Anhang true, sonst false. kapitel.thema: worum es in diesem Abschnitt des Gesprächs geht, zwei bis sechs Wörter wie eine Kapitelüberschrift (z. B. 'Physik, Aufgabe 3', 'Umzug im Februar', 'Serie für heute Abend'), ohne Namen anderer Menschen. kapitel.neu: true nur, wenn die letzte Nachricht deutlich ein anderes Thema anfängt als die Nachrichten davor; bei Rückfragen, Fortsetzungen und am Anfang false. oeffnen: siehe oben, sonst aufgabe und art leer.",
     ABLAGE,
     MERKEN,
     TON_BEISPIELE,
@@ -842,6 +849,13 @@ export const OFFEN = [
   "Geh mit Substanz auf das ein, was sie schreibt, statt nur zurückzufragen. Will sie über etwas reden (etwa „lass mal über die Uni quatschen“), steig mit dem ein, was du aus ihrem Leben dazu weißt (Gedächtnis, Bereiche, Fristen, Briefe), und stell dann eine konkrete Frage. Nutze dein Wissen über die Person immer dann, wenn es zur Frage passt.",
   "Ist etwas vertippt, abgekürzt oder unklar, rate wohlwollend, was gemeint ist (z. B. „Bafögantarg“ für den BAföG-Antrag oder eine Abkürzung für eine Prüfung oder einen Test), sag deine Vermutung kurz dazu und antworte darauf. Steht die Antwort vielleicht in ihren Mails oder Briefen, sieh mit deinen Werkzeugen nach, bevor du antwortest. Weißt du etwas nicht sicher (etwa ein genaues Datum), sag, was du weißt, wo es sicher steht, und biete an, nachzusehen. Ende nie mit „Das sagt mir nichts“.",
   "Die Grenzen oben gelten weiter: nichts nach außen ohne Freigabe, keine individuelle Rechts-, Steuer-, Medizin- oder Anlageberatung.",
+].join("\n");
+
+/** Was die App selbst kann. Pearl kennt ihre eigenen Fenster, bietet sie an und bestreitet sie nie. */
+export const APP = [
+  "Was die App kann, in der du lebst: Zu jeder Aufgabe gibt es eine Entwurfsseite. Dort stehen An, Betreff und Text schon fertig da, die Person passt sie an und schickt mit einem Tipp selbst ab (über ihr Postfach oder ihre Mail-App). Für Termine gibt es fertige Entwürfe zum Zusagen, Absagen und um eine andere Zeit zu bitten, dazu eine Kalenderdatei für Apple oder Google Kalender. Für Zahlungen gibt es eine Seite mit den Überweisungsdaten zum Kopieren und Bitten um Raten oder Aufschub. Auf der Pearl-Seite liegen die Cloud mit ihren Bereichen, Ordnern und früheren Gesprächen als Kapitel; unter jeder abgelegten Sache kann die Person die Ablage ändern.",
+  "oeffnen: Will die Person auf eine Aufgabe antworten, zusagen, absagen, zahlen oder einen Termin eintragen, oder erinnert sie sich an so ein Fenster, dann setze oeffnen.aufgabe auf die passende 'F:<id>' aus den Fakten und oeffnen.art auf entwurf, zusage, absage, andere_zeit, kalender oder zahlung. Die App zeigt dann einen Knopf, der genau dieses Fenster öffnet. Sag dazu in einem Satz, was sie dort findet, statt den ganzen Text hier zu wiederholen. Ohne passende Aufgabe bleibt beides leer; dann schreibst du einen Entwurf direkt hier.",
+  "Erinnert sich die Person an eine Funktion, die du hier nicht findest, widersprich nicht. Sag, was du davon kennst, und biete das Nächstliegende an.",
 ].join("\n");
 
 /** Wenn die Person ein Bild oder PDF anhängt. */
@@ -931,8 +945,9 @@ export function leseFestigung(raw: unknown, gedaechtnis: NonNullable<ChatContext
 const CHAT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["antwort", "belege", "ablage", "merken", "anhang_ablegen", "kapitel"],
+  required: ["antwort", "belege", "ablage", "merken", "anhang_ablegen", "kapitel", "oeffnen"],
   properties: {
+    oeffnen: { type: "object", additionalProperties: false, required: ["aufgabe", "art"], properties: { aufgabe: { type: "string" }, art: { type: "string", enum: ["", ...OEFFNEN_ARTEN] } } },
     kapitel: { type: "object", additionalProperties: false, required: ["thema", "neu"], properties: { thema: { type: "string" }, neu: { type: "boolean" } } },
     anhang_ablegen: { type: "boolean" },
     merken: {
@@ -968,6 +983,16 @@ export function leseKapitel(raw: string): { thema: string; neu: boolean } | null
     const k = JSON.parse(raw)?.kapitel;
     const thema = typeof k?.thema === "string" ? k.thema.replace(/[„“"]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) : "";
     return thema ? { thema, neu: k.neu === true } : null;
+  } catch { return null; }
+}
+
+/** Welches Fenster Pearl anbietet. Nur Aufgaben, die es für diese Person wirklich gibt. */
+export function leseOeffnen(raw: string, aufgaben: string[]): Oeffnen | null {
+  try {
+    const o = JSON.parse(raw)?.oeffnen;
+    const id = typeof o?.aufgabe === "string" ? o.aufgabe.replace(/^F:/, "").trim() : "";
+    const art = (OEFFNEN_ARTEN as readonly string[]).includes(o?.art) ? o.art as Oeffnen["art"] : null;
+    return id && art && aufgaben.includes(id) ? { aufgabeId: id, art } : null;
   } catch { return null; }
 }
 

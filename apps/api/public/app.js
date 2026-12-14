@@ -1695,6 +1695,7 @@ async function gespraech() {
       if (r.episode) { [...chat.querySelectorAll(".msg.user:not([data-ep])")].slice(-2).forEach((x) => x.dataset.ep = r.episode); [...chat.querySelectorAll(".msg.assistant")].pop()?.setAttribute("data-ep", r.episode); aktEp = r.episode; }
       // Neues Thema: der Abschnitt davor klappt leise zu einer Zeile zusammen
       if (r.kapitel?.neu && vorEp) kapitelZuklappen(chat, vorEp);
+      if (r.oeffnen) oeffnenKnopf(chat, r.oeffnen);
       if (anhang && r.anhangAblegen) ablegenStill(anhang, [...chat.querySelectorAll(".msg.assistant")].pop() ?? chat.lastElementChild);
       if (aktuellerLook() === "unnoise") entrausche([...chat.querySelectorAll(".msg.assistant .mtext")].pop());
       if (me?.preferences?.vorlesen) vorlesen(r.content, langVon(meineSprache()), chat.lastElementChild?.querySelector("[data-vorlesen]"));
@@ -1813,6 +1814,26 @@ async function gespraech() {
 let pgSteuer = null;
 /** Verlauf und Senden des Gesprächs, damit Pearls Auswahl eine Bitte ins Gespräch schicken kann und weiß, worüber gerade gesprochen wurde. */
 let pgVerlauf = null;
+/** Pearl bietet ein Fenster der App an (fertige Zusage, Entwurf, Überweisung, Kalender): ein ruhiger Knopf unter ihrer Antwort. */
+const OEFFNEN = {
+  zusage: ["Zusage öffnen", "Fertig geschrieben, du prüfst und schickst ab.", "termin_zusagen"],
+  absage: ["Absage öffnen", "Fertig geschrieben, du prüfst und schickst ab.", "termin_absagen"],
+  andere_zeit: ["Entwurf öffnen", "Bitte um einen anderen Termin, fertig zum Abschicken.", "termin_verschieben"],
+  entwurf: ["Entwurf öffnen", "An, Betreff und Text stehen schon da.", ""],
+  zahlung: ["Überweisung öffnen", "Alle Daten zum Kopieren, dazu Raten oder Aufschub.", ""],
+  kalender: ["Im Kalender eintragen", "Als Termin in Apple oder Google Kalender.", null],
+};
+function oeffnenKnopf(chat, o) {
+  const t = OEFFNEN[o?.art]; if (!t || !/^[0-9a-f-]{36}$/.test(o.aufgabeId ?? "")) return;
+  const box = document.createElement("div"); box.className = "pg-entscheid pg-oeffnen"; box.setAttribute("role", "group");
+  box.innerHTML = `<button class="pg-option"><span class="pg-otext"><b>${esc(t[0])}</b><span>${esc(t[1])}</span></span></button>`;
+  box.querySelector("button").onclick = () => {
+    haptic("einrasten");
+    if (t[2] === null) { window.location.href = `/api/obligations/${o.aufgabeId}/termin.ics`; return; }
+    hub = "jetzt"; go(`handeln/${o.aufgabeId}${t[2] ? `/${t[2]}` : ""}`);
+  };
+  chat.appendChild(box);
+}
 
 /** Die Pearl-Seite: deine Kugel, deine Bereiche drumherum, dazu Kalender, Suche und Netz. Mehr gibt es nicht. */
 async function pearlRaum() {
