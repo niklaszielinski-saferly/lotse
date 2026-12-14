@@ -817,7 +817,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Ohne KI: Vorlagen, Überweisungsdaten und Antwortadresse aus dem Gelesenen. Pearl verschickt nichts und bewegt kein Geld.
     const VORLAGE_LABEL: Record<Vorlage, string> = {
       raten: "In Raten zahlen", stundung: "Später zahlen", zahlfrist: "Etwas mehr Zeit", antwort: "Antworten",
-      mehr_zeit: "Um mehr Zeit bitten", kuendigung: "Kündigen", termin_verschieben: "Termin verschieben",
+      mehr_zeit: "Um mehr Zeit bitten", kuendigung: "Kündigen", termin_verschieben: "Andere Zeit vorschlagen",
+      termin_zusagen: "Termin bestätigen", termin_absagen: "Absagen",
     };
     const handelnLaden = async (userId: string, id: string) => {
       const r = await asUser(pool, userId, async (c) => {
@@ -908,9 +909,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
                 due_at = COALESCE($3::date::timestamptz, due_at),
                 reminded_at = CASE WHEN $3::text IS NULL THEN reminded_at ELSE NULL END,
                 -- Ein Abo gekündigt statt die Zahlung erneuert: die Zahlungsaufgabe ist damit vom Tisch
-                status = CASE WHEN $4 AND kind = 'zahlung' THEN 'erledigt' ELSE status END,
-                done_at = CASE WHEN $4 AND kind = 'zahlung' THEN now() ELSE done_at END
-          WHERE id = $1 AND status = 'offen' RETURNING *`, [id, handlung, frist, vorlage === "kuendigung"])).rows[0]);
+                status = CASE WHEN ($4 AND kind = 'zahlung') OR $5 THEN 'erledigt' ELSE status END,
+                done_at = CASE WHEN ($4 AND kind = 'zahlung') OR $5 THEN now() ELSE done_at END
+          WHERE id = $1 AND status = 'offen' RETURNING *`, [id, handlung, frist, vorlage === "kuendigung", vorlage === "termin_absagen"])).rows[0]);
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, `handlung_${vorlage}`, { id, title: row.title, neueFrist: frist }, "ok");
       return mapObligation(row);

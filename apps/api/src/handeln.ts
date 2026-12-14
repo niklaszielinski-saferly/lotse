@@ -5,7 +5,7 @@
 export type Art = "zahlung" | "antwort" | "frist" | "kuendigung" | "termin" | "sonstiges";
 
 /** Was man mit einer Vorlage tun kann. nichtZahlen_* sind die Wege, wenn eine Zahlung gerade nicht geht. */
-export const VORLAGEN = ["raten", "stundung", "zahlfrist", "antwort", "mehr_zeit", "kuendigung", "termin_verschieben"] as const;
+export const VORLAGEN = ["raten", "stundung", "zahlfrist", "antwort", "mehr_zeit", "kuendigung", "termin_verschieben", "termin_zusagen", "termin_absagen"] as const;
 export type Vorlage = (typeof VORLAGEN)[number];
 
 export interface Zahlung { empfaenger: string | null; iban: string; bic: string | null; verwendungszweck: string | null }
@@ -230,6 +230,28 @@ export function vorlageSchreiben(e: VorlagenEingabe): { betreff: string; text: s
           ...gruss].join("\n"),
       };
     }
+    case "termin_zusagen": {
+      const am = tagGueltig(e.terminAm) ? ` am ${datumDe(e.terminAm)}` : "";
+      return {
+        betreff: `Re: ${betreffBezug}`,
+        text: [...anrede,
+          `vielen Dank für Ihre Nachricht${bezugSatz}. Der vorgeschlagene Termin${am} passt mir gut, ich bin dabei.`,
+          "",
+          "Ich freue mich auf das Gespräch.",
+          ...gruss].join("\n"),
+      };
+    }
+    case "termin_absagen": {
+      const am = tagGueltig(e.terminAm) ? ` am ${datumDe(e.terminAm)}` : "";
+      return {
+        betreff: `Re: ${betreffBezug}`,
+        text: [...anrede,
+          `vielen Dank für Ihre Nachricht${bezugSatz}. Den Termin${am} muss ich leider absagen.`,
+          "",
+          "Vielen Dank für Ihr Verständnis.",
+          ...gruss].join("\n"),
+      };
+    }
     case "antwort":
     default:
       return {
@@ -252,7 +274,7 @@ export function vorlagenFuer(kind: string, text = ""): Vorlage[] {
     case "antwort": return ["antwort", "mehr_zeit"];
     case "frist": return ["antwort", "mehr_zeit"];
     case "kuendigung": return ["kuendigung"];
-    case "termin": return ["termin_verschieben"];
+    case "termin": return ["termin_zusagen", "termin_verschieben", "termin_absagen"];
     default: return ["antwort"];
   }
 }
@@ -267,6 +289,8 @@ export function wunschFuer(v: Vorlage, p: { rateCents?: number | null; ab?: stri
     case "mehr_zeit": return `Um mehr Zeit${bis} bitten.`;
     case "kuendigung": return "Fristgerecht zum nächstmöglichen Zeitpunkt kündigen und um Bestätigung bitten.";
     case "termin_verschieben": return "Den Termin absagen und um einen neuen bitten.";
+    case "termin_zusagen": return "Den vorgeschlagenen Termin kurz und freundlich zusagen.";
+    case "termin_absagen": return "Den Termin freundlich absagen, ohne einen neuen zu verlangen.";
     default: return "Eine passende, freundliche Antwort.";
   }
 }
@@ -285,7 +309,7 @@ export function handlungText(h: { art?: string; am?: string; bis?: string | null
   const bis = tagGueltig(h.bis) ? `, neue Frist ${datumDe(h.bis)}` : "";
   const was: Record<string, string> = {
     raten: "Um Raten gebeten", stundung: "Um Stundung gebeten", zahlfrist: "Um mehr Zeit gebeten", mehr_zeit: "Um mehr Zeit gebeten",
-    antwort: "Geantwortet", kuendigung: "Kündigung geschickt", termin_verschieben: "Um neuen Termin gebeten",
+    antwort: "Geantwortet", kuendigung: "Kündigung geschickt", termin_verschieben: "Um neuen Termin gebeten", termin_zusagen: "Zugesagt", termin_absagen: "Abgesagt",
   };
   return was[h.art] ? `${was[h.art]} am ${am}${h.gesendet ? " (Pearl hat gesendet)" : ""}${bis}` : null;
 }

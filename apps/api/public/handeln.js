@@ -24,6 +24,8 @@ const NICHT_ZAHLEN = [
 const isoTag = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const inTagen = (n, von = new Date()) => { const d = new Date(von); d.setDate(d.getDate() + n); return isoTag(d); };
 const ersterNaechsterMonat = () => { const d = new Date(); return isoTag(new Date(d.getFullYear(), d.getMonth() + 1, 1)); };
+// Ein Termin, wie man ihn sagt: „Dienstag, 15. Dezember, 10 Uhr“ (ohne Uhrzeit, wenn keine bekannt ist)
+const terminWann = (iso) => { const d = new Date(iso); const tag = d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }); const h = d.getHours(), m = d.getMinutes(); return h || m ? `${tag}, ${h}${m ? `:${String(m).padStart(2, "0")}` : ""} Uhr` : tag; };
 const datumLang = (s) => new Date(`${s}T12:00:00`).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
 
 async function kopieren(text, btn, haptic) {
@@ -32,13 +34,13 @@ async function kopieren(text, btn, haptic) {
 }
 
 /** Die Seite zu einer Aufgabe: was sich jetzt tun lässt. */
-export async function handeln(ctx, id) {
+export async function handeln(ctx, id, start = null) {
   const { $app, api, esc, haptic } = ctx;
   const h = await api(`/api/obligations/${id}/handeln`);
   const a = h.aufgabe;
   const kopf = (zusatz = "") => `<div class="top"><button class="back" id="back" aria-label="Zurück">‹ Zurück</button><span class="needs">Handeln</span></div>
     <h1 class="hd-titel">${esc(a.title)}</h1>
-    <p class="lead small-lead">${esc([h.von, a.dueLabel, a.amountCents ? ctx.eur(a.amountCents) : null].filter(Boolean).join(" · "))}</p>
+    <p class="lead small-lead">${esc([h.von, a.kind === "termin" && a.dueAt ? terminWann(a.dueAt) : a.dueLabel, a.amountCents ? ctx.eur(a.amountCents) : null].filter(Boolean).join(" · "))}</p>
     ${a.handlung ? `<p class="hd-spur">${esc(a.handlung)}</p>` : ""}${zusatz}`;
   const quelle = h.dokument ? `<button class="srcchip" data-doc="${esc(h.dokument.id)}">${I_DOK}Original ansehen</button>` : "";
   const wireKopf = () => {
@@ -207,7 +209,9 @@ export async function handeln(ctx, id) {
     const zv = document.getElementById("zumVertrag"); if (zv) zv.onclick = () => { haptic(); ctx.kuendigeVertrag(h.vertragId); };
   };
 
-  if (a.kind === "zahlung") zahlungSeite(); else auswahl();
+  // Aus dem Gespräch kommt man mit einer Wahl (z. B. „Termin bestätigen“): dann direkt der fertige Entwurf
+  if (start && h.vorlagen.some((v) => v.id === start)) brief(start, () => ctx.zurueck());
+  else if (a.kind === "zahlung") zahlungSeite(); else auswahl();
 }
 
 const UNTER = {
@@ -215,6 +219,8 @@ const UNTER = {
   mehr_zeit: "Freundlich um eine Verlängerung bitten",
   kuendigung: "Fristgerecht zum nächstmöglichen Zeitpunkt",
   termin_verschieben: "Absagen und um einen neuen Termin bitten",
+  termin_zusagen: "Ich schreibe die Zusage, du schickst sie ab",
+  termin_absagen: "Eine kurze, freundliche Absage",
 };
 
 /** Kleiner Knopf an einer Aufgabe in Listen: die passende Handlung, ohne die Zeile zu überladen. */
