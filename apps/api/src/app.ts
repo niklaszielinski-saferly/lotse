@@ -1,3 +1,5 @@
+import { naechsterZeitpunkt, regelText as routineRegelText, uhr } from "./routinen.js";
+import { blickDaten, blickZeilen, naechsteMeldung } from "./imblick.js";
 import { brauchtWerkzeuge, fuehreAus } from "./werkzeuge.js";
 import { type Grundart } from "./bereiche.js";
 import fs from "node:fs";
@@ -112,7 +114,7 @@ export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
  * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
  * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
  */
-export const RESET_TABELLEN = ["sendungen", "aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+export const RESET_TABELLEN = ["sendungen", "routinen", "aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
   "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
@@ -2732,6 +2734,34 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         (SELECT left(x.content, 80) FROM chat_messages x WHERE x.episode_id = e.id AND x.role = 'user' ORDER BY x.id LIMIT 1) AS erste
       FROM episoden e JOIN chat_messages m ON m.episode_id = e.id`;
     const kapitelZeile = (k: Record<string, unknown>) => ({ id: k.id, thema: (k.thema as string | null) ?? null, erste: k.erste ?? null, beginn: k.beginn, ende: k.ende, anzahl: k.anzahl, bereich: k.bereich ?? null });
+    // Pearl behält im Blick: was Pearl gerade beobachtet und wann sie sich wieder meldet. Feste Regeln, keine KI.
+    priv.get("/api/im-blick", async (req) => {
+      const d = await asUser(pool, req.userId!, (c) => blickDaten(c, Number(process.env.MAIL_SYNC_MINUTES ?? 10) || 10));
+      const jetzt = new Date();
+      return { zeilen: blickZeilen(d, jetzt), meldung: naechsteMeldung(d, jetzt) };
+    });
+    // Routinen aus dem Gespräch: ansehen, pausieren, löschen. Angelegt werden sie nur von Pearl im Gespräch.
+    priv.get("/api/routinen", async (req) => asUser(pool, req.userId!, async (c) =>
+      (await c.query("SELECT id, titel, nachricht, rhythmus, tag, uhrzeit::text AS uhrzeit, naechste_am, letzte_am, aktiv FROM routinen ORDER BY aktiv DESC, naechste_am")).rows
+        .map((r) => ({ ...r, uhrzeit: uhr(r.uhrzeit), regel: routineRegelText({ rhythmus: r.rhythmus, tag: r.tag, uhrzeit: uhr(r.uhrzeit) }) }))));
+    priv.patch("/api/routinen/:id", async (req) => {
+      const id = uuidParam((req.params as { id: string }).id);
+      const aktiv = (req.body as { aktiv?: unknown } | null)?.aktiv;
+      if (typeof aktiv !== "boolean") throw new HttpError(400, "aktiv fehlt.");
+      return asUser(pool, req.userId!, async (c) => {
+        const r = (await c.query("SELECT rhythmus, tag, uhrzeit::text AS uhrzeit FROM routinen WHERE id = $1", [id])).rows[0];
+        if (!r) throw new HttpError(404, "Diese Routine gibt es nicht.");
+        // Weiter nach einer Pause: ab jetzt, nichts nachholen
+        const naechste = naechsterZeitpunkt({ rhythmus: r.rhythmus, tag: r.tag, uhrzeit: uhr(r.uhrzeit) }, new Date());
+        await c.query("UPDATE routinen SET aktiv = $2, naechste_am = $3 WHERE id = $1", [id, aktiv, naechste]);
+        return { ok: true };
+      });
+    });
+    priv.delete("/api/routinen/:id", async (req) => asUser(pool, req.userId!, async (c) => {
+      const r = await c.query("DELETE FROM routinen WHERE id = $1", [uuidParam((req.params as { id: string }).id)]);
+      if (!r.rowCount) throw new HttpError(404, "Diese Routine gibt es nicht.");
+      return { ok: true };
+    }));
     priv.get("/api/kapitel", async (req) => asUser(pool, req.userId!, async (c) =>
       (await c.query(`${KAPITEL_SQL} GROUP BY e.id HAVING count(m.id) >= 2 ORDER BY e.ende DESC LIMIT 60`)).rows.map(kapitelZeile)));
     priv.get("/api/kapitel/:id", async (req) => {

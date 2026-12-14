@@ -6,6 +6,8 @@
 export interface Neuigkeit { id: string; datum: string; titel: string; text: string; wo?: string }
 
 export const NEUIGKEITEN: readonly Neuigkeit[] = [
+  { id: "2026-12-14-routinen", datum: "2026-12-14", titel: "Routinen und was Pearl im Blick behält", wo: "pearl",
+    text: "Sag Pearl im Gespräch, woran sie dich regelmäßig erinnern soll, etwa jeden Monatsanfang an die Miete oder sonntags an einen Wochenrückblick. Zur Zeit schreibt sie dir ins Gespräch. Auf der Pearl-Seite siehst du außerdem, was sie gerade beobachtet: Fristen, Termine, Antworten, auf die sie achtet, dein Postfach, und wann sie sich wieder meldet." },
   { id: "2026-12-13-03-gespraech", datum: "2026-12-13", titel: "Pearl spricht zuerst", wo: "jetzt",
     text: "Pearl 0.3: Die Übersicht ist jetzt ein Gespräch. Pearl sagt dir, was seit deinem letzten Besuch gekommen ist und was davon zählt, und legt den Rest still ab. Dann zeigt sie genau eine Sache. Du antwortest mit einem Tippen, etwa Erledigt, Später oder Brauch ich nicht, und Pearl macht mit der nächsten weiter. Unten kannst du ihr jederzeit schreiben." },
   { id: "2026-12-13-03-akten", datum: "2026-12-13", titel: "Ordnung mit Tiefe", wo: "jetzt",

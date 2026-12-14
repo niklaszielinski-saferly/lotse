@@ -903,7 +903,7 @@ const tctx = () => ({ $app, api, esc, haptic, chime, go, top, pearlKarte,
   erzaehlen: (text) => { pendingQuestion = text; pendingTagesfrage = true; go("gespraech"); } });
 /** Helfer für die Richtung (richtung.js). */
 const rctx = () => ({ $app, api, esc, haptic, chime, go, top, pearlKarte, frag: (q) => { pendingQuestion = q; go("gespraech"); } });
-const views = { richtung: () => richtungSeite(rctx()), tagebuch: () => tagebuchSeite(tctx()), "tagebuch/schreiben": () => tagebuchSchreiben(tctx()), aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await gespraech(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt: gespraech, gespraech, pearl: pearlRaum, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
+const views = { richtung: () => richtungSeite(rctx()), tagebuch: () => tagebuchSeite(tctx()), "tagebuch/schreiben": () => tagebuchSchreiben(tctx()), aufraeumen: () => aufraeumen(actx()), "eingang/aus": () => eingang(true), durchsehen: async () => { await gespraech(); durchsehen(sctx(), { danach: () => go("jetzt") }); }, karte: () => pearlSeite(pctx()), "karte/gestalten": () => pearlGestalten(pctx()), "karte/zeigen": () => pearlZeigen(pctx()), "karte/freigabe": () => pearlFreigabe(pctx()), aktivitaet: () => protokoll(), neu: () => neuBeiUnnoise(), ziele: () => zieleAnsicht(zctx()), jetzt: gespraech, gespraech, pearl: pearlRaum, routinen: routinenSeite, zeit, aufgaben: zeit, du, eingang, mehr, suche: async () => suche(true), vertraege, radar: geldRadar, einrichtung: () => einrichtung(), tresor, haushalt, vorhaben, gruenderplatz, rueckmeldung, beta: betaAdmin, creator: partnerAdmin, kikosten: kiKosten };
 /** Wohin „Zurück“ führt: die Seiten, die man von hier aus aufgerufen hat. Ohne Tabs gibt es nur das Gespräch und den Weg dorthin zurück. */
 const VERLAUF = [];
 function go(tab) {
@@ -1520,6 +1520,27 @@ async function kapitelZuklappen(chat, ep) {
   kapitelDrahten(chat);
 }
 /** Ein Kapitel aus der Cloud, zum Nachlesen. */
+/** Deine Routinen: was Pearl regelmäßig tut, angelegt im Gespräch. Pausieren und Löschen, sonst nichts. */
+async function routinenSeite() {
+  const liste = await api("/api/routinen");
+  // Routinen laufen in Berliner Zeit (wie die Regel darüber), darum auch hier
+  const wann = (d) => new Date(d).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", weekday: "long", day: "numeric", month: "long" });
+  $app.innerHTML = `${top("Deine Routinen")}
+    <p class="muted rt-intro">Was ich regelmäßig für dich tue. Neue legst du im Gespräch an, zum Beispiel: „Erinnere mich jeden Monatsanfang an die Miete.“</p>
+    ${liste.length ? `<section class="cloud-kap rt-liste"><div class="liste">${liste.map((r) => `<div class="z rt${r.aktiv ? "" : " aus"}" data-rt="${esc(r.id)}">
+      <span class="zt"><b>${esc(r.titel)}</b><small>${esc(r.regel)}${r.aktiv ? `. Nächstes Mal ${esc(wann(r.naechste_am))}` : ". Pausiert"}</small><small class="rt-satz">„${esc(r.nachricht)}“</small></span>
+      <span class="rt-knoepfe"><button class="small" data-rt-pause>${r.aktiv ? "Pausieren" : "Weiter"}</button><button class="small ghost" data-rt-weg>Löschen</button></span></div>`).join("")}</div></section>`
+      : `<section class="cloud-kap rt-liste"><div class="liste"><div class="z"><span class="zt"><b>Noch keine Routine</b><small>Sag mir im Gespräch, woran ich dich regelmäßig erinnern soll.</small></span></div></div></section>`}
+    <button class="primary raumzurueck" data-chat>Zurück zum Gespräch</button>`;
+  window.scrollTo(0, 0);
+  wireCommon();
+  $app.querySelectorAll("[data-rt]").forEach((el) => {
+    const r = liste.find((x) => x.id === el.dataset.rt);
+    el.querySelector("[data-rt-pause]").onclick = async () => { haptic(); try { await api(`/api/routinen/${r.id}`, { method: "PATCH", body: { aktiv: !r.aktiv } }); } catch (e) { return alert(e.message); } routinenSeite(); };
+    el.querySelector("[data-rt-weg]").onclick = async () => { haptic(); try { await api(`/api/routinen/${r.id}`, { method: "DELETE" }); } catch (e) { return alert(e.message); } routinenSeite(); };
+  });
+}
+
 async function kapitelSeite(id) {
   const k = await api(`/api/kapitel/${id}`);
   $app.innerHTML = `${top(kapitelTitel(k, k.nachrichten))}<p class="muted kapkopf">${esc(`${k.bereich ?? "Einfach so"} · ${kapitelWann(k.ende)} · ${k.anzahl} Nachrichten`)}</p>
@@ -1540,12 +1561,13 @@ function renderMsg(m) {
   return `<div class="msg ${m.role}"${m.episode ? ` data-ep="${esc(m.episode)}"` : ""}><span class="mtext">${esc(m.content)}</span>${lesen}${chips ? `<div class="srcchips">${chips}</div>` : ""}</div>${abl}`;
 }
 
-/** Leise Zeilen unter Pearls Antwort: wo sie nachgesehen hat, und Vorschläge, die auf ein Ja warten. */
+/** Leise Zeilen unter Pearls Antwort: wo sie nachgesehen hat, eine neue Routine, und Vorschläge, die auf ein Ja warten. */
 const NACHGESEHEN = { suchen: "deinen Unterlagen", dokument_lesen: "einem Dokument", vertraege: "deinen Verträgen", fristen: "deinen Fristen" };
 function werkzeugZeilen(m) {
   const wo = (m.nachgesehen ?? []).map((n) => NACHGESEHEN[n]).filter(Boolean);
   const satz = wo.length ? `<div class="ablage nachgesehen"><span>Nachgesehen in ${esc(wo.length > 1 ? `${wo.slice(0, -1).join(", ")} und ${wo.at(-1)}` : wo[0])}</span></div>` : "";
-  return satz + (m.vorschlaege ?? []).map((v) => `<div class="ablage vorschlag"><span>Wartet auf dein Ja: <b>${esc(v.titel)}</b></span><button class="ablage-ae" type="button" data-vorschlag="${esc(v.id)}">ansehen</button></div>`).join("");
+  const routine = (m.nachgesehen ?? []).includes("routine_anlegen") ? `<div class="ablage routine"><span>Als Routine angelegt</span><button class="ablage-ae" type="button" data-go="routinen">ansehen</button></div>` : "";
+  return satz + routine + (m.vorschlaege ?? []).map((v) => `<div class="ablage vorschlag"><span>Wartet auf dein Ja: <b>${esc(v.titel)}</b></span><button class="ablage-ae" type="button" data-vorschlag="${esc(v.id)}">ansehen</button></div>`).join("");
 }
 /** Leise Zeilen unter Pearls Antwort: was sie sich gemerkt hat, mit „vergessen“ direkt daneben. */
 function gemerktZeilen(liste) {
@@ -1836,6 +1858,15 @@ function oeffnenKnopf(chat, o) {
 }
 
 /** Die Pearl-Seite: deine Kugel, deine Bereiche drumherum, dazu Kalender, Suche und Netz. Mehr gibt es nicht. */
+const BLICK_SVG = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
+const BLICK_ICON = {
+  postfach: BLICK_SVG('<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4 7l8 6 8-6"/>'),
+  fristen: BLICK_SVG('<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>'),
+  termine: BLICK_SVG('<rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>'),
+  antworten: BLICK_SVG('<path d="M5 6.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3v-3H5A1.5 1.5 0 0 1 3.5 16V8A1.5 1.5 0 0 1 5 6.5z"/>'),
+  routine: BLICK_SVG('<path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19.5 4.5v3.5H16"/>'),
+  ruhig: BLICK_SVG('<circle cx="12" cy="12" r="7.5"/>'),
+};
 async function pearlRaum() {
   const b = await api("/api/briefing");
   // Gleich benannte Bereiche nur einmal; höchstens acht, die mit offenen Sachen zuerst
@@ -1855,10 +1886,22 @@ async function pearlRaum() {
     <h1 class="raumtitel">Deine Cloud</h1>
     <p class="muted raumtext">${esc(`${b.counts.dokumente === 1 ? "Ein Schreiben" : `${b.counts.dokumente} Schreiben`} geordnet${n ? `, ${n === 1 ? "ein Bereich" : `${n} Bereiche`}` : ""}${post ? `, ${post} davon diese Woche` : ""}.`)}<br>${n ? "Tipp einen Bereich an, um hineinzusehen." : "Bereiche entstehen von selbst aus deinem Alltag."}</p>
     <div class="raumleiste"><button data-go="zeit"><svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>Kalender</button><button data-go="suche"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>Suchen</button><button data-go="du"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="12" cy="17" r="2"/><path d="M8 7.5l8 .5M7 9l4 6.5M17 10l-4 5.5"/></svg>Netz</button></div>
+    <section class="cloud-kap imblick" id="imblick" hidden><h2>Pearl behält im Blick</h2><div class="liste"></div><p class="imblick-meldung"></p></section>
     <section class="cloud-kap" id="cloudkap" hidden><h2>Gespräche</h2><div class="liste"></div></section>
     <button class="primary raumzurueck" data-chat>Zurück zum Gespräch</button></div>`;
   window.scrollTo(0, 0);
   wireCommon();
+  // Pearl behält im Blick: was sie gerade beobachtet und wann sie sich wieder meldet. Ruhig, ohne Farben für Dringlichkeit.
+  api("/api/im-blick").then((b) => {
+    const sec = document.getElementById("imblick"); if (!sec) return;
+    const zeilen = b.zeilen ?? [];
+    sec.querySelector(".liste").innerHTML = zeilen.length
+      ? zeilen.map((z) => `<${z.ziel ? "button" : "div"} class="z"${z.ziel ? ` data-go="${esc(z.ziel)}"` : ""}><span class="ib-icon" aria-hidden="true">${BLICK_ICON[z.art] ?? ""}</span><span class="zt"><b>${esc(z.titel)}</b><small>${esc(z.zusatz)}</small></span>${z.ziel ? KAP_PFEIL : ""}</${z.ziel ? "button" : "div"}>`).join("")
+      : `<div class="z"><span class="ib-icon" aria-hidden="true">${BLICK_ICON.ruhig}</span><span class="zt"><b>Gerade nichts Offenes</b><small>Kommt etwas, sortiere ich es ein und sage dir Bescheid.</small></span></div>`;
+    sec.querySelector(".imblick-meldung").textContent = b.meldung ?? "";
+    sec.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+    sec.hidden = false;
+  }).catch(() => {});
   // Gespräche in der Cloud: jedes Kapitel mit seinem Bereich, das neueste oben. Antippen öffnet es zum Nachlesen.
   api("/api/kapitel").then((liste) => {
     const sec = document.getElementById("cloudkap"); if (!sec || !liste.length) return;

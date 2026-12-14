@@ -1,3 +1,4 @@
+import { routinenAusloesen } from "./routinen.js";
 import "./env.js"; // zuerst: Compose-Platzhalter reparieren, bevor irgendwas die Umgebung liest
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,6 +86,8 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
     { art: "morgen", alleMinuten: 5 },
     // Erinnerung am Vortag einer Frist: ab 18 Uhr, jede Frist nur einmal
     { art: "erinnerung", alleMinuten: 10 },
+    // Routinen aus dem Gespräch („jeden Monatsanfang an die Miete erinnern“): Pearl schreibt ins Gespräch, ohne KI
+    { art: "routinen", alleMinuten: 5 },
     // „Gibt's was Neues?“: nur wer die Mitteilung selbst eingeschaltet hat, höchstens einmal am Tag
     { art: "tagesfrage", alleMinuten: 15 },
     // Plattenplatz: ab 70 % einmal am Tag den Betreiber warnen
@@ -100,6 +103,7 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
   .bei("post_lesen", async () => { void app.leser.kick(); })
   .bei("morgen", async () => { await morningRun(server, push, new Date(), log); })
   .bei("erinnerung", async () => { await reminderRun(server, push, new Date(), log); })
+  .bei("routinen", async () => { await routinenAusloesen(server, push, new Date(), log); })
   .bei("tagesfrage", async () => { await frageRun(server, push, new Date(), log); })
   .bei("platz", async () => { await platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)); })
   .bei("tagesrunde", async () => { const n = await rundenEinreihen(server); if (n) log(`Tägliche Runde: ${n} eingereiht`); })

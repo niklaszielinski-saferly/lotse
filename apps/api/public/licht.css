@@ -300,3 +300,5 @@
 :root.licht:not(#_l) .card.haette.pearlhinweis > .buchenknopf .muted { color: inherit; opacity: .62; font-size: 13px; font-weight: 500; }
 /* Liegt der Hinweis über der Eingabe, rückt das Gespräch so weit hoch, dass nichts darunter verschwindet */
 :root.licht:not(#_l) body[data-view="gespraech"] main:has(.composer2 > .card.haette) { padding-bottom: 330px; }
+:root.licht:not(#_l) .imblick .ib-icon { background: color-mix(in srgb, var(--l-ink, currentColor) 5%, transparent); }
+:root.licht:not(#_l) .imblick-meldung { font-family: var(--l-sans); color: var(--l-quiet); }

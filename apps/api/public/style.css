@@ -1399,3 +1399,20 @@ main:has(.pg-wartet) { padding-bottom: 260px !important; }
 .chat .msg .srcchips { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
 :root .chat .msg .srcchip.pg-anhang { max-width: 100%; min-width: 0; overflow: hidden; box-sizing: border-box; }
 .chat .msg .srcchip.pg-anhang span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Pearl behält im Blick: wie die Gesprächsliste, mit kleinem Strich-Symbol und einem Satz darunter */
+.imblick .z small { display: block; white-space: normal; line-height: 1.35; margin-top: 2px; }
+.imblick .ib-icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.imblick .ib-icon svg { width: 16px; height: 16px; stroke: var(--quiet); stroke-width: 1.6; }
+.imblick-meldung { font-size: 13px; color: var(--quiet); margin: 10px 4px 22px; line-height: 1.4; }
+.imblick-meldung:empty { display: none; }
+
+/* Deine Routinen */
+.rt-intro { margin: 4px 4px 4px; line-height: 1.45; }
+.rt-liste .z.rt { align-items: flex-start; flex-wrap: wrap; }
+.rt-liste .z small { display: block; white-space: normal; line-height: 1.35; margin-top: 2px; }
+.rt-liste .rt-satz { margin-top: 6px; }
+.rt-liste .rt-knoepfe { display: flex; gap: 8px; width: 100%; padding-top: 8px; }
+.rt-liste .rt-knoepfe button { min-height: 34px; padding: 6px 14px; font-size: 14px; }
+.rt-liste .z.aus b { color: var(--quiet); }
+.rt-liste { margin-bottom: 22px; }
