@@ -335,3 +335,13 @@ test("Was die App gerade zeigt, steht als Hinweis vor der Nachricht", () => {
   assert.match(gezeigtHinweis({ obligations: [{ ...o, amount_cents: null }], bezug: ID_F })!, /Betrag unbekannt/);
   assert.equal(gezeigtHinweis({ obligations: [o], bezug: "33333333-3333-4333-8333-333333333333" }), null);
 });
+
+test("termin_vorschlagen gibt es nur, wenn es um einen Termin geht", async () => {
+  const { werkzeugeFuer } = await import("../src/werkzeuge.js");
+  const namen = (m: string, v: { role: string; content: string }[] = []) => werkzeugeFuer(m, v).map((w) => w.name);
+  assert.ok(!namen("Wie beantrage ich Kindergeld?").includes("termin_vorschlagen"));
+  assert.ok(!namen("Was ist ein ETF?").includes("termin_vorschlagen"));
+  assert.ok(namen("Erinner mich morgen an den Zahnarzt").includes("termin_vorschlagen"));
+  assert.ok(namen("Ja, mach das", [{ role: "assistant", content: "Soll ich dir Donnerstag 10 Uhr eintragen?" }]).includes("termin_vorschlagen"));
+  assert.ok(namen("Wie beantrage ich Kindergeld?").includes("suchen"));
+});
