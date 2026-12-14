@@ -61,6 +61,11 @@ export const FACHSTELLEN = [
   "- Rechtsstreit, Gericht, Widerspruch mit Folgen: Anwältin oder Anwalt, bei wenig Geld Beratungshilfe beim Amtsgericht",
   "- Gesundheit: Hausarztpraxis, außerhalb der Sprechzeiten der ärztliche Bereitschaftsdienst 116 117, im Notfall 112",
   "- Jobcenter, Bürgergeld, Wohngeld: Sozialberatung der Wohlfahrtsverbände",
+  "",
+  "Gesichertes Grundwissen (stimmt so, darauf darfst du dich stützen):",
+  "- Kindergeld beantragt man bei der Familienkasse, online oder mit Formular. Es wird bis zu sechs Monate rückwirkend gezahlt. Man braucht die Steuer-ID des Kindes und die eigene.",
+  "- Gegen einen Bescheid einer Behörde hilft ein Widerspruch, beim Finanzamt heißt er Einspruch. Die Frist steht in der Rechtsbehelfsbelehrung, meist ein Monat ab Bekanntgabe.",
+  "- Krankmeldung: Dem Arbeitgeber sofort am ersten Tag Bescheid geben. Eine ärztliche Bescheinigung ist spätestens am vierten Kalendertag fällig, wenn der Arbeitgeber sie nicht früher verlangt.",
 ].join("\n");
 
 /** Zwei kurze Beispiele, damit der Ton sitzt. Keine echten Daten. */

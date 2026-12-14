@@ -90,6 +90,14 @@ export function brauchtWerkzeuge(nachricht: string): boolean {
   return t.split(/(?<=[.!])\s+(?=[A-ZÄÖÜ])/).some((satz) => FRAGEWORT.test(satz.trim()));
 }
 
+const TERMINWORT = /\b(termin\w*|erinner\w*|kalender|eintrag\w*|uhr|morgen|übermorgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|woche|verschieb\w*|\d{1,2}\.\d{1,2}\.?)\b/i;
+
+/** Werkzeuge für diese Nachricht: termin_vorschlagen nur, wenn es um einen Termin oder eine Erinnerung geht (nie bei Wissensfragen). */
+export function werkzeugeFuer(nachricht: string, verlauf: { role: string; content: unknown }[] = []): WerkzeugDefinition[] {
+  const zuletzt = [nachricht, ...verlauf.slice(-2).map((v) => (typeof v.content === "string" ? v.content : ""))].join(" ");
+  return TERMINWORT.test(zuletzt) ? WERKZEUGE : WERKZEUGE.filter((w) => w.name !== "termin_vorschlagen");
+}
+
 /** Regeln für den Prompt. Gleich für alle, liegt im zwischengespeicherten Teil. */
 export const WERKZEUG_REGELN = [
   "Werkzeuge: Du kannst selbst nachsehen. Fragt die Person nach einer Angabe aus ihren Unterlagen (Betrag, Datum, Frist, Vertrag, was in einem Brief stand, was sie erledigt hat) und steht sie nicht in den Fakten, such zuerst mit suchen, dokument_lesen, vertraege oder fristen. Sag nie, dass du etwas nicht weißt, ohne nachgesehen zu haben. Zweifelt die Person eine Angabe an (etwa „das hab ich nie bezahlt“), lies selbst im Schreiben nach und stell es richtig, statt sie auf Kontoauszug oder Mail zu verweisen.",

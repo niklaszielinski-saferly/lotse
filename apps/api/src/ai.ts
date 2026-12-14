@@ -8,7 +8,7 @@ import { sprechweiseAnweisung } from "./sprechweise.js";
 import { PLAN_REGELN, PLAN_SCHEMA, parsePlan, planText, type PlanInput, type ZielPlan } from "./ziele.js";
 import { erklaere, sprachAnweisung, type ErklaerInput } from "./sprache.js";
 import { verbuche, type KiVerbrauch } from "./ki-kosten.js";
-import { WERKZEUGE, WERKZEUG_REGELN, type WerkzeugAusfuehrer } from "./werkzeuge.js";
+import { WERKZEUG_REGELN, werkzeugeFuer, type WerkzeugAusfuehrer } from "./werkzeuge.js";
 
 /** Ein Beleg, auf den sich eine Antwort stützt. */
 export interface Source {
@@ -419,7 +419,7 @@ export class ClaudeProvider implements AiProvider {
       const schluss = runde >= MAX_WERKZEUG_RUNDEN;
       try {
         r = await this.transport.create({ system, kontext: facts, maxTokens: 2500, schema: CHAT_SCHEMA as unknown as Record<string, unknown>, messages,
-          ...(mitWerkzeug ? { tools: WERKZEUGE, toolChoice: schluss ? "none" as const : "auto" as const } : {}) });
+          ...(mitWerkzeug ? { tools: werkzeugeFuer(ctx.message, ctx.history), toolChoice: schluss ? "none" as const : "auto" as const } : {}) });
       } catch (err) {
         // Lehnt das Modell oder die Region Werkzeuge ab (400), antwortet Pearl wie bisher ohne. Das Gespräch geht nie kaputt.
         if (mitWerkzeug && runde === 0 && (err as { status?: number }).status === 400) {
