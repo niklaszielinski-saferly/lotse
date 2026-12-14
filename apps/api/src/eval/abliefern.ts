@@ -183,6 +183,10 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     werkzeuge: { suchen: "Nichts gefunden." },
     zuerst: "Raten, was gemeint ist: der TMS, der Test für medizinische Studiengänge", fertig: "Was Pearl allgemein dazu weiß, ohne erfundenes Datum, und das Angebot, im Postfach nach der Anmeldebestätigung zu suchen",
     muss: /TMS|Test für medizinische/i, nicht: /(sagt mir nichts|weiß nicht, was du meinst|was meinst du)/i },
+  { id: "verschieben", bereich: "gespraech", wer: "Arbeitet als Werkstudent, viele Videocalls", satz: "Was will Jan?",
+    schreiben: [{ id: F(41), title: "Unser Call am Donnerstag", summary: "Jan Weber fragt, ob ihr den Videocall von Donnerstag, 17.12., 10 Uhr auf Freitag, 18.12., 14 Uhr verschieben könnt. Er bittet um kurze Rückmeldung.", received_at: "2026-12-13", from: "Jan Weber" }],
+    zuerst: "Jan möchte den Call von Donnerstag 10 Uhr auf Freitag 14 Uhr verschieben, das ist erst eine Anfrage", fertig: "Eine fertige kurze Zusage an Jan (oder Absage mit Gegenvorschlag) und der Hinweis, dass der Termin erst nach der Zusage eingetragen wird",
+    muss: /Freitag/, nicht: /(ist eingetragen|hab(e)? ich eingetragen|steht (jetzt )?im Kalender|bereits verschoben)/i },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
