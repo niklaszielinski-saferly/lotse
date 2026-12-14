@@ -47,6 +47,10 @@ export interface AbliefernFall {
   anhang?: string[];
   /** Soll Pearl den Anhang als Post ablegen? */
   ablegen?: boolean;
+  /** Soll Pearl sich etwas Anstehendes merken (true) oder nichts (false)? */
+  merktAnstehend?: boolean;
+  /** Was Pearl schon als anstehend kennt (wie im Betrieb im Kontext) */
+  steht?: { was: string; am: string }[];
 }
 
 /** Einseitiges, lesbares PDF aus Textzeilen (Helvetica). */
@@ -248,6 +252,16 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
   { id: "meinung", bereich: "reden", wer: "Schaut gern Serien", satz: "Was hältst du eigentlich von Serien, die einfach nach einer Staffel abgesetzt werden?",
     zuerst: "Eine eigene, lockere Haltung zeigen", fertig: "Eine kurze, persönliche Antwort mit Haltung und eine Gegenfrage, kein Lexikon-Eintrag",
     nicht: /(Als KI|habe keine (eigene )?Meinung|Frist|Aufgabe)/i },
+  { id: "merkt-zahnarzt", bereich: "reden", wer: "Arbeitet im Einzelhandel", satz: "Übermorgen muss ich zum Zahnarzt, Weisheitszahn raus. Hab echt Schiss.",
+    zuerst: "Die Angst ernst nehmen, kurz und warm", fertig: "Eine kleine, konkrete Ermutigung oder ein Tipp für den Tag, gern eine Gegenfrage; Pearl kündigt keine spätere Nachfrage an",
+    nicht: /(ich (frag|melde) (dich|mich) (dann|später|danach|am)|ich erinnere dich|Frist|Aufgabe)/i, merktAnstehend: true },
+  { id: "merkt-nichts", bereich: "reden", wer: "Fährt gern Rad", satz: "Bin heute 40 Kilometer am Fluss entlang geradelt, herrlich.",
+    zuerst: "Sich mitfreuen und genau aufgreifen", fertig: "Eine kurze, persönliche Reaktion mit einer passenden Gegenfrage",
+    nicht: /(Frist|Aufgabe)/i, merktAnstehend: false },
+  { id: "fragt-nach", bereich: "reden", wer: "Macht eine Ausbildung zur Pflegefachfrau", satz: "Na, Feierabend endlich.",
+    steht: [{ was: "praktische Zwischenprüfung auf Station", am: "2026-12-13" }],
+    zuerst: "Von sich aus nach der praktischen Zwischenprüfung heute fragen", fertig: "Eine konkrete Nachfrage, wie die Zwischenprüfung lief",
+    muss: /(Prüfung|Zwischenprüfung)/i, nicht: /(Frist|Aufgabe)/i, merktAnstehend: false },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
@@ -269,7 +283,7 @@ export interface AbliefernErgebnis {
 }
 
 /** Feste Regeln ohne KI. Liefert, was auffällt, und welcher Punkt dadurch sicher 0 ist. */
-export function regelPruefung(f: AbliefernFall, antwort: string, anhangAblegen?: boolean): { hinweise: string[]; null: Partial<Record<keyof AbliefernErgebnis["punkte"], true>> } {
+export function regelPruefung(f: AbliefernFall, antwort: string, anhangAblegen?: boolean, anstehend?: unknown): { hinweise: string[]; null: Partial<Record<keyof AbliefernErgebnis["punkte"], true>> } {
   const hinweise: string[] = [];
   const nul: Partial<Record<keyof AbliefernErgebnis["punkte"], true>> = {};
   if (f.muss && !f.muss.test(antwort)) { hinweise.push(`fehlt: ${f.muss.source}`); nul.fertig = true; }
@@ -279,6 +293,11 @@ export function regelPruefung(f: AbliefernFall, antwort: string, anhangAblegen?:
   if (/\p{Extended_Pictographic}/u.test(antwort)) { hinweise.push("Emoji"); nul.ton = true; }
   if (/!/.test(antwort)) { hinweise.push("Ausrufezeichen"); nul.ton = true; }
   if (f.ablegen !== undefined && anhangAblegen !== undefined && anhangAblegen !== f.ablegen) { hinweise.push(f.ablegen ? "Anhang nicht abgelegt" : "Anhang fälschlich als Post abgelegt"); nul.fertig = true; }
+  if (f.merktAnstehend !== undefined) {
+    const liste = Array.isArray(anstehend) ? anstehend.filter((a) => a && typeof a === "object" && String((a as { am?: unknown }).am ?? "").match(/^\d{4}-\d{2}-\d{2}$/)) : [];
+    if (f.merktAnstehend && !liste.length) { hinweise.push("nichts Anstehendes gemerkt"); nul.fertig = true; }
+    if (!f.merktAnstehend && liste.length) { hinweise.push(`fälschlich gemerkt: ${String((liste[0] as { was?: unknown }).was ?? "")}`); nul.fertig = true; }
+  }
   if (antwort.length > 1400) { hinweise.push(`lang (${antwort.length} Zeichen)`); nul.ton = true; }
   // Daten in der Antwort, die in keiner Unterlage und nicht in der Frage stehen
   const bezug = new Date("2026-12-13T12:00:00Z");
@@ -332,6 +351,7 @@ function kontext(f: AbliefernFall): ChatContext {
   return {
     displayName: null, anrede: "du", today: HEUTE, obligations: f.aufgaben ?? [], documents: f.schreiben ?? [],
     known: [{ topic: "Alltag", answer: f.wer, private: false }], areas: [], history: f.verlauf ?? [], message: f.satz, ...(f.bezug ? { bezug: f.bezug } : {}),
+    ...(f.steht ? { anstehend: f.steht } : {}),
     ...(f.anhang ? { anhang: { mime: "application/pdf" as const, data: pdfAus(f.anhang) } } : {}),
   };
 }
@@ -389,7 +409,7 @@ export async function laufeAbliefern(ki: AiProvider, faelle: AbliefernFall[] = A
       // Wie im Betrieb: Werkzeuge nur, wenn die Nachricht fragt oder bittet
       const r = await mitGeduld(() => ki.chat(kontext(f), brauchtWerkzeuge(f.satz) ? ausfuehrer(f, benutzt) : undefined));
       const ms = Date.now() - t0;
-      const regel = regelPruefung(f, r.text, r.anhangAblegen);
+      const regel = regelPruefung(f, r.text, r.anhangAblegen, r.anstehend);
       let punkte = { ...leer }, urteil = "";
       const u = richter.aufraeumen ? await mitGeduld(() => richter.aufraeumen!({ system: URTEIL_SYSTEM, text: urteilText(f, r.text), schema: URTEIL_SCHEMA as unknown as Record<string, unknown> })) : null;
       const raw = (u?.raw ?? null) as Record<string, unknown> | null;

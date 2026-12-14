@@ -49,6 +49,8 @@ export interface ChatContext {
   werkzeuge?: boolean;
   /** true: Pearl darf heute einmal beiläufig nachfragen, um das Netz zu ergänzen */
   nachfragen?: boolean;
+  /** Was bei der Person bald ansteht oder gerade war (Pearl fragt am Abend des Tages von selbst nach) */
+  anstehend?: { was: string; am: string }[];
   /** true: die Nachricht beantwortet die tägliche Frage „Gibt's was Neues?“ (src/tagesfrage.ts) */
   tagesfrage?: boolean;
   /** Id der Aufgabe, die in der Übersicht gerade gezeigt wird, während die Person schreibt */
@@ -77,6 +79,8 @@ export interface ChatReply {
   anhangAblegen?: boolean;
   /** Ein Fenster der App, das Pearl zu einer Aufgabe anbietet (z. B. den fertigen Entwurf einer Zusage) */
   oeffnen?: Oeffnen | null;
+  /** Was die Person bald vorhat (roh, geprüft wird beim Speichern) */
+  anstehend?: unknown;
 }
 
 export const OEFFNEN_ARTEN = ["entwurf", "zusage", "absage", "andere_zeit", "kalender", "zahlung"] as const;
@@ -447,13 +451,26 @@ export class ClaudeProvider implements AiProvider {
       for (const a of aufrufe.slice(3)) ergebnisse.push({ type: "tool_result", tool_use_id: a.id, content: "Höchstens drei Werkzeuge auf einmal.", is_error: true });
       messages.push({ role: "assistant", content: r.content! }, { role: "user", content: ergebnisse });
     }
+    // Schließt das Modell ein deutsches „ mit einem geraden " statt mit “, endet der JSON-Text dort und der Rest der Antwort fehlt.
+    // Dann einmal nachfordern, mit der Bitte um »…«.
+    if (r.stop !== "refusal" && antwortAbgeschnitten(r.text)) {
+      messages.push({ role: "assistant", content: r.content ?? [{ type: "text", text: r.text }] },
+        { role: "user", content: "Deine Antwort ist nach einem Anführungszeichen abgebrochen. Schreib sie noch einmal vollständig und setz Begriffe und Knöpfe in »…«, nicht in Anführungszeichen." });
+      try {
+        const neu = await this.transport.create({ system, kontext: facts, maxTokens: 2500, schema: CHAT_SCHEMA as unknown as Record<string, unknown>, messages,
+          ...(mitWerkzeug ? { tools: werkzeugeFuer(ctx.message, ctx.history), toolChoice: "none" as const } : {}) });
+        if (neu.stop !== "refusal" && !antwortAbgeschnitten(neu.text)) r = neu;
+      } catch { /* dann bleibt die erste Antwort */ }
+    }
     const extra = { ...(benutzt.length ? { werkzeuge: benutzt } : {}), ...(vorschlaege.length ? { vorschlaege } : {}) };
     if (r.stop === "refusal") return { text: NICHTS_SAGEN, sources: [], provider: "claude", ablage: null, merken: [], ...extra };
     const { text, sources, ablage, merken } = parseChat(r.text, { ...ctx, ...gefunden });
     const anhangAblegen = ctx.anhang ? leseAnhangAblegen(r.text) : undefined;
     const kapitel = leseKapitel(r.text);
     const oeffnen = leseOeffnen(r.text, gefunden.obligations.map((o) => o.id));
-    return { text: pruefeAntwort(glaetteAntwort(text)).text, sources, provider: "claude", ablage, merken, ...extra, ...(anhangAblegen !== undefined ? { anhangAblegen } : {}), kapitel, oeffnen };
+    let anstehend: unknown = [];
+    try { anstehend = JSON.parse(r.text)?.anstehend ?? []; } catch { /* kein JSON: nichts anstehend */ }
+    return { text: pruefeAntwort(glaetteAntwort(text)).text, sources, provider: "claude", ablage, merken, ...extra, ...(anhangAblegen !== undefined ? { anhangAblegen } : {}), kapitel, oeffnen, anstehend };
   }
 
   async ask(ctx: AskContext): Promise<AskTurn | null> {
@@ -827,6 +844,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     sprechweiseAnweisung(ctx.sprechweise, ctx.sprechweiseText) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     ctx.tagesfrage ? TAGESFRAGE_ANWEISUNG : ctx.nachfragen ? NACHFRAGEN : "",
+    ctx.anstehend?.length ? `Was bei der Person ansteht (danach fragst du am Abend des Tages von selbst einmal nach; trag es nicht noch einmal in anstehend ein): ${ctx.anstehend.map((a) => `${a.was} (${a.am})`).join("; ")}` : "",
     ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen. „Die“, „das“ oder „wie hoch“ ohne Namen meinen diese Sache, nicht ein älteres Thema. Passt sie nicht dazu oder sagt sie „später“, „mal gucken“ o. ä., lass die Aufgabe ruhen und erwähne sie nicht.` : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
@@ -900,6 +918,7 @@ export const MERKEN = [
   "Nicht merken: Aufgaben und Termine (die gehören in ablage.aufgaben), Stimmungen des Moments, Vermutungen, was andere über die Person sagen, und alles, was schon genauso im Gedächtnis steht.",
   "merken.ersetzt: Wenn etwas Neues eine Erinnerung im Gedächtnis überholt (z. B. umgezogen, neuer Job, Studium beendet), steht hier deren Kürzel (G3), sonst leer. So bleibt das Alte als Verlauf erhalten.",
   "merken.privat: true bei Gesundheit, Gefühlen, Beziehungen und Partnerschaft (auch Verlobung, Hochzeitspläne, Trennung, Schwangerschaft), Geldsorgen und allem Intimen. Private Erinnerungen sprichst du nur an, wenn die Person selbst davon anfängt.",
+  "anstehend: Erzählt die Person in ihrer letzten Nachricht von etwas Bestimmtem, das ihr bald bevorsteht und nach dem eine gute Freundin später fragen würde (Prüfung, Vorstellungsgespräch, Arzttermin, Date, Umzug, Wettkampf, wichtiges Gespräch), dann trag es hier ein: was (kurz, mit ihren Worten, z. B. 'Vorstellungsgespräch bei der Stadtbibliothek'), am (das Datum als JJJJ-MM-TT, aus heute, morgen oder dem Wochentag berechnet; ohne erkennbares Datum gar nicht eintragen), frage (deine spätere Nachfrage, kurz und konkret, mit dem, was sie dazu erzählt hat, z. B. 'Wie lief das Vorstellungsgespräch? Kam die Frage nach den Schwächen?'), privat (true bei Gesundheit, Gefühlen, Beziehungen). Keine Aufgaben, Fristen oder Routinen, nichts, was schon vorbei ist. Meistens leer.",
   "Erwähne das Merken in deiner Antwort nicht, die App zeigt es selbst an. Nutze das Gedächtnis ruhig und natürlich, ohne aufzuzählen, was du alles weißt.",
 ].join("\n");
 
@@ -958,8 +977,12 @@ export function leseFestigung(raw: unknown, gedaechtnis: NonNullable<ChatContext
 const CHAT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["antwort", "belege", "ablage", "merken", "anhang_ablegen", "kapitel", "oeffnen"],
+  required: ["antwort", "belege", "ablage", "merken", "anhang_ablegen", "kapitel", "oeffnen", "anstehend"],
   properties: {
+    anstehend: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["was", "am", "frage", "privat"], properties: { was: { type: "string" }, am: { type: "string" }, frage: { type: "string" }, privat: { type: "boolean" } } },
+    },
     oeffnen: { type: "object", additionalProperties: false, required: ["aufgabe", "art"], properties: { aufgabe: { type: "string" }, art: { type: "string", enum: ["", ...OEFFNEN_ARTEN] } } },
     kapitel: { type: "object", additionalProperties: false, required: ["thema", "neu"], properties: { thema: { type: "string" }, neu: { type: "boolean" } } },
     anhang_ablegen: { type: "boolean" },
@@ -990,6 +1013,14 @@ const CHAT_SCHEMA = {
  * Liest Pearls JSON-Antwort. Behält nur Belege und Ablageorte, die es für diesen Nutzer wirklich gibt.
  * Kommt kein JSON zurück, gilt der Text als Antwort im alten Format mit Belegzeile.
  */
+/** Ist Pearls Antwort nach einem öffnenden „ ohne schließendes “ zu Ende? Dann wurde sie im JSON abgeschnitten. Exportiert für Tests. */
+export function antwortAbgeschnitten(raw: string): boolean {
+  let a = "";
+  try { a = String(JSON.parse(raw)?.antwort ?? ""); } catch { return false; }
+  const auf = (a.match(/„/g) ?? []).length, zu = (a.match(/“/g) ?? []).length;
+  return auf > zu && /„[^“]*$/.test(a.trimEnd());
+}
+
 /** Kapitel aus der Antwort: kurzes Thema (höchstens 60 Zeichen) und ob ein neues beginnt. Fehlt es, kein Kapitel. */
 export function leseKapitel(raw: string): { thema: string; neu: boolean } | null {
   try {

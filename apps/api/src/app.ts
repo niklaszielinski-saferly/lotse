@@ -1,4 +1,5 @@
 import { naechsterZeitpunkt, regelText as routineRegelText, uhr } from "./routinen.js";
+import { anstehendFuerGespraech, anstehendMerken, leseAnstehend } from "./anstehend.js";
 import { blickDaten, blickZeilen, naechsteMeldung } from "./imblick.js";
 import { brauchtWerkzeuge, fuehreAus } from "./werkzeuge.js";
 import { type Grundart } from "./bereiche.js";
@@ -114,7 +115,7 @@ export const EINRICHTUNG = ["push", "kalender", "postfach", "bank"] as const;
  * Bleiben: Konto, Anmeldung, Abo, Postfach- und Bankverbindung, Mitteilungen, Kalender, Einwilligungen, Protokoll,
  * KI-Zähler (sonst ließen sich Limits umgehen) und alles, was mit anderen geteilt ist (Haushalt, Vorhaben, Begleiten).
  */
-export const RESET_TABELLEN = ["sendungen", "routinen", "aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
+export const RESET_TABELLEN = ["sendungen", "routinen", "anstehend", "aufraeumen", "episoden", "erklaerungen", "vorhaben_hinweise", "ziel_eintraege", "ziel_schritte", "ziele", "geld_funde", "contracts", "tresor",
   "proposals", "goals", "obligations", "gedaechtnis", "chat_messages", "documents", "profile_answers", "sender_rules", "actors", "life_areas"] as const;
 
 const SESSION_COOKIE = "lotse_session";
@@ -2883,7 +2884,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const actors = (await c.query("SELECT ac.name, ac.kind, a.name AS area FROM actors ac LEFT JOIN life_areas a ON a.id = ac.life_area_id ORDER BY ac.created_at DESC LIMIT 60")).rows;
         const areas = (await c.query("SELECT name FROM life_areas WHERE state <> 'ausgeblendet' ORDER BY name")).rows.map((r) => r.name as string);
         const me = (await c.query("SELECT display_name, preferences FROM users WHERE id = $1", [req.userId])).rows[0];
-        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, fruehere, frageId, episode };
+        const anstehend = await anstehendFuerGespraech(c, new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" }));
+        return { obligations, documents, history, known, actors, areas, me, gedaechtnis, fruehere, frageId, episode, anstehend };
       });
       const now = new Date();
       // Geteiltes Gedächtnis: nur Vorhaben, bei denen diese Person mitmacht, und nur was im Vorhaben selbst steht
@@ -2930,6 +2932,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         sprechweise: istSprechweise(ctx.me.preferences?.sprechweise) ? ctx.me.preferences.sprechweise : null,
         sprechweiseText: typeof ctx.me.preferences?.sprechweiseText === "string" ? ctx.me.preferences.sprechweiseText : null,
         nachfragen: ctx.me.preferences?.nachgefragtAm !== heuteBerlin,
+        anstehend: ctx.anstehend,
         tagesfrage,
         bezug: bezug && ctx.obligations.some((o) => o.id === bezug) ? bezug : null,
         ...(anhang ? { anhang } : {}),
@@ -3037,6 +3040,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           const ersetzt = m.ersetzt ? !!(await c.query("UPDATE gedaechtnis SET ersetzt_am = now(), ersetzt_durch = $2 WHERE id = $1 AND ersetzt_am IS NULL", [m.ersetzt, id])).rowCount : false;
           gemerkt.push({ id, text: m.text, privat: m.privat, ersetzt });
         }
+        // Anstehendes: Pearl fragt am Abend des Tages von selbst nach, wie es war
+        if (reply.provider === "claude") await anstehendMerken(c, req.userId!, leseAnstehend((reply as ChatReply).anstehend, heuteBerlin), ctx.frageId);
         const grundart = bid ? ((await c.query("SELECT grundart FROM life_areas WHERE id = $1", [bid])).rows[0]?.grundart ?? null) as Grundart | null : null;
         return { ...row, ablage: vid || bid ? { art: vid ? "vorhaben" : "bereich", id: (vid ?? bid)!, name: name!, neu, grundart, aufgaben: obl.length } : null, obl, vid, gemerkt };
       });

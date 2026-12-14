@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, gezeigtHinweis, type ChatContext, type ReadInput } from "../src/ai.js";
+import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, gezeigtHinweis, antwortAbgeschnitten, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { glaetteAntwort, pruefeAntwort } from "../src/pearl.js";
 
@@ -344,4 +344,11 @@ test("termin_vorschlagen gibt es nur, wenn es um einen Termin geht", async () =>
   assert.ok(namen("Erinner mich morgen an den Zahnarzt").includes("termin_vorschlagen"));
   assert.ok(namen("Ja, mach das", [{ role: "assistant", content: "Soll ich dir Donnerstag 10 Uhr eintragen?" }]).includes("termin_vorschlagen"));
   assert.ok(namen("Wie beantrage ich Kindergeld?").includes("suchen"));
+});
+
+test("Abgeschnittene Antwort nach „ wird erkannt", () => {
+  assert.equal(antwortAbgeschnitten(JSON.stringify({ antwort: "Geh oben rechts auf „" })), true);
+  assert.equal(antwortAbgeschnitten(JSON.stringify({ antwort: "Geh oben rechts auf „Shop verwalten“ und dann weiter." })), false);
+  assert.equal(antwortAbgeschnitten(JSON.stringify({ antwort: "Klick auf »Konto schließen«." })), false);
+  assert.equal(antwortAbgeschnitten("kein json"), false);
 });
