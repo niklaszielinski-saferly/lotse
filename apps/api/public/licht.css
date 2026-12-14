@@ -261,3 +261,14 @@
 }
 :root.licht:not(#_l) .auth form input::placeholder { color: var(--l-quiet); }
 :root.licht:not(#_l) .auth form button.primary { height: 52px; border-radius: 99px; border: 0; background: var(--l-ink); color: var(--l-bg); font-weight: 600; font-size: 17px; box-shadow: none; }
+
+/* ---------- Alle übrigen Seiten: derselbe Grund und ein leiseres Licht, damit Seitenwechsel ruhig bleiben ---------- */
+:root.licht:not(#_l) body { background: var(--l-bg); }
+:root.licht:not(#_l) .atmo { display: none; }
+:root.licht body:not([data-view="gespraech"]):not([data-view="jetzt"]):not([data-view="pearl"]):not(:has(.auth))::before {
+  content: ""; position: fixed; z-index: 0; pointer-events: none; top: -300px; left: 50%; width: 680px; height: 560px; margin-left: -340px;
+  background: radial-gradient(closest-side at 50% 52%, var(--l-glow1), transparent 72%), radial-gradient(closest-side at 30% 62%, var(--l-glow2), transparent 70%);
+  filter: blur(14px); opacity: .55;
+}
+:root.licht:not(#_l) body main { position: relative; z-index: 1; }
+:root.licht:not(#_l) html { background: var(--l-bg); }
