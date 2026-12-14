@@ -109,6 +109,22 @@ export function titelWoerter(t: string): string[] {
  * Ist das dieselbe Aufgabe in anderen Worten? („Belege zum Finanzamt einreichen“ und „Belege beim Finanzamt einreichen“.)
  * Zahlen und Monate müssen übereinstimmen, sonst sind „Rechnung März“ und „Rechnung April“ zwei Sachen. Exportiert für Tests.
  */
+/**
+ * Merkmale, an denen ein Folgeschreiben zum selben Vorgang zu erkennen ist: Aktenzeichen, Rechnungs- oder Vorgangsnummer.
+ * Kunden- und Vertragsnummern zählen nicht, die teilen sich auch ganz verschiedene Rechnungen. Exportiert für Tests.
+ */
+export function vorgangsMerkmale(bezug: string | null | undefined): string[] {
+  if (!bezug) return [];
+  const out: string[] = [];
+  for (const teil of bezug.split(/[,;]\s*/)) {
+    const m = teil.match(/^\s*(?:Aktenzeichen|Az\.?|Gesch(?:ä|ae)ftszeichen|Rechnungs(?:-?nummer|-?nr\.?)|Vorgangs(?:-?nummer|-?nr\.?)|Forderungs(?:-?nummer|-?nr\.?))\s*[:：]?\s*(.+)$/i);
+    if (!m) continue;
+    const wert = m[1].replace(/\s+/g, "").replace(/[.]+$/, "").toLowerCase();
+    if ((wert.match(/\d/g) ?? []).length >= 3) out.push(wert);
+  }
+  return out;
+}
+
 export function gleicheAufgabe(a: string, b: string, streng = false): boolean {
   if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true;
   const wa = titelWoerter(a), wb = titelWoerter(b);
@@ -374,9 +390,33 @@ export async function saveReading(
     const added: { title: string; due: string | null }[] = [];
     // Aufgaben, die es offen schon gibt (Erinnerung, Mahnung): nicht neu anlegen, aber für die Mitteilung einordnen
     const zugehoerig: { title: string; due: string | null }[] = [];
+    const merkmale = vorgangsMerkmale(bezug);
     for (const t of werbung ? [] : tasks) {
       const dup = await c.query("SELECT 1 FROM obligations WHERE source_document_id = $1 AND lower(title) = lower($2)", [docId, t.title]);
       if (dup.rowCount) continue;
+      // Folgeschreiben zum selben Vorgang (gleiches Aktenzeichen, etwa Restforderung nach Teilzahlung): die bestehende Zahlungsaufgabe
+      // bekommt Betrag, Frist und Quelle des neueren Schreibens, statt dass eine zweite daneben entsteht. Ist das bestehende Schreiben
+      // neuer als dieses, ist dieses überholt und legt nichts an.
+      if (t.kind === "zahlung" && merkmale.length) {
+        const vorher = (await c.query(
+          `SELECT o.id, o.title, o.status, o.amount_cents, to_char(o.due_at AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD') AS due, o.source_document_id, d.bezug, d.received_at >= $2 AS neuer
+             FROM obligations o JOIN documents d ON d.id = o.source_document_id
+            WHERE o.kind = 'zahlung' AND o.status IN ('offen', 'vorgemerkt') AND o.source_document_id <> $1
+            ORDER BY d.received_at DESC LIMIT 200`, [docId, eingang?.received_at ?? now])).rows
+          .find((o) => vorgangsMerkmale(o.bezug as string | null).some((x) => merkmale.includes(x)));
+        if (vorher?.neuer) continue;
+        if (vorher) {
+          const status = vorher.status === "vorgemerkt" && (!ausKennenlernen || echteFrist(t)) ? "offen" : vorher.status;
+          await c.query(
+            `UPDATE obligations SET title = $2, due_at = $3, amount_cents = $4, source_document_id = $5, source_excerpt = $6, zahlung = $7, status = $8, counterparty = COALESCE($9, counterparty) WHERE id = $1`,
+            [vorher.id, t.title, t.due, t.amountCents, docId, t.excerpt || null,
+              zahlungAus(t.zahlung ?? null, null, { empfaenger: r.sender?.name, zweck: bezug }), status, senderId]);
+          await c.query("INSERT INTO action_log (user_id, action_kind, detail, result) VALUES ($1, 'aufgabe_fortgeschrieben', $2, 'ok')",
+            [userId, { id: vorher.id, dokument: docId, vorher: { titel: vorher.title, faellig: vorher.due, betrag: vorher.amount_cents, dokument: vorher.source_document_id } }]);
+          if (status === "offen") zugehoerig.push({ title: t.title, due: t.due });
+          continue;
+        }
+      }
       // Dieselbe Sache vom selben Absender (Erinnerung, zweite Mail): nicht noch einmal anlegen, solange sie offen ist,
       // kurz nachdem sie erledigt wurde, oder wenn die Person sie als „brauche ich nicht“ weggelegt hat
       // Auch in anderen Worten: vom selben Absender großzügiger, von anderen nur bei offenen Aufgaben und strenger
