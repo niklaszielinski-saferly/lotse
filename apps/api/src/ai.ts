@@ -406,7 +406,9 @@ export class ClaudeProvider implements AiProvider {
   async chat(ctx: ChatContext, werkzeug?: WerkzeugAusfuehrer): Promise<ChatReply> {
     const mitWerkzeug = !!werkzeug;
     const { system, facts } = chatPrompt({ ...ctx, werkzeuge: mitWerkzeug });
-    const messages: KiAnfrage["messages"] = [...gezeigtImVerlauf(ctx), { role: "user", content: ctx.anhang ? [...dateiBlock(ctx.anhang), { type: "text", text: ctx.message }] : ctx.message }];
+    const gezeigt = gezeigtHinweis(ctx);
+    const nachricht = gezeigt ? `${gezeigt}\n${ctx.message}` : ctx.message;
+    const messages: KiAnfrage["messages"] = [...ctx.history, { role: "user", content: ctx.anhang ? [...dateiBlock(ctx.anhang), { type: "text", text: nachricht }] : nachricht }];
     const benutzt: { name: string; ok: boolean }[] = [];
     const vorschlaege: { id: string; titel: string }[] = [];
     // Was Pearl über Werkzeuge gefunden hat, darf sie belegen, auch wenn es nicht vorab im Kontext stand
@@ -788,17 +790,13 @@ export const NACHFRAGEN = "Heute hast du noch nicht nachgefragt. Wenn das Anlieg
 
 /**
  * Was die App gerade über der Eingabe zeigt (etwa „Noch offen ist …“), steht nicht in chat_messages.
- * Damit „Wie hoch ist die?“ sich darauf bezieht und nicht auf das letzte Kapitel, kommt es als Pearls letzter Satz in den Verlauf.
+ * Damit „Wie hoch ist die?“ sich darauf bezieht und nicht auf das letzte Kapitel, steht es als Hinweis direkt vor der Nachricht.
  */
-export function gezeigtImVerlauf(ctx: Pick<ChatContext, "history" | "bezug" | "obligations">): ChatContext["history"] {
+export function gezeigtHinweis(ctx: Pick<ChatContext, "bezug" | "obligations">): string | null {
   const o = ctx.bezug ? ctx.obligations.find((x) => x.id === ctx.bezug) : null;
-  if (!o) return ctx.history;
-  const satz = `Ich zeige dir gerade: „${o.title}“${o.due_at ? `, fällig ${o.due_at}` : ""}${o.from ? `, von ${o.from}` : ""} (F:${o.id}).`;
-  const h = [...ctx.history];
-  const letzte = h.at(-1);
-  if (letzte?.role === "assistant") h[h.length - 1] = { role: "assistant", content: `${letzte.content}\n\n${satz}` };
-  else h.push({ role: "assistant", content: satz });
-  return h;
+  if (!o) return null;
+  const teile = [`„${o.title}“`, o.amount_cents != null ? `${(Number(o.amount_cents) / 100).toFixed(2).replace(".", ",")} €` : "Betrag unbekannt", o.due_at ? `fällig ${o.due_at}` : null, o.from ? `von ${o.from}` : null].filter(Boolean);
+  return `[Über der Eingabe zeigt die App gerade: ${teile.join(", ")} (F:${o.id}). „Die“, „das“ oder „wie hoch“ ohne Namen meinen diese Sache.]`;
 }
 
 export function chatPrompt(ctx: ChatContext): { system: string; facts: string } {
