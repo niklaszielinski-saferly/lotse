@@ -272,3 +272,7 @@
 }
 :root.licht:not(#_l) body main { position: relative; z-index: 1; }
 :root.licht:not(#_l) html { background: var(--l-bg); }
+
+/* Lange Quellentitel: die Pille bleibt im Bild, der Titel endet mit … */
+:root.licht:not(#_l) .chat .pg-anhang, :root.licht:not(#_l) .chat .msg .srcchip.pg-anhang, :root.licht:not(#_l) .chat .srcchip { min-width: 0; overflow: hidden; box-sizing: border-box; }
+:root.licht:not(#_l) .chat .pg-anhang span, :root.licht:not(#_l) .chat .srcchip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
