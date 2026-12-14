@@ -57,6 +57,12 @@ function standard(a: KiAnfrage): string {
     // Für den Rundgang ein paar sprechende Themen, sonst die ersten Wörter
     const thema = /umzug|ziehe/i.test(text) ? "Umzug im Februar" : /ebene|physik/i.test(text) ? "Physik, schiefe Ebene" : /serie|film/i.test(text) ? "Serie für heute Abend"
       : text.replace(/^(ganz was anderes|andere sache|übrigens|neues thema)[:,.]?\s*/i, "").split(/\s+/).slice(0, 4).join(" ").replace(/[?.!,]+$/, "");
+    // Fenster der App: bei „zusagen“ oder Erinnerung an das Entwurfsfenster die erste passende Aufgabe aus den Fakten
+    if (/fenster|zusag|bestätig/i.test(text)) {
+      const kontext = typeof (a as { kontext?: unknown }).kontext === "string" ? (a as { kontext: string }).kontext : "";
+      const f = kontext.split("\n").find((z) => /^F:[0-9a-f-]{36} \|.*\| (termin|antwort)\b/.test(z))?.slice(2, 38);
+      if (f) return JSON.stringify({ antwort: "Das Fenster gibt es, ich öffne dir die fertige Zusage. Dort passt du An, Betreff und Text an und schickst sie mit einem Tipp ab.", belege: [`F:${f}`], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] }, kapitel: { thema, neu }, oeffnen: { aufgabe: `F:${f}`, art: "zusage" } });
+    }
     return JSON.stringify({ antwort: "Verstanden. Ich schaue es mir an.", belege: [], ablage: { ziel: "keins", neuer_bereich: "", aufgaben: [] }, kapitel: { thema, neu } });
   }
   return "Verstanden. Ich schaue es mir an.\nBelege: keine";
