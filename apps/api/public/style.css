@@ -1416,3 +1416,31 @@ main:has(.pg-wartet) { padding-bottom: 260px !important; }
 .rt-liste .rt-knoepfe button { min-height: 34px; padding: 6px 14px; font-size: 14px; }
 .rt-liste .z.aus b { color: var(--quiet); }
 .rt-liste { margin-bottom: 22px; }
+
+/* ---------- Bereichs-Pearl: Kalender-Ausschnitt, Gedächtnis, Eingabe ---------- */
+.bp-kal { margin: -4px 0 18px; }
+.bp-strip { justify-content: flex-start; gap: 7px; overflow-x: auto; margin: 0 -20px 6px; padding: 2px 20px 4px; scroll-padding-inline: 20px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.bp-strip::-webkit-scrollbar { display: none; }
+.bp-strip .day { flex: 0 0 46px; width: 46px; scroll-snap-align: start; }
+:root .bp-strip .day, :root[data-look] .bp-strip .day { flex: 0 0 44px; width: 44px; min-width: 44px; padding: 8px 0; }
+:root .bp-strip .day b, :root[data-look] .bp-strip .day b { font-size: 17px; letter-spacing: -.01em; }
+.bp-strip .day.sel:not(.today) { outline: 1.5px solid var(--bf, var(--ink)); outline-offset: -1.5px; }
+.bp-strip .kpunkte i { background: var(--bf, var(--quiet)); }
+.bp-kal .tl-date { background: var(--bt, var(--tile-soft)); color: var(--bf, var(--ink)); }
+.bp-termin { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.bp-termin:active { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.bp-gemerkt .item .grow { line-height: 1.4; }
+.bp-gespraech { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.bp-gespraech:disabled { opacity: 1; }
+.bp-gespraech .chev { color: var(--quiet); }
+.bp-frag { display: flex; align-items: center; gap: 12px; margin-top: 28px; padding: 10px 10px 10px 16px; }
+.bp-frag input { flex: 1; min-width: 0; border: 0; background: none; font: inherit; font-size: 16.5px; color: var(--ink); outline: none; padding: 8px 0; }
+.bp-frag input::placeholder { color: var(--quiet); }
+.bp-senden { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 0; background: var(--bf, var(--ink)); color: var(--card); }
+.bp-senden svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.bp-wechsel { display: flex; gap: 8px; overflow-x: auto; margin: -2px -20px 14px; padding: 2px 20px 6px; scrollbar-width: none; }
+.bp-wechsel::-webkit-scrollbar { display: none; }
+.bp-wechsel button { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--card) 70%, transparent); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); font: inherit; font-size: 14px; font-weight: 520; color: var(--muted); transition: background .25s ease, color .25s ease; }
+.bp-wechsel button i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.bp-wechsel button span { color: var(--quiet); font-variant-numeric: tabular-nums; }
+.bp-wechsel button.hier { color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--c) 14%, var(--card)); border-color: color-mix(in srgb, var(--c) 35%, var(--line)); }

@@ -1359,8 +1359,45 @@ function bereichSatz(d) {
     erst?.naechste ? `Zuerst dran ist ${erst.name}, ${wann(erst.naechste)}.` : "",
     doppelt ? `${doppelt === 1 ? "Ein Schreiben habe ich" : `${doppelt} Schreiben habe ich`} zu einem schon bekannten Vorgang gelegt.` : ""].filter(Boolean).join(" ");
 }
+/** Der Kalender-Ausschnitt einer Bereichs-Pearl: dieselben zwei Wochen wie im Kalender, nur mit den Fristen und Terminen dieses Bereichs. */
+function bereichKalender(host, d, tag) {
+  if (!host) return;
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const dayOf = (iso) => Math.floor((new Date(iso) - start) / 86400000);
+  const termine = d.gruppen.flatMap((g) => g.ordner.flatMap((o) => o.vorgaenge.map((v) => ({ ...v.haupt, ordner: o.name, key: o.key }))))
+    .concat(d.ohne.map((v) => ({ ...v.haupt, ordner: null, key: null })))
+    .filter((x) => x.dueAt).sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+  if (!termine.length) { host.innerHTML = ""; return; }
+  const tage = 14;
+  const anTag = (i) => termine.filter((x) => Math.max(dayOf(x.dueAt), 0) === i);
+  const strip = Array.from({ length: tage }, (_, i) => {
+    const t = new Date(+start + i * 86400000), n = anTag(i).length;
+    return `<button class="day ${i === 0 ? "today" : ""} ${i === tag ? "sel" : ""}" data-bptag="${i}" aria-label="${esc(t.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }))}${n ? `, ${n} Eintr${n === 1 ? "ag" : "äge"}` : ""}"><span>${esc(t.toLocaleDateString("de-DE", { weekday: "short" }).replace(".", ""))}</span><b>${t.getDate()}</b><span class="kpunkte">${n ? "<i></i>".repeat(Math.min(n, 3)) : ""}</span></button>`;
+  }).join("");
+  const liste = tag === 0 ? termine.slice(0, 4) : anTag(tag);
+  const kurz = (iso) => { const t = new Date(iso); return dayOf(iso) < 7 ? `${t.getDate()}.` : `${t.getDate()}.${t.getMonth() + 1}.`; };
+  const titel = tag === 0 ? "Als Nächstes" : new Date(+start + tag * 86400000).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+  const spaeter = termine.filter((x) => dayOf(x.dueAt) >= tage).length;
+  host.innerHTML = `<section class="bp-kal" aria-label="Kalender für ${esc(d.name)}">
+    <div class="strip bp-strip">${strip}</div>
+    <h2 class="plain bsek"><span>${esc(titel)}</span>${tag !== 0 ? `<button class="link small" data-bpalle>Alles zeigen</button>` : spaeter ? `<span class="muted">${spaeter} später</span>` : ""}</h2>
+    ${liste.length ? `<div class="card tl">${liste.map((x) => `<button class="tl-item bp-termin" ${x.key ? `data-akte="${esc(x.key)}"` : ""}><div class="tl-date">${esc(kurz(x.dueAt))}</div><div class="grow"><div class="tl-title">${esc(x.title)}</div><div class="muted">${esc([x.ordner, wann(x.dueAt)].filter(Boolean).join(" · "))}</div></div></button>`).join("")}</div>` : `<p class="muted kalleer">An diesem Tag steht hier nichts an.</p>`}
+  </section>`;
+  host.querySelectorAll("[data-bptag]").forEach((el) => el.onclick = () => { haptic(); const i = Number(el.dataset.bptag); bereichKalender(host, d, i === tag ? 0 : i); });
+  host.querySelector("[data-bpalle]")?.addEventListener("click", () => { haptic(); bereichKalender(host, d, 0); });
+  host.querySelectorAll(".bp-termin[data-akte]").forEach((el) => el.onclick = () => { haptic(); go(`akte/${encodeURIComponent(d.name)}/${encodeURIComponent(el.dataset.akte)}`); });
+}
+/** Was Pearl sich zu diesem Bereich gemerkt hat und worüber ihr zuletzt gesprochen habt. Leer bleibt leer, ohne Platzhalter. */
+function bereichGedaechtnis(d) {
+  const gemerkt = (d.gemerkt ?? []).filter((g) => !g.privat);
+  const gespraeche = d.gespraeche ?? [];
+  if (!gemerkt.length && !gespraeche.length) return "";
+  const am = (iso) => kapitelWann(iso);
+  return `${gemerkt.length ? `<h2 class="plain bsek"><span>Was ich mir gemerkt habe</span></h2><div class="card list bp-gemerkt">${gemerkt.map((g) => `<div class="item"><div class="grow">${esc(g.text)}</div></div>`).join("")}</div>` : ""}
+    ${gespraeche.length ? `<h2 class="plain bsek"><span>Zuletzt darüber gesprochen</span></h2><div class="card list">${gespraeche.map((g) => `<button class="item bp-gespraech" ${g.kapitel ? `data-go="kapitel/${esc(String(g.kapitel))}"` : "disabled"}><div class="grow"><div>${esc(g.frage.length > 110 ? `${g.frage.slice(0, 108)}…` : g.frage)}</div><div class="muted small">${esc(am(g.am))}</div></div><span class="chev" aria-hidden="true">›</span></button>`).join("")}</div>` : ""}`;
+}
 async function bereichSeite(name) {
-  const d = await api(`/api/bereich/${encodeURIComponent(name)}/ordner`);
+  const [d, b] = await Promise.all([api(`/api/bereich/${encodeURIComponent(name)}/ordner`), api("/api/briefing").catch(() => null)]);
   const [bg, fg] = areaColor(name);
   const zeile = (o) => {
     const v = o.vorgaenge[0];
@@ -1377,15 +1414,31 @@ async function bereichSeite(name) {
   };
   const ohne = d.ohne.length ? `<section class="ak-gruppe"><h2 class="plain bsek"><span>Ohne Absender</span><span class="muted">${d.ohne.length}</span></h2><div class="card list">${d.ohne.map((v) => aufgabeZeile(v.haupt)).join("")}</div></section>` : "";
   const sprung = d.gruppen.length > 1 ? `<div class="ak-sprung" role="navigation" aria-label="Untergruppen">${d.gruppen.map((g) => `<button data-sprung="${g.art}"><svg viewBox="0 0 24 24" aria-hidden="true">${ART_ICON[g.art]}</svg>${esc(g.titel)}<span>${g.ordner.length}</span></button>`).join("")}</div>` : "";
-  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Zurück</button></div>
+  // Von einer Pearl zur nächsten, ohne zurück in die Cloud: dieselbe Reihe in jeder Bereichs-Pearl, die aktuelle steht vorn
+  const andere = (b?.bereiche ?? []).filter((a, i, l) => l.findIndex((x) => x.name.toLowerCase() === a.name.toLowerCase()) === i);
+  const wechsel = andere.length > 1 ? `<nav class="bp-wechsel" aria-label="Deine Pearls">${andere.map((a) => { const [, f] = areaColor(a.name), hier = a.name.toLowerCase() === d.name.toLowerCase();
+    return `<button ${hier ? 'aria-current="page" class="hier"' : `data-bpwechsel="${esc(a.name)}"`} style="--c:${f}"><i aria-hidden="true"></i>${esc(a.name)}${a.offen && !hier ? `<span>${a.offen}</span>` : ""}</button>`; }).join("")}</nav>` : "";
+  $app.innerHTML = `<div class="top"><button class="back" id="back">‹ Cloud</button></div>
+    ${wechsel}
     <div class="bhead" style="--bt:${bg};--bf:${fg}"><i class="bpunkt gross" aria-hidden="true"></i><h1>${esc(d.name)}</h1></div>
     <div class="pearlsagt" style="--bf:${fg}"><span class="orb mini" aria-hidden="true"></span><p>${esc(bereichSatz(d))}</p></div>
+    <div id="bpKal" style="--bt:${bg};--bf:${fg}"></div>
     ${sprung}
     <div style="--bt:${bg};--bf:${fg}">${d.gruppen.map(gruppe).join("")}${ohne}</div>
+    ${bereichGedaechtnis(d)}
     ${d.erledigt.length ? `<h2 class="plain bsek"><span>Zuletzt erledigt</span></h2><div class="card list">${d.erledigt.map((o) => `<div class="item"><div class="grow muted">${esc(o.title)}</div></div>`).join("")}</div>` : ""}
-    <button class="card bfrag" data-go="gespraech"><span class="orb mini" aria-hidden="true"></span><span class="grow">Pearl etwas zu ${esc(d.name)} sagen</span><span class="chev" aria-hidden="true">›</span></button>`;
-  document.getElementById("back").onclick = () => go("jetzt");
+    <form class="card bp-frag" id="bpFrag" style="--bf:${fg}"><span class="orb mini" aria-hidden="true"></span><label class="sr" for="bpText">Pearl etwas zu ${esc(d.name)} sagen</label><input id="bpText" autocomplete="off" enterkeyhint="send" placeholder="Pearl etwas zu ${esc(d.name)} sagen"><button class="bp-senden" aria-label="Senden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>`;
+  bereichKalender(document.getElementById("bpKal"), d, 0);
+  // Zurück heißt immer eine Ebene höher: aus der Bereichs-Pearl in die Cloud, egal über wie viele Pearls man gewechselt hat
+  document.getElementById("back").onclick = () => { haptic(); while (VERLAUF.at(-1)?.startsWith("bereich/")) VERLAUF.pop(); go("pearl"); };
+  $app.querySelector(".bp-wechsel .hier")?.scrollIntoView({ inline: "center", block: "nearest" });
+  $app.querySelectorAll("[data-bpwechsel]").forEach((el) => el.onclick = () => { haptic(); if (VERLAUF.at(-1)?.startsWith("bereich/")) VERLAUF.pop(); go(`bereich/${encodeURIComponent(el.dataset.bpwechsel)}`); });
   $app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () => { haptic(); go(el.dataset.go); });
+  document.getElementById("bpFrag").onsubmit = (e) => {
+    e.preventDefault();
+    const t = document.getElementById("bpText").value.trim();
+    haptic(); pendingQuestion = t || `Was ist bei ${d.name} gerade wichtig?`; go("gespraech");
+  };
   $app.querySelectorAll("[data-akte]").forEach((el) => el.onclick = () => { haptic(); go(`akte/${encodeURIComponent(d.name)}/${encodeURIComponent(el.dataset.akte)}`); });
   $app.querySelectorAll("[data-sprung]").forEach((el) => el.onclick = () => { haptic(); document.getElementById(`g-${el.dataset.sprung}`)?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" }); });
   $app.querySelectorAll("[data-auf]").forEach((el) => el.onclick = () => { haptic(); el.previousElementSibling.classList.remove("zu"); el.remove(); });
