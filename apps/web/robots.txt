@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /bestaetigen
+Disallow: /austragen
+
+Sitemap: https://unnoise.app/sitemap.xml
