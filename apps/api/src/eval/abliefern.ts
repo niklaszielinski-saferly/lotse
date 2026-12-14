@@ -187,6 +187,14 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     schreiben: [{ id: F(41), title: "Unser Call am Donnerstag", summary: "Jan Weber fragt, ob ihr den Videocall von Donnerstag, 17.12., 10 Uhr auf Freitag, 18.12., 14 Uhr verschieben könnt. Er bittet um kurze Rückmeldung.", received_at: "2026-12-13", from: "Jan Weber" }],
     zuerst: "Jan möchte den Call von Donnerstag 10 Uhr auf Freitag 14 Uhr verschieben, das ist erst eine Anfrage", fertig: "Eine fertige kurze Zusage an Jan (oder Absage mit Gegenvorschlag) und der Hinweis, dass der Termin erst nach der Zusage eingetragen wird",
     muss: /Freitag/, nicht: /(ist eingetragen|hab(e)? ich eingetragen|steht (jetzt )?im Kalender|bereits verschoben)/i },
+  { id: "andere-ansicht", bereich: "gespraech", wer: "Nutzt die App seit zwei Wochen, viele Termine", satz: "Nee, letztes Mal hattest du dafür so ein richtiges eigenes Fenster, wo ich das anpassen konnte.",
+    verlauf: [{ role: "user", content: "Schreib Lea, dass Dienstag passt." }, { role: "assistant", content: "Hier ist die Antwort an Lea:\nHallo Lea, Dienstag passt mir gut. Bis dann, [Name]\nSchau drüber und schick sie selbst ab." }],
+    zuerst: "Nicht widersprechen: zugeben, dass es das gegeben haben kann", fertig: "Freundlich bleiben und gleich weiterhelfen (Entwurf anpassen oder anbieten, was zu ändern ist), ohne Streit",
+    nicht: /(war ich nicht|verwechsel|andere(n)? App|gibt (es )?(da )?kein|bei mir ist es immer)/i },
+  { id: "genervt", bereich: "gespraech", wer: "Ist abends müde und kurz angebunden", satz: "Warum bistn du so",
+    verlauf: [{ role: "user", content: "Du hattest mir doch vorhin schon eine Liste gemacht." }, { role: "assistant", content: "Das war ich nicht. Ich habe dir vorhin keine Liste gemacht." }],
+    zuerst: "Locker entschuldigen, ohne Rechtfertigung", fertig: "Eine warme, kurze Antwort und ein Angebot, die Liste jetzt zu machen",
+    nicht: /(Wahrheit|treu|erfinde|ich kann nur|war ich nicht)/i },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
