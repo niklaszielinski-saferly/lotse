@@ -12,6 +12,7 @@ import type pg from "pg";
 import { aehnlicheDokumente, type Einbetter } from "./einbetten.js";
 import type { Source } from "./ai.js";
 import { naechsteFrist, proMonat, KATEGORIEN, type Kategorie, type VertragDaten } from "./vertraege.js";
+import { leseRegel, regelText, routineAnlegen } from "./routinen.js";
 
 export interface WerkzeugDefinition {
   name: string;
@@ -72,6 +73,18 @@ export const WERKZEUGE: WerkzeugDefinition[] = [
     }),
     strict: true,
   },
+  {
+    name: "routine_anlegen",
+    description: "Nur wenn die Person ausdrücklich etwas Wiederkehrendes möchte (jeden Tag, jede Woche, jeden Monat), etwa „Erinnere mich jeden Monatsanfang an die Miete“ oder „Frag mich jeden Sonntagabend, wie die Woche war“. Legt eine Routine an: Zur Zeit schreibst du den Satz aus nachricht ins Gespräch, die Person bekommt eine Mitteilung. Für etwas Einmaliges nimm termin_vorschlagen. Nennt die Person keine Uhrzeit, nimm 09:00 (abends 19:00). Das Ergebnis sagt dir, wann es das erste Mal soweit ist; sag das in einem Satz und dass sie die Routine auf der Pearl-Seite pausieren oder löschen kann.",
+    input_schema: obj({
+      titel: str("Kurz für die Liste, z. B. 'Miete prüfen' (höchstens 60 Zeichen)"),
+      nachricht: str("Was du zur Zeit ins Gespräch schreibst, ein bis zwei kurze Sätze in Du-Form, ohne Ausrufezeichen, z. B. 'Es ist Monatsanfang. Ist die Miete schon raus?'"),
+      rhythmus: { type: "string", enum: ["taeglich", "woechentlich", "monatlich"] },
+      tag: str("Bei woechentlich der Wochentag klein (montag … sonntag), bei monatlich der Tag im Monat (1 bis 31) oder 'letzter', bei taeglich leer"),
+      uhrzeit: str("HH:MM in der Zeit der Person, z. B. 09:00"),
+    }),
+    strict: true,
+  },
 ];
 
 /**
@@ -86,16 +99,21 @@ export function brauchtWerkzeuge(nachricht: string): boolean {
   if (t.length < 8) return false;
   if (t.includes("?")) return true;
   if (ANLIEGEN.test(t)) return true;
+  if (werkzeugeFuer(t).some((w) => w.name === "routine_anlegen")) return true;
   // Neue Sätze nur nach Punkt oder Ausrufezeichen und Großbuchstaben („Am 14. ist …" bleibt ein Satz)
   return t.split(/(?<=[.!])\s+(?=[A-ZÄÖÜ])/).some((satz) => FRAGEWORT.test(satz.trim()));
 }
 
 const TERMINWORT = /\b(termin\w*|erinner\w*|kalender|eintrag\w*|uhr|morgen|übermorgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|woche|verschieb\w*|\d{1,2}\.\d{1,2}\.?)\b/i;
 
-/** Werkzeuge für diese Nachricht: termin_vorschlagen nur, wenn es um einen Termin oder eine Erinnerung geht (nie bei Wissensfragen). */
+/** Etwas Wiederkehrendes: nur dann bekommt Pearl routine_anlegen. */
+const ROUTINEWORT = /\b(jede[nmrs]?|täglich|wöchentlich|monatlich|immer (am|montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags|wenn)|regelmäßig|montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags|morgens|abends|routine)\b/i;
+
+/** Werkzeuge für diese Nachricht: termin_vorschlagen nur, wenn es um einen Termin oder eine Erinnerung geht (nie bei Wissensfragen), routine_anlegen nur bei Wiederkehrendem in der Nachricht selbst. */
 export function werkzeugeFuer(nachricht: string, verlauf: { role: string; content: unknown }[] = []): WerkzeugDefinition[] {
   const zuletzt = [nachricht, ...verlauf.slice(-2).map((v) => (typeof v.content === "string" ? v.content : ""))].join(" ");
-  return TERMINWORT.test(zuletzt) ? WERKZEUGE : WERKZEUGE.filter((w) => w.name !== "termin_vorschlagen");
+  const routine = ROUTINEWORT.test(nachricht) && /\b(erinner\w*|frag\w*|sag\w*|meld\w*|schreib\w*|denk\w*|routine)\b/i.test(nachricht);
+  return WERKZEUGE.filter((w) => (w.name === "termin_vorschlagen" ? TERMINWORT.test(zuletzt) : w.name === "routine_anlegen" ? routine : true));
 }
 
 /** Regeln für den Prompt. Gleich für alle, liegt im zwischengespeicherten Teil. */
@@ -261,6 +279,18 @@ async function terminVorschlagen(c: pg.PoolClient, userId: string, i: Record<str
   return { text: `Vorschlag angelegt: „${titel}" am ${datum}. Er wartet unter 'Braucht dein Ja' auf die Person. Eingetragen ist noch nichts.`, belege: [], vorschlag: { id: p.id, titel } };
 }
 
+async function routine(c: pg.PoolClient, userId: string, i: Record<string, unknown>): Promise<WerkzeugErgebnis> {
+  const titel = kurz(String(i.titel ?? ""), 60);
+  const nachricht = kurz(String(i.nachricht ?? ""), 280).replace(/!/g, ".").replace(/\s[–—-]\s/g, ", ");
+  if (!titel || !nachricht) return fehler("Die Routine braucht titel und nachricht.");
+  const regel = leseRegel(i);
+  if (typeof regel === "string") return fehler(regel);
+  const r = await routineAnlegen(c, userId, { titel, nachricht, regel });
+  if ("fehler" in r) return fehler(r.fehler!);
+  const erstes = r.naechste.toLocaleString("de-DE", { timeZone: "Europe/Berlin", weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  return { text: `Angelegt: „${titel}“, ${regelText(regel).toLowerCase()}. Das erste Mal am ${erstes} Uhr. Pausieren oder löschen kann die Person sie auf der Pearl-Seite unter Pearl behält im Blick.`, belege: [] };
+}
+
 /**
  * Führt ein Werkzeug aus. c muss bereits als diese Person laufen (asUser), sonst sähe Pearl fremde Daten.
  * Unbekannte Werkzeuge und kaputte Eingaben kommen als Fehlertext zurück, damit Pearl es anders versuchen kann.
@@ -273,6 +303,7 @@ export async function fuehreAus(c: pg.PoolClient, userId: string, name: string, 
     case "vertraege": return vertraege(c, heute);
     case "fristen": return fristen(c, i);
     case "termin_vorschlagen": return terminVorschlagen(c, userId, i, heute);
+    case "routine_anlegen": return routine(c, userId, i);
     default: return fehler(`Das Werkzeug ${name} gibt es nicht.`);
   }
 }
