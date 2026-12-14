@@ -406,7 +406,7 @@ export class ClaudeProvider implements AiProvider {
   async chat(ctx: ChatContext, werkzeug?: WerkzeugAusfuehrer): Promise<ChatReply> {
     const mitWerkzeug = !!werkzeug;
     const { system, facts } = chatPrompt({ ...ctx, werkzeuge: mitWerkzeug });
-    const messages: KiAnfrage["messages"] = [...ctx.history, { role: "user", content: ctx.anhang ? [...dateiBlock(ctx.anhang), { type: "text", text: ctx.message }] : ctx.message }];
+    const messages: KiAnfrage["messages"] = [...gezeigtImVerlauf(ctx), { role: "user", content: ctx.anhang ? [...dateiBlock(ctx.anhang), { type: "text", text: ctx.message }] : ctx.message }];
     const benutzt: { name: string; ok: boolean }[] = [];
     const vorschlaege: { id: string; titel: string }[] = [];
     // Was Pearl über Werkzeuge gefunden hat, darf sie belegen, auch wenn es nicht vorab im Kontext stand
@@ -786,6 +786,21 @@ const euro = (c: number | null | undefined) => (c ? ` | ${(c / 100).toLocaleStri
 /** Kennenlernen im Gespräch statt über Fragekarten: höchstens eine beiläufige Frage am Tag. Steht im persönlichen Teil, damit der feste Teil zwischengespeichert bleibt. */
 export const NACHFRAGEN = "Heute hast du noch nicht nachgefragt. Wenn das Anliegen erledigt ist und es natürlich passt, darfst du am Ende deiner Antwort genau eine kurze, beiläufige Frage stellen, die dir hilft, das Leben der Person besser einzuordnen: zum Beispiel, ob etwas ein eigener Bereich ist oder zu einem bestehenden gehört, oder wer zu einem Bereich gehört. Freundlich und neutral, nie aufdringlich. Keine Frage bei dringenden oder belastenden Themen, keine Frage zu Gesundheit, Glaube, Politik oder Sexualität, außer die Person spricht selbst davon. Bittet die Person ausdrücklich darum, sie kennenzulernen, frag gern auch ohne diesen Rahmen.";
 
+/**
+ * Was die App gerade über der Eingabe zeigt (etwa „Noch offen ist …“), steht nicht in chat_messages.
+ * Damit „Wie hoch ist die?“ sich darauf bezieht und nicht auf das letzte Kapitel, kommt es als Pearls letzter Satz in den Verlauf.
+ */
+export function gezeigtImVerlauf(ctx: Pick<ChatContext, "history" | "bezug" | "obligations">): ChatContext["history"] {
+  const o = ctx.bezug ? ctx.obligations.find((x) => x.id === ctx.bezug) : null;
+  if (!o) return ctx.history;
+  const satz = `Ich zeige dir gerade: „${o.title}“${o.due_at ? `, fällig ${o.due_at}` : ""}${o.from ? `, von ${o.from}` : ""} (F:${o.id}).`;
+  const h = [...ctx.history];
+  const letzte = h.at(-1);
+  if (letzte?.role === "assistant") h[h.length - 1] = { role: "assistant", content: `${letzte.content}\n\n${satz}` };
+  else h.push({ role: "assistant", content: satz });
+  return h;
+}
+
 export function chatPrompt(ctx: ChatContext): { system: string; facts: string } {
   const sie = ctx.anrede === "sie";
   const system = [
@@ -814,7 +829,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     sprechweiseAnweisung(ctx.sprechweise, ctx.sprechweiseText) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     ctx.tagesfrage ? TAGESFRAGE_ANWEISUNG : ctx.nachfragen ? NACHFRAGEN : "",
-    ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen. Passt sie nicht dazu oder sagt sie „später“, „mal gucken“ o. ä., lass die Aufgabe ruhen und erwähne sie nicht.` : "",
+    ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen. „Die“, „das“ oder „wie hoch“ ohne Namen meinen diese Sache, nicht ein älteres Thema. Passt sie nicht dazu oder sagt sie „später“, „mal gucken“ o. ä., lass die Aufgabe ruhen und erwähne sie nicht.` : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
       `F:${o.id} | ${o.title} | ${o.due_at ?? "ohne Datum"} | ${o.status} | ${o.urgency}${o.kind ? ` | ${o.kind}` : ""}${euro(o.amount_cents)}${o.area ? ` | ${o.area}` : ""}${o.from ? ` | von ${o.from}` : ""}${o.excerpt ? ` | „${o.excerpt.slice(0, 160)}“` : ""}`),

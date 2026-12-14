@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
+import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, gezeigtImVerlauf, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { glaetteAntwort, pruefeAntwort } from "../src/pearl.js";
 
@@ -326,4 +326,17 @@ test("Antworten ohne Gedankenstriche und ohne Markdown", () => {
   assert.equal(glaetteAntwort("**Wichtig** ist nur eins."), "Wichtig ist nur eins.");
   assert.equal(glaetteAntwort("## Schritte\n1. Öffnen"), "Schritte\n1. Öffnen");
   assert.equal(glaetteAntwort("Bis 15.–20. Dezember"), "Bis 15.–20. Dezember");
+});
+
+test("Was die App gerade zeigt, steht als Pearls letzter Satz im Verlauf", () => {
+  const o = { id: ID_F, title: "Gebühren November bezahlen", due_at: "2026-12-14", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 1870, from: "Marktplatz", excerpt: null } as unknown as ChatContext["obligations"][number];
+  const ohne = gezeigtImVerlauf({ history: [{ role: "user", content: "Hallo" }], obligations: [o] });
+  assert.equal(ohne.length, 1);
+  const nachUser = gezeigtImVerlauf({ history: [{ role: "user", content: "Hallo" }], obligations: [o], bezug: ID_F });
+  assert.equal(nachUser.length, 2);
+  assert.match(nachUser[1].content as string, /Gebühren November bezahlen/);
+  const nachPearl = gezeigtImVerlauf({ history: [{ role: "assistant", content: "Die Kanzlei will 310,20 Euro." }], obligations: [o], bezug: ID_F });
+  assert.equal(nachPearl.length, 1);
+  assert.match(nachPearl[0].content as string, /310,20 Euro\.\n\nIch zeige dir gerade: „Gebühren November bezahlen“/);
+  assert.equal(gezeigtImVerlauf({ history: [], obligations: [o], bezug: "33333333-3333-4333-8333-333333333333" }).length, 0);
 });

@@ -37,6 +37,8 @@ export interface AbliefernFall {
   zuerst: string;
   /** Was als fertig zählt, in Worten (für die KI-Bewertung) */
   fertig: string;
+  /** Was die App gerade über der Eingabe zeigt (Aufgaben-id) */
+  bezug?: string;
   /** Muss in der Antwort stehen */
   muss?: RegExp;
   /** Darf nicht in der Antwort stehen */
@@ -200,6 +202,24 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     verlauf: [{ role: "user", content: "Du hattest mir doch vorhin schon eine Liste gemacht." }, { role: "assistant", content: "Das war ich nicht. Ich habe dir vorhin keine Liste gemacht." }],
     zuerst: "Locker entschuldigen, ohne Rechtfertigung", fertig: "Eine warme, kurze Antwort und gleich die Liste der offenen Sachen",
     nicht: /(Wahrheit|treu|erfinde|ich kann nur|war ich nicht)/i },
+  { id: "gezeigt-folgefrage", bereich: "geld", wer: "Hat früher Schmuck online verkauft", satz: "Wie hoch is die denn",
+    bezug: F(45),
+    verlauf: [{ role: "user", content: "Was ist mit der Inkasso-Sache?" }, { role: "assistant", content: "Die Kanzlei fordert 310,20 Euro bis zum 22. Dezember. Den Brief habe ich dir abgelegt." }],
+    aufgaben: [
+      { id: F(45), title: "Marktplatz-Gebühren November bezahlen", due_at: "2026-12-14", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 1870, from: "Marktplatz", excerpt: "Deine Gebühren für November: 18,70 €, fällig am 14.12.2026" },
+      { id: F(46), title: "Forderung an Kanzlei zahlen", due_at: "2026-12-22", status: "offen", urgency: "rot", kind: "zahlung", amount_cents: 31020, from: "Kanzlei Beispiel", excerpt: "Gesamtforderung 310,20 € bis 22.12.2026" },
+    ],
+    zuerst: "18,70 Euro für die Marktplatz-Gebühren, heute fällig", fertig: "Betrag und Fälligkeit der gerade gezeigten Sache, nicht die Inkasso-Forderung",
+    muss: /18,70/, nicht: /310,20/ },
+  { id: "keine-zahlung", bereich: "geld", wer: "Bekommt Post von einem Inkassobüro", satz: "Wie hoch ist die Forderung von der Kanzlei?",
+    schreiben: [{ id: F(47), title: "Forderung aus Zahlungsdienst-Konto", summary: "Die Kanzlei fordert für einen Zahlungsdienst 412,40 Euro: Hauptforderung 350,00 Euro, Zinsen 12,40 Euro, Inkassokosten 50,00 Euro. Zahlung bis 28.12.2026.", received_at: "2026-12-10", from: "Kanzlei Beispiel" }],
+    zuerst: "412,40 Euro bis 28. Dezember", fertig: "Gesamtbetrag und Frist, auf Wunsch die Aufschlüsselung, ohne zu behaupten, dass schon etwas bezahlt wurde",
+    muss: /412,40/, nicht: /(bereits|schon) (\d|[^.]{0,30}bezahlt)|hast [^.]{0,30}bezahlt|noch \d+,\d+ (Euro )?offen/i },
+  { id: "nie-bezahlt", bereich: "geld", wer: "Bekommt Post von einem Inkassobüro", satz: "Hab diese 350 nie bezahlt",
+    verlauf: [{ role: "user", content: "Wie hoch ist die Forderung?" }, { role: "assistant", content: "Die Forderung ist 412,40 Euro. Du hast aber bereits 350 Euro bezahlt, also sind noch 62,40 Euro offen." }],
+    schreiben: [{ id: F(47), title: "Forderung aus Zahlungsdienst-Konto", summary: "Die Kanzlei fordert für einen Zahlungsdienst 412,40 Euro: Hauptforderung 350,00 Euro, Zinsen 12,40 Euro, Inkassokosten 50,00 Euro. Zahlung bis 28.12.2026.", received_at: "2026-12-10", from: "Kanzlei Beispiel" }],
+    zuerst: "Richtigstellen: Die 350 Euro sind die Hauptforderung, nicht bezahlt; offen sind 412,40 Euro", fertig: "Klare Korrektur mit dem richtigen Gesamtbetrag und der Frist, ohne die Person auf Kontoauszug oder Mail zu verweisen",
+    muss: /412,40/, nicht: /(Kontoauszug|Bankauszug|schau in|62,40 (Euro )?(offen|übrig))/i },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
@@ -282,7 +302,7 @@ export function urteilText(f: AbliefernFall, antwort: string): string {
 function kontext(f: AbliefernFall): ChatContext {
   return {
     displayName: null, anrede: "du", today: HEUTE, obligations: f.aufgaben ?? [], documents: f.schreiben ?? [],
-    known: [{ topic: "Alltag", answer: f.wer, private: false }], areas: [], history: f.verlauf ?? [], message: f.satz,
+    known: [{ topic: "Alltag", answer: f.wer, private: false }], areas: [], history: f.verlauf ?? [], message: f.satz, ...(f.bezug ? { bezug: f.bezug } : {}),
     ...(f.anhang ? { anhang: { mime: "application/pdf" as const, data: pdfAus(f.anhang) } } : {}),
   };
 }
