@@ -48,8 +48,8 @@ test("Handeln: Knopf je Aufgabenart, Beratung nur wenn es um mehr geht", () => {
   assert.equal(beratungZeigen({ offeneZahlungen: 1, text: "Rechnung März" }), false);
   assert.equal(beratungZeigen({ offeneZahlungen: 2, text: "" }), true);
   assert.equal(beratungZeigen({ offeneZahlungen: 1, text: "Inkasso-Schreiben" }), true);
-  assert.equal(handlungText({ art: "raten", am: "2026-12-13T10:00:00Z", bis: "2027-01-01" }), "Um Raten gebeten am 13.12.2026, neue Frist 1.1.2027");
-  assert.equal(handlungText({ art: "zahlfrist", am: "2026-12-13T10:00:00Z", bis: "2027-01-02", gesendet: true }), "Um mehr Zeit gebeten am 13.12.2026 (Pearl hat gesendet), neue Frist 2.1.2027");
+  assert.equal(handlungText({ art: "raten", am: "2026-12-13T10:00:00Z", bis: "2027-01-01" }), "Um Raten gebeten am 13.12.2026, erbeten bis 1.1.2027");
+  assert.equal(handlungText({ art: "zahlfrist", am: "2026-12-13T10:00:00Z", bis: "2027-01-02", gesendet: true }), "Um mehr Zeit gebeten am 13.12.2026 (Pearl hat gesendet), erbeten bis 2.1.2027");
 });
 
 test("Handeln: Lesen übernimmt IBAN, Bezug und Antwortadresse", () => {

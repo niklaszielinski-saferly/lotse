@@ -126,12 +126,11 @@ export function sendenRoutes(priv: FastifyInstance, deps: SendenDeps) {
       const erledigt = art === "antwort" || art === "kuendigung" || art === "termin_verschieben" || art === "termin_absagen";
       await c.query(
         `UPDATE obligations SET handlung = $2,
-                due_at = COALESCE($3::date::timestamptz, due_at),
-                reminded_at = CASE WHEN $3::text IS NULL THEN reminded_at ELSE NULL END,
-                status = CASE WHEN $4 THEN 'erledigt' ELSE status END,
-                done_at = CASE WHEN $4 THEN now() ELSE done_at END
+                -- Eine erbetene Frist (Raten, Stundung, mehr Zeit) ist nur eine Bitte: die echte Fälligkeit bleibt, bis die Gegenseite zustimmt
+                status = CASE WHEN $3 THEN 'erledigt' ELSE status END,
+                done_at = CASE WHEN $3 THEN now() ELSE done_at END
           WHERE id = $1 AND status = 'offen'`,
-        [id, { art, am: jetzt.toISOString(), bis: frist, gesendet: true }, frist, erledigt]);
+        [id, { art, am: jetzt.toISOString(), bis: frist, gesendet: true }, erledigt]);
       return (await c.query(`${STAND_SQL} WHERE s.id = $1`, [vor.sid])).rows[0];
     });
     await log(userId, null, "selbst_senden", { id: vor.sid, aufgabe: id, title: vor.title, an, sha256: pruefsumme(text) }, "ok");

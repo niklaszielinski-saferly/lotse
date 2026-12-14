@@ -4034,8 +4034,8 @@ test("Handeln: Aufgabe mit Überweisungsdaten, Vorlage ohne KI, um Raten bitten 
 
   const nach = (await app.inject({ method: "POST", url: `/api/obligations/${o.id}/handeln`, headers: { ...H, cookie: c }, payload: { vorlage: "raten", ab: "2027-01-01" } })).json();
   assert.equal(nach.status, "offen");
-  assert.match(nach.handlung, /^Um Raten gebeten am .*neue Frist 1\.1\.2027$/);
-  assert.equal(new Date(nach.dueAt).toISOString().slice(0, 10) <= "2027-01-01", true);
+  assert.match(nach.handlung, /^Um Raten gebeten am .*erbeten bis 1\.1\.2027$/);
+  assert.equal(nach.dueAt, o.dueAt, "Die erbetene Frist überschreibt die echte Fälligkeit nicht");
   assert.equal((await app.inject({ method: "POST", url: `/api/obligations/${o.id}/handeln`, headers: { ...H, cookie: fremd }, payload: { vorlage: "raten", ab: "2027-01-01" } })).statusCode, 404);
   const log = (await pool.query("SELECT action_kind FROM action_log WHERE user_id = $1 AND action_kind LIKE 'handlung_%'", [uid])).rows;
   assert.deepEqual(log.map((r) => r.action_kind), ["handlung_raten"]);
