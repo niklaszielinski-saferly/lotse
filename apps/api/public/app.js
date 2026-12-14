@@ -1490,7 +1490,9 @@ function kapitelZeileHtml(id, k, msgs) {
 function verlaufMitKapiteln(msgs, aktEp, info) {
   const gruppen = [];
   for (const m of msgs) { const id = m.episode ?? "alt"; const g = gruppen.at(-1); if (g && g.id === id) g.msgs.push(m); else gruppen.push({ id, msgs: [m] }); }
-  return gruppen.map((g) => g.id === aktEp ? g.msgs.map(renderMsg).join("")
+  // Pearls eigene Nachrichten ohne Gespräch (Nachhalten, Tagesfrage, Erinnerungen) bleiben offen, wenn sie das Neueste sind und nicht älter als ein Tag
+  const offen = (g, i) => g.id === aktEp || (g.id === "alt" && i === gruppen.length - 1 && Date.now() - Date.parse(g.msgs.at(-1)?.createdAt ?? 0) < 24 * 3600_000);
+  return gruppen.map((g, i) => offen(g, i) ? g.msgs.map(renderMsg).join("")
     : `${kapitelZeileHtml(g.id, info.get(g.id), g.msgs)}<div class="kap-inhalt" hidden style="--c:${kapitelFarbe(info.get(g.id))}">${g.msgs.map(renderMsg).join("")}</div>`).join("");
 }
 function kapitelDrahten(root) {
