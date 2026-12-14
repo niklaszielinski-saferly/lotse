@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" class="licht">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#FBFBFD" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0F1016" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F4F5F9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#06070A" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
@@ -27,6 +27,7 @@
   <link rel="stylesheet" href="/senden.css">
   <link rel="stylesheet" href="/tagesfrage.css">
   <link rel="stylesheet" href="/richtung.css">
+  <link rel="stylesheet" href="/licht.css">
 </head>
 <body>
   <div class="atmo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -37,5 +38,6 @@
   <main id="app" aria-live="polite"></main>
   <input id="filepick" type="file" accept="image/*,application/pdf" capture="environment" hidden>
   <script src="/app.js" type="module"></script>
+  <script src="/licht.js" type="module"></script>
 </body>
 </html>
