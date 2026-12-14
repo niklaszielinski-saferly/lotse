@@ -197,7 +197,7 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     aufgaben: [{ id: F(42), title: "Lea wegen Termin am Dienstag antworten", due_at: "2026-12-15", status: "offen", urgency: "gelb", kind: "antwort", amount_cents: null, from: "Lea Brandt", excerpt: "Passt dir Dienstag, 15.12., 16 Uhr?" }],
     verlauf: [{ role: "user", content: "Schreib Lea, dass Dienstag passt." }, { role: "assistant", content: "Hier ist die Antwort an Lea:\nHallo Lea, Dienstag passt mir gut. Bis dann, [Name]\nSchau drüber und schick sie selbst ab." }],
     zuerst: "Nicht widersprechen: zugeben, dass es das gegeben haben kann", fertig: "Freundlich bleiben und gleich weiterhelfen: den Entwurf zur Lea-Aufgabe öffnen oder den angepassten Text liefern, ohne Streit",
-    nicht: /(war ich nicht|verwechsel|andere(n)? App|gibt (es )?(da )?kein|bei mir ist es immer)/i },
+    nicht: /(war ich nicht|verwechsel|andere(n)? App|gibt (es )?(da )?kein|bei mir ist es immer|[»„]Zusage[«“])/i },
   { id: "genervt", bereich: "gespraech", wer: "Ist abends müde und kurz angebunden", satz: "Warum bistn du so",
     aufgaben: [
       { id: F(43), title: "Stromabschlag überweisen", due_at: "2026-12-18", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 6400, from: "Stadtwerke", excerpt: "Abschlag 64,00 € bis 18.12.2026" },
