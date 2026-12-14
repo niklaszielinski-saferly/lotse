@@ -892,7 +892,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const h = await handelnLaden(req.userId!, id);
       const brief = vorlageSchreiben({
         vorlage, titel: h.o.title, betragCents: h.o.amount_cents === null ? null : Number(h.o.amount_cents), bezug: h.bezug, von: h.von, name: h.name,
-        bis, ab, rateCents, terminAm: h.o.due_at ? isoDay(new Date(h.o.due_at)) : null,
+        bis, ab, rateCents, // Nur bei festen Terminen ist due_at der Termin selbst; bei einer Antwort-Aufgabe ist es die Antwortfrist
+        terminAm: h.o.kind === "termin" && h.o.due_at ? isoDay(new Date(h.o.due_at)) : null,
       });
       return { ...brief, an: h.an, wunsch: wunschFuer(vorlage, { rateCents, ab, bis }), neueFrist: neueFrist(vorlage, { bis, ab }) };
     });

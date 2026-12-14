@@ -1148,7 +1148,17 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   } };
   const spaeterWahl = (o) => ({ text: "Später", folge: "Ich bringe es morgen wieder.", tun: () => { merkSpaeter(o.id); schlange = [...schlange.filter((x) => x.id !== o.id), o]; weiter(spaeterSatz(o), "Okay."); } });
   /** Die Auswahl folgt aus der Lage, nicht aus einer festen Liste. */
+  const TERMIN_ANFRAGE = /(termin|gespräch|treffen|call|meeting|verschieb|verschoben)/i;
   const wahlFuer = (o) => {
+    // Seit dem Lesen mit Unterschied Vorschlag/Bestätigung: ein vorgeschlagener oder verschobener Termin ist eine Antwort-Aufgabe
+    if (o.kind === "antwort" && o.sourceDocumentId && !o.handlung && TERMIN_ANFRAGE.test(`${o.title} ${o.worum ?? ""}`)) {
+      return [
+        { text: "Termin bestätigen", haupt: true, sag: false, folge: "Ich schreibe dir die Zusage, du prüfst und schickst sie ab.", tun: entwurf(o, "termin_zusagen") },
+        { text: "Andere Zeit vorschlagen", sag: false, folge: "Ich schreibe eine kurze Bitte um einen anderen Termin.", tun: entwurf(o, "termin_verschieben") },
+        { text: "Absagen", sag: false, folge: "Ich schreibe eine freundliche Absage.", tun: entwurf(o, "termin_absagen") },
+        spaeterWahl(o),
+      ];
+    }
     if (o.kind === "termin") {
       // Ein Termin aus einer Mail ist oft erst ein Vorschlag: dann zuerst zusagen (Pearl schreibt die Zusage), sonst eintragen
       const text = `${o.title} ${o.worum ?? ""} ${o.sourceExcerpt ?? ""}`;

@@ -268,10 +268,12 @@ export function vorlageSchreiben(e: VorlagenEingabe): { betreff: string; text: s
 /** Welche Vorlagen zu einer Aufgabe passen, in der Reihenfolge, in der sie angeboten werden. */
 /** Klingt nach Abo oder Mitgliedschaft: dann gehört „beenden“ zu den Wegen, nicht nur „bezahlen“. */
 const ABO = /\b(abo|abonnement|mitgliedschaft|subscription|premium|plus|zahlungsmethode|zahlungsart|verlängerung|verlaengerung|monatlich|jährlich)\b/i;
+/** Eine Antwort-Aufgabe zu einem vorgeschlagenen oder verschobenen Termin (seit dem Lesen mit Unterschied Vorschlag/Bestätigung). */
+const TERMIN_ANFRAGE = /\b(termin\w*|verschieb\w*|verschoben|videogespräch|gespräch|treffen|meeting)\b/i;
 export function vorlagenFuer(kind: string, text = ""): Vorlage[] {
   switch (kind) {
     case "zahlung": return ABO.test(text) ? ["kuendigung", "raten", "stundung", "zahlfrist"] : ["raten", "stundung", "zahlfrist"];
-    case "antwort": return ["antwort", "mehr_zeit"];
+    case "antwort": return TERMIN_ANFRAGE.test(text) ? ["termin_zusagen", "termin_verschieben", "termin_absagen", "antwort"] : ["antwort", "mehr_zeit"];
     case "frist": return ["antwort", "mehr_zeit"];
     case "kuendigung": return ["kuendigung"];
     case "termin": return ["termin_zusagen", "termin_verschieben", "termin_absagen"];
