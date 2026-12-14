@@ -1395,3 +1395,7 @@ main:has(.pg-wartet) { padding-bottom: 260px !important; }
 /* Unter den Vorschlägen und der Eingabe ein weicher Schleier, damit der Verlauf nicht hart durchscheint */
 .composer2.pg-schreiben::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; top: -28px; z-index: -1; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--bg) 40%); }
 @media (prefers-reduced-motion: reduce) { .chat .kap-inhalt { animation: none; } .pg-kapitel svg { transition: none; } }
+/* Quellen unter Antworten: nie breiter als die Blase (Raster mit minmax(0, 1fr), Text wird abgeschnitten) */
+.chat .msg .srcchips { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
+:root .chat .msg .srcchip.pg-anhang { max-width: 100%; min-width: 0; overflow: hidden; box-sizing: border-box; }
+.chat .msg .srcchip.pg-anhang span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

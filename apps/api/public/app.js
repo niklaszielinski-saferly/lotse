@@ -915,7 +915,7 @@ function go(tab) {
   document.body.dataset.view = tab.split("/")[0];
   const vh = tab.match(/^vorhaben\/([0-9a-f-]{36})$/), vl = tab.match(/^v\/([A-Za-z0-9]{8,40})$/);
   const zh = tab.match(/^ziele\/([0-9a-f-]{36})$/), bh = tab.match(/^bereich\/(.+)$/);
-  const hd = tab.match(/^handeln\/([0-9a-f-]{36})$/);
+  const hd = tab.match(/^handeln\/([0-9a-f-]{36})(?:\/([a-z_]{3,30}))?$/);
   const ak = tab.match(/^akte\/([^/]+)\/([^/]+)$/);
   const kh = tab.match(/^kapitel\/([0-9a-f-]{36})$/);
   const pkv = tab.match(/^karte\/p\/([0-9a-f-]{36})$/), pkc = tab.match(/^pk\/([A-Za-z0-9]{6})$/);
@@ -923,7 +923,7 @@ function go(tab) {
   const view = tab === "radar" && an("radar") && !frei("radar") ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
     : gesperrt && !an(gesperrt) ? () => mehr().then(() => document.getElementById("bald")?.scrollIntoView({ block: "center" }))
     : tab === "plan" ? () => mehr().then(() => document.getElementById("plan")?.scrollIntoView({ block: "start" }))
-    : hd ? () => handeln(hctx(), hd[1])
+    : hd ? () => handeln(hctx(), hd[1], hd[2] ?? null)
     : ak ? () => akteSeite(decodeURIComponent(ak[1]), decodeURIComponent(ak[2]))
     : kh ? () => kapitelSeite(kh[1])
     : pkv ? () => pearlVerbindung(pctx(), pkv[1]) : pkc ? () => pearlCode(pctx(), pkc[1].toUpperCase())
@@ -1054,6 +1054,7 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   const fristSatz = (o) => {
     const t = tageBis(o.dueAt);
     if (t === null) return "";
+    if (o.kind === "termin" && t >= 0) { const w = wannKurz(o); return w ? `Der Termin ist ${w}.` : ""; }
     if (t < 0) return t === -1 ? "Das war gestern fällig." : `Das ist seit ${t === -2 ? "zwei" : -t} Tagen überfällig.`;
     if (t === 0) return "Das ist heute fällig.";
     if (t === 1) return "Fällig ist es morgen.";
@@ -1066,7 +1067,7 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     // Erst worum es geht (in Pearls Worten), dann die Frist als normaler Satz. Der Titel nur, wenn es keine Zusammenfassung gibt.
     const worum = kurz ? "" : (o.worum || o.sourceExcerpt || "").trim();
     const kern = kurz ? "" : worum ? (/[.!?]$/.test(worum) ? worum : `${worum}.`) : `„${o.title}“.`;
-    const frist = kurz || /\b(bis|zahlbar|fällig|Frist|innerhalb)\b/i.test(worum) ? "" : fristSatz(o);
+    const frist = kurz || /\b(bis|zahlbar|fällig|Frist|innerhalb)\b/i.test(worum) || (o.kind === "termin" && /\b(heute|morgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|\d{1,2}\.\s?\d{1,2}\.)/i.test(worum)) ? "" : fristSatz(o);
     const zus = o.zusammen > 1 ? `Es ist schon ${["", "", "die zweite", "die dritte", "die vierte", "die fünfte"][o.zusammen] ?? `Nachricht Nummer ${o.zusammen}`} Nachricht dazu, es zählt die neueste.` : "";
     const teile = [einleitung, kern, frist, zus, o.handlung, o.kuemmert ? `${o.kuemmert} kümmert sich darum.` : ""].filter(Boolean);
     const d = sag(teile.join(" "));
@@ -1134,28 +1135,62 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
     return eins([`Gut, bis dahin sind noch ${t} Tage. Ich bringe es morgen wieder.`, `Passt, ${t} Tage Luft. Morgen frage ich noch einmal.`]);
   };
   const ueberleitung = (n) => n.gegenueber ? eins([`Dann zu ${kurzName(n.gegenueber)}.`, `Als Nächstes ${kurzName(n.gegenueber)}.`, `Weiter mit ${kurzName(n.gegenueber)}.`]) : eins(["Dann das Nächste.", "Als Nächstes:", "Weiter geht es hiermit."]);
+  /** Wann, so wie man es sagt: bei Terminen der Tag („am Dienstag“), sonst die Frist („in 2 Tagen fällig“). */
+  const wannKurz = (o) => {
+    if (o.kind === "termin" && o.dueAt) { const t = tageBis(o.dueAt), d = new Date(o.dueAt); return t === 0 ? "heute" : t === 1 ? "morgen" : t > 1 && t < 7 ? `am ${d.toLocaleDateString("de-DE", { weekday: "long" })}` : `am ${d.toLocaleDateString("de-DE", { day: "numeric", month: "long" })}`; }
+    return o.dueLabel ? klein(o.dueLabel) : "";
+  };
+  // Der fertige Entwurf zu einer Antwort (Zusage, Absage, andere Zeit): geprüft und abgeschickt wird auf der Entwurfsseite
+  const entwurf = (o, vorlage) => () => { hub = "jetzt"; go(`handeln/${o.id}/${vorlage}`); };
+  const weglegen = { text: "Brauch ich nicht", folge: "Ich lege es weg und frage nicht wieder.", tun: async () => {
+    try { await api(`/api/obligations/${aktuell.id}`, { method: "PATCH", body: { status: "verworfen" } }); } catch (err) { return sag(err.message); }
+    schlange = schlange.filter((x) => x.id !== aktuell.id); weiter("Weggelegt. Ich frage dazu nicht wieder.", "Weggelegt.");
+  } };
+  const spaeterWahl = (o) => ({ text: "Später", folge: "Ich bringe es morgen wieder.", tun: () => { merkSpaeter(o.id); schlange = [...schlange.filter((x) => x.id !== o.id), o]; weiter(spaeterSatz(o), "Okay."); } });
+  /** Die Auswahl folgt aus der Lage, nicht aus einer festen Liste. */
+  const TERMIN_ANFRAGE = /(termin|gespräch|treffen|call|meeting|verschieb|verschoben)/i;
+  const wahlFuer = (o) => {
+    // Seit dem Lesen mit Unterschied Vorschlag/Bestätigung: ein vorgeschlagener oder verschobener Termin ist eine Antwort-Aufgabe
+    if (o.kind === "antwort" && o.sourceDocumentId && !o.handlung && TERMIN_ANFRAGE.test(`${o.title} ${o.worum ?? ""}`)) {
+      return [
+        { text: "Termin bestätigen", haupt: true, sag: false, folge: "Ich schreibe dir die Zusage, du prüfst und schickst sie ab.", tun: entwurf(o, "termin_zusagen") },
+        { text: "Andere Zeit vorschlagen", sag: false, folge: "Ich schreibe eine kurze Bitte um einen anderen Termin.", tun: entwurf(o, "termin_verschieben") },
+        { text: "Absagen", sag: false, folge: "Ich schreibe eine freundliche Absage.", tun: entwurf(o, "termin_absagen") },
+        spaeterWahl(o),
+      ];
+    }
+    if (o.kind === "termin") {
+      // Ein Termin aus einer Mail ist oft erst ein Vorschlag: dann zuerst zusagen (Pearl schreibt die Zusage), sonst eintragen
+      const text = `${o.title} ${o.worum ?? ""} ${o.sourceExcerpt ?? ""}`;
+      const anfrage = o.sourceDocumentId && !o.handlung && /(vorschlag|vorgeschlagen|verschieb|verschoben|passt (es|das|dir|ihnen)|bestätig|zusage|würde .* gehen|hätten sie|hast du)/i.test(text);
+      const kal = o.dueAt ? [{ text: "Im Kalender eintragen", haupt: !anfrage, sag: false, folge: "Als Termin in Apple oder Google Kalender.", tun: () => { window.location.href = `/api/obligations/${o.id}/termin.ics`; sag("Der Termin ist als Kalenderdatei geöffnet. Ein Tipp auf Hinzufügen, dann steht er drin."); } }] : [];
+      return [
+        // Antworten öffnen den fertigen Entwurf: An, Betreff und Text stehen schon da, man prüft und schickt ab (oder Pearl sendet, wenn erlaubt)
+        ...(anfrage ? [{ text: "Termin bestätigen", haupt: true, sag: false, folge: "Ich schreibe dir die Zusage, du prüfst und schickst sie ab.", tun: entwurf(o, "termin_zusagen") }] : []),
+        ...kal,
+        ...(o.sourceDocumentId ? [{ text: "Andere Zeit vorschlagen", sag: false, folge: "Ich schreibe eine kurze Bitte um einen anderen Termin.", tun: entwurf(o, "termin_verschieben") }] : []),
+        ...(o.sourceDocumentId ? [{ text: "Absagen", sag: false, folge: "Ich schreibe eine freundliche Absage.", tun: entwurf(o, "termin_absagen") }] : [{ text: "Ist erledigt", folge: "Ich hake es ab.", tun: erledigt(o) }]),
+        spaeterWahl(o),
+      ];
+    }
+    return [
+      ...(o.handeln ? [{ text: o.handeln, haupt: true, sag: false, folge: o.kind === "zahlung" ? "Ich bereite alles vor, du gibst es frei." : o.kind === "kuendigung" ? "Ich setze die Kündigung auf, du gibst sie frei." : "Ich schreibe dir einen Entwurf, du schickst ihn ab.", tun: () => { hub = "jetzt"; go(`handeln/${o.id}`); } }] : []),
+      { text: o.kind === "kuendigung" ? "Behalte ich" : "Ist erledigt", haupt: !o.handeln, folge: o.kind === "kuendigung" ? "Der Vertrag läuft weiter, ich frage nicht wieder." : "Ich hake es ab.", tun: erledigt(o) },
+      spaeterWahl(o),
+      weglegen,
+    ];
+  };
+  const erledigt = (o) => async () => {
+    try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return sag(err.message); }
+    chime("erledigt"); schlange = schlange.filter((x) => x.id !== o.id);
+    const lob = o.kind === "kuendigung" ? "Gut, dann bleibt es, wie es ist." : eins(LOB.filter((x) => x !== "Erledigt."));
+    weiter(lob, lob);
+  };
   const zeige = (o, einleitung, kurz = false) => {
     aktuell = o; gezeigt.add(o.id);
     nachricht(o, einleitung, kurz);
-    antworten([
-      ...(o.handeln ? [{ text: o.handeln, haupt: true, sag: false, folge: o.kind === "zahlung" ? "Ich bereite alles vor, du gibst es frei." : o.kind === "kuendigung" ? "Ich setze die Kündigung auf, du gibst sie frei." : "Ich schreibe dir einen Entwurf, du schickst ihn ab.", tun: () => { hub = "jetzt"; go(`handeln/${o.id}`); } }] : []),
-      { text: o.kind === "kuendigung" ? "Behalte ich" : "Ist erledigt", haupt: !o.handeln, folge: o.kind === "kuendigung" ? "Der Vertrag läuft weiter, ich frage nicht wieder." : "Ich hake es ab.", tun: async () => {
-        try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "erledigt" } }); } catch (err) { return sag(err.message); }
-        chime("erledigt"); schlange = schlange.filter((x) => x.id !== o.id);
-        const lob = o.kind === "kuendigung" ? "Gut, dann bleibt es, wie es ist." : eins(LOB.filter((x) => x !== "Erledigt."));
-        weiter(lob, lob);
-      } },
-      { text: "Später", folge: "Ich bringe es morgen wieder.", tun: () => { merkSpaeter(o.id); schlange = [...schlange.filter((x) => x.id !== o.id), o]; weiter(spaeterSatz(o), "Okay."); } },
-      { text: "Brauch ich nicht", tun: async () => {
-        try { await api(`/api/obligations/${o.id}`, { method: "PATCH", body: { status: "verworfen" } }); } catch (err) { return sag(err.message); }
-        schlange = schlange.filter((x) => x.id !== o.id); weiter("Weggelegt. Ich frage dazu nicht wieder.", "Weggelegt.");
-      } },
-      ...(schlange.length > 1 ? [{ text: "Was steht noch an?", tun: () => {
-        const rest = schlange.filter((x) => x.id !== o.id).slice(0, 3);
-        sag(`Danach kommen ${rest.map((x) => `„${x.title}“${x.dueAt ? ` (${new Date(x.dueAt).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }).replace(",", "")})` : ""}`).join(", ").replace(/, ([^,]*)$/, " und $1")}. Eins nach dem anderen.`);
-        antworten([{ text: "Okay, dann das Erste", tun: () => zeige(o, `Gut. Dann „${o.title}“.`) }]);
-      } }] : []),
-    ]);
+    // Alles in einer Auswahl unter der Nachricht, keine losen Vorschläge darüber
+    antworten(wahlFuer(o));
   };
   /** Ende: sagen, was heute noch zählt und wann Pearl den Rest wiederbringt. Dazu, was die Runde noch hingelegt hat. */
   const ende = async (kurz) => {
@@ -1213,6 +1248,11 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
   } };
   // Einstieg: Pearls erste Worte (mit dem, was seit dem letzten Besuch kam), dann genau eine Sache
   const vorher = lageVorab === undefined ? letzterBesuch() : null;
+  const gespraechLaeuft = (o) => {
+    const v = pgVerlauf ?? [], letzte = v.at(-1);
+    if (letzte && Date.now() - Date.parse(letzte.createdAt) < 30 * 60000) return true;
+    return v.slice(-6).some((m) => (m.sources ?? []).some((q) => q.id === o.id || q.id === o.sourceDocumentId));
+  };
   const anfang = async () => {
     let lage = lageVorab ?? null;
     if (vorher) { try { lage = { ...(await api(`/api/lage?seit=${encodeURIComponent(vorher)}`)), vorher }; } catch {} }
@@ -1232,7 +1272,8 @@ function pearlGespraech(b, freigabeHtml, host = document.getElementById("pg"), a
         const neu = lage && !gesagt ? lageSatz(lage) : "";
         if (neu && lage.neu) sag(neu);
         if (b.freigabe) sag(`Eine Sache braucht noch dein Ja: ${b.freigabe.title.replace(/\.$/, "")}.`);
-        else if (naechsteSache) { zeige(naechsteSache, `Noch offen ist „${naechsteSache.title}“${naechsteSache.dueLabel ? `, ${klein(naechsteSache.dueLabel)}` : ""}.`, true); return; }
+        // Nicht wiederholen, worüber gerade gesprochen wurde: läuft das Gespräch noch (letzte Nachricht unter 30 Minuten) oder hat Pearl die Sache eben selbst belegt, bleibt sie still
+        else if (naechsteSache && !gespraechLaeuft(naechsteSache)) { zeige(naechsteSache, naechsteSache.kind === "termin" && wannKurz(naechsteSache) ? `${wannKurz(naechsteSache).replace(/^./, (c) => c.toUpperCase())} ist „${naechsteSache.title}“.` : `Noch offen ist „${naechsteSache.title}“${wannKurz(naechsteSache) ? `, ${wannKurz(naechsteSache)}` : ""}.`, true); return; }
         else if (!neu) return;
       } else { sag(`${gruss}${pearlRede(b, schlange.find((x) => !spaeter.includes(x.id)) ?? null, b.freigabe, lage)}`); gruss = ""; }
       if (b.freigabe) {
@@ -1614,6 +1655,7 @@ async function gespraech() {
   // (sonst rutscht das eigene Gespräch von eben hinter eine neue Begrüßung und wirkt verschwunden)
   const tagHeute = new Date().toDateString();
   let schonBegruesst = false; try { schonBegruesst = localStorage.getItem("pearl-begruesst") === tagHeute; localStorage.setItem("pearl-begruesst", tagHeute); } catch {}
+  pgVerlauf = msgs;
   if (b && !erst && !ruhe) pearlGespraech(b, freigabe, chat, schonBegruesst ? "" : anrede, lage, schonBegruesst).then(down);
   // Gerade erst angekommen oder heute schon begrüßt: kein zweites Hallo unter dem Gespräch von eben
   else if (!(schonBegruesst && msgs.length && !ruhe)) {
@@ -1769,6 +1811,8 @@ async function gespraech() {
 }
 /** Steuerung des laufenden Gesprächs in der Startseite: worauf sich eine freie Nachricht bezieht, Antworten danach wieder zeigen. */
 let pgSteuer = null;
+/** Verlauf und Senden des Gesprächs, damit Pearls Auswahl eine Bitte ins Gespräch schicken kann und weiß, worüber gerade gesprochen wurde. */
+let pgVerlauf = null;
 
 /** Die Pearl-Seite: deine Kugel, deine Bereiche drumherum, dazu Kalender, Suche und Netz. Mehr gibt es nicht. */
 async function pearlRaum() {

@@ -123,7 +123,7 @@ export function sendenRoutes(priv: FastifyInstance, deps: SendenDeps) {
     const row = await asUser(pool, userId, async (c) => {
       await c.query("UPDATE sendungen SET status = 'gesendet', gesendet_at = $2, nachfassen_am = $3, fehler = NULL WHERE id = $1", [vor.sid, jetzt, nachfassenAm(jetzt, art, frist)]);
       // Die Aufgabe weiß, dass gehandelt wurde. Eine Antwort ist damit erledigt, eine Bitte um Zeit verschiebt die Frist.
-      const erledigt = art === "antwort" || art === "kuendigung" || art === "termin_verschieben";
+      const erledigt = art === "antwort" || art === "kuendigung" || art === "termin_verschieben" || art === "termin_absagen";
       await c.query(
         `UPDATE obligations SET handlung = $2,
                 due_at = COALESCE($3::date::timestamptz, due_at),

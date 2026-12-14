@@ -161,7 +161,7 @@ const tagIso = (d: Date | string | null | undefined) => d ? (typeof d === "strin
 const wer = (s: SendungStand) => s.gegenueber?.trim() || s.an;
 const WAS: Record<string, string> = {
   raten: "die Bitte um Raten", stundung: "die Bitte um Stundung", zahlfrist: "die Bitte um mehr Zeit", mehr_zeit: "die Bitte um mehr Zeit",
-  kuendigung: "die Kündigung", termin_verschieben: "die Bitte um einen neuen Termin", antwort: "deine Antwort", nachfassen: "die Nachfrage",
+  kuendigung: "die Kündigung", termin_verschieben: "die Bitte um einen neuen Termin", termin_zusagen: "deine Zusage", termin_absagen: "deine Absage", antwort: "deine Antwort", nachfassen: "die Nachfrage",
 };
 export const wasGesendet = (art: string) => WAS[art] ?? "deine Nachricht";
 

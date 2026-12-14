@@ -62,3 +62,16 @@ test("Handeln: Lesen übernimmt IBAN, Bezug und Antwortadresse", () => {
   assert.equal(r?.antwortAn, "hilfe@firma.de");
   assert.deepEqual(r?.tasks[0].zahlung, { iban: "DE02 1203 0000 0000 2020 51", empfaenger: "Firma", verwendungszweck: "RE 7" });
 });
+
+test("Handeln: Termin zusagen, absagen oder verschieben, als fertiger Entwurf", () => {
+  assert.deepEqual(vorlagenFuer("termin"), ["termin_zusagen", "termin_verschieben", "termin_absagen"]);
+  const e = { titel: "Videogespräch mit der Beispiel GmbH", betragCents: null, bezug: null, von: "Beispiel GmbH", name: "Alex", terminAm: "2026-12-15" };
+  const zu = vorlageSchreiben({ ...e, vorlage: "termin_zusagen" });
+  assert.match(zu.text, /am 15\.12\.2026 passt mir gut/);
+  assert.ok(!/\[/.test(zu.text), "keine offenen Stellen, damit man direkt senden kann");
+  assert.match(vorlageSchreiben({ ...e, vorlage: "termin_absagen" }).text, /muss ich leider absagen/);
+  assert.deepEqual(vorlagenFuer("antwort", "Max wegen Verschiebung antworten"), ["termin_zusagen", "termin_verschieben", "termin_absagen", "antwort"]);
+  assert.deepEqual(vorlagenFuer("antwort", "Sabine wegen Ablesung antworten"), ["antwort", "mehr_zeit"]);
+  assert.match(vorlageSchreiben({ ...e, terminAm: null, vorlage: "termin_zusagen" }).text, /Der vorgeschlagene Termin passt mir gut/);
+  assert.equal(handlungText({ art: "termin_zusagen", am: "2026-12-14T08:00:00Z" }), "Zugesagt am 14.12.2026");
+});
