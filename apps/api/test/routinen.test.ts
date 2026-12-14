@@ -101,6 +101,9 @@ test("Routinen: Werkzeug nur bei Wiederkehrendem, sonst bleibt alles wie bisher"
   assert.ok(!hat("Erinnere mich morgen an den Zahnarzt"));
   assert.ok(!hat("Was steht diese Woche an?"));
   assert.ok(!hat("Jeden Tag kommt so viel Post."));
+  assert.ok(!hat("Ich denke jeden Abend an die Prüfung"));
+  assert.ok(!hat("Sag jeden Tag, was du willst"));
+  assert.ok(hat("Meld dich jeden Freitag wegen der Steuer"));
 });
 
 test("Routinen: anlegen über das Werkzeug, auslösen schreibt ins Gespräch, pausieren und löschen nur eigene", async () => {
