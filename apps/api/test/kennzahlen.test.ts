@@ -73,10 +73,12 @@ test("Kennzahlen: Zählwerte je Berliner Tag, Betreiber und Testkonten herausger
   // KI-Kosten: 0,40 € Marcel heute, 1,00 € Niklas heute (zählt nur bei *_alle), 2,00 € Marcel am 3.12.
   await pool.query("INSERT INTO ai_usage (user_id, day, kind, calls, kosten_mikroeur) VALUES ($1, '2026-12-14', 'lesen', 3, 400000), ($2, '2026-12-14', 'gespraech', 1, 1000000), ($1, '2026-12-03', 'lesen', 9, 2000000)", [marcel, niklas]);
 
+  await pool.query("UPDATE users SET herkunft = 'instagram' WHERE id = ANY($1::uuid[])", [[marcel, neu]]);
   const z = await kennzahlenRechnen(serverPool, jetzt, ausnahmen(" ich@beispiel.de , @sim.de "));
   assert.equal(z.datum, "2026-12-14");
   assert.equal(z.ausgenommen, 3); // Niklas (Groß/klein egal), Betreiber, @sim.de
   assert.equal(z.konten, 4); // Marcel, Zahlender, Creator, neu (morgen@ zählt erst am 15.12.)
+  assert.deepEqual(z.herkunft, { instagram: 2, ohne: 2 }); // ausgenommene Konten zählen nicht mit
   assert.equal(z.konten_neu, 1);
   assert.equal(z.konten_neu_7t, 2); // Marcel 13.12., neu 14.12.
   assert.equal(z.aktiv_tag, 2); // Marcel, neu
