@@ -64,7 +64,7 @@ export const WERKZEUGE: WerkzeugDefinition[] = [
   },
   {
     name: "termin_vorschlagen",
-    description: "Schlägt einen Termin oder eine Erinnerung vor. Normalerweise wird nichts eingetragen: Die Person sieht den Vorschlag unter 'Braucht dein Ja' und entscheidet selbst. Hat sie Pearl erlaubt, Termine selbst einzutragen, steht er direkt im Kalender. Das Ergebnis sagt dir, was passiert ist; gib genau das wieder. Nur wenn die Person das möchte oder ausdrücklich ein Termin genannt wurde, und höchstens einmal pro Antwort.",
+    description: "Nie bei Wissensfragen oder Erklärungen (etwa „Wie beantrage ich …?“, „Was ist …?“). Schlägt einen Termin oder eine Erinnerung vor. Normalerweise wird nichts eingetragen: Die Person sieht den Vorschlag unter 'Braucht dein Ja' und entscheidet selbst. Hat sie Pearl erlaubt, Termine selbst einzutragen, steht er direkt im Kalender. Das Ergebnis sagt dir, was passiert ist; gib genau das wieder. Nur wenn die Person das möchte oder ausdrücklich ein Termin genannt wurde, und höchstens einmal pro Antwort.",
     input_schema: obj({
       titel: str("Kurz, als Tätigkeit, z. B. 'Zahnarzt anrufen'"),
       datum: str("JJJJ-MM-TT"),
