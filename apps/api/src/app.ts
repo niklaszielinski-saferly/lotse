@@ -19,7 +19,7 @@ import { aiZurueck, takeAi, usageToday, ausgaben, imSparmodus, probeLesen, kenne
 import { platz } from "./platz.js";
 import { kuendigungsBrief, passwortBrief, type Versand } from "./versand.js";
 import { isBezahlPlan, rechtsLinks, webhookAnwenden, type Zahlung } from "./stripe.js";
-import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, kennenlernenTage, isPlan, isIntervall, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
+import { FREIER_PLATZ_PLAN, freiePlaetze, studiAngebot, PLAENE, kennenlernenTage, isPlan, isIntervall, pearlWach, planStand, plaene, setNurBetreiber, freieBriefe, freieGespraeche, freigabeFuer, TarifSperre, type Funktion } from "./plan.js";
 import { INTRO_MAX, type AblageVorschlag, type AiProvider, type ChatReply, type AskContext, type AskQuestion, type AskTurn } from "./ai.js";
 import { ICLOUD, sealSecret, syncAccount, type MailFetcher } from "./mail.js";
 import { createBackup, newRecoveryKeys } from "./backup.js";
@@ -2906,7 +2906,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         ...(anhang ? { anhang } : {}),
       };
       let reply;
-      if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!))) {
+      // Free: ein kleines Gesprächs-Kontingent im Monat läuft über die KI wie bei allen, erst danach die Antwort ohne KI
+      const freiReden = ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!)) ? await freieGespraeche(sys, req.userId!).catch(() => null) : null;
+      if (ai.name !== "platzhalter" && !(await pearlWach(sys, req.userId!)) && !(freiReden && freiReden.rest > 0 && !tagesfrage)) {
         // Ohne KI keine Antwort, aber kein toter Punkt: zeigen, wo etwas zur Frage steht
         const treffer = trefferOhneKi(message, chatCtx.obligations, chatCtx.documents);
         const frei = await freieBriefe(sys, req.userId!).catch(() => null);

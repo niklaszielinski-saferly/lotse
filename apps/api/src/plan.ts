@@ -116,6 +116,44 @@ export async function gibFreienBriefZurueck(pool: pg.Pool, userId: string, now =
       WHERE id = $1 AND preferences->'frei_lesen'->>'monat' = $2`, [userId, freiMonat(now)]);
 }
 
+/**
+ * Free nach dem Kennenlernen: so viele Antworten im Gespräch gibt Pearl im Kalendermonat mit KI, getrennt von den Briefen
+ * (Entscheidung vom 14.12.2026: „kleines Gesprächs-Kontingent“). Standard 20, über .env (FREE_GESPRAECHE) anpassbar, 0 = aus.
+ */
+export function freeGespraecheMonat(): number {
+  const roh = process.env.FREE_GESPRAECHE?.trim();
+  const v = roh ? Number(roh) : NaN;
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 20;
+}
+
+/** Wie viele Gesprächsantworten Pearl diesen Monat im Free-Tarif schon gegeben hat. null = gilt nicht (wach, bezahlt, Testbetrieb, aus). */
+export async function freieGespraeche(pool: pg.Pool, userId: string, now = new Date()): Promise<{ genutzt: number; limit: number; rest: number } | null> {
+  const limit = freeGespraecheMonat();
+  if (nurBetreiber || !limit) return null;
+  const r = (await pool.query(
+    `SELECT plan = 'free' AND NOT ${pearlWachSql()} AS frei, preferences->'frei_reden' AS fr FROM users WHERE id = $1`, [userId])).rows[0];
+  if (!r?.frei) return null;
+  const genutzt = Math.min(r.fr?.monat === freiMonat(now) ? Number(r.fr.n) || 0 : 0, limit);
+  return { genutzt, limit, rest: limit - genutzt };
+}
+
+/** Eine freie Gesprächsantwort nehmen (atomar): false, wenn diesen Monat keine mehr frei ist. */
+export async function nimmFreiesGespraech(pool: pg.Pool, userId: string, now = new Date()): Promise<boolean> {
+  const m = freiMonat(now), limit = freeGespraecheMonat();
+  const r = await pool.query(
+    `UPDATE users SET preferences = jsonb_set(coalesce(preferences, '{}'::jsonb), '{frei_reden}',
+        jsonb_build_object('monat', $2::text, 'n', CASE WHEN preferences->'frei_reden'->>'monat' = $2 THEN (preferences->'frei_reden'->>'n')::int + 1 ELSE 1 END))
+      WHERE id = $1 AND (preferences->'frei_reden'->>'monat' IS DISTINCT FROM $2 OR (preferences->'frei_reden'->>'n')::int < $3)`, [userId, m, limit]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** Eine freie Gesprächsantwort zurückgeben, wenn die KI nicht geantwortet hat. */
+export async function gibFreiesGespraechZurueck(pool: pg.Pool, userId: string, now = new Date()): Promise<void> {
+  await pool.query(
+    `UPDATE users SET preferences = jsonb_set(preferences, '{frei_reden,n}', to_jsonb(GREATEST((preferences->'frei_reden'->>'n')::int - 1, 0)))
+      WHERE id = $1 AND preferences->'frei_reden'->>'monat' = $2`, [userId, freiMonat(now)]);
+}
+
 export interface AboStand { status: string; bis: string | null; kuendigt: boolean }
 /**
  * probe: zeitlich begrenzte KI ohne Abo (altes 14-Tage-Modell, Beta-Codes oder Kennenlernen).
