@@ -276,3 +276,27 @@
 /* Lange Quellentitel: die Pille bleibt im Bild, der Titel endet mit … */
 :root.licht:not(#_l) .chat .pg-anhang, :root.licht:not(#_l) .chat .msg .srcchip.pg-anhang, :root.licht:not(#_l) .chat .srcchip { min-width: 0; overflow: hidden; box-sizing: border-box; }
 :root.licht:not(#_l) .chat .pg-anhang span, :root.licht:not(#_l) .chat .srcchip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Hinweis „Pearl buchen“ über der Eingabe: Text in voller Breite, Knopf als eigene Zeile darunter ---------- */
+:root.licht:not(#_l) .card.haette.pearlhinweis {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; row-gap: 12px; align-items: start;
+  width: 100%; box-sizing: border-box; padding: 14px 16px; border: 0; border-radius: 20px;
+  background: var(--l-glass-stark); color: var(--l-ink);
+  box-shadow: inset 0 0 0 .5px var(--l-rim), inset 0 .5px 0 var(--l-edge), var(--l-schatten);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5);
+  animation: l-auf .9s var(--l-weich) both;
+}
+:root.licht:not(#_l) .card.haette.pearlhinweis > .orb.mini { width: 28px; height: 28px; margin-top: 1px; }
+:root.licht:not(#_l) .card.haette.pearlhinweis > .grow { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+:root.licht:not(#_l) .card.haette.pearlhinweis > .grow b { font-size: 15.5px; font-weight: 600; line-height: 1.3; letter-spacing: -.012em; }
+:root.licht:not(#_l) .card.haette.pearlhinweis > .grow .muted { font-size: 13.5px; line-height: 1.42; color: var(--l-quiet); }
+:root.licht:not(#_l) .card.haette.pearlhinweis > .chev { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--l-quiet); }
+:root.licht:not(#_l) .card.haette.pearlhinweis:has(> .chev) { position: relative; padding-right: 36px; }
+:root.licht:not(#_l) .card.haette.pearlhinweis > .buchenknopf {
+  grid-column: 2; justify-self: start; margin: 0; display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap;
+  padding: 9px 16px; min-height: 0; border: 0; border-radius: 99px; background: var(--l-ink); color: var(--l-bg);
+  font-size: 14.5px; font-weight: 600; box-shadow: none;
+}
+:root.licht:not(#_l) .card.haette.pearlhinweis > .buchenknopf .muted { color: inherit; opacity: .62; font-size: 13px; font-weight: 500; }
+/* Liegt der Hinweis über der Eingabe, rückt das Gespräch so weit hoch, dass nichts darunter verschwindet */
+:root.licht:not(#_l) body[data-view="gespraech"] main:has(.composer2 > .card.haette) { padding-bottom: 330px; }
