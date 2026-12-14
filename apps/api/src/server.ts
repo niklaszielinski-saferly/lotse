@@ -10,6 +10,7 @@ import { StripeZahlung } from "./stripe.js";
 import { ResendVersand } from "./versand.js";
 import { ImapFetcher, syncAll } from "./mail.js";
 import { routinenAusloesen } from "./routinen.js";
+import { anstehendNachfragen } from "./anstehend.js";
 import { SmtpSender } from "./senden.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 import { platzRun } from "./platz.js";
@@ -89,6 +90,8 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
     { art: "erinnerung", alleMinuten: 10 },
     // Routinen aus dem Gespräch („jeden Monatsanfang an die Miete erinnern“): Pearl schreibt ins Gespräch, ohne KI
     { art: "routinen", alleMinuten: 5 },
+    // Anstehendes aus dem Gespräch („morgen Vorstellungsgespräch“): am Abend fragt Pearl nach, wie es war, ohne KI
+    { art: "anstehend", alleMinuten: 10 },
     // „Gibt's was Neues?“: nur wer die Mitteilung selbst eingeschaltet hat, höchstens einmal am Tag
     { art: "tagesfrage", alleMinuten: 15 },
     // Plattenplatz: ab 70 % einmal am Tag den Betreiber warnen
@@ -107,6 +110,7 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
   .bei("morgen", async () => { await morningRun(server, push, new Date(), log); })
   .bei("erinnerung", async () => { await reminderRun(server, push, new Date(), log); })
   .bei("routinen", async () => { await routinenAusloesen(server, push, new Date(), log); })
+  .bei("anstehend", async () => { await anstehendNachfragen(server, push, new Date(), log); })
   .bei("tagesfrage", async () => { await frageRun(server, push, new Date(), log); })
   .bei("platz", async () => { await platzRun(server, filesDir, push, new Date(), (m) => app.log.warn(m)); })
   .bei("tagesrunde", async () => { const n = await rundenEinreihen(server); if (n) log(`Tägliche Runde: ${n} eingereiht`); })
