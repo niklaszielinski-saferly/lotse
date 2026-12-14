@@ -14,8 +14,8 @@ import { ClaudeProvider, type AiProvider } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { kostenMikroEur, preisliste, budgets } from "../src/ki-kosten.js";
 import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskTurn, askPrompt, parseReading, readPrompt, INTRO_MAX, type AskContext, type AskTurn, type ReadInput, type DocReading, type ChatContext, type DraftInput, type Draft, chatPrompt, parseDraft } from "../src/ai.js";
-import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, kennenlernenStand, kennenlernenAktiv } from "../src/budget.js";
-import { freieBriefe, setNurBetreiber } from "../src/plan.js";
+import { takeAi, aiZurueck, usageToday, ausgaben, imSparmodus, probeLesenVoll, kennenlernenStand, kennenlernenAktiv } from "../src/budget.js";
+import { freieBriefe, freieGespraeche, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
 import { Leser, readPending, saveReading, vorgangsMerkmale } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
@@ -2327,6 +2327,7 @@ test("Kern: Nebenmodule stehen unter Bald, Vorschau nur für den Betreiber", asy
 
 test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Kennenlernen statt Testphase", async () => {
   kiAn(true);
+  process.env.FREE_GESPRAECHE = "0";
   try {
     const c = await register("free@test.de");
     let me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
@@ -2408,7 +2409,30 @@ test("Free: Pearl schweigt ohne KI-Aufruf, mit Pearl lebt sie, Kennenlernen stat
     me = (await app.inject({ method: "GET", url: "/api/me", headers: { cookie: c } })).json();
     assert.equal(me.plan.id, "pearl");
     assert.equal(me.ki, "claude");
-  } finally { kiAn(false); }
+  } finally { kiAn(false); delete process.env.FREE_GESPRAECHE; }
+});
+
+test("Free: kleines Gesprächs-Kontingent im Monat, getrennt von den Briefen", async () => {
+  kiAn(true);
+  process.env.FREE_GESPRAECHE = "2";
+  try {
+    const c = await register("free-reden@test.de");
+    await pool.query("UPDATE users SET probe_bis = now() - interval '1 day' WHERE email = 'free-reden@test.de'");
+    const uid = (await pool.query("SELECT id FROM users WHERE email = 'free-reden@test.de'")).rows[0].id;
+    assert.deepEqual(await freieGespraeche(serverPool, uid), { genutzt: 0, limit: 2, rest: 2 });
+    const sag = async (m: string) => (await app.inject({ method: "POST", url: "/api/chat", headers: { ...H, cookie: c }, payload: { message: m } })).json();
+    assert.notEqual((await sag("Bin grad so müde nach der Nachtschicht.")).ki, "schlaeft");
+    assert.equal((await freieGespraeche(serverPool, uid))!.rest, 1);
+    assert.equal((await freieBriefe(serverPool, uid))!.rest, 5, "Briefe bleiben unberührt");
+    assert.notEqual((await sag("Wie lange muss ein Ei kochen?")).ki, "schlaeft");
+    const drittes = await sag("Langweilig heute.");
+    assert.equal(drittes.ki, "schlaeft");
+    assert.equal((await freieGespraeche(serverPool, uid))!.rest, 0);
+    assert.equal(await takeAi(serverPool, uid, "entwurf"), false, "Entwürfe bleiben Pearl vorbehalten");
+    // Ein Aufruf, der nicht geantwortet hat, gibt die Antwort zurück
+    await aiZurueck(serverPool, uid, "gespraech");
+    assert.equal((await freieGespraeche(serverPool, uid))!.rest, 1);
+  } finally { kiAn(false); delete process.env.FREE_GESPRAECHE; }
 });
 
 test("Pearl sortiert ein: Bereich, neuer Bereich, gemeinsames Vorhaben privat, ändern, nur eigene Orte", async () => {

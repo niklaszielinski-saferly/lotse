@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { asUser } from "./db.js";
-import { freieBriefe, gibFreienBriefZurueck, nimmFreienBrief, pearlWach } from "./plan.js";
+import { freieBriefe, freieGespraeche, gibFreienBriefZurueck, gibFreiesGespraechZurueck, nimmFreienBrief, nimmFreiesGespraech, pearlWach } from "./plan.js";
 import { budgets, kostenMikroEur, merkeBuchung } from "./ki-kosten.js";
 
 /** festigen: Gespräche im Hintergrund ordnen (eigenes Limit, damit es nie das Budget fürs Gespräch frisst). */
@@ -43,9 +43,11 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
   if (limit === 0) return false;
   // Im Free-Tarif nur Briefe lesen, höchstens 5 im Monat. Sonst kein KI-Aufruf, auch wenn eine Stelle vergisst zu prüfen.
   const frei = !(await pearlWach(pool, userId));
+  // Dazu ein kleines Gesprächs-Kontingent im Monat, damit Pearl nicht verstummt
+  const freiArt = !frei ? null : kind === "lesen" ? "brief" : kind === "gespraech" ? "gespraech" : null;
   if (frei) {
-    if (kind !== "lesen") return false;
-    const f = await freieBriefe(pool, userId, now);
+    if (!freiArt) return false;
+    const f = freiArt === "brief" ? await freieBriefe(pool, userId, now) : await freieGespraeche(pool, userId, now);
     if (!f || f.rest <= 0) return false;
   }
   // Kennenlernen: feste Gesamtgrenzen je Art und ein Kostendeckel. Ist der Deckel erreicht, endet das Kennenlernen.
@@ -69,7 +71,7 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
   );
   let ok = (r.rowCount ?? 0) > 0;
   // Free: den Brief erst jetzt vom Monatskontingent nehmen. Ist es inzwischen leer, den Aufruf zurückgeben.
-  if (ok && frei && !(await nimmFreienBrief(pool, userId, now))) { await aiZurueck(pool, userId, kind, now); ok = false; }
+  if (ok && freiArt && !(await (freiArt === "brief" ? nimmFreienBrief : nimmFreiesGespraech)(pool, userId, now))) { await aiZurueck(pool, userId, kind, now); ok = false; }
   // Die Tokens dieses Aufrufs landen in derselben Zeile, sobald die KI geantwortet hat
   if (ok) merkeBuchung({
     verbuchen: async (v, modell) => {
@@ -91,7 +93,9 @@ export async function takeAi(pool: pg.Pool, userId: string, kind: AiKind, now = 
  */
 export async function aiZurueck(pool: pg.Pool, userId: string, kind: AiKind, now = new Date()): Promise<void> {
   const day = berlinDay(now);
-  if (kind === "lesen" && !(await pearlWach(pool, userId))) await gibFreienBriefZurueck(pool, userId, now);
+  if ((kind === "lesen" || kind === "gespraech") && !(await pearlWach(pool, userId))) {
+    if (kind === "lesen") await gibFreienBriefZurueck(pool, userId, now); else await gibFreiesGespraechZurueck(pool, userId, now);
+  }
   await asUser(pool, userId, (c) => c.query(
     "UPDATE ai_usage SET calls = calls - 1 WHERE user_id = $1 AND day = $2::date AND kind = $3 AND calls > 0", [userId, day, kind]));
 }
