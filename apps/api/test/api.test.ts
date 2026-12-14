@@ -17,7 +17,7 @@ import { PlaceholderProvider, parseChat, type ChatReply, parseSources, parseAskT
 import { takeAi, usageToday, ausgaben, imSparmodus, probeLesenVoll, kennenlernenStand, kennenlernenAktiv } from "../src/budget.js";
 import { freieBriefe, setNurBetreiber } from "../src/plan.js";
 import { platz, platzRun } from "../src/platz.js";
-import { Leser, readPending, saveReading } from "../src/lesen.js";
+import { Leser, readPending, saveReading, vorgangsMerkmale } from "../src/lesen.js";
 import { begriffe, muster, ausschnitt } from "../src/suche.js";
 import { radarKonto, radarVertraege, radarBrief, radarAnsprueche, checkFragen } from "../src/radar.js";
 import { briefPdf, umbrechen } from "../src/pdf.js";
@@ -4218,4 +4218,37 @@ test("Kapitel: neues Thema bekommt eigene Episode, Liste und Nachlesen nur eigen
     assert.deepEqual(letzte.map((x) => x.type), ["image", "text"]);
     assert.equal((await chat({ message: "x", anhang: { mime: "text/html", daten: "YWJj" } })).statusCode, 400);
   } finally { await app5.close(); }
+});
+
+test("Folgeschreiben zum selben Aktenzeichen schreibt die Zahlungsaufgabe fort statt eine zweite anzulegen", async () => {
+  await register("folge@test.de");
+  const uid = (await pool.query("SELECT id FROM users WHERE email = 'folge@test.de'")).rows[0].id;
+  const tag = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const lies = async (ref: string, tageAlt: number, bezug: string, titel: string, due: string, cents: number) => {
+    const empfangen = new Date(Date.now() - tageAlt * 86_400_000);
+    const doc = (await pool.query(
+      `INSERT INTO documents (user_id, source, source_ref, title, text_content, status, received_at) VALUES ($1, 'foto', $2, 'Post', $3, 'wartet_auf_ki', $4) RETURNING id`,
+      [uid, ref, `${bezug}. Bitte zahlen Sie bis ${due}.`, empfangen])).rows[0].id;
+    await saveReading(serverPool, uid, doc, {
+      title: "Forderung", summary: "Eine Forderung.", sender: { name: "Kanzlei Beispiel", kind: "organisation" }, area: "Geld", urgency: "rot", werbung: false, bezug, antwortAn: null,
+      tasks: [{ kind: "zahlung", title: titel, due, amountCents: cents, excerpt: `bis ${due}` }],
+    } as never);
+    return doc;
+  };
+  await lies("f-1", 6, "Aktenzeichen 77/26-KB, Kundennummer 5512", "Forderung an Kanzlei zahlen", tag(2), 48230);
+  const neu = await lies("f-2", 1, "Az. 77/26-KB", "Restforderung Kanzlei zahlen", tag(9), 38410);
+  let rows = (await pool.query("SELECT title, amount_cents, source_document_id FROM obligations WHERE user_id = $1 AND status = 'offen'", [uid])).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].title, "Restforderung Kanzlei zahlen");
+  assert.equal(Number(rows[0].amount_cents), 38410);
+  assert.equal(rows[0].source_document_id, neu);
+  // Ein älteres Schreiben, das erst danach gelesen wird, legt nichts mehr an
+  await lies("f-0", 10, "Aktenzeichen 77/26-KB", "Mahnung Kanzlei zahlen", tag(1), 43000);
+  rows = (await pool.query("SELECT title FROM obligations WHERE user_id = $1 AND status = 'offen'", [uid])).rows;
+  assert.deepEqual(rows.map((r) => r.title), ["Restforderung Kanzlei zahlen"]);
+  // Gleiche Kundennummer allein reicht nicht: eine neue Monatsrechnung bleibt eine eigene Aufgabe
+  await lies("f-3", 0, "Kundennummer 5512", "Rechnung Dezember zahlen", tag(14), 2000);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM obligations WHERE user_id = $1 AND status = 'offen'", [uid])).rows[0].n, 2);
+  assert.deepEqual(vorgangsMerkmale("Rechnungsnummer 2026-114, Kundennummer 55120"), ["2026-114"]);
+  assert.deepEqual(vorgangsMerkmale("Kundennummer 55120"), []);
 });

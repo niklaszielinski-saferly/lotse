@@ -406,7 +406,9 @@ export class ClaudeProvider implements AiProvider {
   async chat(ctx: ChatContext, werkzeug?: WerkzeugAusfuehrer): Promise<ChatReply> {
     const mitWerkzeug = !!werkzeug;
     const { system, facts } = chatPrompt({ ...ctx, werkzeuge: mitWerkzeug });
-    const messages: KiAnfrage["messages"] = [...ctx.history, { role: "user", content: ctx.anhang ? [...dateiBlock(ctx.anhang), { type: "text", text: ctx.message }] : ctx.message }];
+    const gezeigt = gezeigtHinweis(ctx);
+    const nachricht = gezeigt ? `${gezeigt}\n${ctx.message}` : ctx.message;
+    const messages: KiAnfrage["messages"] = [...ctx.history, { role: "user", content: ctx.anhang ? [...dateiBlock(ctx.anhang), { type: "text", text: nachricht }] : nachricht }];
     const benutzt: { name: string; ok: boolean }[] = [];
     const vorschlaege: { id: string; titel: string }[] = [];
     // Was Pearl über Werkzeuge gefunden hat, darf sie belegen, auch wenn es nicht vorab im Kontext stand
@@ -786,6 +788,17 @@ const euro = (c: number | null | undefined) => (c ? ` | ${(c / 100).toLocaleStri
 /** Kennenlernen im Gespräch statt über Fragekarten: höchstens eine beiläufige Frage am Tag. Steht im persönlichen Teil, damit der feste Teil zwischengespeichert bleibt. */
 export const NACHFRAGEN = "Heute hast du noch nicht nachgefragt. Wenn das Anliegen erledigt ist und es natürlich passt, darfst du am Ende deiner Antwort genau eine kurze, beiläufige Frage stellen, die dir hilft, das Leben der Person besser einzuordnen: zum Beispiel, ob etwas ein eigener Bereich ist oder zu einem bestehenden gehört, oder wer zu einem Bereich gehört. Freundlich und neutral, nie aufdringlich. Keine Frage bei dringenden oder belastenden Themen, keine Frage zu Gesundheit, Glaube, Politik oder Sexualität, außer die Person spricht selbst davon. Bittet die Person ausdrücklich darum, sie kennenzulernen, frag gern auch ohne diesen Rahmen.";
 
+/**
+ * Was die App gerade über der Eingabe zeigt (etwa „Noch offen ist …“), steht nicht in chat_messages.
+ * Damit „Wie hoch ist die?“ sich darauf bezieht und nicht auf das letzte Kapitel, steht es als Hinweis direkt vor der Nachricht.
+ */
+export function gezeigtHinweis(ctx: Pick<ChatContext, "bezug" | "obligations">): string | null {
+  const o = ctx.bezug ? ctx.obligations.find((x) => x.id === ctx.bezug) : null;
+  if (!o) return null;
+  const teile = [`„${o.title}“`, o.amount_cents != null ? `${(Number(o.amount_cents) / 100).toFixed(2).replace(".", ",")} €` : "Betrag unbekannt", o.due_at ? `fällig ${o.due_at}` : null, o.from ? `von ${o.from}` : null].filter(Boolean);
+  return `[Über der Eingabe zeigt die App gerade: ${teile.join(", ")} (F:${o.id}). „Die“, „das“ oder „wie hoch“ ohne Namen meinen diese Sache.]`;
+}
+
 export function chatPrompt(ctx: ChatContext): { system: string; facts: string } {
   const sie = ctx.anrede === "sie";
   const system = [
@@ -814,7 +827,7 @@ export function chatPrompt(ctx: ChatContext): { system: string; facts: string } 
     sprechweiseAnweisung(ctx.sprechweise, ctx.sprechweiseText) ?? "",
     ctx.areas?.length ? `Lebensbereiche: ${ctx.areas.join(", ")}` : "",
     ctx.tagesfrage ? TAGESFRAGE_ANWEISUNG : ctx.nachfragen ? NACHFRAGEN : "",
-    ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen. Passt sie nicht dazu oder sagt sie „später“, „mal gucken“ o. ä., lass die Aufgabe ruhen und erwähne sie nicht.` : "",
+    ctx.bezug ? `Die Person schreibt aus der Übersicht. Dort zeigst du ihr gerade F:${ctx.bezug}. Wenn ihre Nachricht dazu passt (etwa „was ist das?“, „kann das warten?“), beziehe dich darauf, ohne die Aufgabe nur zu wiederholen. „Die“, „das“ oder „wie hoch“ ohne Namen meinen diese Sache, nicht ein älteres Thema. Passt sie nicht dazu oder sagt sie „später“, „mal gucken“ o. ä., lass die Aufgabe ruhen und erwähne sie nicht.` : "",
     "Fristen und Aufgaben (id | Titel | fällig | Status | Ampel | Art | Betrag | Bereich | von | Fundstelle):",
     ...ctx.obligations.map((o) =>
       `F:${o.id} | ${o.title} | ${o.due_at ?? "ohne Datum"} | ${o.status} | ${o.urgency}${o.kind ? ` | ${o.kind}` : ""}${euro(o.amount_cents)}${o.area ? ` | ${o.area}` : ""}${o.from ? ` | von ${o.from}` : ""}${o.excerpt ? ` | „${o.excerpt.slice(0, 160)}“` : ""}`),
@@ -854,8 +867,8 @@ export const OFFEN = [
 /** Was die App selbst kann. Pearl kennt ihre eigenen Fenster, bietet sie an und bestreitet sie nie. */
 export const APP = [
   "Was die App kann, in der du lebst: Zu jeder Aufgabe gibt es eine Entwurfsseite. Dort stehen An, Betreff und Text schon fertig da, die Person passt sie an und schickt mit einem Tipp selbst ab (über ihr Postfach oder ihre Mail-App). Für Termine gibt es fertige Entwürfe zum Zusagen, Absagen und um eine andere Zeit zu bitten, dazu eine Kalenderdatei für Apple oder Google Kalender. Für Zahlungen gibt es eine Seite mit den Überweisungsdaten zum Kopieren und Bitten um Raten oder Aufschub. Auf der Pearl-Seite liegen die Cloud mit ihren Bereichen, Ordnern und früheren Gesprächen als Kapitel; unter jeder abgelegten Sache kann die Person die Ablage ändern.",
-  "oeffnen: Will die Person auf eine Aufgabe antworten, zusagen, absagen, zahlen oder einen Termin eintragen, oder erinnert sie sich an so ein Fenster, dann setze oeffnen.aufgabe auf die passende 'F:<id>' aus den Fakten und oeffnen.art auf entwurf, zusage, absage, andere_zeit, kalender oder zahlung. Die App zeigt dann einen Knopf, der genau dieses Fenster öffnet. Sag dazu in einem Satz, was sie dort findet, statt den ganzen Text hier zu wiederholen. Ohne passende Aufgabe bleibt beides leer; dann schreibst du einen Entwurf direkt hier.",
-  "Erinnert sich die Person an eine Funktion, die du hier nicht findest, widersprich nicht. Sag, was du davon kennst, und biete das Nächstliegende an.",
+  "oeffnen: Will die Person auf eine Aufgabe antworten, zusagen, absagen, zahlen oder einen Termin eintragen, oder erinnert sie sich an so ein Fenster, dann setze oeffnen.aufgabe auf die passende 'F:<id>' aus den Fakten und oeffnen.art auf entwurf, zusage, absage, andere_zeit, kalender oder zahlung. Die App zeigt dann einen Knopf, der genau dieses Fenster öffnet. Sag nur dann, dass du ein Fenster öffnest, wenn du oeffnen auch setzt. oeffnen ist ein Feld deiner Antwort, kein Werkzeug: Für Wissensfragen, Erklärungen und Plaudern rufst du kein Werkzeug wie termin_vorschlagen auf und lässt oeffnen leer. Sag dazu in einem Satz, was sie dort findet, statt den ganzen Text hier zu wiederholen. Steht die Aufgabe nicht in den Fakten, such sie zuerst mit deinen Werkzeugen, statt nachzufragen. Gibt es keine passende Aufgabe, bleibt beides leer, und du schreibst den fertigen Text direkt hier, ohne Rückfrage am Ende.",
+  "Erinnert sich die Person an eine Funktion, die du hier nicht findest, widersprich nicht. Sag, was du davon kennst, und mach das Nächstliegende gleich fertig.",
 ].join("\n");
 
 /** Wenn die Person ein Bild oder PDF anhängt. */

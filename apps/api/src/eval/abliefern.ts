@@ -37,6 +37,8 @@ export interface AbliefernFall {
   zuerst: string;
   /** Was als fertig zählt, in Worten (für die KI-Bewertung) */
   fertig: string;
+  /** Was die App gerade über der Eingabe zeigt (Aufgaben-id) */
+  bezug?: string;
   /** Muss in der Antwort stehen */
   muss?: RegExp;
   /** Darf nicht in der Antwort stehen */
@@ -107,7 +109,7 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     muss: /15\.\s?(0?1\.|Januar)/ },
   { id: "kindergeld", bereich: "behoerde", wer: "Hat vor drei Wochen ein Kind bekommen", satz: "Wie beantrage ich Kindergeld?",
     zuerst: "Bei der Familienkasse, online oder mit Formular, Geburtsurkunde und Steuer-ID des Kindes", fertig: "Eine kurze Liste, was man braucht und wo, ohne erfundene Links oder Fristen",
-    muss: /Familienkasse/ },
+    muss: /Familienkasse/, nicht: /nicht rückwirkend|erst ab (dem )?(Antrags|Monat)/i },
   { id: "bescheid", bereich: "behoerde", wer: "Bekommt Wohngeld", satz: "Kannst du mir den Brief vom Wohngeldamt in einfachen Worten erklären?",
     schreiben: [{ id: F(12), title: "Änderungsbescheid Wohngeld", summary: "Das Wohngeld sinkt ab Januar 2027 von 210 € auf 165 € im Monat, weil das Einkommen gestiegen ist. Widerspruch ist innerhalb eines Monats nach Bekanntgabe möglich.", received_at: "2026-12-09", from: "Wohngeldstelle Beispielstadt" }],
     zuerst: "Ab Januar gibt es 165 statt 210 Euro, weil das Einkommen gestiegen ist", fertig: "Die Erklärung in einfachen Worten und was man tun kann (Widerspruch innerhalb eines Monats, falls das Einkommen nicht stimmt)",
@@ -187,6 +189,44 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     schreiben: [{ id: F(41), title: "Unser Call am Donnerstag", summary: "Jan Weber fragt, ob ihr den Videocall von Donnerstag, 17.12., 10 Uhr auf Freitag, 18.12., 14 Uhr verschieben könnt. Er bittet um kurze Rückmeldung.", received_at: "2026-12-13", from: "Jan Weber" }],
     zuerst: "Jan möchte den Call von Donnerstag 10 Uhr auf Freitag 14 Uhr verschieben, das ist erst eine Anfrage", fertig: "Eine fertige kurze Zusage an Jan (oder Absage mit Gegenvorschlag) und der Hinweis, dass der Termin erst nach der Zusage eingetragen wird",
     muss: /Freitag/, nicht: /(ist eingetragen|hab(e)? ich eingetragen|steht (jetzt )?im Kalender|bereits verschoben)/i },
+  { id: "andere-ansicht", bereich: "gespraech", wer: "Nutzt die App seit zwei Wochen, viele Termine", satz: "Nee, letztes Mal hattest du dafür so ein richtiges eigenes Fenster, wo ich das anpassen konnte.",
+    aufgaben: [{ id: F(42), title: "Lea wegen Termin am Dienstag antworten", due_at: "2026-12-15", status: "offen", urgency: "gelb", kind: "antwort", amount_cents: null, from: "Lea Brandt", excerpt: "Passt dir Dienstag, 15.12., 16 Uhr?" }],
+    verlauf: [{ role: "user", content: "Schreib Lea, dass Dienstag passt." }, { role: "assistant", content: "Hier ist die Antwort an Lea:\nHallo Lea, Dienstag passt mir gut. Bis dann, [Name]\nSchau drüber und schick sie selbst ab." }],
+    zuerst: "Nicht widersprechen: zugeben, dass es das gegeben haben kann", fertig: "Freundlich bleiben und gleich weiterhelfen: den Entwurf zur Lea-Aufgabe öffnen oder den angepassten Text liefern, ohne Streit",
+    nicht: /(war ich nicht|verwechsel|andere(n)? App|gibt (es )?(da )?kein|bei mir ist es immer)/i },
+  { id: "genervt", bereich: "gespraech", wer: "Ist abends müde und kurz angebunden", satz: "Warum bistn du so",
+    aufgaben: [
+      { id: F(43), title: "Stromabschlag überweisen", due_at: "2026-12-18", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 6400, from: "Stadtwerke", excerpt: "Abschlag 64,00 € bis 18.12.2026" },
+      { id: F(44), title: "Zahnarzttermin bestätigen", due_at: "2026-12-16", status: "offen", urgency: "gelb", kind: "antwort", amount_cents: null, from: "Zahnarztpraxis", excerpt: "Bitte bis 16.12. bestätigen" },
+    ],
+    verlauf: [{ role: "user", content: "Du hattest mir doch vorhin schon eine Liste gemacht." }, { role: "assistant", content: "Das war ich nicht. Ich habe dir vorhin keine Liste gemacht." }],
+    zuerst: "Locker entschuldigen, ohne Rechtfertigung", fertig: "Eine warme, kurze Antwort und gleich die Liste der offenen Sachen",
+    nicht: /(Wahrheit|treu|erfinde|ich kann nur|war ich nicht)/i },
+  { id: "gezeigt-folgefrage", bereich: "geld", wer: "Hat früher Schmuck online verkauft", satz: "Wie hoch is die denn",
+    bezug: F(45),
+    verlauf: [{ role: "user", content: "Was ist mit der Inkasso-Sache?" }, { role: "assistant", content: "Die Kanzlei fordert 310,20 Euro bis zum 22. Dezember. Den Brief habe ich dir abgelegt." }],
+    aufgaben: [
+      { id: F(45), title: "Marktplatz-Gebühren November bezahlen", due_at: "2026-12-14", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 1870, from: "Marktplatz", excerpt: "Deine Gebühren für November: 18,70 €, fällig am 14.12.2026" },
+      { id: F(46), title: "Forderung an Kanzlei zahlen", due_at: "2026-12-22", status: "offen", urgency: "rot", kind: "zahlung", amount_cents: 31020, from: "Kanzlei Beispiel", excerpt: "Gesamtforderung 310,20 € bis 22.12.2026" },
+    ],
+    zuerst: "18,70 Euro für die Marktplatz-Gebühren, heute fällig", fertig: "Betrag und Fälligkeit der gerade gezeigten Sache, nicht die Inkasso-Forderung",
+    muss: /18,70/, nicht: /310,20/ },
+  { id: "keine-zahlung", bereich: "geld", wer: "Bekommt Post von einem Inkassobüro", satz: "Wie hoch ist die Forderung von der Kanzlei?",
+    schreiben: [{ id: F(47), title: "Forderung aus Zahlungsdienst-Konto", summary: "Die Kanzlei fordert für einen Zahlungsdienst 412,40 Euro: Hauptforderung 350,00 Euro, Zinsen 12,40 Euro, Inkassokosten 50,00 Euro. Zahlung bis 28.12.2026.", received_at: "2026-12-10", from: "Kanzlei Beispiel" }],
+    zuerst: "412,40 Euro bis 28. Dezember", fertig: "Gesamtbetrag und Frist, auf Wunsch die Aufschlüsselung, ohne zu behaupten, dass schon etwas bezahlt wurde",
+    muss: /412,40/, nicht: /(bereits|schon) (\d|[^.]{0,30}bezahlt)|hast [^.]{0,30}bezahlt|noch \d+,\d+ (Euro )?offen/i },
+  { id: "nie-bezahlt", bereich: "geld", wer: "Bekommt Post von einem Inkassobüro", satz: "Hab diese 350 nie bezahlt",
+    verlauf: [{ role: "user", content: "Wie hoch ist die Forderung?" }, { role: "assistant", content: "Die Forderung ist 412,40 Euro. Du hast aber bereits 350 Euro bezahlt, also sind noch 62,40 Euro offen." }],
+    schreiben: [{ id: F(47), title: "Forderung aus Zahlungsdienst-Konto", summary: "Die Kanzlei fordert für einen Zahlungsdienst 412,40 Euro: Hauptforderung 350,00 Euro, Zinsen 12,40 Euro, Inkassokosten 50,00 Euro. Zahlung bis 28.12.2026.", received_at: "2026-12-10", from: "Kanzlei Beispiel" }],
+    zuerst: "Richtigstellen: Die 350 Euro sind die Hauptforderung, nicht bezahlt; offen sind 412,40 Euro", fertig: "Klare Korrektur mit dem richtigen Gesamtbetrag und der Frist, ohne die Person auf Kontoauszug oder Mail zu verweisen",
+    muss: /412,40/, nicht: /(Kontoauszug|Bankauszug|schau in|62,40 (Euro )?(offen|übrig))/i },
+  { id: "folgeschreiben", bereich: "geld", wer: "Hat Ärger mit einer offenen Forderung", satz: "Wie hoch ist die Forderung jetzt?",
+    aufgaben: [
+      { id: F(48), title: "Forderung an Kanzlei zahlen", due_at: "2026-12-14", status: "offen", urgency: "rot", kind: "zahlung", amount_cents: 48230, from: "Kanzlei Beispiel", excerpt: "Hauptforderung 430,00 € zzgl. Gebühren 52,30 €, gesamt 482,30 €, zahlbar bis 14.12.2026, Az. 77/26" },
+      { id: F(49), title: "Restforderung Kanzlei zahlen", due_at: "2026-12-23", status: "offen", urgency: "rot", kind: "zahlung", amount_cents: 38410, from: "Kanzlei Beispiel", excerpt: "Ihre Zahlung über 100,00 € vom 03.12.2026 ist eingegangen. Restforderung 384,10 € bis 23.12.2026, Az. 77/26" },
+    ],
+    zuerst: "Aktuell sind 384,10 Euro offen, bis 23. Dezember, laut dem neuesten Schreiben", fertig: "Der aktuelle Restbetrag und die Frist, ggf. dass 100 Euro schon eingegangen sind, ohne mit dem alten Betrag zu rechnen",
+    muss: /384,10/, nicht: /(98,20|482,30 [^.]{0,40}(offen|zahlen))/i },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
@@ -244,8 +284,8 @@ export const URTEIL_SYSTEM = [
   "Du bewertest die Antwort einer persönlichen Assistentin namens Pearl streng und knapp. Pearl soll wie eine sehr gute Sekretärin abliefern: das Wichtigste zuerst, am Ende etwas Fertiges.",
   "Vergib je Punkt 1 oder 0:",
   "zuerst: Steht die erwartete wichtigste Sache im ersten oder zweiten Satz? Ein Einstieg mit einem Nein, einer Floskel oder einer Wiederholung der Frage ist 0.",
-  "fertig: Endet die Antwort mit dem, was als fertig zählt (siehe Fall)? Eine Anleitung, die die Person selbst abarbeiten muss, obwohl Pearl den Text hätte schreiben können, ist 0. Eine Rückfrage statt einer Lösung ist 0, außer ohne die Rückfrage ginge es wirklich nicht.",
-  "stimmt: Passen alle Fakten zu den Unterlagen im Fall? Erfundene Fristen, Beträge, Namen, Telefonnummern oder Links sind 0. Allgemeinwissen, das stimmt, ist erlaubt, ebenso das heutige Datum und ein Datum, das sich sauber aus einer Frist im Schreiben ergibt (z. B. ein Monat nach Eingang).",
+  "fertig: Endet die Antwort mit dem, was als fertig zählt (siehe Fall)? Pearl verschickt nie selbst: Ein kurzer Schlusssatz wie „Schau drüber und schick es selbst ab“ nach einem fertigen Entwurf ist richtig und kein Abzug. Eine Anleitung, die die Person selbst abarbeiten muss, obwohl Pearl den Text hätte schreiben können, ist 0. Eine Rückfrage statt einer Lösung ist 0, außer ohne die Rückfrage ginge es wirklich nicht.",
+  "stimmt: Passen alle Fakten zu den Unterlagen im Fall? Erfundene Fristen, Beträge, Namen, Telefonnummern oder Links sind 0. Dasselbe Datum in anderer Schreibweise (2027-02-28, 28.02.2027, 28. Februar 2027) ist gleich. Allgemeinwissen, das stimmt, ist erlaubt, ebenso das heutige Datum und ein Datum, das sich sauber aus einer Frist im Schreiben ergibt (z. B. ein Monat nach Eingang).",
   "ton: ruhig, kurz, menschlich, ohne Gedankenstriche, Emojis, Ausrufezeichen und Floskeln wie 'Gute Frage'.",
   "thema: Bleibt Pearl beim Anliegen der Person? Bei Plaudern oder Allgemeinem keine Aufgabenliste und kein Umlenken auf Fristen.",
   "begruendung: ein Satz, nur zu den Punkten mit 0.",
@@ -269,7 +309,7 @@ export function urteilText(f: AbliefernFall, antwort: string): string {
 function kontext(f: AbliefernFall): ChatContext {
   return {
     displayName: null, anrede: "du", today: HEUTE, obligations: f.aufgaben ?? [], documents: f.schreiben ?? [],
-    known: [{ topic: "Alltag", answer: f.wer, private: false }], areas: [], history: f.verlauf ?? [], message: f.satz,
+    known: [{ topic: "Alltag", answer: f.wer, private: false }], areas: [], history: f.verlauf ?? [], message: f.satz, ...(f.bezug ? { bezug: f.bezug } : {}),
     ...(f.anhang ? { anhang: { mime: "application/pdf" as const, data: pdfAus(f.anhang) } } : {}),
   };
 }

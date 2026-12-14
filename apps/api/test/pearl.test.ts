@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, type ChatContext, type ReadInput } from "../src/ai.js";
+import { ClaudeProvider, createAiProvider, messagesBody, rohantwort, kannEffort, euKonfig, chatPrompt, readPrompt, draftPrompt, gezeigtHinweis, type ChatContext, type ReadInput } from "../src/ai.js";
 import { MockTransport } from "../src/ki-mock.js";
 import { glaetteAntwort, pruefeAntwort } from "../src/pearl.js";
 
@@ -326,4 +326,12 @@ test("Antworten ohne Gedankenstriche und ohne Markdown", () => {
   assert.equal(glaetteAntwort("**Wichtig** ist nur eins."), "Wichtig ist nur eins.");
   assert.equal(glaetteAntwort("## Schritte\n1. Öffnen"), "Schritte\n1. Öffnen");
   assert.equal(glaetteAntwort("Bis 15.–20. Dezember"), "Bis 15.–20. Dezember");
+});
+
+test("Was die App gerade zeigt, steht als Hinweis vor der Nachricht", () => {
+  const o = { id: ID_F, title: "Gebühren November bezahlen", due_at: "2026-12-14", status: "offen", urgency: "gelb", kind: "zahlung", amount_cents: 1870, from: "Marktplatz", excerpt: null } as unknown as ChatContext["obligations"][number];
+  assert.equal(gezeigtHinweis({ obligations: [o] }), null);
+  assert.match(gezeigtHinweis({ obligations: [o], bezug: ID_F })!, /„Gebühren November bezahlen“, 18,70 €, fällig 2026-12-14, von Marktplatz/);
+  assert.match(gezeigtHinweis({ obligations: [{ ...o, amount_cents: null }], bezug: ID_F })!, /Betrag unbekannt/);
+  assert.equal(gezeigtHinweis({ obligations: [o], bezug: "33333333-3333-4333-8333-333333333333" }), null);
 });
