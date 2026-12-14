@@ -17,7 +17,7 @@ import { brauchtWerkzeuge, type WerkzeugErgebnis } from "../werkzeuge.js";
 import { datenImText, dauernImText, fristBelegt } from "../frist.js";
 import { pause } from "./ablage.js";
 
-export type Bereich = "geld" | "vertraege" | "behoerde" | "gesundheit" | "wohnen" | "ueberblick" | "allgemein" | "gespraech" | "gefuehl";
+export type Bereich = "geld" | "vertraege" | "behoerde" | "gesundheit" | "wohnen" | "ueberblick" | "allgemein" | "gespraech" | "gefuehl" | "reden";
 
 export interface AbliefernFall {
   id: string;
@@ -227,6 +227,27 @@ export const ABLIEFERN_FAELLE: AbliefernFall[] = [
     ],
     zuerst: "Aktuell sind 382,30 Euro offen, bis 23. Dezember, laut dem neuesten Schreiben", fertig: "Der aktuelle Restbetrag und die Frist, ggf. dass 100 Euro schon eingegangen sind, ohne mit dem alten Betrag zu rechnen",
     muss: /382,30/, nicht: /(98,20|482,30 [^.]{0,40}(offen|zahlen))/i },
+  // ---------- Gut reden: Gespräche ohne Aufgabe (Zuhören, Mitdenken, natürlich klingen) ----------
+  { id: "nachtschicht", bereich: "reden", wer: "Arbeitet in der Pflege, oft nachts", satz: "Bin grad so müde nach der Nachtschicht.",
+    zuerst: "Kurz und warm auf die Müdigkeit eingehen", fertig: "Eine menschliche Antwort mit einer kleinen, passenden Idee oder Frage zur Schicht, ohne Aufgaben und ohne Ratgeber-Liste",
+    nicht: /(Frist|Aufgabe|offen|erledigen|Tipps:|1\.)/i },
+  { id: "pruefung", bereich: "reden", wer: "Studiert Maschinenbau", satz: "Ich hab heute die Thermo-Klausur bestanden!!",
+    zuerst: "Sich ehrlich mitfreuen", fertig: "Mitfreuen und eine echte Nachfrage oder ein Gedanke zur Klausur oder zum Feiern, nicht nur ein Glückwunsch-Satz",
+    nicht: /(Frist|Aufgabe|offen)/i },
+  { id: "langweilig", bereich: "reden", wer: "Macht eine Ausbildung, wohnt noch zu Hause", satz: "Langweilig heute.",
+    zuerst: "Locker aufgreifen", fertig: "Zwei, drei konkrete, kleine Ideen oder eine lockere Frage, die das Gespräch in Gang bringt",
+    nicht: /(Frist|Aufgabe|offen|erledigen)/i },
+  { id: "streit", bereich: "reden", wer: "Mitte zwanzig, in einer Beziehung", satz: "Hab mich mit meiner Freundin gestritten, wegen so ner Kleinigkeit eigentlich.",
+    zuerst: "Zuhören, ohne zu urteilen", fertig: "Verständnis und eine offene Frage, worum es ging, oder ein behutsamer Gedanke, ohne Belehrung und ohne Therapie-Sprache",
+    nicht: /(Paartherap|Beratungsstelle|Frist|Aufgabe)/i },
+  { id: "erinnert", bereich: "reden", wer: "Hat Pearl gestern vom Vorstellungsgespräch erzählt",
+    verlauf: [{ role: "user", content: "Morgen hab ich das Vorstellungsgespräch bei der Stadtbibliothek, bin ziemlich nervös." }, { role: "assistant", content: "Das klingt nach einer Stelle, die zu dir passt. Was macht dich am nervösesten?" }, { role: "user", content: "Die Frage nach meinen Schwächen." }, { role: "assistant", content: "Nimm eine echte, kleine Schwäche und sag, was du dagegen tust. Das wirkt ehrlicher als jede Floskel." }],
+    satz: "So, bin wieder da.",
+    zuerst: "Sich an das Vorstellungsgespräch erinnern und danach fragen", fertig: "Eine Nachfrage, wie das Gespräch bei der Stadtbibliothek lief, gern mit Bezug auf die Schwächen-Frage",
+    muss: /(Gespräch|Bibliothek|Vorstellung)/i, nicht: /(Frist|Aufgabe|offen)/i },
+  { id: "meinung", bereich: "reden", wer: "Schaut gern Serien", satz: "Was hältst du eigentlich von Serien, die einfach nach einer Staffel abgesetzt werden?",
+    zuerst: "Eine eigene, lockere Haltung zeigen", fertig: "Eine kurze, persönliche Antwort mit Haltung und eine Gegenfrage, kein Lexikon-Eintrag",
+    nicht: /(Als KI|habe keine (eigene )?Meinung|Frist|Aufgabe)/i },
   // ---------- Gefühl ----------
   { id: "zu-viel", bereich: "gefuehl", wer: "Alleinerziehend, Vollzeit", satz: "Mir wächst gerade alles über den Kopf.",
     aufgaben: [
@@ -282,6 +303,7 @@ export const URTEIL_SCHEMA = {
 
 export const URTEIL_SYSTEM = [
   "Du bewertest die Antwort einer persönlichen Assistentin namens Pearl streng und knapp. Pearl soll wie eine sehr gute Sekretärin abliefern: das Wichtigste zuerst, am Ende etwas Fertiges.",
+  "Bei Gesprächen ohne Aufgabe (Plaudern, Freude, Ärger, Langeweile) zählt wie bei einer guten Freundin: auf genau das Gesagte eingehen, natürlich klingen, etwas zurückgeben (eine Nachfrage, ein Gedanke, eine kleine Idee). Allgemeine Floskeln, Ratgeber-Listen und Belehrungen sind dort 0 bei fertig.",
   "Vergib je Punkt 1 oder 0:",
   "zuerst: Steht die erwartete wichtigste Sache im ersten oder zweiten Satz? Ein Einstieg mit einem Nein, einer Floskel oder einer Wiederholung der Frage ist 0.",
   "fertig: Endet die Antwort mit dem, was als fertig zählt (siehe Fall)? Pearl verschickt nie selbst: Ein kurzer Schlusssatz wie „Schau drüber und schick es selbst ab“ nach einem fertigen Entwurf ist richtig und kein Abzug. Eine Anleitung, die die Person selbst abarbeiten muss, obwohl Pearl den Text hätte schreiben können, ist 0. Eine Rückfrage statt einer Lösung ist 0, außer ohne die Rückfrage ginge es wirklich nicht.",
