@@ -205,11 +205,12 @@ test("Selbst senden: freigeben, senden, Antwort erkennen, nachfassen", async () 
   assert.equal(doppelt.statusCode, 200);
   assert.equal(sender.gesendet.length, 1);
 
-  // Aufgabe weiß davon: neue Frist, bleibt offen (Zahlung ist nicht erledigt)
+  // Aufgabe weiß davon: erbetene Frist gemerkt, Fälligkeit bleibt (die Gegenseite hat noch nicht zugestimmt), bleibt offen
   const o = (await pool.query("SELECT status, due_at, handlung FROM obligations WHERE id = $1", [k.ob])).rows[0];
   assert.equal(o.status, "offen");
   assert.equal(o.handlung.gesendet, true);
-  assert.equal(new Date(o.due_at).toISOString().slice(0, 10), "2027-01-15");
+  assert.equal(o.handlung.bis, "2027-01-15");
+  assert.notEqual(new Date(o.due_at).toISOString().slice(0, 10), "2027-01-15");
   const s = (await pool.query("SELECT * FROM sendungen WHERE status = 'gesendet' AND user_id = $1", [k.uid])).rows[0];
   assert.equal(s.text_sha256, crypto.createHash("sha256").update(p.text).digest("hex"));
   const log = (await pool.query("SELECT action_kind, result FROM action_log WHERE user_id = $1 AND action_kind LIKE 'selbst_%' ORDER BY id", [k.uid])).rows;

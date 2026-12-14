@@ -297,7 +297,7 @@ export function wunschFuer(v: Vorlage, p: { rateCents?: number | null; ab?: stri
   }
 }
 
-/** Welche neue Frist Pearl sich nach einer Bitte merkt: das erbetene Datum, bei Raten die erste Rate. */
+/** Welches Datum die Person erbeten hat (bei Raten die erste Rate). Nur zum Merken: die Fälligkeit ändert sich dadurch nicht. */
 export function neueFrist(v: Vorlage, p: { bis?: string | null; ab?: string | null }): string | null {
   if (v === "raten") return tagGueltig(p.ab) ? p.ab : null;
   if (v === "stundung" || v === "zahlfrist" || v === "mehr_zeit") return tagGueltig(p.bis) ? p.bis : null;
@@ -308,7 +308,7 @@ export function neueFrist(v: Vorlage, p: { bis?: string | null; ab?: string | nu
 export function handlungText(h: { art?: string; am?: string; bis?: string | null; gesendet?: boolean } | null | undefined): string | null {
   if (!h?.art || !tagGueltig(h.am?.slice(0, 10))) return null;
   const am = datumDe(h.am!);
-  const bis = tagGueltig(h.bis) ? `, neue Frist ${datumDe(h.bis)}` : "";
+  const bis = tagGueltig(h.bis) ? `, erbeten bis ${datumDe(h.bis)}` : "";
   const was: Record<string, string> = {
     raten: "Um Raten gebeten", stundung: "Um Stundung gebeten", zahlfrist: "Um mehr Zeit gebeten", mehr_zeit: "Um mehr Zeit gebeten",
     antwort: "Geantwortet", kuendigung: "Kündigung geschickt", termin_verschieben: "Um neuen Termin gebeten", termin_zusagen: "Zugesagt", termin_absagen: "Abgesagt",

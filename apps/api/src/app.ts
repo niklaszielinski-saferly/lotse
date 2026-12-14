@@ -898,7 +898,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       return { ...brief, an: h.an, wunsch: wunschFuer(vorlage, { rateCents, ab, bis }), neueFrist: neueFrist(vorlage, { bis, ab }) };
     });
 
-    /** Die Person hat gehandelt (z. B. um Raten gebeten und selbst abgeschickt): merken und, wenn erbeten, die neue Frist eintragen. */
+    /** Die Person hat gehandelt (z. B. um Raten gebeten und selbst abgeschickt): merken, auch ein erbetenes Datum; die Fälligkeit bleibt, bis die Gegenseite zustimmt. */
     priv.post("/api/obligations/:id/handeln", async (req) => {
       const id = uuidParam((req.params as { id: string }).id);
       const vorlage = vorlageFeld(req.body);
@@ -907,12 +907,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const handlung = { art: vorlage, am: new Date().toISOString(), bis: frist };
       const row = await asUser(pool, req.userId!, async (c) => (await c.query(
         `UPDATE obligations SET handlung = $2,
-                due_at = COALESCE($3::date::timestamptz, due_at),
-                reminded_at = CASE WHEN $3::text IS NULL THEN reminded_at ELSE NULL END,
+                -- Eine erbetene Frist (Raten, Stundung, mehr Zeit) ist nur eine Bitte: die echte Fälligkeit bleibt, bis die Gegenseite zustimmt
                 -- Ein Abo gekündigt statt die Zahlung erneuert: die Zahlungsaufgabe ist damit vom Tisch
-                status = CASE WHEN ($4 AND kind = 'zahlung') OR $5 THEN 'erledigt' ELSE status END,
-                done_at = CASE WHEN ($4 AND kind = 'zahlung') OR $5 THEN now() ELSE done_at END
-          WHERE id = $1 AND status = 'offen' RETURNING *`, [id, handlung, frist, vorlage === "kuendigung", vorlage === "termin_absagen"])).rows[0]);
+                status = CASE WHEN ($3 AND kind = 'zahlung') OR $4 THEN 'erledigt' ELSE status END,
+                done_at = CASE WHEN ($3 AND kind = 'zahlung') OR $4 THEN now() ELSE done_at END
+          WHERE id = $1 AND status = 'offen' RETURNING *`, [id, handlung, vorlage === "kuendigung", vorlage === "termin_absagen"])).rows[0]);
       if (!row) throw new HttpError(404, "Nicht gefunden");
       await logAction(req.userId!, null, `handlung_${vorlage}`, { id, title: row.title, neueFrist: frist }, "ok");
       return mapObligation(row);
