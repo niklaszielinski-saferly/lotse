@@ -1,4 +1,3 @@
-import { routinenAusloesen } from "./routinen.js";
 import "./env.js"; // zuerst: Compose-Platzhalter reparieren, bevor irgendwas die Umgebung liest
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +9,7 @@ import { createAiProvider } from "./ai.js";
 import { StripeZahlung } from "./stripe.js";
 import { ResendVersand } from "./versand.js";
 import { ImapFetcher, syncAll } from "./mail.js";
+import { routinenAusloesen } from "./routinen.js";
 import { SmtpSender } from "./senden.js";
 import { WebPushSender, morningRun, reminderRun } from "./push.js";
 import { platzRun } from "./platz.js";

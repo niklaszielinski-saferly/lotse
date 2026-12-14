@@ -112,7 +112,7 @@ const ROUTINEWORT = /\b(jede[nmrs]?|täglich|wöchentlich|monatlich|immer (am|mo
 /** Werkzeuge für diese Nachricht: termin_vorschlagen nur, wenn es um einen Termin oder eine Erinnerung geht (nie bei Wissensfragen), routine_anlegen nur bei Wiederkehrendem in der Nachricht selbst. */
 export function werkzeugeFuer(nachricht: string, verlauf: { role: string; content: unknown }[] = []): WerkzeugDefinition[] {
   const zuletzt = [nachricht, ...verlauf.slice(-2).map((v) => (typeof v.content === "string" ? v.content : ""))].join(" ");
-  const routine = ROUTINEWORT.test(nachricht) && /\b(erinner\w*|frag\w*|sag\w*|meld\w*|schreib\w*|denk\w*|routine)\b/i.test(nachricht);
+  const routine = ROUTINEWORT.test(nachricht) && /\b(erinner\w*|frag\w* mich|meld\w* dich|schreib\w* mir|routine)\b/i.test(nachricht);
   return WERKZEUGE.filter((w) => (w.name === "termin_vorschlagen" ? TERMINWORT.test(zuletzt) : w.name === "routine_anlegen" ? routine : true));
 }
 
