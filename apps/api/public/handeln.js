@@ -133,7 +133,7 @@ export async function handeln(ctx, id, start = null) {
       ${selbst.an
         ? `<div class="decide sticky"><button class="primary hd-senden" id="fPearl">${I_SENDEN}Pearl sendet es</button><a class="btnlike hd-mail ss-zweit" id="fMail" href="#">${I_MAIL}Selbst senden</a></div>`
         : `<div class="decide sticky"><a class="btnlike primary hd-mail" id="fMail" href="#">${I_MAIL}Per Mail senden</a><button id="fKopie">Text kopieren</button></div>`}
-      <button class="card hd-weg" id="fGesendet"><span class="grow"><b>${selbst.an ? "Schon selbst abgeschickt" : "Abgeschickt"}</b><span class="muted">${r.neueFrist ? "Pearl merkt sich die neue Frist und erinnert dich rechtzeitig" : "Pearl merkt sich, dass du geantwortet hast"}</span></span>${I_WEITER}</button>`;
+      <button class="card hd-weg" id="fGesendet"><span class="grow"><b>${selbst.an ? "Schon selbst abgeschickt" : "Abgeschickt"}</b><span class="muted">${r.neueFrist ? "Pearl merkt sich, bis wann du gebeten hast, und achtet auf die Antwort" : "Pearl merkt sich, dass du geantwortet hast"}</span></span>${I_WEITER}</button>`;
     wireKopf();
     document.getElementById("back").onclick = () => { haptic(); zurueck(); };
     const $t = document.getElementById("fText"), $b = document.getElementById("fBetreff"), $an = document.getElementById("fAn");
@@ -142,7 +142,7 @@ export async function handeln(ctx, id, start = null) {
     const neu = async () => {
       if (selbstGeaendert) return;
       try { r = await holen(); $t.value = r.text; $b.value = r.betreff; } catch {}
-      const g = document.querySelector("#fGesendet .muted"); if (g) g.textContent = r.neueFrist ? `Pearl merkt sich den ${datumLang(r.neueFrist)} als neue Frist` : "Pearl merkt sich, dass du geantwortet hast";
+      const g = document.querySelector("#fGesendet .muted"); if (g) g.textContent = r.neueFrist ? `Pearl merkt sich: erbeten bis ${datumLang(r.neueFrist)}` : "Pearl merkt sich, dass du geantwortet hast";
     };
     const fRate = document.getElementById("fRate"), fAb = document.getElementById("fAb"), fBis = document.getElementById("fBis");
     if (fRate) fRate.onchange = () => { const v = Math.round(Number(String(fRate.value).replace(",", ".")) * 100); werte.rateCents = v >= 100 ? v : null; neu(); };
@@ -168,7 +168,7 @@ export async function handeln(ctx, id, start = null) {
         await api(`/api/obligations/${id}/senden`, { method: "POST", body: { ...brief, vorlage, bis: werte.bis, ab: werte.ab, schluessel: neuerSchluessel() } });
       } catch (err) { fPearl.disabled = false; fPearl.innerHTML = `${I_SENDEN}Pearl sendet es`; return alert(err.message); }
       ctx.chime?.("erledigt");
-      ctx.reward("Gesendet.", r.neueFrist ? `Neue Frist: ${datumLang(r.neueFrist)}. Ich behalte es im Blick und sage dir, wenn die Antwort da ist.` : "Ich behalte es im Blick und sage dir, wenn die Antwort da ist.", { after: () => ctx.zurueck() });
+      ctx.reward("Gesendet.", r.neueFrist ? `Erbeten bis ${datumLang(r.neueFrist)}. Bis der Absender zustimmt, gilt die alte Frist. Ich sage dir, wenn die Antwort da ist.` : "Ich behalte es im Blick und sage dir, wenn die Antwort da ist.", { after: () => ctx.zurueck() });
     };
     const pf = document.getElementById("pearlFormuliert");
     if (pf) pf.onclick = async () => {
@@ -184,7 +184,7 @@ export async function handeln(ctx, id, start = null) {
       haptic();
       try { await api(`/api/obligations/${id}/handeln`, { method: "POST", body: { vorlage, bis: werte.bis, ab: werte.ab } }); }
       catch (err) { return alert(err.message); }
-      ctx.reward("Gemerkt.", r.neueFrist ? `Neue Frist: ${datumLang(r.neueFrist)}. Ich erinnere dich vorher.` : "Ich achte auf die Antwort.", { after: () => ctx.zurueck() });
+      ctx.reward("Gemerkt.", r.neueFrist ? `Erbeten bis ${datumLang(r.neueFrist)}. Bis der Absender zustimmt, gilt die alte Frist. Ich achte auf die Antwort.` : "Ich achte auf die Antwort.", { after: () => ctx.zurueck() });
     };
   };
 
