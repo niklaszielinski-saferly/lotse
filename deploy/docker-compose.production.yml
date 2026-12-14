@@ -74,6 +74,13 @@ services:
       WIDERRUF_URL: ${WIDERRUF_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      # Kennzahlen fürs Saferly-Dashboard (Supabase-Projekt „unnoise“, Tabelle kennzahlen.pearl_tag), nur Zählwerte.
+      # URL und Key sind öffentlich (publishable). Der Schlüssel steht nur in der .env des Servers. Fehlt einer, meldet Pearl nichts.
+      KENNZAHLEN_URL: ${KENNZAHLEN_URL:-https://nlhmgahksmilpxlfptgi.supabase.co}
+      KENNZAHLEN_KEY: ${KENNZAHLEN_KEY:-sb_publishable_BsyV8hUZKY2vTFwIZ0Sqww_Osf7PfIL}
+      KENNZAHLEN_SCHLUESSEL: ${KENNZAHLEN_SCHLUESSEL:-}
+      # Herausgerechnete Konten: eigene Adressen und Testkonten, Komma-Liste, auch „@domain“
+      KENNZAHLEN_OHNE: ${KENNZAHLEN_OHNE:-}
     volumes:
       - lotse_files:/data/files
     ports:

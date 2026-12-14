@@ -21,6 +21,7 @@ import { createEinbetter, einbettenRunde } from "./einbetten.js";
 import { einreihen } from "./warteschlange.js";
 import { erinnernNachBedeutung, festigeNutzer, gedaechtnisEinbetten } from "./erinnern.js";
 import { takeAi } from "./budget.js";
+import { kennzahlenRun } from "./kennzahlen.js";
 
 const pruefung = pruefeUmgebung(process.env);
 for (const w of pruefung.warnungen) console.warn(`Start: ${w}`);
@@ -97,6 +98,8 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
     // Suche nach Bedeutung: neue und neu gelesene Dokumente bekommen ihren Vektor
     ...(einbetter ? [{ art: "einbetten", alleMinuten: 10 }] : []),
     { art: "aufraeumen", alleMinuten: 24 * 60 },
+    // Kennzahlen fürs Saferly-Dashboard (nur Zählwerte, eine Zeile je Tag in Supabase), nur wenn KENNZAHLEN_* gesetzt sind
+    { art: "kennzahlen", alleMinuten: 30 },
   ],
 })
   .bei("post_abholen", async () => { void app.leser.kick(); await syncAll(server, mail, log); void app.leser.kick(); })
@@ -125,5 +128,6 @@ const schlange = new Warteschlange(server, (m) => app.log.warn(m), {
     const n = await einbettenRunde(server, einbetter); if (n) log(`Suche nach Bedeutung: ${n} Dokumente eingeordnet`);
     const g = await gedaechtnisEinbetten(server, einbetter); if (g) log(`Erinnern nach Bedeutung: ${g} Erinnerungen und Gespräche eingeordnet`);
   })
+  .bei("kennzahlen", async () => { await kennzahlenRun(server, log); })
   .bei("aufraeumen", async () => { log(`Warteschlange: ${await schlange.aufraeumen()} erledigte Einträge gelöscht`); });
 schlange.start(30);
