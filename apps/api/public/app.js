@@ -374,10 +374,11 @@ function showAuth(mode, msg = "") {
     if (!body.totp) delete body.totp;
     if (!body.partnerCode?.trim()) delete body.partnerCode;
     body.zustimmung = body.zustimmung === "on";
+    if (reg && gemerkteHerkunft()) body.von = gemerkteHerkunft();
     try {
       const res = await api(reg ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
       if (res?.vorhaben) history.replaceState(null, "", `#vorhaben/${res.vorhaben}`);
-      if (reg) vergissCode();
+      if (reg) { vergissCode(); try { localStorage.removeItem("herkunft"); } catch {} }
       start();
     } catch (err) {
       if (err.data?.needTotp) { f.totp.hidden = false; f.totp.focus(); }
@@ -943,7 +944,19 @@ $app.addEventListener("click", (e) => { if (e.target.closest("[data-avatar]")) {
   if (e.target.closest("[data-chat]")) { haptic(); go("jetzt"); }
   if (e.target.closest("[data-zurueck]")) { haptic(); VERLAUF.pop(); go(VERLAUF.pop() ?? "jetzt"); } });
 
+/** Woher jemand kommt (?von=instagram, ?von=website, utm_source): nur ein Wort, beim ersten Besuch gemerkt, bei der Registrierung einmal mitgeschickt */
+function herkunftMerken() {
+  try {
+    const q = new URLSearchParams(location.search);
+    const v = (q.get("von") ?? q.get("utm_source") ?? "").trim().toLowerCase();
+    if (/^[a-z0-9._-]{1,40}$/.test(v) && !localStorage.getItem("herkunft")) localStorage.setItem("herkunft", v);
+    if (q.has("von") || q.has("utm_source")) { ["von", "utm_source", "utm_medium", "utm_campaign"].forEach((k) => q.delete(k)); const r = q.toString(); history.replaceState(null, "", location.pathname + (r ? `?${r}` : "") + location.hash); }
+  } catch {}
+}
+function gemerkteHerkunft() { try { return localStorage.getItem("herkunft"); } catch { return null; } }
+
 async function start() {
+  herkunftMerken();
   // Creator-Einblick ohne Anmeldung
   const pe = location.hash.match(/^#partner\/([A-Za-z0-9_-]{16,40})$/);
   if (pe) return partnerEinblick(pe[1]);

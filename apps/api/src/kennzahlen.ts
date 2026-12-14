@@ -34,6 +34,8 @@ export interface KennzahlenZeile {
   ki_kosten_eur_tag_alle: number;
   ki_kosten_eur_monat_alle: number;
   ausgenommen: number;
+  /** Konten je Herkunft aus dem Registrierungslink (?von=...), ohne = kein Hinweis im Link */
+  herkunft: Record<string, number>;
 }
 
 /** Zerlegt KENNZAHLEN_OHNE in ganze Adressen und Domains (klein geschrieben). */
@@ -97,7 +99,8 @@ export async function kennzahlenRechnen(db: pg.Pool, now = new Date(), ohne = au
        (SELECT coalesce(sum(a.kosten_mikroeur), 0) FROM ai_usage a JOIN z ON z.id = a.user_id WHERE a.day = b.tag)::bigint AS kosten_tag,
        (SELECT coalesce(sum(a.kosten_mikroeur), 0) FROM ai_usage a WHERE a.day = b.tag)::bigint AS kosten_tag_alle,
        (SELECT coalesce(sum(a.kosten_mikroeur), 0) FROM ai_usage a WHERE a.day >= date_trunc('month', b.tag)::date AND a.day <= b.tag)::bigint AS kosten_monat_alle,
-       (SELECT count(*) FROM alle WHERE alle.raus)::int AS ausgenommen
+       (SELECT count(*) FROM alle WHERE alle.raus)::int AS ausgenommen,
+       (SELECT coalesce(jsonb_object_agg(h.quelle, h.n), '{}'::jsonb) FROM (SELECT coalesce(z.herkunft, 'ohne') AS quelle, count(*)::int AS n FROM z GROUP BY 1) h) AS herkunft
      FROM b`,
     [now, ohne.adressen, ohne.domains],
   )).rows[0];
@@ -122,6 +125,7 @@ export async function kennzahlenRechnen(db: pg.Pool, now = new Date(), ohne = au
     ki_kosten_eur_tag_alle: eur(r.kosten_tag_alle),
     ki_kosten_eur_monat_alle: eur(r.kosten_monat_alle),
     ausgenommen: r.ausgenommen,
+    herkunft: r.herkunft ?? {},
   };
 }
 

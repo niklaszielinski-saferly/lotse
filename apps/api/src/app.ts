@@ -460,14 +460,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Die E-Mail-Adresse sieht nicht richtig aus.");
     const password = str(req.body, "password", { min: 10, max: 200 })!;
     const displayName = str(req.body, "displayName", { optional: true, max: 80 })?.trim() || null;
+    // Woher jemand kommt (?von=instagram): nur ein Wort, nichts Persönliches; Unbekanntes wird verworfen statt abgelehnt
+    const vonRaw = str(req.body, "von", { optional: true, max: 40 })?.trim().toLowerCase() ?? "";
+    const herkunft = /^[a-z0-9._-]{1,40}$/.test(vonRaw) ? vonRaw : null;
     const client = await sys.connect();
     try {
       await client.query("BEGIN");
       const u = await client.query(
         // Wer sich als Erstes registriert, betreibt die Instanz (Backups)
         // Jedes neue Konto bekommt einmal das Kennenlernen mit KI (Gesamtgrenzen in budget.ts), danach Free ohne KI
-        "INSERT INTO users (email, display_name, is_admin, probe_bis, kennenlernen) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(secs => $3 * 86400), true) ON CONFLICT (email) DO NOTHING RETURNING id",
-        [email, displayName, kennenlernenTage()],
+        "INSERT INTO users (email, display_name, is_admin, probe_bis, kennenlernen, herkunft) VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM users), now() + make_interval(secs => $3 * 86400), true, $4) ON CONFLICT (email) DO NOTHING RETURNING id",
+        [email, displayName, kennenlernenTage(), herkunft],
       );
       if (u.rowCount === 0) throw new HttpError(409, "Diese E-Mail-Adresse ist schon registriert.");
       await client.query("INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)", [u.rows[0].id, hashPassword(password)]);
